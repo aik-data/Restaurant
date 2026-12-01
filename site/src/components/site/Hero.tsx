@@ -108,7 +108,7 @@ export default function Hero({ slides, schedule, phoneHref }: { slides: Slide[];
               </span>
             </h1>
             <p className="hero-rise max-w-[33rem] text-[1.15rem] text-cream/85" style={d(".75s")}>
-              Fresh pasta, veal, seafood and the lasagna everyone talks about. Dinner Tuesday through Saturday.
+              Fresh pasta, lamb, seafood and the lasagna everyone talks about. Dinner Tuesday through Saturday.
             </p>
             <div className="hero-rise mt-8 flex flex-wrap gap-3.5" style={d(".9s")}>
               <Magnet padding={50} magnetStrength={4} maxOffset={14} wrapperClassName="max-[560px]:flex-auto" innerClassName="max-[560px]:[&>a]:w-full">

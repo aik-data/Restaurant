@@ -197,7 +197,7 @@ export default function EventForm({ endpoint }: { endpoint: string }) {
               </li>
             ))}
           </ol>
-          <p className="my-4 rounded-md bg-cream/6 px-3.5 py-3 text-[0.84rem] leading-normal text-muted-foreground">Nothing is booked or charged when you send this.</p>
+          <p className="my-4 rounded-md bg-cream/6 px-3.5 py-3 text-[0.84rem] leading-normal text-muted-foreground">Nothing is booked or charged when you send this. Groups of 8 or more dining in have an 18% gratuity added.</p>
           <Button type="submit" className="w-full" disabled={sending}>
             {sending ? (
               <>

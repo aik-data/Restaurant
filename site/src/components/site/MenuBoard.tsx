@@ -37,19 +37,19 @@ export default function MenuBoard({ sections, photos }: { sections: Section[]; p
       <Tabs value={tab} onValueChange={setTab} className="gap-0">
         <div ref={listRef} className="mx-auto mb-12 w-full max-w-[980px] overflow-x-auto border-b border-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <LayoutGroup id="menu-tabs">
-            <TabsList variant="line" aria-label="Menu sections" className="h-auto! w-max min-w-full justify-start gap-x-9 rounded-none p-0 min-[901px]:justify-center">
+            <TabsList variant="line" aria-label="Menu sections" className="h-auto! w-max min-w-full justify-start gap-x-5 rounded-none p-0 min-[901px]:justify-center">
               {sections.map((s) => (
                 <TabsTrigger
                   key={s.id}
                   value={s.id}
                   data-value={s.id}
-                  className="h-auto flex-none rounded-none border-0 px-0 pt-1.5 pb-4 text-base font-medium tracking-[0.02em] text-ink-soft after:hidden hover:text-ink data-[state=active]:text-ink"
+                  className="h-auto flex-none rounded-md border-0 px-2 pt-1.5 pb-4 focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring text-base font-medium tracking-[0.02em] text-ink-soft after:hidden hover:text-ink data-[state=active]:text-ink"
                 >
                   {s.title}
                   {tab === s.id && (
                     <motion.span
                       layoutId="ink"
-                      className="absolute inset-x-0 -bottom-px h-0.5 bg-ink"
+                      className="absolute inset-x-2 -bottom-px h-0.5 bg-ink"
                       transition={{ type: "spring", stiffness: 380, damping: 34 }}
                     />
                   )}
@@ -104,7 +104,11 @@ function MenuItem({ item, index, photo }: { item: Item; index: number; photo?: P
           )}
         </span>
         <span className="min-w-4 flex-1 -translate-y-[0.3em] border-b border-dotted border-ink/35" aria-hidden="true" />
-        {item.price != null ? (
+        {item.prices?.length ? (
+          <span className="font-medium whitespace-nowrap tabular-nums">
+            {item.prices.map((p) => `${p.label} ${money(p.price)}`).join(" · ")}
+          </span>
+        ) : item.price != null ? (
           <span className="font-medium whitespace-nowrap tabular-nums">{money(item.price)}</span>
         ) : (
           <span className="text-faint" title="Price to be confirmed">

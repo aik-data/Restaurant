@@ -4,7 +4,13 @@
  */
 import { PERFETTO } from "./menu-data.js";
 
-export type MenuItem = { name: string; desc: string; price: number | null; verified?: boolean; favorite?: boolean };
+export type MenuItem = {
+  name: string;
+  desc: string;
+  price: number | null; // null = not confirmed yet, shown as "—"
+  prices?: { label: string; price: number }[]; // wines: glass and bottle
+  favorite?: boolean;
+};
 export type MenuSection = { id: string; title: string; subtitle: string; items: MenuItem[] };
 export type Choice = {
   id: string;

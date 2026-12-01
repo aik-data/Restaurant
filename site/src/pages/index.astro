@@ -40,7 +40,7 @@ const photos = Object.fromEntries(
   await Promise.all(Object.entries(media.dishes).map(async ([name, m]) => [name, await pic(m.src, [520])] as const))
 );
 
-const band = ["Fresh pasta", "Bolognese lasagna", "Veal marsala", "Shrimp scampi", "Chicken parmesan", "Tiramisu"];
+const band = ["Fresh pasta", "Bolognese lasagna", "Lamb marsala", "Shrimp scampi", "Chicken parmesan", "Lobster ravioli"];
 const occasions = ["Office lunches & meetings", "Weddings & rehearsal dinners", "Team dinners & banquets", "Church & community events", "Graduations & birthdays", "Holiday parties"];
 const steps = [
   { title: "Pick a package or trays", text: "Per-person packages keep it simple. Trays let you build your own spread." },
@@ -54,7 +54,7 @@ const magnet = { padding: 40, magnetStrength: 4, maxOffset: 12 };
 <Layout
   page="home"
   title="Perfetto Italian Restaurant | Downtown Tehachapi | Dinner & Catering"
-  description="Family-owned Italian restaurant in Downtown Tehachapi. Fresh pasta, lasagna, veal, seafood and tiramisu. Dinner Tuesday to Saturday, catering for offices, weddings and celebrations, and private events."
+  description="Family-owned Italian restaurant in Downtown Tehachapi. Fresh pasta, lasagna, chicken, lamb and seafood. Dinner Tuesday to Saturday, catering for offices, weddings and celebrations, and private events."
   lcp={slides[0]}
 >
   <Hero client:load slides={slides} schedule={info.schedule} phoneHref={info.phoneHref} />

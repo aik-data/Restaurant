@@ -11,9 +11,11 @@
  *   price: number  -> shown as $12
  *   price: null    -> price not confirmed yet (shown as "—")
  *
- * Menu prices marked `verified: true` came from the restaurant's
- * public online-ordering listing. All catering prices are
- * SUGGESTED starting points for the owners to adjust.
+ * Menu items and prices come from the restaurant's printed menu
+ * (December 2026). Desserts aren't on that menu, so their prices
+ * show as "—" until the owners confirm them. All catering prices
+ * are SUGGESTED starting points, worked out from the menu prices
+ * (see the notes above packages and trays), for the owners to adjust.
  */
 
 export const PERFETTO = {
@@ -43,92 +45,101 @@ export const PERFETTO = {
     cateringHours: "Catering available 7 days a week, lunch or dinner, with advance notice.",
   },
 
-  /* ---------------- RESTAURANT MENU ---------------- */
+  /* ---------------- RESTAURANT MENU ----------------
+   * From the printed menu. Wines list glass and bottle prices in `prices`
+   * (shown as "Glass $9 · Bottle $34"); everything else uses `price`. */
   menu: [
     {
-      id: "starters",
-      title: "Starters",
+      id: "appetizers",
+      title: "Appetizers",
       subtitle: "Great for sharing",
       items: [
-        { name: "Prosciutto Wrapped Asparagus", desc: "Lightly grilled and seasoned asparagus wrapped in prosciutto. Three pieces.", price: 12, verified: true, favorite: true },
-        { name: "Breaded Cheese Ravioli", desc: "Golden fried cheese ravioli with marinara for dipping.", price: 10, verified: true, favorite: true },
-        { name: "Mozzarella Sticks", desc: "Breaded mozzarella with marinara.", price: 10, verified: true },
-        { name: "Shrimp Cocktail", desc: "Chilled shrimp with cocktail sauce.", price: 13, verified: true },
-        { name: "Bruschetta", desc: "Toasted bread topped with tomato, garlic and basil.", price: null },
-        { name: "Goat Cheese Bruschetta", desc: "Toasted bread with creamy goat cheese.", price: null },
-        { name: "Fried Zucchini Sticks", desc: "Crispy breaded zucchini.", price: null },
-        { name: "Eggplant Wrap", desc: "", price: null },
+        { name: "Zucchini Sticks", desc: "Fresh zucchini, hand breaded and fried, with marinara sauce.", price: 13 },
+        { name: "Breaded Cheese Ravioli", desc: "Served with marinara sauce. Six pieces.", price: 12, favorite: true },
+        { name: "Mozzarella Sticks", desc: "Served with marinara sauce. Six pieces.", price: 12 },
+        { name: "Shrimp Cocktail", desc: "Large shrimp with fresh lemon and cocktail sauce. Six pieces.", price: 16 },
       ],
     },
     {
-      id: "soups-salads",
-      title: "Soups & Salads",
-      subtitle: "Salads come with bread · Dressings: sweet Italian, ranch, balsamic vinegar or blue cheese",
+      id: "salads",
+      title: "Salads",
+      subtitle: "Dressings: sweet Italian, ranch, balsamic vinegar, Caesar or blue cheese",
       items: [
-        { name: "Soup of the Day", desc: "Ask your server. Served with garlic bread.", price: 9, verified: true },
-        { name: "Caesar Salad", desc: "Romaine, parmesan, croutons, Caesar dressing.", price: 12, verified: true },
-        { name: "Spinach Salad", desc: "Baby spinach, dried cranberries, toasted pecans and blue cheese.", price: 15, verified: true },
-        { name: "Caprese Salad", desc: "Fresh mozzarella, tomato and basil.", price: 15, verified: true },
-        { name: "Tuscan Antipasto Salad", desc: "Italian meats, cheeses and vegetables over greens.", price: 16, verified: true },
-        { name: "Warm Goat Cheese Salad", desc: "Greens topped with warm goat cheese.", price: null },
-        { name: "Fig & Gorgonzola Salad", desc: "", price: null },
-      ],
-    },
-    {
-      id: "house",
-      title: "House Specialties",
-      subtitle: "What we're known for",
-      items: [
-        { name: "Pasta Perfetto", desc: "Our signature. House-made pasta in a sun-dried tomato and garlic sauce, topped with warm crumbled goat cheese. Add chicken +$5.", price: 22, verified: true, favorite: true },
-        { name: "Bolognese Lasagna", desc: "Seasoned Angus beef, tomato sauce and layers of cheese. Our most-loved dish.", price: 22, verified: true, favorite: true },
-        { name: "Veggie Lasagna", desc: "Layers of pasta, vegetables and cheese, baked.", price: 21, verified: true },
-        { name: "Shrimp Scampi", desc: "Shrimp in garlic butter and white wine over pasta.", price: 25, verified: true, favorite: true },
-        { name: "Veal Parmesan", desc: "Breaded veal, marinara and melted mozzarella. Served with pasta.", price: 25, verified: true },
-      ],
-    },
-    {
-      id: "pasta",
-      title: "Pasta",
-      subtitle: "Made fresh in our kitchen",
-      items: [
-        { name: "Fettuccine Alfredo", desc: "Creamy parmesan sauce.", price: null },
-        { name: "Pasta Bolognese", desc: "Slow-simmered meat sauce.", price: null },
-        { name: "Spaghetti & Meatballs", desc: "House marinara and meatballs.", price: null },
-        { name: "Pasta with Italian Sausage", desc: "", price: null },
-        { name: "Clam Linguine", desc: "", price: null },
-        { name: "Seafood Pasta", desc: "", price: null, favorite: true },
-        { name: "Cheese Ravioli", desc: "", price: null },
-        { name: "Lobster Ravioli", desc: "", price: null },
-        { name: "Pasta Primavera", desc: "Seasonal vegetables.", price: null },
-        { name: "Pesto Pasta", desc: "Basil pesto.", price: null },
-        { name: "Rigatoni", desc: "", price: null },
+        { name: "Caesar Salad", desc: "Chopped romaine tossed with our homemade Caesar dressing, garlic croutons and grated Parmesan.", price: 14 },
+        { name: "Spinach Salad", desc: "Baby spinach topped with dried cranberries, toasted pecans and Parmesan.", price: 16 },
+        { name: "Salad Caprese", desc: "Sliced tomato and fresh mozzarella on a bed of mixed greens.", price: 16 },
+        { name: "Fig and Gorgonzola Salad", desc: "Mixed greens and figs topped with Gorgonzola.", price: 17 },
+        { name: "House Salad", desc: "Mixed greens topped with tomato and cucumber.", price: 14 },
       ],
     },
     {
       id: "entrees",
       title: "Entrées",
-      subtitle: "Chicken, veal, seafood & more",
+      subtitle: "Served with a house salad or soup · Add chicken $6 or shrimp $8",
       items: [
-        { name: "Chicken Marsala", desc: "Chicken breast with mushrooms in a Marsala wine sauce.", price: null, favorite: true },
-        { name: "Chicken Parmesan", desc: "Breaded chicken, marinara and melted mozzarella.", price: null, favorite: true },
-        { name: "Chicken Cordon Bleu", desc: "Chicken with ham and Swiss cheese.", price: null, favorite: true },
-        { name: "Veal Marsala", desc: "Veal with mushrooms in a Marsala wine sauce.", price: null },
-        { name: "Lemon Veal Scallopini", desc: "Thin veal cutlets in a lemon butter sauce.", price: null },
-        { name: "Eggplant Parmesan", desc: "Breaded eggplant, marinara and mozzarella.", price: null, favorite: true },
-        { name: "Stuffed Eggplant", desc: "Eggplant halves, stuffed and baked.", price: null },
-        { name: "Grilled Salmon", desc: "", price: null },
-        { name: "Tilapia Fillet", desc: "", price: null },
-        { name: "Lamb Stew", desc: "Tender lamb stewed with mushrooms.", price: null },
+        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella. Add pasta +$5.", price: 25, favorite: true },
+        { name: "Lamb Marsala", desc: "Chunks of lamb with fresh mushrooms, onion and Marsala wine.", price: 28 },
+        { name: "Lamb Piccata", desc: "Chunks of lamb in a lemony garlic white wine sauce over pasta.", price: 28 },
+        { name: "Ravioli", desc: "Homemade meat or four-cheese ravioli with marinara or meat sauce.", price: 24 },
+        { name: "Lobster Ravioli", desc: "Homemade, with garlic butter lemon sauce.", price: 28 },
+        { name: "Spinach Ravioli", desc: "With creamy pesto sauce and Parmesan.", price: 27 },
+        { name: "Chicken Marsala", desc: "Lightly breaded chicken breast sautéed with fresh mushrooms, onion and Marsala wine.", price: 27, favorite: true },
+        { name: "Chicken a la Cacciatore", desc: "Chicken breast with tomato, bell pepper and herbs.", price: 26 },
+        { name: "Chicken Parmesan", desc: "Lightly breaded chicken cutlet baked with mozzarella, Parmesan and marinara sauce.", price: 25, favorite: true },
+        { name: "Chicken Piccata", desc: "Simmered chicken breast with garlic lemon sauce and capers.", price: 26 },
+        { name: "Creamy Spinach Artichoke Chicken", desc: "Baked with our homemade rigatoni, topped with mozzarella and Parmesan.", price: 29 },
+      ],
+    },
+    {
+      id: "pasta",
+      title: "Pasta",
+      subtitle: "House-made pasta · Served with a house salad or soup · Add chicken $6 or shrimp $8",
+      items: [
+        { name: "Tuscan Pasta", desc: "Creamy sun-dried tomato and spinach with pasta, topped with Parmesan.", price: 25 },
+        { name: "Pasta Bolognese", desc: "Our meat sauce over fresh homemade pasta, with Parmesan.", price: 23 },
+        { name: "Spaghetti Meatball", desc: "Homemade spaghetti with a freshly made Angus beef meatball.", price: 27 },
+        { name: "Italian Sausage", desc: "Italian sausage sautéed with bell pepper and onion.", price: 27 },
+        { name: "Vodka Sausage", desc: "Creamy vodka sauce over pasta, topped with Parmesan.", price: 28 },
+        { name: "Pesto Pasta", desc: "Homemade pesto, topped with fresh tomato, Parmesan and toasted almonds.", price: 22 },
+        { name: "Fresh Linguine", desc: "House-made linguine tossed in olive oil and a white wine garlic sauce, topped with shredded Parmesan.", price: 21 },
+        { name: "Fettuccine Alfredo", desc: "House-made fettuccine in our special creamy Alfredo sauce, topped with shredded Parmesan.", price: 24 },
+        { name: "Veggie Lasagna", desc: "House-made pasta layered with ricotta, spinach, zucchini, marinara and béchamel.", price: 24 },
+        { name: "Bolognese Lasagna", desc: "House-made pasta layered with seasoned Angus beef, tomato sauce and plenty of mozzarella, ricotta, Romano and Parmesan.", price: 26, favorite: true },
+        { name: "Shrimp Scampi", desc: "Garlic butter lemon sauce over pasta.", price: 28, favorite: true },
       ],
     },
     {
       id: "desserts",
       title: "Desserts",
-      subtitle: "Save room",
+      subtitle: "Ask your server what's on tonight",
       items: [
         { name: "Tiramisu", desc: "Espresso-soaked ladyfingers and mascarpone cream.", price: null, favorite: true },
         { name: "Homemade Cannoli", desc: "Crisp shells, sweet ricotta filling.", price: null },
-        { name: "Pistachio Cannoli", desc: "", price: null },
+      ],
+    },
+    {
+      id: "drinks",
+      title: "Drinks",
+      subtitle: "Bottled wines from France and Italy",
+      items: [
+        { name: "Mia Dolcea Moscato d'Asti", desc: "Moscato", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }] },
+        { name: "Campagnola Pinot Grigio", desc: "Pinot Grigio", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 32 }] },
+        { name: "Campuget Rosé", desc: "Rosé", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 32 }] },
+        { name: "Poggio Basso Primitivo", desc: "Zinfandel", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }] },
+        { name: "Da Vinci Chianti", desc: "Chianti", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }] },
+        { name: "Pinot Noir", desc: "", price: null, prices: [{ label: "Bottle", price: 35 }] },
+        { name: "Château Reynier", desc: "Bordeaux", price: null, prices: [{ label: "Bottle", price: 35 }] },
+        { name: "Red Blend", desc: "", price: null, prices: [{ label: "Bottle", price: 34 }] },
+        { name: "Prosecco", desc: "", price: null },
+        { name: "House Wine", desc: "Merlot, Cabernet, Chardonnay or White Zinfandel", price: null, prices: [{ label: "Glass", price: 8 }] },
+        { name: "Imported Beer", desc: "Ambrata Amber, Peroni, Blonda Lager or Hefeweizen", price: 8 },
+        { name: "Fresh Cinnamon Iced Tea", desc: "Our house specialty.", price: 5, favorite: true },
+        { name: "Fresh Iced Tea", desc: "", price: 4 },
+        { name: "Fresh Squeezed Lemonade", desc: "", price: 5 },
+        { name: "Soda", desc: "Coke, Diet Coke, Sprite, Root Beer or Orange Soda, by the can.", price: 2 },
+        { name: "Sparkling Water", desc: "", price: 5 },
+        { name: "Bottled Water", desc: "", price: 2 },
+        { name: "Coffee", desc: "", price: 4 },
       ],
     },
   ],
@@ -149,19 +160,19 @@ export const PERFETTO = {
     // Dish photos, used by the signature dishes gallery and the menu hover preview
     dishes: {
       "Bolognese Lasagna": { src: "img/lasagna.jpg", pexels: 4079522 },
-      "Pasta Perfetto": { src: "img/pasta-perfetto.jpg", pexels: 17749744 },
+      "Fresh Linguine": { src: "img/fresh-linguine.jpg", pexels: 17749744 },
       "Shrimp Scampi": { src: "img/scampi.jpg", pexels: 37527475 },
       "Fettuccine Alfredo": { src: "img/alfredo.jpg", pexels: 11220208 },
       "Tiramisu": { src: "img/tiramisu.jpg", pexels: 20586637 },
     },
-    signature: ["Bolognese Lasagna", "Pasta Perfetto", "Shrimp Scampi", "Fettuccine Alfredo", "Tiramisu"],
+    signature: ["Bolognese Lasagna", "Fresh Linguine", "Shrimp Scampi", "Fettuccine Alfredo", "Tiramisu"],
     kitchen: { src: "img/kitchen-hands.jpg", pexels: 4377175 },
     catering: { src: "img/catering.jpg", pexels: 4007053 },
     cateringTrays: { src: "img/catering-trays.jpg", pexels: 5949889 },
     events: { src: "img/events-table.jpg", pexels: 4992827 },
   },
 
-  menuNote: "Ask about tonight's specials, like our seafood and sea bass specials. Vegan options available on request with notice. Generous portions, so plan on leftovers.",
+  menuNote: "Entrées and pastas come with a house salad or soup. Substitutions are extra, and prices are subject to change. An 18% gratuity is added for parties of 8 or more. All major credit cards accepted; sorry, no personal checks.",
 
   /* ---------------- GUEST REVIEWS ----------------
    * Short excerpts from public reviews. Before launch, check each one
@@ -175,6 +186,8 @@ export const PERFETTO = {
 
   /* ---------------- CATERING ---------------- */
   // Per-person packages. Minimum guests applies to each.
+  // Suggested prices: set against the December 2026 menu, where an entrée
+  // with salad or soup is $25–29 and a pasta $21–28.
   //
   // choices: what the guest picks from the menu in the quote form.
   //   pick:  how many they choose from that list
@@ -184,26 +197,26 @@ export const PERFETTO = {
   //
   // Reusable dish lists, so the same names show up everywhere:
   packages: (function () {
-    var PASTAS = ["Pasta Perfetto", "Bolognese Lasagna", "Veggie Lasagna", "Fettuccine Alfredo", "Pasta Bolognese", "Spaghetti & Meatballs", "Pasta Primavera"];
-    var LUNCH_PASTAS = ["Pasta Bolognese", "Fettuccine Alfredo", "Spaghetti & Meatballs", "Pasta Primavera"];
-    var CHICKEN_EGGPLANT = ["Chicken Marsala", "Chicken Parmesan", "Chicken Cordon Bleu", "Eggplant Parmesan"];
-    var PREMIUM_ENTREES = CHICKEN_EGGPLANT.concat(["Veal Marsala", "Veal Parmesan", "Shrimp Scampi"]);
-    var BASIC_SALADS = ["Caesar Salad", "Spinach Salad"];
-    var ALL_SALADS = BASIC_SALADS.concat(["Caprese Salad", "Tuscan Antipasto Salad"]);
+    var PASTAS = ["Bolognese Lasagna", "Veggie Lasagna", "Fettuccine Alfredo", "Pasta Bolognese", "Spaghetti & Meatballs", "Tuscan Pasta", "Pesto Pasta"];
+    var LUNCH_PASTAS = ["Pasta Bolognese", "Fettuccine Alfredo", "Spaghetti & Meatballs", "Tuscan Pasta"];
+    var CHICKEN_EGGPLANT = ["Chicken Marsala", "Chicken Parmesan", "Chicken Piccata", "Chicken a la Cacciatore", "Eggplant Parmesan"];
+    var PREMIUM_ENTREES = CHICKEN_EGGPLANT.concat(["Lamb Marsala", "Lamb Piccata", "Shrimp Scampi", "Creamy Spinach Artichoke Chicken"]);
+    var BASIC_SALADS = ["Caesar Salad", "House Salad", "Spinach Salad"];
+    var ALL_SALADS = BASIC_SALADS.concat(["Salad Caprese", "Fig and Gorgonzola Salad"]);
 
     return [
       {
         id: "lunch",
         name: "Office Lunch",
         tag: "Meetings & trainings",
-        perPerson: 18,
+        perPerson: 21,
         min: 10,
         choices: [
           { id: "pasta", label: "pasta", plural: "pastas", pick: 1, hot: true, options: LUNCH_PASTAS },
           { id: "salad", label: "salad", plural: "salads", pick: 1, options: BASIC_SALADS },
         ],
         upgrades: [
-          { id: "entree2", title: "Add an entrée", perPerson: 6, label: "entrée", plural: "entrées", pick: 1, hot: true, options: CHICKEN_EGGPLANT },
+          { id: "entree2", title: "Add an entrée", perPerson: 7, label: "entrée", plural: "entrées", pick: 1, hot: true, options: CHICKEN_EGGPLANT },
         ],
         included: ["Garlic bread", "Plates, napkins & serving utensils"],
       },
@@ -211,7 +224,7 @@ export const PERFETTO = {
         id: "boxed",
         name: "Boxed Lunches",
         tag: "One box per person",
-        perPerson: 16,
+        perPerson: 18,
         min: 8,
         boxed: true,
         // Guests say how many of each box they want
@@ -224,7 +237,7 @@ export const PERFETTO = {
         name: "Classic Dinner",
         tag: "Team dinners & banquets",
         featured: true, // shown with a "Most popular" badge
-        perPerson: 28,
+        perPerson: 32,
         min: 15,
         choices: [
           { id: "pasta", label: "pasta or lasagna", plural: "pastas", pick: 1, hot: true, options: PASTAS },
@@ -233,7 +246,7 @@ export const PERFETTO = {
         ],
         upgrades: [
           // notSameAs: must be different from the dish picked in that slot
-          { id: "entree2", title: "Add a second entrée", perPerson: 6, label: "second entrée", plural: "second entrées", pick: 1, hot: true, options: CHICKEN_EGGPLANT, notSameAs: "entree" },
+          { id: "entree2", title: "Add a second entrée", perPerson: 7, label: "second entrée", plural: "second entrées", pick: 1, hot: true, options: CHICKEN_EGGPLANT, notSameAs: "entree" },
         ],
         included: ["Garlic bread", "Plates, napkins & serving utensils"],
       },
@@ -241,10 +254,10 @@ export const PERFETTO = {
         id: "celebration",
         name: "Celebration",
         tag: "Weddings & big parties",
-        perPerson: 38,
+        perPerson: 44,
         min: 25,
         choices: [
-          { id: "starter", label: "starter", plural: "starters", pick: 1, options: ["Prosciutto Wrapped Asparagus", "Bruschetta", "Breaded Cheese Ravioli"] },
+          { id: "starter", label: "starter", plural: "starters", pick: 1, options: ["Breaded Cheese Ravioli", "Mozzarella Sticks", "Zucchini Sticks"] },
           { id: "entree", label: "entrée", plural: "entrées", pick: 2, hot: true, options: PREMIUM_ENTREES },
           { id: "pasta", label: "pasta or lasagna", plural: "pastas", pick: 1, hot: true, options: PASTAS },
           { id: "salad", label: "salad", plural: "salads", pick: 1, options: ALL_SALADS },
@@ -255,52 +268,63 @@ export const PERFETTO = {
     ];
   })(),
 
-  // Trays: half pan serves ~8–10, full pan ~18–22
+  // Trays: half pan serves ~8–10, full pan ~18–22.
+  // Suggested prices follow each dish's menu price: a half pan is about 4.3×
+  // the menu price for hot dishes (3.3× for salads), a full pan about 8.2×
+  // (6.3× for salads), rounded to the nearest $5.
   trays: [
     {
       group: "Pasta & Lasagna",
       items: [
-        { id: "t-lasagna-bol", name: "Bolognese Lasagna", half: 95, full: 180 },
-        { id: "t-lasagna-veg", name: "Veggie Lasagna", half: 90, full: 170 },
-        { id: "t-perfetto", name: "Pasta Perfetto", half: 85, full: 160 },
-        { id: "t-alfredo", name: "Fettuccine Alfredo", half: 70, full: 130 },
-        { id: "t-spag", name: "Spaghetti & Meatballs", half: 75, full: 140 },
-        { id: "t-primavera", name: "Pasta Primavera", half: 70, full: 130 },
+        { id: "t-lasagna-bol", name: "Bolognese Lasagna", half: 110, full: 215 }, // menu $26
+        { id: "t-lasagna-veg", name: "Veggie Lasagna", half: 105, full: 195 }, // menu $24
+        { id: "t-tuscan", name: "Tuscan Pasta", half: 110, full: 205 }, // menu $25
+        { id: "t-alfredo", name: "Fettuccine Alfredo", half: 105, full: 195 }, // menu $24
+        { id: "t-spag", name: "Spaghetti & Meatballs", half: 115, full: 220 }, // menu $27
+        { id: "t-bolognese", name: "Pasta Bolognese", half: 100, full: 190 }, // menu $23
+        { id: "t-pesto", name: "Pesto Pasta", half: 95, full: 180 }, // menu $22
       ],
     },
     {
       group: "Entrées",
       items: [
-        { id: "t-marsala", name: "Chicken Marsala", half: 95, full: 180 },
-        { id: "t-chparm", name: "Chicken Parmesan", half: 95, full: 180 },
-        { id: "t-eggparm", name: "Eggplant Parmesan", half: 85, full: 160 },
-        { id: "t-scampi", name: "Shrimp Scampi", half: 120, full: 225 },
+        { id: "t-marsala", name: "Chicken Marsala", half: 115, full: 220 }, // menu $27
+        { id: "t-chparm", name: "Chicken Parmesan", half: 110, full: 205 }, // menu $25
+        { id: "t-piccata", name: "Chicken Piccata", half: 110, full: 215 }, // menu $26
+        { id: "t-eggparm", name: "Eggplant Parmesan", half: 110, full: 205 }, // menu $25
+        { id: "t-scampi", name: "Shrimp Scampi", half: 120, full: 230 }, // menu $28
       ],
     },
     {
       group: "Salads",
       items: [
-        { id: "t-caesar", name: "Caesar Salad", half: 40, full: 75 },
-        { id: "t-spinach", name: "Spinach Salad", half: 50, full: 95 },
-        { id: "t-antipasto", name: "Tuscan Antipasto Salad", half: 55, full: 105 },
+        { id: "t-caesar", name: "Caesar Salad", half: 45, full: 90 }, // menu $14
+        { id: "t-house", name: "House Salad", half: 45, full: 90 }, // menu $14
+        { id: "t-spinach", name: "Spinach Salad", half: 55, full: 100 }, // menu $16
+        { id: "t-caprese", name: "Salad Caprese", half: 55, full: 100 }, // menu $16
       ],
     },
   ],
 
-  // Sold by the dozen
+  // Sold by the dozen. Starters: a dozen costs about 10% less than two
+  // menu orders of six. Desserts aren't on the printed menu yet: confirm.
   extras: [
     { id: "x-bread", name: "Garlic Bread", unit: "dozen", price: 15 },
-    { id: "x-asparagus", name: "Prosciutto Wrapped Asparagus", unit: "dozen", price: 40 },
-    { id: "x-ravioli", name: "Breaded Cheese Ravioli", unit: "dozen", price: 18 },
+    { id: "x-ravioli", name: "Breaded Cheese Ravioli", unit: "dozen", price: 22 }, // menu $12 for 6
+    { id: "x-mozz", name: "Mozzarella Sticks", unit: "dozen", price: 22 }, // menu $12 for 6
+    { id: "x-shrimp", name: "Shrimp Cocktail", unit: "dozen", price: 29 }, // menu $16 for 6
     { id: "x-cannoli", name: "Homemade Cannoli", unit: "dozen", price: 36 },
     { id: "x-tiramisu", name: "Tiramisu (half pan, serves 12)", unit: "pan", price: 60 },
   ],
 
-  // Drinks for catering orders (prices are suggestions to confirm)
+  // Drinks for catering orders. A gallon (about 10 servings) is suggested at
+  // 4× the menu's glass price; cans and bottles match the menu.
   drinks: [
-    { id: "d-tea", name: "Cinnamon Iced Tea", unit: "gallon", price: 12, note: "Our house specialty. A gallon serves about 10." },
-    { id: "d-lemonade", name: "Lemonade", unit: "gallon", price: 12, note: "A gallon serves about 10." },
-    { id: "d-soda", name: "2-Liter Soda", unit: "2-liter", price: 4.5, note: "Tell us your flavors in the notes." },
+    { id: "d-tea", name: "Fresh Cinnamon Iced Tea", unit: "gallon", price: 20, note: "Our house specialty. A gallon serves about 10." },
+    { id: "d-icedtea", name: "Fresh Iced Tea", unit: "gallon", price: 16, note: "A gallon serves about 10." },
+    { id: "d-lemonade", name: "Fresh Squeezed Lemonade", unit: "gallon", price: 20, note: "A gallon serves about 10." },
+    { id: "d-soda", name: "Canned Soda", unit: "can", price: 2, note: "Coke, Diet Coke, Sprite, Root Beer or Orange Soda. Tell us your mix in the notes." },
+    { id: "d-water", name: "Bottled Water", unit: "bottle", price: 2 },
   ],
 
   services: {

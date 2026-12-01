@@ -8,7 +8,7 @@ const td = "border-t border-border py-2 align-top text-cream/90 [&+td]:pl-3 [&+t
 
 /** "Trays, extras & drinks": price tables that open and close (shadcn Accordion). */
 export default function TraysAccordion({ trays, extras, drinks }: { trays: { group: string; items: Tray[] }[]; extras: Item[]; drinks: Item[] }) {
-  const unit = (x: Item) => ({ dozen: "/dz", gallon: "/gal", "2-liter": " ea" })[x.unit] ?? "";
+  const unit = (x: Item) => ({ dozen: "/dz", gallon: "/gal", can: " ea", bottle: " ea" })[x.unit] ?? "";
   return (
     <Accordion type="single" collapsible className="my-12 border-y border-border">
       <AccordionItem value="trays" className="border-b-0">

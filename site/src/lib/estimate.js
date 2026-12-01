@@ -7,7 +7,7 @@
  *
  * order = {
  *   guests, packageId,
- *   picks:  { pasta: ["Pasta Perfetto"], entree: ["Chicken Marsala", ...] },
+ *   picks:  { pasta: ["Bolognese Lasagna"], entree: ["Chicken Marsala", ...] },
  *   trays:  [{ id: "t-lasagna-bol", size: "half" | "full", qty: 1 }],
  *   extras: [{ id: "x-bread", qty: 2 }],
  *   fulfillment: "pickup" | "delivery",
