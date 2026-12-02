@@ -1,6 +1,8 @@
 # Cloudflare Worker that emails catering requests through Resend.
-# Secrets (RESEND_API_KEY, CATERING_TO_EMAIL, CATERING_FROM_EMAIL) are set in
-# the Cloudflare dashboard, never in this file: this repo is public.
+# Secrets (RESEND_API_KEY, CATERING_FROM_EMAIL) are set in the Cloudflare
+# dashboard, never in this file: this repo is public. Orders are emailed to
+# info.orderEmail in site/src/lib/menu-data.js (eatperfetto@gmail.com) unless a
+# CATERING_TO_EMAIL setting in the dashboard says otherwise.
 
 name = "perfetto-catering"
 main = "src/index.js"

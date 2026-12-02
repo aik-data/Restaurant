@@ -104,6 +104,14 @@ test("spam trap: pretends to succeed, sends nothing", async () => {
   assert.equal(sent.length, 0);
 });
 
+test("with no inbox setting, orders go to the address in menu-data.js", async () => {
+  const { CATERING_TO_EMAIL, ...rest } = env;
+  const [status] = await json(await post(good, ORIGIN, rest));
+  assert.equal(status, 200);
+  assert.deepEqual(sent[0].to, ["eatperfetto@gmail.com"]);
+  assert.deepEqual(sent[1].reply_to, ["eatperfetto@gmail.com"]);
+});
+
 test("missing settings and email failures", async () => {
   let r = await post(good, ORIGIN, { ALLOWED_ORIGINS: env.ALLOWED_ORIGINS });
   assert.equal(r.status, 500);

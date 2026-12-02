@@ -29,6 +29,9 @@ export const PERFETTO = {
     // call in pickup orders instead. If online ordering starts (for example Clover Online
     // Ordering at https://perfetto-italian.cloveronline.com/), put its address here.
     orderOnline: "",
+    // Where catering orders and private event requests are emailed, and where a
+    // customer's reply to their confirmation goes. Several: separate with commas.
+    orderEmail: "eatperfetto@gmail.com",
     // Where the catering order form sends requests (the email backend).
     // Leave empty until the backend is set up: the form then shows a preview instead of sending.
     cateringEndpoint: "",

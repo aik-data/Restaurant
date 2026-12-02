@@ -50,6 +50,7 @@ export type SiteData = {
     phone: string;
     phoneHref: string;
     orderOnline: string; // "" = no online ordering; pickup orders by phone
+    orderEmail: string; // where order and event emails go
     cateringEndpoint: string;
     mapsQuery: string;
     hours: { days: string; time: string }[];

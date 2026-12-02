@@ -13,7 +13,7 @@
  *   1. Buy the domain and verify it in Resend (add the DNS records Resend shows).
  *   2. Cloudflare dashboard → Workers & Pages → Create application → Import a
  *      repository → this repo, root directory "worker", name "perfetto-catering".
- *   3. Add the three secrets below, then put the Worker's URL in
+ *   3. Add the two secrets below, then put the Worker's URL in
  *      cateringEndpoint in site/src/lib/menu-data.js (the website rebuilds
  *      itself once that change is on main).
  *
@@ -21,7 +21,9 @@
  *
  * Settings (Cloudflare dashboard → the Worker → Settings → Variables and Secrets):
  *   RESEND_API_KEY       secret   Resend API key
- *   CATERING_TO_EMAIL    secret   where new requests go (comma-separate for several)
+ *   CATERING_TO_EMAIL    optional where new requests go (comma-separate for several).
+ *                                 Leave it unset to use info.orderEmail in menu-data.js
+ *                                 (eatperfetto@gmail.com).
  *   CATERING_FROM_EMAIL  secret   sender on a domain verified in Resend,
  *                                 e.g. "Perfetto Catering <catering@perfettotehachapi.com>"
  *   ALLOWED_ORIGINS      variable websites allowed to send orders (set in wrangler.toml)
@@ -324,9 +326,11 @@ function customerEventEmail(ev) {
 /* ---------- sending: restaurant copy first, then the customer's confirmation ---------- */
 
 async function deliver(env, origin, customerAddress, ownerMsg, customerMsg) {
-  const { RESEND_API_KEY, CATERING_TO_EMAIL, CATERING_FROM_EMAIL } = env;
+  const { RESEND_API_KEY, CATERING_FROM_EMAIL } = env;
+  // The order inbox: the dashboard setting if there is one, else the menu file's
+  const CATERING_TO_EMAIL = String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "");
   if (!RESEND_API_KEY || !CATERING_TO_EMAIL || !CATERING_FROM_EMAIL) {
-    console.error("Missing RESEND_API_KEY, CATERING_TO_EMAIL or CATERING_FROM_EMAIL");
+    console.error("Missing RESEND_API_KEY, CATERING_FROM_EMAIL or an order inbox");
     return respond(500, { error: "Email is not set up yet." }, origin);
   }
   const restaurantInbox = CATERING_TO_EMAIL.split(",").map((s) => s.trim()).filter(Boolean);
