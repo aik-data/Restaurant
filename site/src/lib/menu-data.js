@@ -25,7 +25,9 @@ export const PERFETTO = {
     city: "Tehachapi, CA 93561",
     phone: "(661) 822-1711",
     phoneHref: "tel:+16618221711",
-    orderOnline: "https://perfetto-italian.cloveronline.com/", // online pickup ordering (Clover Online Ordering)
+    // Online pickup ordering. Clover Online Ordering (https://perfetto-italian.cloveronline.com/)
+    // isn't taking orders yet, so this stays on DoorDash until it is.
+    orderOnline: "https://order.online/store/perfetto-italian-restaurant-209-s-green-st-1177349",
     orderHours: "Online pickup orders 4:30 – 6:50 PM",
     // Where the catering order form sends requests (the email backend).
     // Leave empty until the backend is set up: the form then shows a preview instead of sending.
