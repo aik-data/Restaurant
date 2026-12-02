@@ -8,7 +8,7 @@ plain("password screen, then the first-visit intro", async ({ page }) => {
   await page.locator("#gatePw").fill("wrong");
   await page.keyboard.press("Enter");
   await expect(page.locator("#gate .g-err")).not.toBeEmpty();
-  await page.locator("#gatePw").fill("Lasagna209");
+  await page.locator("#gatePw").fill("Petra1");
   await page.keyboard.press("Enter");
   await expect(page.locator("#gate")).toHaveCount(0);
   await expect(page.locator("html")).toHaveClass(/intro/);

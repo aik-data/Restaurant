@@ -13,7 +13,7 @@
 (function () {
   "use strict";
 
-  var PASSWORD_SHA256 = "f65c3f649d4d9c631e8082c60805adca2c718da4a36e5daae3470f876d0ff967";
+  var PASSWORD_SHA256 = "0e19043089483fb7c44938112a6d9dc8ce9cb8264bb3d794fe2eb225c573a61a";
   var STORAGE_KEY = "perfetto-preview-ok";
   var root = document.documentElement;
 
