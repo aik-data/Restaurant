@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import OpenStatus, { type Schedule } from "./OpenStatus";
 import { asset, cn } from "@/lib/utils";
 
-type Page = "home" | "order" | "events" | "notfound";
+type Page = "home" | "order" | "events" | "notfound" | "legal";
 
 /**
  * Fixed header. On the home page it starts clear over the hero photo and turns

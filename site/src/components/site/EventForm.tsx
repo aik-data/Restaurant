@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { asset, cn } from "@/lib/utils";
 import { Field, FormMessage, Section, SummaryCard, fieldInvalid, inputClass, previewBlock, twoDaysOut } from "./form-kit";
 
 const EVENT_TYPES = ["Rehearsal dinner", "Birthday or anniversary", "Baby or bridal shower", "Business dinner or meeting", "Holiday party", "Celebration of life", "Other"];
@@ -211,6 +211,11 @@ export default function EventForm({ endpoint }: { endpoint: string }) {
           </Button>
           <p className="mt-3 mb-0 text-[0.8rem] text-faint">
             Prefer to talk? Call <a className="whitespace-nowrap text-cream underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>
+          </p>
+          <p className="mt-2 mb-0 text-[0.8rem] text-faint">
+            We use your details only to answer your request. See our{" "}
+            <a className="text-cream underline underline-offset-2" href={asset("privacy.html")}>privacy policy</a> and{" "}
+            <a className="text-cream underline underline-offset-2" href={asset("terms.html")}>terms</a>.
           </p>
           <FormMessage msg={msg} />
         </SummaryCard>

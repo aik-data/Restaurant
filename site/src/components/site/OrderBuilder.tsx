@@ -13,7 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { Button } from "@/components/ui/button";
 import { choiceTitle, money } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { asset, cn } from "@/lib/utils";
 import { Field, FormMessage, Section, Stepper, SummaryCard, fieldInvalid, inputClass, previewBlock, twoDaysOut } from "./form-kit";
 
 
@@ -509,6 +509,11 @@ export default function OrderBuilder({ endpoint }: { endpoint: string }) {
           </Button>
           <p className="mt-3 mb-0 text-[0.8rem] text-faint">
             Prefer to talk? Call <a className="whitespace-nowrap text-cream underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>
+          </p>
+          <p className="mt-2 mb-0 text-[0.8rem] text-faint">
+            We use your details only to answer your request. See our{" "}
+            <a className="text-cream underline underline-offset-2" href={asset("privacy.html")}>privacy policy</a> and{" "}
+            <a className="text-cream underline underline-offset-2" href={asset("terms.html")}>terms</a>.
           </p>
           <FormMessage msg={msg} />
         </SummaryCard>

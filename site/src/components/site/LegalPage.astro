@@ -1,0 +1,15 @@
+---
+/* Shared frame for the privacy policy and terms pages: a plain, readable column. */
+interface Props { title: string; updated: string }
+const { title, updated } = Astro.props;
+---
+<section class="surface-paper pt-(--header-h)">
+  <div class="container-site max-w-[46rem] py-[clamp(56px,8vw,112px)]">
+    <p class="eyebrow mb-5">Perfetto Italian Restaurant</p>
+    <h1 class="display-2 mb-3">{title}</h1>
+    <p class="mb-12 text-[0.92rem] text-ink-soft">Last updated {updated}</p>
+    <div class="text-[1.02rem] leading-[1.75] text-ink [&_a]:underline [&_a]:underline-offset-2 [&_h2]:mt-12 [&_h2]:mb-3 [&_h2]:text-[1.75rem] [&_li]:mb-2 [&_p]:mb-4 [&_ul]:mb-5 [&_ul]:list-disc [&_ul]:pl-6">
+      <slot />
+    </div>
+  </div>
+</section>

@@ -3,7 +3,7 @@ import { D } from "@/lib/data";
 import { skylineSvg } from "@/lib/skyline";
 import { asset } from "@/lib/utils";
 
-interface Props { page: "home" | "order" | "events" | "notfound" }
+interface Props { page: "home" | "order" | "events" | "notfound" | "legal" }
 const { page } = Astro.props;
 const home = page === "home";
 const onHome = (hash: string) => (home ? hash : asset("") + hash);
@@ -39,8 +39,13 @@ const h4 = "mb-3 font-sans text-[0.74rem] font-semibold tracking-[0.22em] text-g
         </ul>
       </div>
     </div>
-    <p class="container-site mb-0 border-t border-border pt-5 text-[0.8rem] text-faint">
-      © <span data-year>{new Date().getFullYear()}</span> Perfetto Italian Restaurant · Downtown Tehachapi, California
-    </p>
+    <div class="container-site flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-t border-border pt-5 text-[0.8rem] text-faint">
+      <p class="m-0">© <span data-year>{new Date().getFullYear()}</span> Perfetto Italian Restaurant · Downtown Tehachapi, California</p>
+      <p class="m-0">
+        <a class="text-faint underline-offset-2 hover:text-cream hover:underline" href={asset("privacy.html")}>Privacy policy</a>
+        <span aria-hidden="true"> · </span>
+        <a class="text-faint underline-offset-2 hover:text-cream hover:underline" href={asset("terms.html")}>Terms of use</a>
+      </p>
+    </div>
   </div>
 </footer>

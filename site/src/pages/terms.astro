@@ -1,0 +1,53 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import LegalPage from "@/components/site/LegalPage.astro";
+import { D } from "@/lib/data";
+import { asset } from "@/lib/utils";
+
+const { info } = D;
+---
+<Layout page="legal" title="Terms of Use | Perfetto Italian Restaurant" description="Terms for using the Perfetto Italian Restaurant website, catering requests and online pickup orders.">
+  <LegalPage title="Terms of use" updated="December 2, 2026">
+    <p>These terms apply when you use the Perfetto Italian Restaurant website, send us a catering order or private event request, or place an online pickup order. By using the site, you agree to them. Our <a href={asset("privacy.html")}>privacy policy</a> explains how we handle your information.</p>
+
+    <h2>Menu, prices and photos</h2>
+    <p>We keep the menu and prices on this site up to date, but dishes and prices can change, and the restaurant's current prices apply. Photos show the style of our food and may not match exactly what is served. Substitutions may cost extra.</p>
+
+    <h2>Catering orders</h2>
+    <ul>
+      <li>The estimate on our order page is a guide, before tax and gratuity. Sending a request does not place a confirmed order or charge you anything.</li>
+      <li>Your order is confirmed only after we contact you and agree on the date, headcount, menu and price.</li>
+      <li>After we confirm, we email you an invoice to pay by card. Events of 50 or more guests need a 25% deposit to hold the date, with the balance invoiced 3 days before the event.</li>
+      <li>Most orders need 48 hours' notice, and groups over 50 need one week. Final headcount and menu are due 3 days before your event.</li>
+      <li>Delivery is ${D.services.deliveryFee} in the Tehachapi area. Please make sure someone is there to receive the order at the agreed time.</li>
+      <li>To change or cancel, call us as early as possible. We will work with you on any refund, but we may not be able to refund food we have already bought or prepared.</li>
+    </ul>
+
+    <h2>Private events</h2>
+    <p>Sending an event request does not book the restaurant. Your date is held once we have agreed on the details and received any deposit we ask for. An 18% gratuity is added for parties of 8 or more.</p>
+
+    <h2>Online pickup orders</h2>
+    <p>Online pickup orders are placed and paid through our ordering page, which is provided by Clover under its own terms. To change or cancel an online order, call us at <a href={info.phoneHref}>{info.phone}</a> before we start preparing it. Once we have started cooking, we may not be able to cancel or refund it. Please pick up during the time shown on your order.</p>
+
+    <h2>Food allergies</h2>
+    <p>Our kitchen handles wheat, milk, eggs, nuts, shellfish and other common allergens. Tell us about any allergy when you order. We will do our best to help, but we cannot guarantee that any dish is free of allergens.</p>
+
+    <h2>Alcohol</h2>
+    <p>Wine and beer are served only to guests 21 and older with valid ID, as California law requires.</p>
+
+    <h2>Using this website</h2>
+    <p>Please use the site only for its intended purpose: learning about Perfetto and contacting us. Do not send false orders, try to disrupt the site, or copy its content, photos or design for commercial use. The site is provided as is. We work to keep it accurate and available, but we are not responsible for interruptions, errors, or the content of other websites we link to.</p>
+
+    <h2>Limit of liability</h2>
+    <p>To the extent the law allows, our responsibility for any order is limited to the amount you paid for it.</p>
+
+    <h2>Changes to these terms</h2>
+    <p>We may update these terms from time to time. The version posted here, with the date at the top, is the one that applies.</p>
+
+    <h2>Governing law</h2>
+    <p>These terms are governed by the laws of the State of California.</p>
+
+    <h2>Contact us</h2>
+    <p>{info.name}<br />{info.address}, {info.city}<br />Phone: <a href={info.phoneHref}>{info.phone}</a></p>
+  </LegalPage>
+</Layout>

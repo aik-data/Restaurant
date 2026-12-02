@@ -1,0 +1,57 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import LegalPage from "@/components/site/LegalPage.astro";
+import { D } from "@/lib/data";
+
+const { info } = D;
+---
+<Layout page="legal" title="Privacy Policy | Perfetto Italian Restaurant" description="How Perfetto Italian Restaurant in Tehachapi collects and uses information from its website and online orders.">
+  <LegalPage title="Privacy policy" updated="December 2, 2026">
+    <p>Perfetto Italian Restaurant ("Perfetto", "we", "us") is a family-owned restaurant at {info.address}, {info.city}. This policy explains what information we collect through our website and online ordering, how we use it, and the choices you have. We keep it short because we collect very little.</p>
+
+    <h2>What we collect</h2>
+    <ul>
+      <li><strong>Catering orders and private event requests.</strong> When you send one of our forms, we receive what you type: your name, phone number, email address, event details, the food you choose, a delivery address if you want delivery, and any notes.</li>
+      <li><strong>Online pickup orders.</strong> These are placed through our online ordering page, which is run by Clover. Clover collects your order, contact details and payment card, and shares the order and your contact details with us so we can prepare it.</li>
+      <li><strong>Payments.</strong> Card payments, including emailed catering invoices, are handled by Clover and our payment processor. We never see or store your full card number.</li>
+      <li><strong>Phone calls and emails</strong> you send us directly.</li>
+    </ul>
+    <p>We do not use advertising trackers or analytics on this website.</p>
+
+    <h2>How we use it</h2>
+    <ul>
+      <li>To confirm, prepare and deliver your order, and to plan your event.</li>
+      <li>To contact you about your order or request, and to send invoices and receipts.</li>
+      <li>To keep records the law requires, such as sales and tax records.</li>
+    </ul>
+    <p>We will not send you marketing emails or texts unless you ask to receive them, and you can opt out at any time.</p>
+
+    <h2>Who we share it with</h2>
+    <p>We do not sell or rent your information. We share it only with the services that help us run the website and take orders, and only so they can do that work:</p>
+    <ul>
+      <li><strong>Clover</strong> (point of sale, online ordering, invoices) and our card processor.</li>
+      <li><strong>Our email service</strong>, which delivers your order to us and sends your confirmation.</li>
+      <li><strong>Our website host</strong>, which serves the pages you visit.</li>
+      <li><strong>Google Maps</strong>, which shows the map on our home page. Google may collect information when the map loads; see Google's privacy policy.</li>
+    </ul>
+    <p>We may also share information if the law requires it, or to protect our customers, staff or business.</p>
+
+    <h2>Information stored on your device</h2>
+    <p>This website saves a few small settings in your browser, such as whether you have already seen the opening animation or closed a notice. They stay on your device and are not used to track you. You can clear them in your browser settings at any time.</p>
+
+    <h2>How long we keep it</h2>
+    <p>We keep order and event emails for as long as we need them to serve you and to meet tax and accounting requirements, then delete them.</p>
+
+    <h2>Your choices and California rights</h2>
+    <p>You can ask us what information we have about you, ask us to correct it, or ask us to delete it, unless we have to keep it by law. California residents may have additional rights under California law. To make a request, call or email us using the details below. We will not treat you differently for asking.</p>
+
+    <h2>Children</h2>
+    <p>Our website is meant for adults placing orders. We do not knowingly collect information from children under 13.</p>
+
+    <h2>Changes to this policy</h2>
+    <p>If we change this policy, we will post the new version here and update the date at the top.</p>
+
+    <h2>Contact us</h2>
+    <p>{info.name}<br />{info.address}, {info.city}<br />Phone: <a href={info.phoneHref}>{info.phone}</a></p>
+  </LegalPage>
+</Layout>
