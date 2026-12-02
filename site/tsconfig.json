@@ -6,6 +6,9 @@
   ],
   "exclude": [
     "dist",
+    "dist-test",
+    "test-results",
+    "playwright-report",
     "node_modules"
   ],
   "compilerOptions": {

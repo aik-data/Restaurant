@@ -1,0 +1,54 @@
+import { test as base, expect, type Page } from "@playwright/test";
+
+/** The preview password's fingerprint (public/js/gate.js) */
+export const GATE_HASH = "f65c3f649d4d9c631e8082c60805adca2c718da4a36e5daae3470f876d0ff967";
+export const PREVIEW = "http://localhost:8789/Restaurant/"; // normal build: forms in preview mode
+export const WORKER = "http://localhost:8787";
+
+/** Every test starts past the password screen, with the intro and prototype notice already seen */
+export const test = base.extend({
+  page: async ({ page }, use) => {
+    await page.addInitScript((hash) => {
+      if (location.hostname !== "localhost") return; // not inside the Google map frame
+      localStorage.setItem("perfetto-preview-ok", hash);
+      localStorage.setItem("perfetto-proto-dismissed", "1");
+      sessionStorage.setItem("pf-intro", "1");
+    }, GATE_HASH);
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => {
+      // only this site's own pages count (not the embedded Google map)
+      if (m.type() === "error" && m.location().url.startsWith("http://localhost") && !/Failed to load resource/.test(m.text())) errors.push(m.text());
+    });
+    await use(page);
+    expect(errors, "no errors in the browser console").toEqual([]);
+  },
+});
+export { expect };
+
+/** YYYY-MM-DD, n days from today */
+export function inDays(n: number) {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Emails the test Worker would have sent */
+export async function sentEmails(): Promise<{ to: string[]; subject: string; html: string; text: string; reply_to: string | string[] }[]> {
+  return (await fetch(WORKER + "/__sent")).json();
+}
+export async function resetEmails() {
+  await fetch(WORKER + "/__reset", { method: "POST" });
+}
+
+/** Scroll the whole page so every island loads and every reveal plays */
+export async function scrollThrough(page: Page) {
+  const height = await page.evaluate(() => document.documentElement.scrollHeight);
+  for (let y = 0; y < height; y += 500) {
+    await page.evaluate((yy) => window.scrollTo(0, yy), y);
+    await page.waitForTimeout(80);
+  }
+  await page.waitForTimeout(1200);
+}
+
+export const status = (page: Page) => page.locator("form [role=status]").last();

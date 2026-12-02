@@ -45,20 +45,35 @@ export const PERFETTO = {
       closed: [],
     },
     cateringHours: "Catering available 7 days a week, lunch or dinner, with advance notice.",
+    // Google listing, for "Read more reviews on Google" and "Leave a review"
+    googleReviews: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent("Perfetto Italian Restaurant 209 S Green St Tehachapi CA"),
+  },
+
+  /* ---------------- NOTICE ----------------
+   * A short line above the headline on the home page, for holiday catering,
+   * holiday hours or a special. Set text to "" to hide it. It also hides
+   * itself the day after `until` ("YYYY-MM-DD"). `href` is optional: a page
+   * of this site ("order.html", "events.html", "#menu") or a full web address. */
+  notice: {
+    text: "Now booking holiday parties and catering",
+    href: "order.html",
+    until: "2026-12-31",
   },
 
   /* ---------------- RESTAURANT MENU ----------------
    * From the printed menu. Wines list glass and bottle prices in `prices`
-   * (shown as "Glass $9 · Bottle $34"); everything else uses `price`. */
+   * (shown as "Glass $9 · Bottle $34"); everything else uses `price`.
+   * favorite: true -> "Favorite" tag. veg: true -> vegetarian leaf (no meat
+   * or fish, going by the menu descriptions; owners to confirm). */
   menu: [
     {
       id: "appetizers",
       title: "Appetizers",
       subtitle: "Great for sharing",
       items: [
-        { name: "Zucchini Sticks", desc: "Fresh zucchini, hand breaded and fried, with marinara sauce.", price: 13 },
-        { name: "Breaded Cheese Ravioli", desc: "Served with marinara sauce. Six pieces.", price: 12, favorite: true },
-        { name: "Mozzarella Sticks", desc: "Served with marinara sauce. Six pieces.", price: 12 },
+        { name: "Zucchini Sticks", desc: "Fresh zucchini, hand breaded and fried, with marinara sauce.", price: 13, veg: true },
+        { name: "Breaded Cheese Ravioli", desc: "Served with marinara sauce. Six pieces.", price: 12, favorite: true, veg: true },
+        { name: "Mozzarella Sticks", desc: "Served with marinara sauce. Six pieces.", price: 12, veg: true },
         { name: "Shrimp Cocktail", desc: "Large shrimp with fresh lemon and cocktail sauce. Six pieces.", price: 16 },
       ],
     },
@@ -68,10 +83,10 @@ export const PERFETTO = {
       subtitle: "Dressings: sweet Italian, ranch, balsamic vinegar, Caesar or blue cheese",
       items: [
         { name: "Caesar Salad", desc: "Chopped romaine tossed with our homemade Caesar dressing, garlic croutons and grated Parmesan.", price: 14 },
-        { name: "Spinach Salad", desc: "Baby spinach topped with dried cranberries, toasted pecans and Parmesan.", price: 16 },
-        { name: "Salad Caprese", desc: "Sliced tomato and fresh mozzarella on a bed of mixed greens.", price: 16 },
-        { name: "Fig and Gorgonzola Salad", desc: "Mixed greens and figs topped with Gorgonzola.", price: 17 },
-        { name: "House Salad", desc: "Mixed greens topped with tomato and cucumber.", price: 14 },
+        { name: "Spinach Salad", desc: "Baby spinach topped with dried cranberries, toasted pecans and Parmesan.", price: 16, veg: true },
+        { name: "Salad Caprese", desc: "Sliced tomato and fresh mozzarella on a bed of mixed greens.", price: 16, veg: true },
+        { name: "Fig and Gorgonzola Salad", desc: "Mixed greens and figs topped with Gorgonzola.", price: 17, veg: true },
+        { name: "House Salad", desc: "Mixed greens topped with tomato and cucumber.", price: 14, veg: true },
       ],
     },
     {
@@ -79,12 +94,12 @@ export const PERFETTO = {
       title: "Entrées",
       subtitle: "Served with a house salad or soup · Add chicken $6 or shrimp $8",
       items: [
-        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella. Add pasta +$5.", price: 25, favorite: true },
+        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella. Add pasta +$5.", price: 25, favorite: true, veg: true },
         { name: "Lamb Marsala", desc: "Chunks of lamb with fresh mushrooms, onion and Marsala wine.", price: 28 },
         { name: "Lamb Piccata", desc: "Chunks of lamb in a lemony garlic white wine sauce over pasta.", price: 28 },
         { name: "Ravioli", desc: "Homemade meat or four-cheese ravioli with marinara or meat sauce.", price: 24 },
         { name: "Lobster Ravioli", desc: "Homemade, with garlic butter lemon sauce.", price: 28 },
-        { name: "Spinach Ravioli", desc: "With creamy pesto sauce and Parmesan.", price: 27 },
+        { name: "Spinach Ravioli", desc: "With creamy pesto sauce and Parmesan.", price: 27, veg: true },
         { name: "Chicken Marsala", desc: "Lightly breaded chicken breast sautéed with fresh mushrooms, onion and Marsala wine.", price: 27, favorite: true },
         { name: "Chicken a la Cacciatore", desc: "Chicken breast with tomato, bell pepper and herbs.", price: 26 },
         { name: "Chicken Parmesan", desc: "Lightly breaded chicken cutlet baked with mozzarella, Parmesan and marinara sauce.", price: 25, favorite: true },
@@ -97,15 +112,15 @@ export const PERFETTO = {
       title: "Pasta",
       subtitle: "House-made pasta · Served with a house salad or soup · Add chicken $6 or shrimp $8",
       items: [
-        { name: "Tuscan Pasta", desc: "Creamy sun-dried tomato and spinach with pasta, topped with Parmesan.", price: 25 },
+        { name: "Tuscan Pasta", desc: "Creamy sun-dried tomato and spinach with pasta, topped with Parmesan.", price: 25, veg: true },
         { name: "Pasta Bolognese", desc: "Our meat sauce over fresh homemade pasta, with Parmesan.", price: 23 },
         { name: "Spaghetti Meatball", desc: "Homemade spaghetti with a freshly made Angus beef meatball.", price: 27 },
         { name: "Italian Sausage", desc: "Italian sausage sautéed with bell pepper and onion.", price: 27 },
         { name: "Vodka Sausage", desc: "Creamy vodka sauce over pasta, topped with Parmesan.", price: 28 },
-        { name: "Pesto Pasta", desc: "Homemade pesto, topped with fresh tomato, Parmesan and toasted almonds.", price: 22 },
-        { name: "Fresh Linguine", desc: "House-made linguine tossed in olive oil and a white wine garlic sauce, topped with shredded Parmesan.", price: 21 },
-        { name: "Fettuccine Alfredo", desc: "House-made fettuccine in our special creamy Alfredo sauce, topped with shredded Parmesan.", price: 24 },
-        { name: "Veggie Lasagna", desc: "House-made pasta layered with ricotta, spinach, zucchini, marinara and béchamel.", price: 24 },
+        { name: "Pesto Pasta", desc: "Homemade pesto, topped with fresh tomato, Parmesan and toasted almonds.", price: 22, veg: true },
+        { name: "Fresh Linguine", desc: "House-made linguine tossed in olive oil and a white wine garlic sauce, topped with shredded Parmesan.", price: 21, veg: true },
+        { name: "Fettuccine Alfredo", desc: "House-made fettuccine in our special creamy Alfredo sauce, topped with shredded Parmesan.", price: 24, veg: true },
+        { name: "Veggie Lasagna", desc: "House-made pasta layered with ricotta, spinach, zucchini, marinara and béchamel.", price: 24, veg: true },
         { name: "Bolognese Lasagna", desc: "House-made pasta layered with seasoned Angus beef, tomato sauce and plenty of mozzarella, ricotta, Romano and Parmesan.", price: 26, favorite: true },
         { name: "Shrimp Scampi", desc: "Garlic butter lemon sauce over pasta.", price: 28, favorite: true },
       ],

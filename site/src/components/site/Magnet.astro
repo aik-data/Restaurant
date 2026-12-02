@@ -1,0 +1,21 @@
+---
+/**
+ * A button that leans toward the mouse pointer when it comes near. Only on
+ * computers with a mouse, and never with "reduce motion". The effect is run
+ * by one small listener in src/scripts/magnet.ts for every button on the page.
+ *   padding   how close (px) the pointer has to come
+ *   strength  higher = a gentler pull
+ *   max       the furthest (px) the button moves
+ */
+interface Props {
+  padding?: number;
+  strength?: number;
+  max?: number;
+  class?: string;
+  innerClass?: string;
+}
+const { padding = 40, strength = 4, max = 12, class: className = "", innerClass = "" } = Astro.props;
+---
+<div class:list={["relative inline-block", className]} data-magnet={padding} data-magnet-strength={strength} data-magnet-max={max}>
+  <div class:list={["magnet-inner", innerClass]}><slot /></div>
+</div>

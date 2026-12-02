@@ -1,6 +1,7 @@
 {
   "name": "perfetto-catering-worker",
   "private": true,
+  "type": "module",
   "description": "Emails catering requests from the Perfetto website through Resend",
   "scripts": {
     "deploy": "wrangler deploy",

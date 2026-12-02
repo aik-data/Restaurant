@@ -5,9 +5,10 @@ import Footer from "@/components/site/Footer.astro";
 import { D } from "@/lib/data";
 import { asset } from "@/lib/utils";
 import { pic, type Pic } from "@/lib/images";
-import serifFont from "@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2?url";
-import serifItalic from "@fontsource-variable/newsreader/files/newsreader-latin-opsz-italic.woff2?url";
-import sansFont from "@fontsource-variable/hanken-grotesk/files/hanken-grotesk-latin-wght-normal.woff2?url";
+import { IconMapPin, IconPhone } from "@tabler/icons-react";
+import serifFont from "@/assets/fonts/newsreader-roman.woff2?url";
+import serifItalic from "@/assets/fonts/newsreader-italic.woff2?url";
+import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
 
 interface Props {
   title: string;
@@ -20,6 +21,7 @@ interface Props {
 }
 const { title, description, page, lcp, canonical = true } = Astro.props;
 const home = page === "home";
+const directions = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(D.info.mapsQuery);
 const share = await pic("img/hero-pasta.jpg", [1200], 78, "jpg");
 const shareUrl = new URL(share.src, Astro.site).href;
 // "/Restaurant/index.html" -> "/Restaurant/", the address every link uses
@@ -36,7 +38,25 @@ const ld = {
   image: shareUrl,
   address: { "@type": "PostalAddress", streetAddress: D.info.address, addressLocality: "Tehachapi", addressRegion: "CA", postalCode: "93561", addressCountry: "US" },
   openingHoursSpecification: [{ "@type": "OpeningHoursSpecification", dayOfWeek: ["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], opens: "16:30", closes: "20:00" }],
-  hasMenu: new URL(asset("") + "#menu", Astro.site).href,
+  hasMenu: {
+    "@type": "Menu",
+    name: "Dinner menu",
+    url: new URL(asset("") + "#menu", Astro.site).href,
+    hasMenuSection: D.menu.map((sec) => ({
+      "@type": "MenuSection",
+      name: sec.title,
+      hasMenuItem: sec.items.map((it) => {
+        const prices = it.prices?.length ? it.prices.map((p) => p.price) : it.price != null ? [it.price] : [];
+        return {
+          "@type": "MenuItem",
+          name: it.name,
+          ...(it.desc ? { description: it.desc } : {}),
+          ...(prices.length ? { offers: prices.map((price) => ({ "@type": "Offer", price, priceCurrency: "USD" })) } : {}),
+          ...(it.veg ? { suitableForDiet: "https://schema.org/VegetarianDiet" } : {}),
+        };
+      }),
+    })),
+  },
   acceptsReservations: "True",
   makesOffer: { "@type": "Offer", itemOffered: { "@type": "Service", name: "Catering" } },
 };
@@ -100,21 +120,31 @@ const ld = {
     </div>
 
     {home && (
-      <a
+      <nav
         id="mobile-cta"
-        href={asset("order.html")}
-        class="fixed inset-x-4 bottom-4 z-30 hidden translate-y-[160%] items-center justify-center gap-2 rounded-full bg-gold p-[1.05em] font-semibold text-[#1A120B] no-underline shadow-[0_16px_34px_-12px_rgb(0_0_0/0.6)] transition-[translate] duration-[600ms] ease-out-expo max-[900px]:flex"
+        aria-label="Quick actions"
+        inert
+        class="fixed inset-x-3 bottom-3 z-30 hidden translate-y-[160%] items-center gap-1 rounded-full border border-border bg-night/90 p-1.5 shadow-[0_16px_34px_-12px_rgb(0_0_0/0.6)] backdrop-blur-md transition-[translate] duration-[600ms] ease-out-expo max-[900px]:flex"
       >
-        Order catering <span aria-hidden="true">→</span>
-      </a>
+        <a href={D.info.phoneHref} class="flex flex-1 items-center justify-center gap-1.5 rounded-full py-3 text-[0.92rem] font-medium text-cream no-underline active:bg-cream/10">
+          <IconPhone size={18} stroke={1.6} aria-hidden="true" /> Call
+        </a>
+        <a href={directions} target="_blank" rel="noopener" class="flex flex-1 items-center justify-center gap-1.5 rounded-full py-3 text-[0.92rem] font-medium text-cream no-underline active:bg-cream/10">
+          <IconMapPin size={18} stroke={1.6} aria-hidden="true" /> Directions
+        </a>
+        <a href={asset("order.html")} class="flex flex-[1.25] items-center justify-center gap-1.5 rounded-full bg-gold py-3 text-[0.92rem] font-semibold text-[#1A120B] no-underline">
+          Catering <span aria-hidden="true">→</span>
+        </a>
+      </nav>
     )}
 
     <script>
       import "@/scripts/site";
     </script>
     <style is:global>
-      /* Phones: the order button slides up once you're past the hero; on the
-         home page the prototype notice sits above it (and above the hero bar) */
+      /* Phones: the Call / Directions / Catering bar slides up once you're past
+         the hero; on the home page the prototype notice sits above it (and
+         above the hero bar) */
       html.past-hero #mobile-cta { translate: 0 0; }
       @media (max-width: 560px) {
         html[data-page="home"] #proto-banner { bottom: 68px; }

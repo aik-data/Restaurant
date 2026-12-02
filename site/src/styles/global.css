@@ -10,9 +10,14 @@
    ============================================================ */
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "@fontsource-variable/newsreader/opsz.css";
-@import "@fontsource-variable/newsreader/opsz-italic.css";
-@import "@fontsource-variable/hanken-grotesk";
+
+/* Fonts: Newsreader and Hanken Grotesk (SIL Open Font License), trimmed to the
+   Latin characters and the weights the site uses (Newsreader 300-400, Hanken
+   300-700) so they download faster. The untrimmed files come from the
+   @fontsource-variable packages; see THIRD_PARTY_NOTICES.md. */
+@font-face { font-family: "Newsreader Variable"; font-style: normal; font-display: swap; font-weight: 300 400; src: url("../assets/fonts/newsreader-roman.woff2") format("woff2"); }
+@font-face { font-family: "Newsreader Variable"; font-style: italic; font-display: swap; font-weight: 300 400; src: url("../assets/fonts/newsreader-italic.woff2") format("woff2"); }
+@font-face { font-family: "Hanken Grotesk Variable"; font-style: normal; font-display: swap; font-weight: 300 700; src: url("../assets/fonts/hanken-grotesk.woff2") format("woff2"); }
 
 @custom-variant dark (&:is(.dark *));
 
@@ -31,6 +36,7 @@
   --gold-ink: #87652A;
   --open: #6FCF8E;
   --tomato: #C9472D;
+  --veg: #4A7536;
 
   --expo: cubic-bezier(0.16, 1, 0.3, 1);
   --quart: cubic-bezier(0.7, 0, 0.2, 1);
@@ -94,6 +100,7 @@
   --color-gold-ink: var(--gold-ink);
   --color-open: var(--open);
   --color-tomato: var(--tomato);
+  --color-veg: var(--veg);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -123,6 +130,8 @@
 @keyframes loader-out { to { transform: translateY(-100%); } }
 @keyframes wipe-in { to { clip-path: inset(0 0 0 0); } }
 @keyframes fade-in { to { opacity: 1; } }
+@keyframes band-drift { to { transform: translateX(-33.3333%); } }
+@keyframes ken-burns { from { transform: translate(var(--kx, 0), var(--ky, 0)) scale(1.16); } to { transform: translate(0, 0) scale(1.02); } }
 
 /* ---------- Surfaces ----------
    A surface class swaps the theme tokens for everything inside it.
@@ -255,16 +264,28 @@
   .hero-line { display: block; overflow: hidden; padding-bottom: 0.06em; }
   .hero-line > span { display: inline-block; animation: line-up 1.4s var(--expo) both; animation-delay: var(--d, 0.25s); }
   .hero-rise { animation: rise 1.1s var(--expo) both; animation-delay: var(--d, 0.75s); }
-  html.intro .hero-line > span, html.intro .hero-rise { animation-delay: calc(var(--d, 0.25s) + 1.75s); }
+  html.intro .hero-line > span, html.intro .hero-rise { animation-delay: calc(var(--d, 0.25s) + 1.05s); }
+
+  /* Hero slideshow (Hero.astro + scripts/hero.ts): photos cross-fade, each
+     one zooming slowly from its own corner */
+  .hero-slide { opacity: 0; transition: opacity 1.8s var(--quart); }
+  .hero-slide.is-active { z-index: 1; opacity: 1; }
+  .hero-slide img { transform: translate(var(--kx, 0), var(--ky, 0)) scale(1.16); }
+  .hero-slide.is-zooming img { animation: ken-burns 9s linear forwards; will-change: transform; }
+  /* Dish band (DishBand.astro + scripts/band.ts): three copies of the row, so
+     moving one row's width loops seamlessly */
+  .band-track { animation: band-drift 60s linear infinite; }
+  .hero-bar.is-running { animation: fill-bar var(--hold, 7000ms) linear forwards; }
+  .hero-shade { background: linear-gradient(180deg, rgb(10 8 6 / .7) 0%, rgb(10 8 6 / .1) 26%, rgb(10 8 6 / .2) 52%, rgb(10 8 6 / .9) 100%), linear-gradient(90deg, rgb(10 8 6 / .55) 0%, rgb(10 8 6 / 0) 62%); }
 
   /* First-visit intro: the name, then the curtain lifts */
   .loader { display: none; }
-  html.intro .loader { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.8rem; background: var(--night); animation: loader-out 1s var(--quart) 1.55s forwards; }
-  .loader-mark { font-family: var(--font-display); font-style: italic; font-weight: 300; font-size: clamp(3.4rem, 9vw, 6.5rem); line-height: 1; color: var(--cream); clip-path: inset(0 100% 0 0); animation: wipe-in 1.05s var(--quart) 0.15s forwards; }
-  .loader-sub { font-size: 0.76rem; letter-spacing: 0.34em; text-transform: uppercase; color: var(--gold); opacity: 0; animation: fade-in 0.8s 0.7s forwards; }
+  html.intro .loader { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.8rem; background: var(--night); animation: loader-out 0.8s var(--quart) 0.95s forwards; }
+  .loader-mark { font-family: var(--font-display); font-style: italic; font-weight: 300; font-size: clamp(3.4rem, 9vw, 6.5rem); line-height: 1; color: var(--cream); clip-path: inset(0 100% 0 0); animation: wipe-in 0.8s var(--quart) 0.1s forwards; }
+  .loader-sub { font-size: 0.76rem; letter-spacing: 0.34em; text-transform: uppercase; color: var(--gold); opacity: 0; animation: fade-in 0.5s 0.4s forwards; }
 
   /* Buttons that lean toward the cursor keep their own transform */
-  .magnet-inner { display: inline-flex; }
+  .magnet-inner { display: inline-flex; transition: transform 0.6s var(--expo); }
 }
 
 /* Animatable scale for the photo settle */
@@ -279,4 +300,5 @@
   .js [data-reveal], .js [data-words] .wi, .js .split-words .wi { opacity: 1 !important; transform: none !important; }
   .js .reveal-img::after { display: none; }
   html.intro .loader { display: none; }
+  .band-track { animation: none !important; }
 }

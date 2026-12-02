@@ -6,7 +6,11 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "check": "astro check"
+    "check": "astro check",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "build:test": "PUBLIC_CATERING_ENDPOINT=http://localhost:8787/ astro build --outDir dist-test",
+    "test:e2e": "playwright test",
+    "test": "npm run test:unit && npm run build && npm run build:test && npm run test:e2e"
   },
   "dependencies": {
     "@astrojs/react": "^7.1.9",
@@ -19,7 +23,6 @@
     "astro": "^7.4.13",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
-    "lucide-react": "^1.78.0",
     "motion": "^12.43.0",
     "radix-ui": "^1.8.1",
     "react": "^19.3.1",
@@ -29,6 +32,9 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "1.63.0",
+    "@types/node": "^22.20.7",
     "typescript": "^6.0.3"
   }
 }

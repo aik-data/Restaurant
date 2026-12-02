@@ -1,0 +1,18 @@
+---
+/**
+ * "Open now · until 8 pm" line for the static parts of the page. It shows the
+ * regular hours until the page script (src/scripts/site.ts) works out the
+ * live status in Tehachapi time and refreshes it every minute.
+ */
+import { D } from "@/lib/data";
+
+interface Props {
+  class?: string;
+  fallback?: string;
+}
+const { class: className = "", fallback = "Dinner Tuesday – Saturday · 4:30 – 8" } = Astro.props;
+---
+<p class:list={["m-0 inline-flex items-center gap-3 text-[0.86rem] tracking-[0.04em]", className]} data-open-status={JSON.stringify(D.info.schedule)}>
+  <i class="status-dot" aria-hidden="true"></i>
+  <span>{fallback}</span>
+</p>

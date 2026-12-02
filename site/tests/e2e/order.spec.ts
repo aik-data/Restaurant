@@ -1,0 +1,111 @@
+/* Catering order page: checks, the live estimate, sending, and the saved draft. */
+import { test, expect, inDays, resetEmails, sentEmails, status } from "./helpers";
+
+const send = (page: import("@playwright/test").Page) => page.getByRole("button", { name: /Send quote request/ }).click();
+const chip = (page: import("@playwright/test").Page, group: string, name: string | RegExp) => page.locator(`[data-group="${group}"]`).getByRole("radio", { name });
+
+test("a full Classic Dinner order is checked, priced and emailed", async ({ page }) => {
+  await resetEmails();
+  await page.goto("order.html?package=dinner");
+  await expect(page.locator("#pkg-dinner")).toHaveAttribute("aria-checked", "true");
+
+  // Nothing filled in: the required fields light up
+  await send(page);
+  await expect(status(page)).toContainText("Please fill in the highlighted fields.");
+  await expect(page.locator("[aria-invalid=true]")).toHaveCount(5);
+
+  await page.locator("#f-eventType").click();
+  await page.getByRole("option", { name: "Team dinner / banquet" }).click();
+  await page.locator("#f-date").fill(inDays(9));
+  await page.locator("#f-guests").fill("30");
+  await page.locator("#f-time").fill("18:00");
+  await chip(page, "pasta", "Tuscan Pasta").click();
+  await chip(page, "entree", "Chicken Marsala").click();
+  await page.locator("#f-name").fill("Test Person");
+  await page.locator("#f-phone").fill("661-555-0100");
+  await page.locator("#f-email").fill("test@example.com");
+
+  // Salad missing: that group is flagged
+  await send(page);
+  await expect(status(page)).toContainText(/salad/i);
+  await expect(page.locator('[data-group="salad"]')).toHaveClass(/border-l-tomato/);
+  await chip(page, "salad", "Caesar Salad").click();
+  await expect(page.locator('[data-group="salad"]')).not.toHaveClass(/border-l-tomato/);
+
+  // A second entrée can't repeat the first
+  await page.locator("#up-entree2").click();
+  await expect(chip(page, "entree2", /Chicken Marsala/)).toBeDisabled();
+  await chip(page, "entree2", "Chicken Parmesan").click();
+
+  for (let i = 0; i < 2; i++) await page.getByRole("button", { name: "More: Garlic Bread quantity" }).click();
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "More: Fresh Cinnamon Iced Tea quantity" }).click();
+  await page.locator("#ful-delivery").click();
+  await page.locator("#f-address").fill("123 Main St, Tehachapi");
+  await page.locator("#f-chafers").click();
+  await page.locator("#f-notes").fill("Two vegetarians.");
+
+  // 30 × $32 + 30 × $7 + $30 bread + $60 tea + 6 pans × $10 + $25 delivery
+  await expect(page.locator("aside strong").first()).toHaveText("$1,345", { timeout: 10_000 });
+
+  await send(page);
+  await expect(status(page)).toContainText("Thank you! Your request was sent.");
+  await expect(status(page)).toContainText("test@example.com");
+
+  const mail = await sentEmails();
+  expect(mail).toHaveLength(2);
+  const owners = mail.find((m) => m.to[0] === "owners@example.com")!;
+  expect(owners.subject).toMatch(/New catering request: Team dinner \/ banquet/);
+  expect(owners.text).toContain("Estimated total: $1,345");
+  expect(owners.reply_to).toBe("test@example.com");
+  expect(mail.find((m) => m.to[0] === "test@example.com")).toBeTruthy();
+
+  // The form is cleared, and so is the saved draft
+  await expect(page.locator("#f-guests")).toHaveValue("20");
+  await expect(page.locator("#pkg-none")).toHaveAttribute("aria-checked", "true");
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => localStorage.getItem("perfetto-catering-draft"))).toBeNull();
+});
+
+test("an order in progress survives a refresh, and Start over clears it", async ({ page }) => {
+  await page.goto("order.html");
+  await expect(page.getByText("We kept the order you started")).toHaveCount(0);
+  await page.locator('label[for="pkg-lunch"]').click();
+  await chip(page, "pasta", "Fettuccine Alfredo").click();
+  await page.getByRole("button", { name: "More: Bolognese Lasagna full pans" }).click();
+  await page.locator("#f-name").fill("Draft Person");
+  await page.waitForTimeout(700); // the draft saves a moment after typing stops
+
+  await page.reload();
+  await expect(page.getByText("We kept the order you started earlier on this device.")).toBeVisible();
+  await expect(page.locator("#f-name")).toHaveValue("Draft Person");
+  await expect(page.locator("#pkg-lunch")).toHaveAttribute("aria-checked", "true");
+  await expect(chip(page, "pasta", "Fettuccine Alfredo")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("spinbutton", { name: "Bolognese Lasagna full pans" })).toHaveValue("1");
+
+  await page.getByRole("button", { name: "Start over" }).click();
+  await expect(page.locator("#f-name")).toHaveValue("");
+  await expect(page.locator("#pkg-none")).toHaveAttribute("aria-checked", "true");
+  await page.waitForTimeout(600);
+  await page.reload();
+  await expect(page.getByText("We kept the order you started")).toHaveCount(0);
+});
+
+test("trays-only order, and dates too soon are refused", async ({ page }) => {
+  await resetEmails();
+  await page.goto("order.html");
+  await page.locator("#f-eventType").click();
+  await page.getByRole("option", { name: "Holiday party" }).click();
+  await page.locator("#f-date").fill(inDays(0));
+  await page.getByRole("button", { name: "More: Bolognese Lasagna full pans" }).click();
+  await page.locator("#f-name").fill("Pat");
+  await page.locator("#f-phone").fill("661-555-0100");
+  await page.locator("#f-email").fill("pat@example.com");
+  await send(page);
+  await expect(page.locator("#f-date")).toHaveAttribute("aria-invalid", "true");
+
+  await page.locator("#f-date").fill(inDays(4));
+  await send(page);
+  await expect(status(page)).toContainText("Thank you!");
+  const mail = await sentEmails();
+  expect(mail[0].text).toContain("Bolognese Lasagna");
+});

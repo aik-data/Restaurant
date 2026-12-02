@@ -10,6 +10,7 @@ export type MenuItem = {
   price: number | null; // null = not confirmed yet, shown as "—"
   prices?: { label: string; price: number }[]; // wines: glass and bottle
   favorite?: boolean;
+  veg?: boolean; // vegetarian, marked with a leaf on the menu
 };
 export type MenuSection = { id: string; title: string; subtitle: string; items: MenuItem[] };
 export type Choice = {
@@ -54,7 +55,9 @@ export type SiteData = {
     hours: { days: string; time: string }[];
     schedule: Schedule;
     cateringHours: string;
+    googleReviews: string;
   };
+  notice: { text: string; href?: string; until?: string } | null;
   menu: MenuSection[];
   media: {
     hero: (Photo & { alt: string })[];

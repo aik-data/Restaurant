@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { MotionConfig } from "motion/react";
 import { IconArrowRight, IconLoader2 } from "@tabler/icons-react";
 import { D } from "@/lib/data";
@@ -8,6 +8,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { asset, cn } from "@/lib/utils";
 import { Field, FormMessage, Section, SummaryCard, fieldInvalid, inputClass, previewBlock, twoDaysOut } from "./form-kit";
+import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
+import DraftNotice from "./DraftNotice";
+
+const DRAFT_KEY = "perfetto-event-draft";
 
 const EVENT_TYPES = ["Rehearsal dinner", "Birthday or anniversary", "Baby or bridal shower", "Business dinner or meeting", "Holiday party", "Celebration of life", "Other"];
 const TIMES = ["Lunch", "Afternoon", "Evening"];
@@ -16,6 +20,7 @@ const BUDGETS = ["Under $25", "$25 – $40", "$40 – $60", "$60+"];
 
 const blank = { eventType: "", guests: "20", date: "", altDate: "", timeOfDay: "", style: "", budget: "", name: "", phone: "", email: "", notes: "", website: "" };
 type Fields = typeof blank;
+const hasContent = (x: Fields) => Object.entries(x).some(([k, v]) => k !== "website" && v.trim() !== "" && v !== blank[k as keyof Fields]);
 
 /** Private event inquiry: sent to the same email Worker as catering orders. */
 export default function EventForm({ endpoint }: { endpoint: string }) {
@@ -24,7 +29,35 @@ export default function EventForm({ endpoint }: { endpoint: string }) {
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; body: ReactNode; cause?: "fields" } | null>(null);
   const [sending, setSending] = useState(false);
   const [minDate, setMinDate] = useState<string>();
-  useEffect(() => setMinDate(twoDaysOut()), []);
+  const [restored, setRestored] = useState(false);
+  const loaded = useRef(false);
+
+  // Bring back what was filled in earlier on this device, then keep it saved
+  useEffect(() => {
+    setMinDate(twoDaysOut());
+    const saved = loadDraft<Partial<Fields>>(DRAFT_KEY);
+    if (saved) {
+      const next = { ...blank, ...saved, website: "" };
+      if (hasContent(next)) {
+        setF(next);
+        setRestored(true);
+      }
+    }
+    loaded.current = true;
+  }, []);
+  useEffect(() => {
+    if (!loaded.current) return;
+    const id = window.setTimeout(() => (hasContent(f) ? saveDraft(DRAFT_KEY, { ...f, website: "" }) : clearDraft(DRAFT_KEY)), 400);
+    return () => window.clearTimeout(id);
+  }, [f]);
+
+  function startOver() {
+    setF(blank);
+    setInvalid(new Set());
+    setMsg(null);
+    setRestored(false);
+    clearDraft(DRAFT_KEY);
+  }
 
   const set = (k: keyof Fields) => (v: string) => {
     setF((s) => ({ ...s, [k]: v }));
@@ -109,6 +142,8 @@ export default function EventForm({ endpoint }: { endpoint: string }) {
           ),
         });
         setF(blank);
+        setRestored(false);
+        clearDraft(DRAFT_KEY);
       } else if (res.status === 400 && body.error) {
         setMsg({ kind: "err", body: body.error });
       } else throw new Error("send failed");
@@ -130,6 +165,7 @@ export default function EventForm({ endpoint }: { endpoint: string }) {
     <MotionConfig reducedMotion="user">
       <form onSubmit={submit} noValidate className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-[clamp(2.5rem,5vw,4.5rem)] max-[1060px]:grid-cols-1">
         <div>
+          {restored && <DraftNotice what="inquiry" onStartOver={startOver} />}
           <Section n={1} title="Your event">
             <div className="grid grid-cols-2 gap-x-5 gap-y-4 max-[560px]:grid-cols-1">
               <Field id="f-eventType" label="Type of event" invalid={invalid.has("eventType")}>

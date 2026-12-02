@@ -9,7 +9,7 @@ import { IconMinus, IconPlus } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 
 export const inputClass =
-  "h-12 rounded-md border-ink/20 bg-white px-3.5 text-base text-ink shadow-none placeholder:text-faint focus-visible:border-ink focus-visible:ring-4 focus-visible:ring-gold/35 aria-invalid:border-tomato aria-invalid:bg-[#FFF4F1] aria-invalid:ring-0 md:text-base";
+  "h-12 data-[size=default]:h-12 rounded-md border-ink/20 bg-white px-3.5 text-base text-ink shadow-none placeholder:text-faint focus-visible:border-ink focus-visible:ring-4 focus-visible:ring-gold/35 aria-invalid:border-tomato aria-invalid:bg-[#FFF4F1] aria-invalid:ring-0 md:text-base";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

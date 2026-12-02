@@ -1,0 +1,25 @@
+---
+/**
+ * A band of dish names that drifts sideways. It's a CSS animation; the page
+ * script (src/scripts/band.ts) speeds it up while you scroll, turns it around
+ * when you scroll back up, and pauses it when it's off screen.
+ */
+interface Props {
+  items: string[];
+}
+const { items } = Astro.props;
+---
+<div aria-hidden="true" class="overflow-hidden border-y border-border bg-night py-6" data-band>
+  <div class="band-track flex w-max font-display text-[clamp(2.2rem,4.6vw,4.2rem)] leading-[1.1] font-light text-cream italic">
+    {[0, 1, 2].map(() => (
+      <span class="inline-flex flex-none items-center gap-[2.4rem] pr-[2.4rem] whitespace-nowrap">
+        {items.map((t, i) => (
+          <>
+            <span class={i % 2 ? "text-outline" : undefined}>{t}</span>
+            <span class="text-[1.4rem] text-gold not-italic">✦</span>
+          </>
+        ))}
+      </span>
+    ))}
+  </div>
+</div>

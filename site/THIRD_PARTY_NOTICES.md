@@ -8,7 +8,7 @@ The website is built with these open-source projects. Their licenses allow use i
 | --- | --- | --- |
 | Accordion, Button, Card, Badge, Checkbox, Input, Label, Radio Group, Select, Sheet, Tabs, Textarea, Toggle, Toggle Group (`src/components/ui`, restyled) | shadcn/ui (ui.shadcn.com) | MIT |
 | Number Ticker (`src/components/ui/number-ticker.tsx`) | Magic UI (magicui.design) | MIT |
-| BlurText, Magnet, ScrollVelocity (`src/components/*.tsx`) | React Bits (reactbits.dev) | MIT + Commons Clause: free to use in websites and apps; the components themselves may not be resold as a product |
+| BlurText (`src/components/BlurText.tsx`) | React Bits (reactbits.dev) | MIT + Commons Clause: free to use in websites and apps; the components themselves may not be resold as a product |
 
 Origin UI was reviewed but not copied: its current code (coss.com/ui) is AGPL-licensed. The quantity steppers are built from shadcn primitives instead.
 
@@ -24,14 +24,13 @@ Origin UI was reviewed but not copied: its current code (coss.com/ui) is AGPL-li
 | cn (class merging) | MIT |
 | class-variance-authority | Apache-2.0 |
 | Tabler Icons (@tabler/icons-react) | MIT |
-| Lucide (lucide-react) | ISC |
 
 ## Fonts
 
 | Font | License |
 | --- | --- |
-| Newsreader (via Fontsource) | SIL Open Font License 1.1 |
-| Hanken Grotesk (via Fontsource) | SIL Open Font License 1.1 |
+| Newsreader (via Fontsource; trimmed copy in src/assets/fonts) | SIL Open Font License 1.1 |
+| Hanken Grotesk (via Fontsource; trimmed copy in src/assets/fonts) | SIL Open Font License 1.1 |
 
 ## Photos
 

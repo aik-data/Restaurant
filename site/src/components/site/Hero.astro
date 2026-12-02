@@ -1,0 +1,99 @@
+---
+/**
+ * Full-screen hero: a slow, cinematic slideshow of the food and the room.
+ * Plain HTML and CSS (the slow zoom is a CSS animation); src/scripts/hero.ts
+ * changes the photo every 7 seconds and runs the progress bars. Only the
+ * first photo loads with the page; the others load once it's done.
+ */
+import type { Pic } from "@/lib/images";
+import { buttonVariants } from "@/components/ui/button";
+import Magnet from "./Magnet.astro";
+import StatusLine from "./StatusLine.astro";
+
+type Slide = Pic & { alt: string };
+interface Props {
+  slides: Slide[];
+  phoneHref: string;
+  /** Short notice shown above the headline, e.g. holiday catering */
+  notice?: { text: string; href?: string; until?: string } | null;
+}
+const { slides, phoneHref, notice } = Astro.props;
+
+// Where each photo starts its slow zoom from, so no two drift the same way
+const PANS = [["-2%", "-1.5%"], ["2%", "-1%"], ["-1.5%", "1.5%"], ["1.5%", "1%"]];
+const magnet = { padding: 50, strength: 4, max: 14, class: "max-[560px]:flex-auto", innerClass: "max-[560px]:[&>a]:w-full" };
+---
+<section id="hero" aria-label="Perfetto Italian Restaurant" class="relative h-svh min-h-[640px] overflow-hidden bg-night text-cream" data-hero>
+  <div class="absolute inset-0">
+    {slides.map((s, i) => {
+      const [kx, ky] = PANS[i % PANS.length];
+      return (
+        <figure class:list={["hero-slide absolute inset-0 m-0", i === 0 && "is-active is-zooming"]} style={`--kx:${kx};--ky:${ky}`}>
+          {i === 0 ? (
+            <img src={s.src} srcset={s.srcset} sizes="100vw" width={s.width} height={s.height} alt={s.alt} fetchpriority="high" decoding="async" class="size-full object-cover" />
+          ) : (
+            <img data-src={s.src} data-srcset={s.srcset} sizes="100vw" width={s.width} height={s.height} alt={s.alt} decoding="async" class="size-full object-cover" />
+          )}
+        </figure>
+      );
+    })}
+  </div>
+  <div class="hero-shade pointer-events-none absolute inset-0 z-[2]"></div>
+
+  <div class="absolute inset-x-0 bottom-[140px] z-[3] max-[900px]:bottom-[120px]">
+    <div class="container-site">
+      {notice && (
+        <p class="hero-rise mb-6" style="--d:.6s" data-notice-until={notice.until}>
+          {notice.href ? (
+            <a href={notice.href} class="inline-flex items-center gap-2.5 rounded-full border border-gold/45 bg-night/55 py-1.5 pr-4 pl-3 text-[0.86rem] text-cream no-underline backdrop-blur-sm transition-colors hover:border-gold hover:bg-night/75">
+              <span class="size-1.5 rounded-full bg-gold" aria-hidden="true"></span>{notice.text}<span aria-hidden="true" class="text-gold-2">→</span>
+            </a>
+          ) : (
+            <span class="inline-flex items-center gap-2.5 rounded-full border border-gold/45 bg-night/55 py-1.5 pr-4 pl-3 text-[0.86rem] text-cream backdrop-blur-sm">
+              <span class="size-1.5 rounded-full bg-gold" aria-hidden="true"></span>{notice.text}
+            </span>
+          )}
+        </p>
+      )}
+      <p class="eyebrow hero-rise mb-6 text-gold-2 max-[560px]:tracking-[0.16em]" style="--d:.75s">Family owned · Downtown Tehachapi</p>
+      <h1 class="display-1 mb-6">
+        <span class="hero-line" style="--d:.25s"><span>Homemade Italian</span></span>
+        <span class="hero-line" style="--d:.4s"><span><em class="text-gold-2">in Downtown Tehachapi.</em></span></span>
+      </h1>
+      <p class="hero-rise max-w-[33rem] text-[1.15rem] text-cream/85" style="--d:.75s">
+        Fresh pasta, lamb, seafood and the lasagna everyone talks about. Dinner Tuesday through Saturday.
+      </p>
+      <div class="hero-rise mt-8 flex flex-wrap gap-3.5" style="--d:.9s">
+        <Magnet {...magnet}>
+          <a class={buttonVariants({ variant: "gold" })} href={phoneHref}>Reserve a table</a>
+        </Magnet>
+        <Magnet {...magnet}>
+          <a class={buttonVariants({ variant: "light" })} href="#menu">View the menu</a>
+        </Magnet>
+      </div>
+    </div>
+  </div>
+
+  <div class="absolute inset-x-0 bottom-0 z-[3] border-t border-border">
+    <div class="container-site flex h-[72px] items-center justify-between gap-8 max-[560px]:h-[60px]">
+      <StatusLine class="text-muted-foreground" />
+      {slides.length > 1 && (
+        <div class="hidden flex-[0_1_320px] gap-2.5 min-[901px]:flex">
+          {slides.map((_, i) => (
+            <button type="button" aria-label={`Show photo ${i + 1} of ${slides.length}`} aria-current={i === 0 ? "true" : undefined} class="relative h-6 flex-1 cursor-pointer" data-slide-to={i}>
+              <span class="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 overflow-hidden bg-cream/20">
+                <span class:list={["hero-bar absolute inset-0 origin-left bg-cream", i === 0 ? "is-running" : "scale-x-0"]}></span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      <a href="#story" class="hidden items-center gap-3 text-[0.76rem] tracking-[0.26em] text-muted-foreground uppercase no-underline sm:inline-flex">
+        Scroll
+        <span class="relative h-[34px] w-px overflow-hidden bg-cream/25" aria-hidden="true">
+          <span class="absolute -top-full left-0 h-full w-px animate-drip bg-cream"></span>
+        </span>
+      </a>
+    </div>
+  </div>
+</section>

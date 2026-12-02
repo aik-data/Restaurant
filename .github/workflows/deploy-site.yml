@@ -1,6 +1,8 @@
-# Rebuilds the website from site/ and publishes it to GitHub Pages
-# whenever a change to site/ lands on main, or when you press
-# "Run workflow" on the Actions tab.
+# Rebuilds the website from site/, runs the automated tests, and
+# publishes it to GitHub Pages whenever a change to site/ (or the email
+# Worker) lands on main, or when you press "Run workflow" on the Actions
+# tab. If any test fails, nothing is published and the live site stays
+# as it was; the test report is attached to the run.
 #
 # Needs Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
 name: Deploy site
@@ -10,6 +12,7 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "worker/**"
       - ".github/workflows/deploy-site.yml"
   workflow_dispatch:
 
@@ -27,7 +30,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: site
@@ -47,8 +50,28 @@ jobs:
       - name: Type check
         run: npm run check
 
+      - name: Unit tests (prices, emails, opening hours)
+        run: npm run test:unit
+
       - name: Build
         run: npm run build
+
+      - name: Build a test copy (forms send to a local test server)
+        run: npm run build:test
+
+      - name: Install the test browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser tests (both forms, menu, phone layout, accessibility)
+        run: npm run test:e2e
+
+      - name: Keep the test report if something failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report
+          path: site/playwright-report
+          retention-days: 14
 
       - name: Upload the built site
         uses: actions/upload-pages-artifact@v5

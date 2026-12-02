@@ -5,9 +5,14 @@
  *   - headlines that rise word by word   <h2 data-words>
  *   - content that eases in              data-reveal
  *   - photos: curtain lifts, then drift  .reveal-img, data-parallax="0.08"
- *   - phone order button after the hero, prototype notice, footer year
+ *   - hero slideshow, dish band, magnetic buttons (hero.ts, band.ts, magnet.ts)
+ *   - live open/closed lines, phone order bar after the hero, prototype notice, footer year
  */
 import { scroll } from "motion";
+import { openStatus } from "@/lib/status";
+import { initHero } from "./hero";
+import { initBand } from "./band";
+import { initMagnets } from "./magnet";
 
 const root = document.documentElement;
 const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -17,7 +22,7 @@ const loader = document.getElementById("loader");
 if (loader) {
   try { sessionStorage.setItem("pf-intro", "1"); } catch { /* private mode */ }
   // The password screen can hold the intro back, so time it from when it actually starts
-  loader.addEventListener("animationstart", () => window.setTimeout(() => loader.remove(), 4000), { once: true });
+  loader.addEventListener("animationstart", () => window.setTimeout(() => loader.remove(), 2500), { once: true });
   loader.addEventListener("animationend", (e) => { if (e.animationName === "loader-out") loader.remove(); });
 }
 
@@ -90,11 +95,18 @@ if (!reduce) {
   });
 }
 
-/* ---------- Past the hero: show the phone order button ---------- */
+/* ---------- Past the hero: show the phone action bar ---------- */
 const hero = document.getElementById("hero");
+const actionBar = document.getElementById("mobile-cta");
 if (hero) {
   let ticking = false;
-  const update = () => { ticking = false; root.classList.toggle("past-hero", window.scrollY > window.innerHeight * 0.8); };
+  const update = () => {
+    ticking = false;
+    const past = window.scrollY > window.innerHeight * 0.8;
+    root.classList.toggle("past-hero", past);
+    // Off screen, the bar's buttons stay out of the keyboard tab order
+    if (actionBar) actionBar.inert = !past;
+  };
   window.addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
   update();
 }
@@ -108,6 +120,36 @@ if (banner) {
     try { localStorage.setItem("perfetto-proto-dismissed", "1"); } catch { /* ignore */ }
   });
 }
+
+/* ---------- Hero slideshow, dish band, magnetic buttons ---------- */
+initHero();
+initBand();
+initMagnets();
+
+/* ---------- Live "Open now" lines (StatusLine.astro) ---------- */
+const statusLines = document.querySelectorAll<HTMLElement>("[data-open-status]");
+if (statusLines.length) {
+  const tick = () =>
+    statusLines.forEach((el) => {
+      try {
+        const st = openStatus(JSON.parse(el.dataset.openStatus ?? ""));
+        el.dataset.state = st.state;
+        const span = el.querySelector("span");
+        if (span) span.textContent = st.text;
+      } catch {
+        /* keep the regular hours */
+      }
+    });
+  tick();
+  window.setInterval(tick, 60_000);
+}
+
+/* ---------- Hero notice: hide it after its "until" date ---------- */
+document.querySelectorAll<HTMLElement>("[data-notice-until]").forEach((el) => {
+  const until = el.dataset.noticeUntil;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+  if (until && today > until) el.remove();
+});
 
 /* ---------- Footer year ---------- */
 document.querySelectorAll("[data-year]").forEach((el) => (el.textContent = String(new Date().getFullYear())));

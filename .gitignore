@@ -4,3 +4,6 @@ site/dist/
 site/.astro/
 .wrangler/
 .DS_Store
+site/dist-test/
+site/test-results/
+site/playwright-report/

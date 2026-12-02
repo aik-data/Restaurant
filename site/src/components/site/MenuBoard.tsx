@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LayoutGroup, MotionConfig, motion, useMotionValue, useSpring, useTransform } from "motion/react";
+import { IconLeaf } from "@tabler/icons-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -92,6 +93,13 @@ function MenuItem({ item, index, photo }: { item: Item; index: number; photo?: P
       <div className="flex items-baseline gap-2.5">
         <span className="font-display text-[1.38rem] leading-tight">
           {item.name}
+          {item.veg && " "}
+          {item.veg && (
+            <span className="ml-1 inline-block align-[-0.05em] text-veg" title="Vegetarian">
+              <IconLeaf size={17} stroke={1.6} aria-hidden="true" />
+              <span className="sr-only">(vegetarian)</span>
+            </span>
+          )}
           {item.favorite && " "}
           {item.favorite && (
             <span className="ml-1.5 inline-block align-[0.25em] font-sans text-[0.62rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">House favorite</span>
