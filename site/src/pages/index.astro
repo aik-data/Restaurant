@@ -92,7 +92,11 @@ const magnet = { padding: 40, magnetStrength: 4, maxOffset: 12 };
         <p class="eyebrow mb-5" data-reveal>The menu</p>
         <h2 id="menuTitle" class="display-2 mb-3" data-words>Dinner <em>menu</em></h2>
         <p class="m-0 text-ink-soft" data-reveal>
-          Tuesday to Saturday · 4:30 to 8 ·{" "}<a class="text-ink underline underline-offset-[3px]" href={info.orderOnline} target="_blank" rel="noopener">Order pickup online ↗</a>
+          Tuesday to Saturday · 4:30 to 8 ·{" "}{info.orderOnline ? (
+            <a class="text-ink underline underline-offset-[3px]" href={info.orderOnline} target="_blank" rel="noopener">Order pickup online ↗</a>
+          ) : (
+            <span>Pickup orders: call <a class="whitespace-nowrap text-ink underline underline-offset-[3px]" href={info.phoneHref}>{info.phone}</a></span>
+          )}
         </p>
       </header>
       <MenuBoard client:visible sections={D.menu} photos={photos} />
@@ -274,14 +278,16 @@ const magnet = { padding: 40, magnetStrength: 4, maxOffset: 12 };
             ))}
           </dl>
         </div>
-        <p class="text-[0.92rem] text-ink-soft" data-reveal>It gets busy, so reservations are recommended. {info.orderHours}.</p>
+        <p class="text-[0.92rem] text-ink-soft" data-reveal>It gets busy, so reservations are recommended. {info.orderOnline ? "You can also order pickup online." : "Call ahead for pickup orders."}</p>
         <div class="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4" data-reveal>
           <Magnet client:visible {...magnet}>
-            <a class={buttonVariants({ variant: "dark" })} href={info.phoneHref}>Call to reserve</a>
+            <a class={buttonVariants({ variant: "dark" })} href={info.phoneHref}>{info.orderOnline ? "Call to reserve" : "Call to reserve or order pickup"}</a>
           </Magnet>
-          <Magnet client:visible {...magnet}>
-            <a class={buttonVariants({ variant: "outline" })} href={info.orderOnline} target="_blank" rel="noopener">Order pickup online</a>
-          </Magnet>
+          {info.orderOnline && (
+            <Magnet client:visible {...magnet}>
+              <a class={buttonVariants({ variant: "outline" })} href={info.orderOnline} target="_blank" rel="noopener">Order pickup online</a>
+            </Magnet>
+          )}
           <a class="link-wipe font-medium text-ink" target="_blank" rel="noopener" href={directions}>Directions <span aria-hidden="true">↗</span></a>
         </div>
       </div>

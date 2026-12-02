@@ -48,8 +48,7 @@ export type SiteData = {
     city: string;
     phone: string;
     phoneHref: string;
-    orderOnline: string;
-    orderHours: string;
+    orderOnline: string; // "" = no online ordering; pickup orders by phone
     cateringEndpoint: string;
     mapsQuery: string;
     hours: { days: string; time: string }[];
