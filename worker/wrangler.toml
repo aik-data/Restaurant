@@ -1,6 +1,7 @@
 # Cloudflare Worker that emails catering requests through Resend.
-# Secrets (RESEND_API_KEY, CATERING_FROM_EMAIL) are set in the Cloudflare
-# dashboard, never in this file: this repo is public. Orders are emailed to
+# Secrets (RESEND_API_KEY, CATERING_FROM_EMAIL, KITCHEN_PIN) are set in the
+# Cloudflare dashboard, never in this file: this repo is public. KITCHEN_PIN is
+# the staff PIN for the Perfetto Kitchen app. Orders are emailed to
 # info.orderEmail in site/src/lib/menu-data.js (eatperfetto@gmail.com) unless a
 # CATERING_TO_EMAIL setting in the dashboard says otherwise.
 
@@ -12,3 +13,13 @@ compatibility_date = "2025-11-01"
 # Websites allowed to send orders, comma-separated, no trailing slash:
 # the restaurant's domain (with and without www) and the GitHub Pages preview.
 ALLOWED_ORIGINS = "https://perfettotehachapi.com,https://www.perfettotehachapi.com,https://aik-data.github.io"
+# Online pickup orders: "test" takes no payment and marks orders TEST.
+# Switch to "live" only once Clover payment is connected.
+PICKUP_MODE = "test"
+
+# The kitchen database (pickup orders and the kitchen app's settings),
+# in the restaurant's Cloudflare account. Tables are created on first use.
+[[d1_databases]]
+binding = "DB"
+database_name = "perfetto-kitchen"
+database_id = "70289c88-dd8c-4b7c-b1a5-2ab389b12d9a"

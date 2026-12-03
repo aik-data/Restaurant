@@ -1,0 +1,39 @@
+/*
+ * What the kitchen app controls (sold out, pause, busy mode, tonight's
+ * special, holiday hours, the home page notice...), loaded from the backend's
+ * /status once per page and shared by everything on it.
+ */
+import { backendUrl } from "./endpoint";
+
+export type Closure = { id: string; start: string; end?: string; type: "closed" | "hours"; open?: string; close?: string; note?: string };
+export type Live = {
+  date: string;
+  soldOut: string[];
+  soldOutDaily: boolean; // true: sold-out dishes come back each morning
+  paused: boolean;
+  busyMinutes: number;
+  special: { name: string; desc: string; price: number } | null;
+  closures: Closure[];
+  blackout: string[];
+  notice: { text: string; href: string; until: string } | null;
+  slotLimit: number;
+  counts: Record<string, number>;
+  pickupMode: "test" | "live";
+};
+
+let pending: Promise<Live | null> | null = null;
+
+/** The live settings, or null when there's no backend or it can't be reached */
+export function loadLive(fresh = false): Promise<Live | null> {
+  const url = backendUrl("status");
+  if (!url) return Promise.resolve(null);
+  if (!pending || fresh) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    pending = fetch(url, { cache: "no-store", signal: ctrl.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<Live>) : null))
+      .catch(() => null)
+      .finally(() => clearTimeout(timer));
+  }
+  return pending;
+}

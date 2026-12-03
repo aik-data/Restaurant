@@ -1,8 +1,8 @@
 /* Accessibility: axe checks every page against WCAG 2.2 AA after scrolling it all into view. */
 import AxeBuilder from "@axe-core/playwright";
-import { test, expect, scrollThrough } from "./helpers";
+import { test, expect, scrollThrough, setNow, resetEmails } from "./helpers";
 
-for (const path of ["", "order.html", "events.html", "privacy.html", "terms.html", "404.html"]) {
+for (const path of ["", "pickup", "order.html", "events.html", "privacy.html", "terms.html", "404.html"]) {
   test(`no accessibility problems on /${path}`, async ({ page }) => {
     await page.goto(path);
     await scrollThrough(page);
@@ -17,3 +17,27 @@ for (const path of ["", "order.html", "events.html", "privacy.html", "terms.html
     expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")})`)).toEqual([]);
   });
 }
+
+// The kitchen app, signed in, on each of its screens
+test("no accessibility problems in the kitchen app", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await page.goto("kitchen");
+  const check = async () => {
+    const { violations } = await new AxeBuilder({ page: page as never })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
+      .disableRules(["region"])
+      .analyze();
+    expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")})`)).toEqual([]);
+  };
+  await check();
+  await page.getByLabel("Your name").fill("Mom");
+  await page.getByLabel("Staff PIN").fill("246810");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Taking online orders")).toBeVisible();
+  for (const tab of ["Tonight", "Menu", "Hours", "Website"]) {
+    await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp("^" + tab) }).click();
+    await page.waitForTimeout(300);
+    await check();
+  }
+});

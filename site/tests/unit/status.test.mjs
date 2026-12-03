@@ -35,3 +35,9 @@ test("a long closure names the date", () => {
   const vacation = { ...schedule, closed: ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-15", "2026-12-16"] };
   assert.equal(openStatus(vacation, at("2026-12-05T21:00")).text, "Closed for tonight · back Thursday, December 17 at 4:30 pm");
 });
+test("special hours from the kitchen app", () => {
+  const s = { ...schedule, hours: { "2026-12-24": { open: "16:30", close: "18:00" }, "2026-12-28": { open: "12:00", close: "15:00" } } };
+  assert.equal(openStatus(s, at("2026-12-24T17:00")).text, "Open now · until 6 pm");
+  assert.equal(openStatus(s, at("2026-12-24T18:30")).text, "Closed for tonight · back tomorrow at 4:30 pm");
+  assert.equal(openStatus(s, at("2026-12-27T12:00")).text, "Closed today · back tomorrow at 12 pm", "a special Monday opening");
+});

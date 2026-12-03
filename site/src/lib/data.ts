@@ -11,6 +11,7 @@ export type MenuItem = {
   prices?: { label: string; price: number }[]; // wines: glass and bottle
   favorite?: boolean;
   veg?: boolean; // vegetarian, marked with a leaf on the menu
+  alcohol?: boolean; // left off online pickup orders
 };
 export type MenuSection = { id: string; title: string; subtitle: string; items: MenuItem[] };
 export type Choice = {
@@ -59,6 +60,7 @@ export type SiteData = {
     googleReviews: string;
   };
   notice: { text: string; href?: string; until?: string } | null;
+  pickup: { leadMinutes: number; readyText: string; slotMinutes: number; lastPickup: number; taxRate: number; tipPercents: number[]; maxQty: number };
   menu: MenuSection[];
   media: {
     hero: (Photo & { alt: string })[];

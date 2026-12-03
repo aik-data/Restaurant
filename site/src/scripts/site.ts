@@ -7,9 +7,15 @@
  *   - photos: curtain lifts, then drift  .reveal-img, data-parallax="0.08"
  *   - hero slideshow, dish band, magnetic buttons (hero.ts, band.ts, magnet.ts)
  *   - live open/closed lines, phone order bar after the hero, prototype notice, footer year
+ *   - what the kitchen app sets: the home page notice, tonight's special, holiday hours
  */
 import { scroll } from "motion";
 import { openStatus } from "@/lib/status";
+import { loadLive, type Live } from "@/lib/live";
+import { liveSchedule, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { BACKEND } from "@/lib/endpoint";
+import { money } from "@/lib/format";
+import { asset } from "@/lib/utils";
 import { initHero } from "./hero";
 import { initBand } from "./band";
 import { initMagnets } from "./magnet";
@@ -127,29 +133,86 @@ initBand();
 initMagnets();
 
 /* ---------- Live "Open now" lines (StatusLine.astro) ---------- */
+// The kitchen app's holiday closures and special hours count too, once they've loaded
+let live: Live | null = null;
 const statusLines = document.querySelectorAll<HTMLElement>("[data-open-status]");
+const tickStatus = () =>
+  statusLines.forEach((el) => {
+    try {
+      const st = openStatus(liveSchedule(JSON.parse(el.dataset.openStatus ?? ""), live));
+      el.dataset.state = st.state;
+      const span = el.querySelector("span");
+      if (span) span.textContent = st.text;
+    } catch {
+      /* keep the regular hours */
+    }
+  });
 if (statusLines.length) {
-  const tick = () =>
-    statusLines.forEach((el) => {
-      try {
-        const st = openStatus(JSON.parse(el.dataset.openStatus ?? ""));
-        el.dataset.state = st.state;
-        const span = el.querySelector("span");
-        if (span) span.textContent = st.text;
-      } catch {
-        /* keep the regular hours */
-      }
-    });
-  tick();
-  window.setInterval(tick, 60_000);
+  tickStatus();
+  window.setInterval(tickStatus, 60_000);
 }
 
-/* ---------- Hero notice: hide it after its "until" date ---------- */
-document.querySelectorAll<HTMLElement>("[data-notice-until]").forEach((el) => {
-  const until = el.dataset.noticeUntil;
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
-  if (until && today > until) el.remove();
-});
+/* ---------- What the kitchen app sets ---------- */
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+const noticeEl = document.querySelector<HTMLElement>("[data-live-notice]");
+const specialEl = document.querySelector<HTMLElement>("[data-live-special]");
+const hoursEl = document.querySelector<HTMLElement>("[data-live-hours]");
+const linkFor = (href: string) => (!href ? "" : href.startsWith("#") ? href : asset(href));
+const shortDate = (ymd: string) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+
+function showNotice(n: { text: string; href?: string; until?: string } | null) {
+  if (!noticeEl) return;
+  const a = noticeEl.querySelector("a");
+  const off = !n || !n.text || (!!n.until && today() > n.until);
+  noticeEl.hidden = off;
+  if (!off && a) {
+    const href = linkFor(n!.href || "");
+    a.querySelector("[data-notice-text]")!.textContent = n!.text;
+    if (href) a.setAttribute("href", href); else a.removeAttribute("href");
+    (a.querySelector("[data-notice-arrow]") as HTMLElement).hidden = !href;
+  }
+  noticeEl.classList.add("is-ready");
+}
+
+function showSpecial(sp: Live["special"]) {
+  if (!specialEl) return;
+  specialEl.hidden = !sp;
+  if (!sp) return;
+  specialEl.querySelector("[data-special-name]")!.textContent = sp.name;
+  specialEl.querySelector("[data-special-price]")!.textContent = money(sp.price);
+  specialEl.querySelector("[data-special-desc]")!.textContent = sp.desc;
+}
+
+function showHolidayHours(closures: Live["closures"]) {
+  if (!hoursEl) return;
+  const list = hoursEl.querySelector("dl")!;
+  list.replaceChildren();
+  const soon = closures.filter((c) => c.start <= new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10));
+  soon.forEach((c) => {
+    const dt = document.createElement("dt");
+    dt.className = "text-ink-soft";
+    dt.textContent = (c.end ? `${shortDate(c.start)} – ${shortDate(c.end)}` : shortDate(c.start)) + (c.note ? ` · ${c.note}` : "");
+    const dd = document.createElement("dd");
+    dd.className = "m-0 text-right tabular-nums";
+    dd.textContent = c.type === "hours" && c.open && c.close ? `${timeLabel(toMinutes(c.open))} – ${timeLabel(toMinutes(c.close))}` : "Closed";
+    list.append(dt, dd);
+  });
+  hoursEl.hidden = !soon.length;
+}
+
+// Without the backend (or if it's slow), the notice from menu-data.js shows as built
+if (noticeEl) window.setTimeout(() => noticeEl.classList.add("is-ready"), BACKEND ? 2500 : 0);
+if (noticeEl && noticeEl.dataset.noticeUntil && today() > noticeEl.dataset.noticeUntil) noticeEl.hidden = true;
+if (BACKEND && (noticeEl || specialEl || hoursEl || statusLines.length)) {
+  loadLive().then((l) => {
+    if (!l) { noticeEl?.classList.add("is-ready"); return; }
+    live = l;
+    showNotice(l.notice);
+    showSpecial(l.special);
+    showHolidayHours(l.closures);
+    tickStatus();
+  });
+}
 
 /* ---------- Footer year ---------- */
 document.querySelectorAll("[data-year]").forEach((el) => (el.textContent = String(new Date().getFullYear())));

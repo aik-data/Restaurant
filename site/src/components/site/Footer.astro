@@ -3,7 +3,7 @@ import { D } from "@/lib/data";
 import { skylineSvg } from "@/lib/skyline";
 import { asset } from "@/lib/utils";
 
-interface Props { page: "home" | "order" | "events" | "notfound" | "legal" }
+interface Props { page: "home" | "order" | "events" | "pickup" | "notfound" | "legal" }
 const { page } = Astro.props;
 const home = page === "home";
 const onHome = (hash: string) => (home ? hash : asset("") + hash);
@@ -11,6 +11,7 @@ const explore = [
   ...(home ? [] : [{ label: "Home", href: asset("") }]),
   { label: "Menu", href: onHome("#menu") },
   ...(home ? [{ label: "Catering", href: "#catering" }] : []),
+  ...(D.info.orderOnline ? [{ label: "Order pickup", href: /^https?:/.test(D.info.orderOnline) ? D.info.orderOnline : asset(D.info.orderOnline) }] : []),
   { label: "Order catering", href: asset("order") },
   { label: "Private events", href: asset("events") },
 ];

@@ -10,6 +10,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { loadLive } from "@/lib/live";
 import { Field, Section, fieldInvalid, inputClass, previewBlock, twoDaysOut } from "./form-kit";
 import DraftNotice from "./DraftNotice";
 import { useCateringOrder, type Fields, type Fulfillment } from "./order/useCateringOrder";
@@ -41,6 +42,13 @@ export default function OrderBuilder({ endpoint }: { endpoint: string }) {
   const summaryInView = useInView(summaryRef, { amount: 0.1 });
 
   useEffect(() => setMinDate(twoDaysOut()), []);
+  // Days the kitchen app marked fully booked for catering
+  const [booked, setBooked] = useState<string[]>([]);
+  useEffect(() => { loadLive().then((l) => l && setBooked(l.blackout)); }, []);
+  const fullyBooked = !!f.date && booked.includes(f.date);
+  const bookedText = fullyBooked
+    ? `We're fully booked for catering on ${new Date(f.date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })}. Please choose another date, or call us.`
+    : "";
 
   const set = (k: keyof Fields) => (v: string) => {
     o.setF((s) => ({ ...s, [k]: v }));
@@ -98,9 +106,10 @@ export default function OrderBuilder({ endpoint }: { endpoint: string }) {
     const bad = new Set<string>();
     (["eventType", "date", "guests", "name", "phone", "email"] as const).forEach((k) => { if (fieldInvalid(k, f[k])) bad.add(k); });
     if (o.fulfillment === "delivery" && !f.address.trim()) bad.add("address");
+    if (fullyBooked) bad.add("date");
     setInvalid(bad);
     if (bad.size) {
-      setMsg({ kind: "err", body: "Please fill in the highlighted fields.", cause: "fields" });
+      setMsg({ kind: "err", body: fullyBooked && bad.size === 1 ? bookedText : "Please fill in the highlighted fields.", cause: "fields" });
       document.getElementById("f-" + REQUIRED.find((k) => bad.has(k)))?.focus();
       return;
     }
@@ -189,7 +198,8 @@ export default function OrderBuilder({ endpoint }: { endpoint: string }) {
                 </Select>
               </Field>
               <Field id="f-date" label="Event date" invalid={invalid.has("date")}>
-                <Input id="f-date" type="date" min={minDate} value={f.date} onChange={(e) => set("date")(e.target.value)} aria-invalid={invalid.has("date") || undefined} className={inputClass} required />
+                <Input id="f-date" type="date" min={minDate} value={f.date} onChange={(e) => set("date")(e.target.value)} aria-invalid={invalid.has("date") || fullyBooked || undefined} aria-describedby={fullyBooked ? "f-date-booked" : undefined} className={inputClass} required />
+                {fullyBooked && <p id="f-date-booked" className="m-0 text-[0.86rem] leading-snug text-tomato">{bookedText}</p>}
               </Field>
               <Field id="f-guests" label="Number of guests" invalid={invalid.has("guests")}>
                 <Input id="f-guests" type="number" inputMode="numeric" min={1} max={MAX_GUESTS} value={f.guests} onChange={(e) => set("guests")(e.target.value)} aria-invalid={invalid.has("guests") || undefined} className={inputClass} required />

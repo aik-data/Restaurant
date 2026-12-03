@@ -52,3 +52,26 @@ export async function scrollThrough(page: Page) {
 }
 
 export const status = (page: Page) => page.locator("form [role=status]").last();
+
+/** Tuesday, December 1, 2026, 3 PM in Tehachapi: before dinner, so every pickup time tonight is open */
+export const TUESDAY_3PM = "2026-12-01T23:00:00Z";
+
+/** Fix "now" for both the page and the test Worker, so pickup times are the same every run */
+export async function setNow(page: Page, iso = TUESDAY_3PM) {
+  await page.clock.setFixedTime(new Date(iso));
+  await fetch(WORKER + "/__now", { method: "POST", body: JSON.stringify({ now: iso }) });
+}
+
+/** A pickup order sent straight to the test Worker, as the pickup page would */
+export async function placePickupOrder(extra: Record<string, unknown> = {}) {
+  const r = await fetch(WORKER + "/pickup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" },
+    body: JSON.stringify({
+      items: [{ id: "bolognese-lasagna", qty: 2 }, { id: "caesar-salad", qty: 1 }],
+      pickupTime: "17:15", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com",
+      notes: "No croutons", tip: { kind: "percent", value: 18 }, website: "", ...extra,
+    }),
+  });
+  return r.json();
+}

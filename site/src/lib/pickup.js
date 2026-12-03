@@ -1,0 +1,188 @@
+/*
+ * Online pickup orders: the pickup menu, which pickup times can be chosen,
+ * and the totals. Shared by the website (pickup page, kitchen app, open/closed
+ * line) and the email Worker, which checks every order again with this same
+ * code, so the page and the server always agree.
+ *
+ * "live" is what the kitchen app controls, as the Worker's /status returns it:
+ *   { date, soldOut: [ids], paused, busyMinutes, closures: [...], special,
+ *     slotLimit, counts: { "17:15": 2 }, blackout: [dates], notice }
+ * Plain JavaScript (no TypeScript) because the Worker imports it too.
+ */
+
+const TIME_ZONE = "America/Los_Angeles";
+
+/** "Bolognese Lasagna" -> "bolognese-lasagna": a dish's id in carts and the sold-out list */
+export function slug(name) {
+  return String(name)
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+export const toMinutes = (hhmm) => {
+  const [h, m] = String(hhmm).split(":").map(Number);
+  return h * 60 + m;
+};
+export const toHHMM = (min) => String(Math.floor(min / 60)).padStart(2, "0") + ":" + String(min % 60).padStart(2, "0");
+/** 1095 -> "6:15 PM" */
+export function timeLabel(min) {
+  const h = Math.floor(min / 60), m = min % 60;
+  return (h % 12 || 12) + ":" + String(m).padStart(2, "0") + " " + (h < 12 ? "AM" : "PM");
+}
+
+/** The date, weekday (0 = Sunday) and minutes past midnight in Tehachapi */
+export function tehachapiNow(now = new Date()) {
+  const parts = {};
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit", weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23",
+  }).formatToParts(now).forEach((p) => { parts[p.type] = p.value; });
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday),
+    minutes: parseInt(parts.hour, 10) * 60 + parseInt(parts.minute, 10),
+  };
+}
+
+/** "2026-12-24" + n days, as YYYY-MM-DD */
+export function addDays(ymd, n) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+const weekdayOf = (ymd) => new Date(ymd + "T12:00:00Z").getUTCDay();
+
+/**
+ * Opening hours on one date, or null when closed: a holiday closure or special
+ * hours from the kitchen app first, then the extra closed dates in menu-data.js,
+ * then the regular schedule.
+ */
+export function hoursOn(ymd, schedule, live) {
+  const closure = (live?.closures || []).find((c) => c.start <= ymd && ymd <= (c.end || c.start));
+  if (closure) return closure.type === "hours" ? { open: closure.open, close: closure.close, note: closure.note || "" } : null;
+  if ((schedule.closed || []).includes(ymd)) return null;
+  return schedule.days.includes(weekdayOf(ymd)) ? { open: schedule.open, close: schedule.close } : null;
+}
+
+/**
+ * The schedule with the kitchen app's closures folded in, for the "Open now"
+ * line (lib/status.ts): closed dates, plus special hours by date.
+ */
+export function liveSchedule(schedule, live) {
+  const closed = [...(schedule.closed || [])];
+  const hours = {};
+  for (const c of live?.closures || []) {
+    for (let d = c.start, i = 0; d <= (c.end || c.start) && i < 120; d = addDays(d, 1), i++) {
+      if (c.type === "hours") hours[d] = { open: c.open, close: c.close };
+      else closed.push(d);
+    }
+  }
+  return { ...schedule, closed, hours };
+}
+
+/** The next date (after today) the restaurant opens, with its hours */
+export function nextOpenDay(today, schedule, live) {
+  for (let i = 1; i <= 60; i++) {
+    const d = addDays(today, i);
+    const h = hoursOn(d, schedule, live);
+    if (h) return { date: d, ...h, inDays: i };
+  }
+  return null;
+}
+
+/**
+ * The dishes that can be ordered for pickup, by menu section: everything with
+ * a price except alcohol (sold-out dishes stay listed, marked).
+ * Tonight's special from the kitchen app comes first when there is one.
+ */
+export function pickupMenu(data, live) {
+  const soldOut = new Set(live?.soldOut || []);
+  const sections = data.menu
+    .map((s) => ({
+      id: s.id,
+      title: s.title,
+      items: s.items
+        .filter((it) => typeof it.price === "number" && !it.alcohol)
+        .map((it) => ({ id: slug(it.name), name: it.name, desc: it.desc || "", price: it.price, veg: !!it.veg, soldOut: soldOut.has(slug(it.name)) })),
+    }))
+    .filter((s) => s.items.length);
+  const sp = live?.special;
+  if (sp && sp.name && typeof sp.price === "number") {
+    sections.unshift({ id: "special", title: "Tonight's special", items: [{ id: "special", name: sp.name, desc: sp.desc || "", price: sp.price, veg: false, soldOut: soldOut.has("special"), special: true }] });
+  }
+  return sections;
+}
+
+/**
+ * Which pickup times can be chosen right now.
+ * Returns { date, open, reason, message, slots: [{ time: "17:15", label, full }], readyText }
+ * reason: "" | "paused" | "closed" | "done" | "full"
+ */
+export function pickupSlots(data, live, now = new Date()) {
+  live = live || {};
+  const cfg = data.pickup;
+  const schedule = data.info.schedule;
+  const t = tehachapiNow(now);
+  const base = { date: t.date, open: false, slots: [], readyText: cfg.readyText };
+  const next = () => {
+    const n = nextOpenDay(t.date, schedule, live);
+    if (!n) return "";
+    const day = n.inDays === 1 ? "tomorrow" : new Date(n.date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+    return ` Online ordering opens again ${day} at ${timeLabel(toMinutes(n.open))}.`;
+  };
+
+  const hours = hoursOn(t.date, schedule, live);
+  if (!hours) return { ...base, reason: "closed", message: "We're closed today." + next() };
+  if (live.paused) return { ...base, reason: "paused", message: "Online ordering is paused for tonight. Please call us to order." };
+
+  const step = cfg.slotMinutes;
+  const lead = Math.max(cfg.leadMinutes, live.busyMinutes || 0);
+  const first = Math.max(toMinutes(hours.open), Math.ceil((t.minutes + lead) / step) * step);
+  const last = toMinutes(hours.close) - cfg.lastPickup;
+  if (first > last) return { ...base, reason: "done", message: "Online ordering is closed for tonight." + next() };
+
+  const limit = live.slotLimit || 0;
+  const slots = [];
+  for (let m = first; m <= last; m += step) {
+    const time = toHHMM(m);
+    slots.push({ time, label: timeLabel(m), full: limit > 0 && (live.counts?.[time] || 0) >= limit });
+  }
+  if (slots.every((s) => s.full)) return { ...base, slots, reason: "full", message: "Tonight's pickup times are all taken. Please call us." };
+  const readyText = lead > cfg.leadMinutes ? `about ${lead} minutes (we're busy tonight)` : cfg.readyText;
+  return { ...base, open: true, reason: "", message: "", slots, readyText };
+}
+
+// Money is added up in whole cents, so tax rounds the way a register does ($5.445 -> $5.45)
+const cents = (n) => Math.round(n * 100);
+const dollars = (c) => c / 100;
+
+/**
+ * Totals for a cart. items: [{ id, qty }]; tip: { kind: "percent" | "amount" | "none", value }.
+ * Returns { lines: [{ id, name, price, qty, amount }], subtotal, tax, tip, tipLabel, total, problems: [text] }
+ */
+export function pickupTotals(data, live, items, tip) {
+  const cfg = data.pickup;
+  const menu = new Map(pickupMenu(data, live).flatMap((s) => s.items).map((it) => [it.id, it]));
+  const problems = [];
+  const lines = [];
+  for (const raw of Array.isArray(items) ? items.slice(0, 40) : []) {
+    const it = menu.get(String(raw?.id ?? ""));
+    const qty = Number(raw?.qty);
+    if (!it) { problems.push("One of the dishes in your order isn't on tonight's menu."); continue; }
+    if (!Number.isInteger(qty) || qty < 1 || qty > cfg.maxQty) { problems.push(`Please choose between 1 and ${cfg.maxQty} of ${it.name}.`); continue; }
+    if (it.soldOut) { problems.push(`Sorry, ${it.name} is sold out right now. Please remove it.`); continue; }
+    lines.push({ id: it.id, name: it.name, price: it.price, qty, amount: dollars(cents(it.price) * qty) });
+  }
+  const sub = lines.reduce((n, l) => n + cents(l.amount), 0);
+  const tax = Math.round((sub * Math.round(cfg.taxRate * 10000)) / 10000);
+  let tipC = 0, tipLabel = "No tip";
+  if (tip?.kind === "percent" && cfg.tipPercents.includes(Number(tip.value))) {
+    tipC = Math.round((sub * Number(tip.value)) / 100);
+    tipLabel = `Tip (${Number(tip.value)}%)`;
+  } else if (tip?.kind === "amount") {
+    const v = Number(tip.value);
+    if (Number.isFinite(v) && v > 0) { tipC = Math.min(cents(v), 50000); tipLabel = "Tip"; }
+  }
+  return { lines, subtotal: dollars(sub), tax: dollars(tax), tip: dollars(tipC), tipLabel, total: dollars(sub + tax + tipC), problems };
+}

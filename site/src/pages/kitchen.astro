@@ -1,0 +1,47 @@
+---
+/*
+ * Perfetto Kitchen: the owners' app (sold out, pause orders, holiday hours,
+ * tonight's orders, the home page notice...). Added to their phones' home
+ * screens from here. Not part of the public site: no password screen (it has
+ * its own PIN), never in search results.
+ */
+import "@/styles/global.css";
+import KitchenApp from "@/components/kitchen/KitchenApp";
+import { asset } from "@/lib/utils";
+import serifItalic from "@/assets/fonts/newsreader-italic.woff2?url";
+import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
+---
+<!doctype html>
+<html lang="en" data-page="kitchen">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Perfetto Kitchen</title>
+    <meta name="description" content="Perfetto Italian Restaurant's kitchen app." />
+    <meta name="theme-color" content="#F5EEE3" />
+    <link rel="manifest" href={asset("kitchen.webmanifest")} />
+    <link rel="icon" href={asset("icons/kitchen-192.png")} type="image/png" />
+    <link rel="apple-touch-icon" href={asset("icons/kitchen-apple-180.png")} />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Kitchen" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="preload" as="font" type="font/woff2" href={serifItalic} crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href={sansFont} crossorigin />
+    <style is:global>
+      html[data-page="kitchen"] { scroll-padding-top: 120px; }
+      html[data-page="kitchen"] body { font-size: 16px; line-height: 1.5; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; }
+      /* Printing a ticket: only the ticket goes on paper */
+      @media print {
+        @page { margin: 6mm; }
+        html[data-page="kitchen"] body * { visibility: hidden; }
+        #print-ticket { display: block !important; visibility: visible; position: absolute; inset: 0 auto auto 0; margin: 0; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; color: #000; white-space: pre; }
+      }
+    </style>
+  </head>
+  <body class="surface-paper bg-paper text-ink">
+    <noscript><p style="padding:24px">The kitchen app needs JavaScript turned on.</p></noscript>
+    <KitchenApp client:only="react" />
+  </body>
+</html>

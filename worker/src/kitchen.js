@@ -1,0 +1,250 @@
+/*
+ * The Perfetto Kitchen app's backend (/kitchen/...), used by
+ * perfettotehachapi.com/kitchen on the owners' phones.
+ * ------------------------------------------------------------
+ * Sign-in: the staff PIN (the KITCHEN_PIN secret on this Worker) and a name
+ * ("Mom", "Dad") that goes in the change log. The phone then keeps a signed
+ * pass for 180 days. Changing KITCHEN_PIN signs every phone out.
+ * Wrong PINs are counted: 8 in 15 minutes locks that connection out for a while.
+ *
+ *   POST /kitchen/login   { pin, name }     -> { token, name }
+ *   GET  /kitchen/state                     -> everything the app shows
+ *   POST /kitchen/action  { action, ... }   -> the new state
+ */
+import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
+import { pickupMenu, pickupSlots, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
+import { liveStatus, currentSoldOut } from "./live.js";
+import { getSettings, setSetting, addLog, recentLog, ordersOn, getOrder, setOrderStatus, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase } from "./store.js";
+import { clean, oneLine, respond, nowFor, readJson } from "./shared.js";
+import { sendReadyEmail, ticketLines } from "./pickup-orders.js";
+
+const PASS_DAYS = 180;
+const MAX_WRONG_PINS = 8;
+const LOCKOUT_MINUTES = 15;
+
+/* ---------- signed passes ---------- */
+
+const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const fromB64url = (s) => atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+
+async function sign(env, payload) {
+  // Keyed with two secrets: the PIN (so changing it signs phones out) and the long random email key
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(`${env.KITCHEN_PIN}:${env.RESEND_API_KEY || ""}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64url(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
+}
+
+function sameText(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function makePass(env, name) {
+  const payload = b64url(new TextEncoder().encode(JSON.stringify({ n: name, e: Date.now() + PASS_DAYS * 864e5 })));
+  return payload + "." + (await sign(env, payload));
+}
+
+/** The name on a valid pass, or "" */
+async function checkPass(env, request) {
+  const m = /^Bearer (.+)\.(.+)$/.exec(request.headers.get("Authorization") || "");
+  if (!m) return "";
+  if (!sameText(await sign(env, m[1]), m[2])) return "";
+  try {
+    const { n, e } = JSON.parse(fromB64url(m[1]));
+    return e > Date.now() && typeof n === "string" ? n : "";
+  } catch { return ""; }
+}
+
+/* ---------- what the app shows ---------- */
+
+async function state(env, who) {
+  const now = nowFor(env);
+  const live = await liveStatus(env, now);
+  const orders = await ordersOn(env, live.date);
+  return {
+    who,
+    today: live.date,
+    live,
+    menu: pickupMenu(DATA, live),
+    slots: pickupSlots(DATA, live, now),
+    orders: orders.map((o) => ({ ...o, ticket: ticketLines(o) })),
+    log: await recentLog(env, 30),
+    schedule: DATA.info.schedule,
+    pickup: { leadMinutes: DATA.pickup.leadMinutes },
+  };
+}
+
+/* ---------- changes ---------- */
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const NOTICE_LINKS = ["", "order", "events", "pickup", "#menu", "#catering", "#visit"];
+const shortDate = (ymd) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+const hoursText = (open, close) => `${timeLabel(toMinutes(open))} to ${timeLabel(toMinutes(close))}`;
+
+class Refusal extends Error {}
+const refuse = (msg) => { throw new Refusal(msg); };
+
+async function apply(env, who, a, today) {
+  const s = await getSettings(env);
+  const log = (text) => addLog(env, who, text);
+  const menu = new Map(pickupMenu(DATA, await liveStatus(env, nowFor(env))).flatMap((sec) => sec.items).map((it) => [it.id, it]));
+
+  switch (a.action) {
+    case "soldOut": {
+      const dish = menu.get(String(a.id));
+      if (!dish) refuse("That dish isn't on the pickup menu.");
+      const ids = new Set(currentSoldOut(s, today));
+      if (a.value) ids.add(dish.id); else ids.delete(dish.id);
+      await setSetting(env, "soldOut", { date: today, ids: [...ids] });
+      return log(a.value ? `Marked ${dish.name} sold out${s.soldOutDaily ? " for tonight" : ""}` : `Put ${dish.name} back on the menu`);
+    }
+    case "soldOut.clear":
+      await setSetting(env, "soldOut", { date: today, ids: [] });
+      return log("Put every sold-out dish back on the menu");
+    case "soldOutDaily": {
+      // Switching keeps what's sold out right now; the new rule applies from tomorrow
+      await setSetting(env, "soldOut", { date: today, ids: currentSoldOut(s, today) });
+      await setSetting(env, "soldOutDaily", !!a.value);
+      return log(a.value ? "Sold-out dishes now come back each morning" : "Sold-out dishes now stay sold out until turned back on");
+    }
+    case "pause":
+      await setSetting(env, "paused", a.value ? { date: today } : null);
+      return log(a.value ? "Paused online orders for tonight" : "Turned online orders back on");
+    case "busy": {
+      const minutes = Number(a.minutes);
+      if (![0, 45, 60].includes(minutes)) refuse("Choose normal, 45 or 60 minutes.");
+      await setSetting(env, "busy", minutes ? { date: today, minutes } : null);
+      return log(minutes ? `Set pickup times to at least ${minutes} minutes out tonight` : "Set pickup times back to normal");
+    }
+    case "special": {
+      if (a.clear) {
+        await setSetting(env, "special", null);
+        await setSetting(env, "soldOut", { date: today, ids: currentSoldOut(s, today).filter((id) => id !== "special") });
+        return log("Removed tonight's special");
+      }
+      const name = oneLine(clean(a.name, 60));
+      const desc = oneLine(clean(a.desc, 160));
+      const price = Math.round(Number(a.price) * 100) / 100;
+      if (!name) refuse("Give the special a name.");
+      if (!(price >= 1 && price <= 500)) refuse("Enter a price between $1 and $500.");
+      // A new special starts out available (yesterday's may have sold out)
+      if (s.special?.date !== today || s.special?.name !== name) {
+        await setSetting(env, "soldOut", { date: today, ids: currentSoldOut(s, today).filter((id) => id !== "special") });
+      }
+      await setSetting(env, "special", { date: today, name, desc, price });
+      return log(`Set tonight's special: ${name}, $${price}`);
+    }
+    case "notice": {
+      if (a.clear) { await setSetting(env, "notice", { text: "" }); return log("Removed the home page notice"); }
+      const text = oneLine(clean(a.text, 90));
+      const href = String(a.href || "");
+      const until = String(a.until || "");
+      if (!text) refuse("Write the notice, or remove it.");
+      if (!NOTICE_LINKS.includes(href)) refuse("Choose where the notice links to.");
+      if (until && (!YMD.test(until) || until < today)) refuse("The last day can't be in the past.");
+      await setSetting(env, "notice", { text, href, until });
+      return log(`Set the home page notice: "${text}"`);
+    }
+    case "closure.add": {
+      const start = String(a.start || "");
+      const end = String(a.end || "") || start;
+      const type = a.type === "hours" ? "hours" : "closed";
+      const note = oneLine(clean(a.note, 60));
+      if (!YMD.test(start) || !YMD.test(end)) refuse("Choose a date.");
+      if (start < today) refuse("The date can't be in the past.");
+      if (end < start) refuse("The last day comes before the first.");
+      if ((Date.parse(end) - Date.parse(start)) / 864e5 > 60) refuse("Add closures of up to 60 days at a time.");
+      const c = { id: crypto.randomUUID().slice(0, 8), start, end: end === start ? "" : end, type, note };
+      if (type === "hours") {
+        if (!HHMM.test(a.open || "") || !HHMM.test(a.close || "") || a.open >= a.close) refuse("Choose an opening time before the closing time.");
+        if (c.end) refuse("Special hours are for one day at a time.");
+        c.open = a.open; c.close = a.close;
+      }
+      const list = (s.closures || []).filter((x) => (x.end || x.start) >= today);
+      await setSetting(env, "closures", [...list, c]);
+      const when = c.end ? `${shortDate(start)} to ${shortDate(end)}` : shortDate(start);
+      return log(type === "hours" ? `Set special hours on ${when}: ${hoursText(c.open, c.close)}` : `Closed ${when}${note ? ` (${note})` : ""}`);
+    }
+    case "closure.remove": {
+      const list = s.closures || [];
+      const c = list.find((x) => x.id === a.id);
+      if (!c) refuse("That closure was already removed.");
+      await setSetting(env, "closures", list.filter((x) => x.id !== a.id));
+      return log(`Removed ${c.type === "hours" ? "special hours" : "the closure"} on ${shortDate(c.start)}`);
+    }
+    case "blackout.add": {
+      const date = String(a.date || "");
+      if (!YMD.test(date) || date < today) refuse("Choose a date that hasn't passed.");
+      await setSetting(env, "blackout", [...new Set([...(s.blackout || []).filter((d) => d >= today), date])].sort());
+      return log(`Marked catering fully booked on ${shortDate(date)}`);
+    }
+    case "blackout.remove":
+      await setSetting(env, "blackout", (s.blackout || []).filter((d) => d !== a.date));
+      return log(`Opened ${shortDate(String(a.date))} for catering again`);
+    case "slotLimit": {
+      const v = Number(a.value);
+      if (![0, 2, 3, 4, 6].includes(v)) refuse("Choose a limit from the list.");
+      await setSetting(env, "slotLimit", v);
+      return log(v ? `Limited pickup orders to ${v} per 15 minutes` : "Removed the limit on pickup orders");
+    }
+    case "order.status": {
+      const order = await getOrder(env, Number(a.id));
+      if (!order) refuse("That order wasn't found.");
+      if (!["new", "ready", "picked_up", "cancelled"].includes(a.status)) refuse("Unknown order status.");
+      await setOrderStatus(env, order.id, a.status);
+      // The "ready" email goes out once: from new to ready, not when undoing "picked up"
+      if (a.status === "ready" && order.status === "new") {
+        const sent = await sendReadyEmail(env, order);
+        return log(`Marked ${order.number} ready${sent ? " (customer emailed)" : ""}`);
+      }
+      const words = { new: "back to new", ready: "back to ready", picked_up: "picked up", cancelled: "cancelled" };
+      return log(`Marked ${order.number} ${words[a.status] || a.status}`);
+    }
+    default:
+      refuse("Unknown change.");
+  }
+}
+
+/* ---------- routes ---------- */
+
+export async function handleKitchen(request, env, origin, path) {
+  if (!env.KITCHEN_PIN || !hasDatabase(env)) return respond(503, { error: "The kitchen app isn't set up yet." }, origin);
+
+  if (path === "/kitchen/login") {
+    if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    if ((await recentFailedLogins(env, ip, LOCKOUT_MINUTES)) >= MAX_WRONG_PINS) {
+      return respond(429, { error: "Too many wrong PINs. Wait 15 minutes and try again." }, origin);
+    }
+    const body = (await readJson(request, 2000)) || {};
+    const name = oneLine(clean(body.name, 30));
+    if (!sameText(String(body.pin ?? ""), String(env.KITCHEN_PIN))) {
+      await recordFailedLogin(env, ip);
+      return respond(401, { error: "That PIN isn't right." }, origin);
+    }
+    if (!name) return respond(400, { error: "Enter your name, so changes show who made them." }, origin);
+    await clearFailedLogins(env, ip);
+    await addLog(env, name, "Signed in to the kitchen app");
+    return respond(200, { token: await makePass(env, name), name }, origin);
+  }
+
+  const who = await checkPass(env, request);
+  if (!who) return respond(401, { error: "Please sign in again." }, origin);
+
+  if (path === "/kitchen/state" && request.method === "GET") return respond(200, await state(env, who), origin);
+
+  if (path === "/kitchen/action" && request.method === "POST") {
+    const body = await readJson(request, 4000);
+    if (!body || typeof body.action !== "string") return respond(400, { error: "Invalid request." }, origin);
+    try {
+      await apply(env, who, body, tehachapiNow(nowFor(env)).date);
+    } catch (err) {
+      if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+      throw err;
+    }
+    return respond(200, await state(env, who), origin);
+  }
+  return respond(404, { error: "Not found" }, origin);
+}

@@ -2,15 +2,18 @@
  * Test servers for the browser tests (started by playwright.config.ts):
  *   :8788  the test build (dist-test, forms send to the Worker below), at /Restaurant/ like GitHub Pages
  *   :8789  a copy built with no email backend (dist-nomail, forms in preview mode)
- *   :8787  the real email Worker (worker/src/index.js) with a fake email service:
- *          emails are kept in memory instead of sent. GET /__sent lists them,
- *          POST /__reset clears them.
+ *   :8787  the real email Worker (worker/src/index.js) with a fake email service
+ *          and an in-memory database: emails are kept instead of sent.
+ *          GET /__sent lists them, POST /__reset clears them and the database,
+ *          POST /__now {"now": ISO time} sets the Worker's clock (the browser
+ *          tests set the page's clock to match). The kitchen PIN is 246810.
  */
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../../worker/src/index.js";
+import { fakeD1 } from "./fake-d1.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sent = [];
@@ -25,6 +28,9 @@ const env = {
   CATERING_TO_EMAIL: "owners@example.com",
   CATERING_FROM_EMAIL: "Perfetto Catering <catering@example.com>",
   ALLOWED_ORIGINS: "http://localhost:8788",
+  DB: fakeD1(),
+  KITCHEN_PIN: "246810",
+  PICKUP_MODE: "test",
 };
 
 http
@@ -37,6 +43,13 @@ http
     }
     if (req.url === "/__reset") {
       sent.length = 0;
+      env.DB = fakeD1();
+      delete env.TEST_NOW;
+      res.writeHead(204);
+      return res.end();
+    }
+    if (req.url === "/__now") {
+      env.TEST_NOW = JSON.parse(body || "{}").now;
       res.writeHead(204);
       return res.end();
     }
@@ -53,7 +66,7 @@ http
   })
   .listen(8787);
 
-const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".jpg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".woff2": "font/woff2", ".xml": "application/xml", ".txt": "text/plain" };
+const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".jpg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".woff2": "font/woff2", ".xml": "application/xml", ".txt": "text/plain", ".webmanifest": "application/manifest+json" };
 function site(root, port) {
   http
     .createServer((req, res) => {

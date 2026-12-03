@@ -10,3 +10,8 @@ export function money(n: number) {
 export function choiceTitle(c: { pick: number; label: string; plural: string }) {
   return "Choose " + c.pick + " " + (c.pick > 1 ? c.plural : c.label);
 }
+
+/** Always with cents, for receipts and checkout totals: $6.00, $83.33 */
+export function cash(n: number) {
+  return "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}

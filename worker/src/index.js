@@ -34,34 +34,18 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import * as EST from "../../site/src/lib/estimate.js";
 import { quotePdfBase64 } from "./quote-pdf.js";
+import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, detailsTableHtml, layout, sendEmail, allowedOrigin, respond, nowFor } from "./shared.js";
+import { liveStatus } from "./live.js";
+import { handlePickup } from "./pickup-orders.js";
+import { handleKitchen } from "./kitchen.js";
 
-const RESEND_URL = "https://api.resend.com/emails";
-const TIME_ZONE = "America/Los_Angeles";
 const MAX_BODY = 20000;
 const LIMITS = { eventType: 80, date: 10, time: 5, name: 100, phone: 40, email: 200, address: 300, notes: 2000 };
 
 /* ---------- helpers ---------- */
 
-function clean(value, max) {
-  return String(value == null ? "" : value)
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
-    .trim()
-    .slice(0, max);
-}
 
-const oneLine = (s) => s.replace(/\s+/g, " ");
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-
-const money = (n) => "$" + (Math.round(n * 100) % 100 !== 0
-  ? n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  : Math.round(n).toLocaleString("en-US"));
-
-function todayInTehachapi() {
-  return new Date().toLocaleDateString("en-CA", { timeZone: TIME_ZONE }); // YYYY-MM-DD
-}
 
 function formatDate(ymd) {
   const [y, m, d] = ymd.split("-").map(Number);
@@ -146,31 +130,7 @@ function orderTableHtml(est) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:15px;">${rows}${totalRow}</table>`;
 }
 
-function detailsTableHtml(rows) {
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:15px;margin:0 0 20px;">` +
-    rows.map(([k, v]) => `<tr><td style="padding:4px 12px 4px 0;color:#6b5e57;white-space:nowrap;vertical-align:top;">${escapeHtml(k)}</td><td style="padding:4px 0;">${escapeHtml(v)}</td></tr>`).join("") +
-    `</table>`;
-}
 
-function layout(title, inner) {
-  return `<!doctype html><html><body style="margin:0;padding:0;background:#f7f1e6;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f1e6;padding:24px 12px;">
-<tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;font-family:Helvetica,Arial,sans-serif;color:#2b211c;line-height:1.5;">
-<tr><td style="background:#7a1f1f;padding:20px 28px;">
-  <div style="font-family:Georgia,serif;font-style:italic;font-weight:bold;font-size:26px;color:#ffffff;">Perfetto</div>
-  <div style="font-size:11px;letter-spacing:3px;text-transform:uppercase;color:#f3d9a4;">Italian Restaurant · Tehachapi</div>
-</td></tr>
-<tr><td style="padding:28px;">
-  <h1 style="font-family:Georgia,serif;font-weight:normal;font-size:24px;margin:0 0 16px;">${escapeHtml(title)}</h1>
-  ${inner}
-</td></tr>
-<tr><td style="padding:16px 28px;background:#fcf9f3;font-size:12px;color:#6b5e57;">
-  ${escapeHtml(DATA.info.name)} · ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)} · ${escapeHtml(DATA.info.phone)}
-</td></tr>
-</table>
-</td></tr></table></body></html>`;
-}
 
 function orderText(order, est, quote) {
   const out = ["Quote: " + quote.number + (quote.attached ? " (PDF attached)" : "")].concat(detailRows(order, est).map(([k, v]) => k + ": " + v));
@@ -232,32 +192,10 @@ function customerEmail(order, est, quote) {
 
 /* ---------- Resend ---------- */
 
-async function sendEmail(apiKey, message) {
-  const res = await fetch(RESEND_URL, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify(message),
-  });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(`Resend ${res.status}: ${detail.slice(0, 300)}`);
-  }
-  return res.json();
-}
 
 /* ---------- HTTP ---------- */
 
-function allowedOrigin(request, env) {
-  const origin = request.headers.get("Origin") || "";
-  const allowed = String(env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim().replace(/\/$/, "")).filter(Boolean);
-  return allowed.includes(origin) ? origin : "";
-}
 
-function respond(status, body, origin) {
-  const headers = { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Origin" };
-  if (origin) headers["Access-Control-Allow-Origin"] = origin;
-  return new Response(JSON.stringify(body), { status, headers });
-}
 
 /* ---------- private event inquiries ---------- */
 
@@ -396,6 +334,11 @@ async function handleRequest(request, env, origin) {
   const est = EST.estimate(order, DATA);
   const problem = findProblem(order, est);
   if (problem) return respond(400, { error: problem }, origin);
+  // Dates the kitchen app marked as fully booked for catering
+  const live = await liveStatus(env, nowFor(env));
+  if (live.blackout.includes(order.date)) {
+    return respond(400, { error: `We're fully booked for catering on ${formatDate(order.date)}. Please choose another date, or call us at ${DATA.info.phone}.` }, origin);
+  }
 
   // The quote PDF goes with both emails; if it can't be made, they go without it
   const quote = { number: quoteNumber() };
@@ -411,9 +354,17 @@ async function handleRequest(request, env, origin) {
   return deliver(env, origin, order.email, restaurantEmail(order, est, quote), customerEmail(order, est, quote), attachments);
 }
 
+/*
+ * Routes
+ *   POST /           catering order or private event inquiry
+ *   POST /pickup     online pickup order (pickup-orders.js)
+ *   GET  /status     what the kitchen app controls, for the website (live.js)
+ *   /kitchen/...     the Perfetto Kitchen app (kitchen.js)
+ */
 export default {
   async fetch(request, env) {
     const origin = allowedOrigin(request, env);
+    const path = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
 
     if (request.method === "OPTIONS") {
       if (!origin) return new Response(null, { status: 403 });
@@ -421,16 +372,26 @@ export default {
         status: 204,
         headers: {
           "Access-Control-Allow-Origin": origin,
-          "Access-Control-Allow-Methods": "POST, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type, Accept",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization",
           "Access-Control-Max-Age": "86400",
           Vary: "Origin",
         },
       });
     }
-    if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
-    if (!origin) return respond(403, { error: "Not allowed." }, "");
 
+    if (path === "/status") {
+      if (request.method !== "GET") return respond(405, { error: "Method not allowed" }, origin);
+      return respond(200, await liveStatus(env, nowFor(env)), origin);
+    }
+    if (!origin) return respond(403, { error: "Not allowed." }, "");
+    if (path === "/pickup") {
+      if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
+      return handlePickup(request, env, origin);
+    }
+    if (path.startsWith("/kitchen/")) return handleKitchen(request, env, origin, path);
+    if (path !== "/") return respond(404, { error: "Not found" }, origin);
+    if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
     return handleRequest(request, env, origin);
   },
 };

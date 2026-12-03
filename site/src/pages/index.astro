@@ -41,6 +41,9 @@ const photos = Object.fromEntries(
   await Promise.all(Object.entries(media.dishes).map(async ([name, m]) => [name, await pic(m.src, [520])] as const))
 );
 
+// Online pickup ordering: "pickup" = the site's own page, a full URL = someone else's
+const pickupHref = info.orderOnline && !/^https?:/.test(info.orderOnline) ? asset(info.orderOnline) : info.orderOnline;
+const pickupExternal = /^https?:/.test(info.orderOnline);
 // Optional notice above the hero headline (menu-data.js); hidden after its "until" date
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: info.schedule.timeZone }).format(new Date());
 const notice =
@@ -101,12 +104,22 @@ const magnet = { padding: 40, strength: 4, max: 12 };
         <h2 id="menuTitle" class="display-2 mb-3" data-words>Dinner <em>menu</em></h2>
         <p class="m-0 text-ink-soft" data-reveal>
           Tuesday to Saturday · 4:30 to 8 ·{" "}{info.orderOnline ? (
-            <a class="text-ink underline underline-offset-[3px]" href={info.orderOnline} target="_blank" rel="noopener">Order pickup online ↗</a>
+            <a class="text-ink underline underline-offset-[3px]" href={pickupHref} {...(pickupExternal ? { target: "_blank", rel: "noopener" } : {})}>Order pickup online{pickupExternal ? " ↗" : " →"}</a>
           ) : (
             <span>Pickup orders: call <a class="whitespace-nowrap text-ink underline underline-offset-[3px]" href={info.phoneHref}>{info.phone}</a></span>
           )}
         </p>
       </header>
+      <div data-live-special hidden class="mx-auto mb-10 flex max-w-[760px] flex-wrap items-center justify-between gap-x-8 gap-y-4 rounded-md border border-gold-ink/25 bg-white px-7 py-5 shadow-[0_20px_40px_-30px_rgb(28_22_18/.45)]">
+        <div>
+          <p class="m-0 mb-1 text-[0.74rem] font-semibold tracking-[0.2em] text-gold-ink uppercase">Tonight's special</p>
+          <p class="m-0 font-display text-[1.6rem] leading-tight text-ink"><span data-special-name></span> <span class="font-sans text-[1rem] text-ink-soft tabular-nums" data-special-price></span></p>
+          <p class="m-0 mt-1 max-w-[48ch] text-[0.92rem] text-ink-soft" data-special-desc></p>
+        </div>
+        {info.orderOnline && (
+          <a class={buttonVariants({ variant: "dark" })} href={pickupHref}>Order for pickup</a>
+        )}
+      </div>
       <MenuBoard client:visible sections={D.menu} photos={photos} />
       <p class="mx-auto mt-11 mb-0 max-w-[1080px] text-center font-display text-[0.98rem] text-ink-soft italic">
         <span class="mr-1 inline-flex items-center gap-1 font-sans text-[0.85rem] not-italic"><IconLeaf size={16} stroke={1.6} className="text-veg" aria-hidden="true" /> Vegetarian ·</span>
@@ -292,6 +305,10 @@ const magnet = { padding: 40, strength: 4, max: 12 };
               </>
             ))}
           </dl>
+          <div data-live-hours hidden class="mt-4 border-t border-border pt-4">
+            <p class="m-0 mb-2 text-[0.74rem] font-semibold tracking-[0.18em] text-gold-ink uppercase">Holiday hours</p>
+            <dl class="m-0 grid grid-cols-[auto_1fr] gap-x-8 gap-y-2 text-[0.97rem]"></dl>
+          </div>
         </div>
         <p class="text-[0.92rem] text-ink-soft" data-reveal>It gets busy, so reservations are recommended. {info.orderOnline ? "You can also order pickup online." : "Call ahead for pickup orders."}</p>
         <div class="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4" data-reveal>
@@ -300,7 +317,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
           </Magnet>
           {info.orderOnline && (
             <Magnet {...magnet}>
-              <a class={buttonVariants({ variant: "outline" })} href={info.orderOnline} target="_blank" rel="noopener">Order pickup online</a>
+              <a class={buttonVariants({ variant: "outline" })} href={pickupHref} {...(pickupExternal ? { target: "_blank", rel: "noopener" } : {})}>Order pickup online</a>
             </Magnet>
           )}
           <a class="link-wipe font-medium text-ink" target="_blank" rel="noopener" href={directions}>Directions <span aria-hidden="true">↗</span></a>

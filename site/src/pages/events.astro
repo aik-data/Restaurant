@@ -3,14 +3,14 @@ import Layout from "@/layouts/Layout.astro";
 import PageHero from "@/components/site/PageHero.astro";
 import EventForm from "@/components/site/EventForm";
 import { D } from "@/lib/data";
+import { BACKEND } from "@/lib/endpoint";
 import { pic } from "@/lib/images";
 import { asset } from "@/lib/utils";
 
 // Sits under a dark overlay, so it can be lighter than the other photos
 const photo = await pic(D.media.events.src, [480, 768, 1280, 1920, 2400], 60);
-// PUBLIC_CATERING_ENDPOINT overrides the address for test builds ("none" = preview mode)
-const override = import.meta.env.PUBLIC_CATERING_ENDPOINT;
-const endpoint = override === "none" ? "" : override || D.info.cateringEndpoint;
+// The email backend (lib/endpoint.ts); test builds point it elsewhere
+const endpoint = BACKEND;
 const perks = [
   { title: "Our dining room, your party", text: "Reserve a section, or ask about having the restaurant to yourselves on Sundays and Mondays." },
   { title: "Menus your way", text: "Family-style platters, a buffet, or a set menu built from our dinner favorites." },

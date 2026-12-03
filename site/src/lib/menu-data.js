@@ -25,10 +25,9 @@ export const PERFETTO = {
     city: "Tehachapi, CA 93561",
     phone: "(661) 822-1711",
     phoneHref: "tel:+16618221711",
-    // Online pickup ordering page. Empty = no online ordering: the site asks guests to
-    // call in pickup orders instead. If online ordering starts (for example Clover Online
-    // Ordering at https://perfetto-italian.cloveronline.com/), put its address here.
-    orderOnline: "",
+    // Online pickup ordering: "pickup" = the site's own pickup page (perfettotehachapi.com/pickup),
+    // a full web address = an outside ordering page, "" = no online ordering (guests are asked to call).
+    orderOnline: "pickup",
     // Where catering orders and private event requests are emailed, and where a
     // customer's reply to their confirmation goes. Several: separate with commas.
     orderEmail: "eatperfetto@gmail.com",
@@ -61,6 +60,23 @@ export const PERFETTO = {
     text: "Now booking holiday parties and catering",
     href: "order",
     until: "2026-12-31",
+  },
+
+  /* ---------------- ONLINE PICKUP ORDERS ----------------
+   * The pickup page offers every dish on the menu that has a price, except
+   * alcohol (alcohol: true). Pickup times run from opening until lastPickup
+   * minutes before closing, every slotMinutes, starting leadMinutes from now
+   * (the kitchen app's busy mode can make that longer for a night).
+   * taxRate: Tehachapi sales tax as a decimal. Check it matches the tax rate
+   * set in Clover. */
+  pickup: {
+    leadMinutes: 30,
+    readyText: "about 25 to 30 minutes",
+    slotMinutes: 15,
+    lastPickup: 30,
+    taxRate: 0.0825,
+    tipPercents: [15, 18, 20],
+    maxQty: 20,
   },
 
   /* ---------------- RESTAURANT MENU ----------------
@@ -142,17 +158,17 @@ export const PERFETTO = {
       title: "Drinks",
       subtitle: "Bottled wines from France and Italy",
       items: [
-        { name: "Mia Dolcea Moscato d'Asti", desc: "Moscato", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }] },
-        { name: "Campagnola Pinot Grigio", desc: "Pinot Grigio", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 32 }] },
-        { name: "Campuget Rosé", desc: "Rosé", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 32 }] },
-        { name: "Poggio Basso Primitivo", desc: "Zinfandel", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }] },
-        { name: "Da Vinci Chianti", desc: "Chianti", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }] },
-        { name: "Pinot Noir", desc: "", price: null, prices: [{ label: "Bottle", price: 35 }] },
-        { name: "Château Reynier", desc: "Bordeaux", price: null, prices: [{ label: "Bottle", price: 35 }] },
-        { name: "Red Blend", desc: "", price: null, prices: [{ label: "Bottle", price: 34 }] },
-        { name: "Prosecco", desc: "", price: null },
-        { name: "House Wine", desc: "Merlot, Cabernet, Chardonnay or White Zinfandel", price: null, prices: [{ label: "Glass", price: 8 }] },
-        { name: "Imported Beer", desc: "Ambrata Amber, Peroni, Blonda Lager or Hefeweizen", price: 8 },
+        { name: "Mia Dolcea Moscato d'Asti", desc: "Moscato", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }], alcohol: true },
+        { name: "Campagnola Pinot Grigio", desc: "Pinot Grigio", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 32 }], alcohol: true },
+        { name: "Campuget Rosé", desc: "Rosé", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 32 }], alcohol: true },
+        { name: "Poggio Basso Primitivo", desc: "Zinfandel", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }], alcohol: true },
+        { name: "Da Vinci Chianti", desc: "Chianti", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }], alcohol: true },
+        { name: "Pinot Noir", desc: "", price: null, prices: [{ label: "Bottle", price: 35 }], alcohol: true },
+        { name: "Château Reynier", desc: "Bordeaux", price: null, prices: [{ label: "Bottle", price: 35 }], alcohol: true },
+        { name: "Red Blend", desc: "", price: null, prices: [{ label: "Bottle", price: 34 }], alcohol: true },
+        { name: "Prosecco", desc: "", price: null, alcohol: true },
+        { name: "House Wine", desc: "Merlot, Cabernet, Chardonnay or White Zinfandel", price: null, prices: [{ label: "Glass", price: 8 }], alcohol: true },
+        { name: "Imported Beer", desc: "Ambrata Amber, Peroni, Blonda Lager or Hefeweizen", price: 8, alcohol: true },
         { name: "Fresh Cinnamon Iced Tea", desc: "Our house specialty.", price: 5, favorite: true },
         { name: "Fresh Iced Tea", desc: "", price: 4 },
         { name: "Fresh Squeezed Lemonade", desc: "", price: 5 },

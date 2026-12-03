@@ -3,15 +3,14 @@ import Layout from "@/layouts/Layout.astro";
 import PageHero from "@/components/site/PageHero.astro";
 import OrderBuilder from "@/components/site/OrderBuilder";
 import { D } from "@/lib/data";
+import { BACKEND } from "@/lib/endpoint";
 import { pic } from "@/lib/images";
 import { asset } from "@/lib/utils";
 
 // Sits under a dark overlay, so it can be lighter than the other photos
 const photo = await pic(D.media.catering.src, [480, 768, 1280, 1920], 60);
-// A test build can point the forms somewhere else: PUBLIC_CATERING_ENDPOINT=... npm run build
-// PUBLIC_CATERING_ENDPOINT overrides the address for test builds ("none" = preview mode)
-const override = import.meta.env.PUBLIC_CATERING_ENDPOINT;
-const endpoint = override === "none" ? "" : override || D.info.cateringEndpoint;
+// The email backend (lib/endpoint.ts); test builds point it elsewhere
+const endpoint = BACKEND;
 const steps = ["Event details", "Package & dishes", "Trays & extras", "Pickup or delivery", "Your info"];
 ---
 <Layout

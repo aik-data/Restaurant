@@ -1,0 +1,162 @@
+/*
+ * Tonight: is online ordering on, how busy is the kitchen, and the orders,
+ * in pickup-time order, with Ready (emails the customer), Picked up and the
+ * kitchen ticket.
+ */
+import { useState } from "react";
+import { IconPhone, IconPrinter, IconReceipt } from "@tabler/icons-react";
+import { timeLabel, toMinutes } from "@/lib/pickup.js";
+import { cash } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { Order, State } from "./api";
+import type { Run } from "./KitchenApp";
+import { Btn, Card, Choice, Toggle } from "./ui";
+
+const STATUS: Record<Order["status"], { label: string; cls: string }> = {
+  new: { label: "New", cls: "bg-tomato text-white" },
+  ready: { label: "Ready", cls: "bg-gold text-[#1A120B]" },
+  picked_up: { label: "Picked up", cls: "bg-ink/10 text-ink-soft" },
+  cancelled: { label: "Cancelled", cls: "bg-ink/10 text-ink-soft line-through" },
+};
+
+export default function Tonight({ state, run, busy, onPrint }: { state: State; run: Run; busy: boolean; onPrint: (lines: string[]) => void }) {
+  const { live, slots } = state;
+  const [view, setView] = useState<"todo" | "done">("todo");
+  const todo = state.orders.filter((o) => o.status === "new" || o.status === "ready");
+  const done = state.orders.filter((o) => o.status === "picked_up" || o.status === "cancelled");
+  const shown = view === "todo" ? todo : done;
+  const soldOut = state.menu.flatMap((s) => s.items).filter((d) => d.soldOut).map((d) => d.name);
+  const sales = state.orders.filter((o) => o.status !== "cancelled").reduce((n, o) => n + o.total, 0);
+
+  const headline =
+    slots.open ? { text: "Taking online orders", tone: "text-[#2F7A47]", dot: "bg-[#3DA35D]" }
+    : slots.reason === "paused" ? { text: "Online orders are paused", tone: "text-tomato", dot: "bg-tomato" }
+    : slots.reason === "full" ? { text: "Every pickup time is taken", tone: "text-tomato", dot: "bg-tomato" }
+    : slots.reason === "done" ? { text: "Online orders are done for tonight", tone: "text-ink-soft", dot: "bg-ink/30" }
+    : { text: "Closed today", tone: "text-ink-soft", dot: "bg-ink/30" };
+
+  return (
+    <div className="grid gap-4">
+      <Card>
+        <p className={cn("m-0 flex items-center gap-2.5 text-[1.15rem] font-semibold", headline.tone)}>
+          <span className={cn("size-2.5 rounded-full", headline.dot)} aria-hidden="true" />
+          {headline.text}
+        </p>
+        <p className="mt-1 mb-0 text-[0.92rem] text-ink-soft">
+          {slots.open
+            ? `Next pickup time customers can choose: ${slots.slots.find((s) => !s.full)?.label}. Last: ${slots.slots[slots.slots.length - 1]?.label}.`
+            : slots.message}
+        </p>
+        {live.pickupMode === "test" && (
+          <p className="mt-3 mb-0 rounded-lg bg-gold/18 px-3.5 py-2.5 text-[0.88rem] text-ink">
+            <strong>Test mode:</strong> online payment isn't connected yet, so no cards are charged and every order is marked TEST.
+          </p>
+        )}
+        {soldOut.length > 0 && (
+          <p className="mt-3 mb-0 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.9rem] text-ink">
+            <strong className="text-tomato">Sold out:</strong> {soldOut.join(", ")}. Change this on the Menu tab.
+          </p>
+        )}
+        <div className="mt-3 border-t border-ink/10 pt-2">
+          <Toggle
+            label="Pause online orders tonight"
+            detail={live.paused ? "Customers are asked to call instead. Turns back on by itself tomorrow." : "Stops new online orders if the kitchen gets slammed."}
+            on={live.paused}
+            tone="tomato"
+            disabled={busy}
+            onChange={(v) => run({ action: "pause", value: v })}
+          />
+        </div>
+      </Card>
+
+
+      <section aria-labelledby="orders-title">
+        <div className="mt-2 mb-3 flex items-end justify-between gap-3 px-1">
+          <h2 id="orders-title" className="m-0 font-display text-[1.8rem] text-ink">Tonight's orders</h2>
+          <p className="m-0 text-[0.86rem] text-ink-soft tabular-nums">{state.orders.length} · {cash(sales)}</p>
+        </div>
+        <div className="mb-3 flex gap-2">
+          <Choice label="Show" value={view} onChange={setView} options={[{ value: "todo", label: `To do (${todo.length})` }, { value: "done", label: `Done (${done.length})` }]} />
+        </div>
+        {shown.length ? (
+          <ol className="m-0 grid list-none gap-3 p-0">
+            {shown.map((o) => <OrderCard key={o.id} o={o} run={run} busy={busy} onPrint={onPrint} />)}
+          </ol>
+        ) : (
+          <p className="rounded-xl border border-dashed border-ink/20 px-5 py-8 text-center text-ink-soft">
+            {view === "todo" ? "No online orders waiting. New ones show up here by themselves, with a chime." : "Nothing picked up yet tonight."}
+          </p>
+        )}
+      </section>
+      <Card title="How soon can orders be ready?" hint="Pickup times start this far from now. Goes back to normal tomorrow.">
+        <Choice
+          label="Ready in"
+          value={live.busyMinutes || 0}
+          disabled={busy}
+          onChange={(v) => run({ action: "busy", minutes: v })}
+          options={[{ value: 0, label: `Normal (${state.pickup.leadMinutes} min)` }, { value: 45, label: "45 min" }, { value: 60, label: "60 min" }]}
+        />
+        <p className="mt-5 mb-2 text-[0.95rem] font-medium text-ink">Most orders for the same 15 minutes</p>
+        <Choice
+          label="Most orders per 15 minutes"
+          value={live.slotLimit || 0}
+          disabled={busy}
+          onChange={(v) => run({ action: "slotLimit", value: v })}
+          options={[{ value: 0, label: "No limit" }, { value: 2, label: "2" }, { value: 3, label: "3" }, { value: 4, label: "4" }, { value: 6, label: "6" }]}
+        />
+      </Card>
+    </div>
+  );
+}
+
+function OrderCard({ o, run, busy, onPrint }: { o: Order; run: Run; busy: boolean; onPrint: (lines: string[]) => void }) {
+  const [ticket, setTicket] = useState(false);
+  const st = STATUS[o.status];
+  const set = (status: Order["status"]) => run({ action: "order.status", id: o.id, status });
+  return (
+    <li className={cn("rounded-xl bg-white p-5 shadow-[0_14px_30px_-24px_rgb(28_22_18/.5)]", o.status === "new" && "ring-2 ring-tomato/40")}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="m-0 font-display text-[2rem] leading-none text-ink tabular-nums">{timeLabel(toMinutes(o.pickup_time))}</p>
+          <p className="m-0 mt-1 text-[0.86rem] text-ink-soft">{o.number}{o.test && <span className="ml-2 font-semibold text-gold-ink">TEST</span>}</p>
+        </div>
+        <span className={cn("rounded-full px-3 py-1 text-[0.8rem] font-semibold", st.cls)}>{st.label}</span>
+      </div>
+      <p className="mt-3 mb-0 text-[1.05rem] font-semibold text-ink">{o.name}</p>
+      <a href={"tel:" + o.phone.replace(/[^\d+]/g, "")} className="inline-flex min-h-9 items-center gap-1.5 text-[0.95rem] text-ink-soft underline-offset-2 hover:underline">
+        <IconPhone size={16} stroke={1.6} aria-hidden="true" /> {o.phone}
+      </a>
+      <ul className="m-0 mt-3 list-none border-t border-ink/10 p-0 pt-2">
+        {o.items.map((l, i) => (
+          <li key={i} className="flex justify-between gap-3 py-1 text-[1rem]">
+            <span><strong className="tabular-nums">{l.qty} ×</strong> {l.name}</span>
+            <span className="text-ink-soft tabular-nums">{cash(l.amount)}</span>
+          </li>
+        ))}
+      </ul>
+      {o.notes && <p className="mt-2 mb-0 rounded-lg bg-gold/18 px-3 py-2 text-[0.95rem] text-ink"><strong>Note:</strong> {o.notes}</p>}
+      <p className="mt-3 mb-0 flex justify-between border-t border-ink/10 pt-2 text-[0.95rem] text-ink-soft">
+        <span>{o.test ? "Test: not charged" : "Paid online"}{o.tip > 0 ? ` · tip ${cash(o.tip)}` : ""}</span>
+        <strong className="text-ink tabular-nums">{cash(o.total)}</strong>
+      </p>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        {o.status === "new" && <Btn kind="gold" disabled={busy} onClick={() => set("ready")} className="flex-1">Ready · email customer</Btn>}
+        {o.status === "ready" && <Btn kind="dark" disabled={busy} onClick={() => set("picked_up")} className="flex-1">Picked up</Btn>}
+        {(o.status === "picked_up" || o.status === "cancelled") && <Btn kind="light" disabled={busy} onClick={() => set(o.status === "cancelled" ? "new" : "ready")}>Undo</Btn>}
+        <Btn kind="light" aria-expanded={ticket} onClick={() => setTicket((t) => !t)}><IconReceipt size={18} stroke={1.6} /> Ticket</Btn>
+      </div>
+      {ticket && (
+        <div className="mt-3">
+          <pre className="m-0 overflow-x-auto rounded-lg bg-paper p-3.5 font-mono text-[0.78rem] leading-relaxed text-ink">{o.ticket.join("\n")}</pre>
+          <div className="mt-2 flex flex-wrap justify-between gap-2">
+            <Btn kind="light" onClick={() => onPrint(o.ticket)}><IconPrinter size={18} stroke={1.6} /> Print</Btn>
+            {o.status !== "cancelled" && o.status !== "picked_up" && (
+              <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Cancel order ${o.number} for ${o.name}? Call the customer to let them know.`)) set("cancelled"); }}>Cancel order</Btn>
+            )}
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}

@@ -1,0 +1,79 @@
+/*
+ * Online pickup orders (src/lib/pickup.js): the pickup menu, which times can
+ * be chosen, and the totals. December 2026 is Pacific Standard Time (UTC-8).
+ * Run with: npm run test:unit
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { PERFETTO as D } from "../../src/lib/menu-data.js";
+import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug } from "../../src/lib/pickup.js";
+
+const at = (local) => new Date(local + "-08:00");
+const times = (r) => r.slots.map((s) => s.time);
+
+test("pickup menu: priced dishes only, no alcohol, tonight's special first", () => {
+  const menu = pickupMenu(D, { special: { name: "Osso Buco", desc: "Braised veal shank", price: 32 } });
+  const items = menu.flatMap((s) => s.items);
+  assert.equal(menu[0].id, "special");
+  assert.equal(items[0].name, "Osso Buco");
+  assert.ok(items.some((i) => i.name === "Bolognese Lasagna" && i.price === 26));
+  assert.ok(!items.some((i) => /Chianti|Imported Beer|House Wine|Prosecco/.test(i.name)), "no alcohol");
+  assert.ok(!items.some((i) => i.name === "Tiramisu"), "no unpriced dishes");
+  assert.ok(items.some((i) => i.name === "Fresh Cinnamon Iced Tea"), "soft drinks stay");
+  assert.equal(slug("Chicken a la Cacciatore"), "chicken-a-la-cacciatore");
+});
+
+test("pickup times: 4:30 to 7:30 every 15 minutes, at least 30 minutes out", () => {
+  let r = pickupSlots(D, {}, at("2026-12-01T15:00")); // Tuesday afternoon
+  assert.equal(r.open, true);
+  assert.equal(times(r)[0], "16:30");
+  assert.equal(times(r).at(-1), "19:30");
+  assert.equal(r.slots.length, 13);
+  assert.equal(r.slots[0].label, "4:30 PM");
+  r = pickupSlots(D, {}, at("2026-12-01T18:01"));
+  assert.equal(times(r)[0], "18:45");
+  r = pickupSlots(D, {}, at("2026-12-01T19:10"));
+  assert.equal(r.reason, "done");
+  assert.match(r.message, /opens again tomorrow at 4:30 PM/);
+});
+
+test("closed days, pause, busy mode, special hours and full slots", () => {
+  let r = pickupSlots(D, {}, at("2026-12-06T15:00")); // Sunday
+  assert.equal(r.reason, "closed");
+  assert.match(r.message, /Tuesday at 4:30 PM/);
+  r = pickupSlots(D, { paused: true }, at("2026-12-01T15:00"));
+  assert.equal(r.reason, "paused");
+  r = pickupSlots(D, { busyMinutes: 60 }, at("2026-12-01T17:00"));
+  assert.equal(times(r)[0], "18:00");
+  assert.match(r.readyText, /60 minutes/);
+  const xmas = { closures: [{ id: "a", start: "2026-12-24", type: "hours", open: "16:30", close: "18:00" }, { id: "b", start: "2026-12-25", end: "2026-12-26", type: "closed" }] };
+  r = pickupSlots(D, xmas, at("2026-12-24T15:00"));
+  assert.equal(times(r).at(-1), "17:30");
+  r = pickupSlots(D, xmas, at("2026-12-26T15:00"));
+  assert.equal(r.reason, "closed");
+  assert.match(r.message, /Tuesday/);
+  r = pickupSlots(D, { slotLimit: 2, counts: { "16:30": 2, "16:45": 1 } }, at("2026-12-01T15:00"));
+  assert.deepEqual(r.slots.slice(0, 2).map((s) => s.full), [true, false]);
+});
+
+test("closures fold into the schedule for the open/closed line", () => {
+  const s = liveSchedule(D.info.schedule, { closures: [{ start: "2026-12-24", type: "hours", open: "16:30", close: "18:00" }, { start: "2026-12-25", end: "2026-12-27", type: "closed" }] });
+  assert.deepEqual(s.hours["2026-12-24"], { open: "16:30", close: "18:00" });
+  assert.ok(["2026-12-25", "2026-12-26", "2026-12-27"].every((d) => s.closed.includes(d)));
+  assert.equal(hoursOn("2026-12-07", D.info.schedule, { closures: [{ start: "2026-12-07", type: "hours", open: "12:00", close: "15:00" }] }).open, "12:00", "special hours can open a Monday");
+});
+
+test("totals: subtotal, 8.25% tax in whole cents, tip, sold-out dishes refused", () => {
+  const r = pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 2 }, { id: "caesar-salad", qty: 1 }], { kind: "percent", value: 18 });
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.subtotal, 66);
+  assert.equal(r.tax, 5.45);
+  assert.equal(r.tip, 11.88);
+  assert.equal(r.total, 83.33);
+  assert.equal(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 1 }], { kind: "amount", value: 5 }).total, 33.15);
+  assert.equal(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 1 }], { kind: "percent", value: 99 }).tip, 0, "only the offered tip percents");
+  const sold = pickupTotals(D, { soldOut: ["bolognese-lasagna"] }, [{ id: "bolognese-lasagna", qty: 1 }], null);
+  assert.match(sold.problems[0], /sold out/);
+  assert.match(pickupTotals(D, {}, [{ id: "house-wine", qty: 1 }], null).problems[0], /isn't on tonight's menu/);
+  assert.match(pickupTotals(D, {}, [{ id: "caesar-salad", qty: 0 }], null).problems[0], /between 1 and 20/);
+});

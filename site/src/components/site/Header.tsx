@@ -5,18 +5,19 @@ import { buttonVariants } from "@/components/ui/button";
 import OpenStatus, { type Schedule } from "./OpenStatus";
 import { asset, cn } from "@/lib/utils";
 
-type Page = "home" | "order" | "events" | "notfound" | "legal";
+type Page = "home" | "order" | "events" | "pickup" | "notfound" | "legal";
 
 /**
  * Fixed header. On the home page it starts clear over the hero photo and turns
  * solid once you scroll; on every page it tucks away while you scroll down and
  * comes back when you scroll up. Phones get a full-height menu (shadcn Sheet).
  */
-export default function Header({ page, schedule, phone, phoneHref }: { page: Page; schedule: Schedule; phone: string; phoneHref: string }) {
+export default function Header({ page, schedule, phone, phoneHref, pickup }: { page: Page; schedule: Schedule; phone: string; phoneHref: string; pickup?: string }) {
   const home = page === "home";
   const onHome = (hash: string) => (home ? hash : asset("") + hash);
   const links = [
     { label: "Menu", href: onHome("#menu") },
+    ...(pickup ? [{ label: "Order pickup", href: pickup, current: page === "pickup" }] : []),
     { label: page === "order" ? "Catering info" : "Catering", href: onHome("#catering") },
     { label: "Private events", href: asset("events"), current: page === "events" },
     { label: "Visit", href: onHome("#visit") },

@@ -7,7 +7,7 @@ import { asset } from "@/lib/utils";
 const { info } = D;
 ---
 <Layout page="legal" title="Terms of Use | Perfetto Italian Restaurant" description="Terms for using the Perfetto Italian Restaurant website, catering requests and pickup orders.">
-  <LegalPage title="Terms of use" updated="December 2, 2026">
+  <LegalPage title="Terms of use" updated="December 3, 2026">
     <p>These terms apply when you use the Perfetto Italian Restaurant website, send us a catering order or private event request, or place a pickup order. By using the site, you agree to them. Our <a href={asset("privacy")}>privacy policy</a> explains how we handle your information.</p>
 
     <h2>Menu, prices and photos</h2>
@@ -27,7 +27,14 @@ const { info } = D;
     <p>Sending an event request does not book the restaurant. Your date is held once we have agreed on the details and received any deposit we ask for. An 18% gratuity is added for parties of 8 or more.</p>
 
     <h2>Pickup orders</h2>
-    <p>Call us at <a href={info.phoneHref}>{info.phone}</a> to place a pickup order. To change or cancel it, call before we start preparing it. Once we have started cooking, we may not be able to cancel or refund it. Please pick up at the time we give you.</p>
+    <ul>
+      <li>You can order pickup on our <a href={asset("pickup")}>pickup page</a> or by calling <a href={info.phoneHref}>{info.phone}</a>. Online orders are for pickup the same evening, at a time you choose from the ones offered.</li>
+      <li>Your order is placed when you see its order number. We email you a confirmation, and another email when it's ready. Please pick up at your chosen time; ready times can run a little later on busy nights.</li>
+      <li>Prices on the pickup page include the dishes only. Sales tax is added, and a tip is up to you. Wine and beer are not sold online.</li>
+      <li>If a dish runs out after you order, we will call you to offer a substitute or a refund for that dish.</li>
+      <li>To change or cancel, call us before we start preparing your order. Once we have started cooking, we may not be able to cancel or refund it.</li>
+      <li>Until online payment is connected, online orders are test orders: no card is charged, and we may not prepare them. We'll remove this note when payment goes live.</li>
+    </ul>
 
     <h2>Food allergies</h2>
     <p>Our kitchen handles wheat, milk, eggs, nuts, shellfish and other common allergens. Tell us about any allergy when you order. We will do our best to help, but we cannot guarantee that any dish is free of allergens.</p>
@@ -36,7 +43,7 @@ const { info } = D;
     <p>Wine and beer are served only to guests 21 and older with valid ID, as California law requires.</p>
 
     <h2>Using this website</h2>
-    <p>Please use the site only for its intended purpose: learning about Perfetto and contacting us. Do not send false orders, try to disrupt the site, or copy its content, photos or design for commercial use. The site is provided as is. We work to keep it accurate and available, but we are not responsible for interruptions, errors, or the content of other websites we link to.</p>
+    <p>Please use the site only for its intended purpose: learning about Perfetto, ordering, and contacting us. Do not send false orders, try to disrupt the site, or copy its content, photos or design for commercial use. The site is provided as is. We work to keep it accurate and available, but we are not responsible for interruptions, errors, or the content of other websites we link to.</p>
 
     <h2>Limit of liability</h2>
     <p>To the extent the law allows, our responsibility for any order is limited to the amount you paid for it.</p>

@@ -42,19 +42,12 @@ const magnet = { padding: 50, strength: 4, max: 14, class: "max-[560px]:flex-aut
 
   <div class="absolute inset-x-0 bottom-[140px] z-[3] max-[900px]:bottom-[120px]">
     <div class="container-site">
-      {notice && (
-        <p class="hero-rise mb-6" style="--d:.6s" data-notice-until={notice.until}>
-          {notice.href ? (
-            <a href={notice.href} class="inline-flex items-center gap-2.5 rounded-full border border-gold/45 bg-night/55 py-1.5 pr-4 pl-3 text-[0.86rem] text-cream no-underline backdrop-blur-sm transition-colors hover:border-gold hover:bg-night/75">
-              <span class="size-1.5 rounded-full bg-gold" aria-hidden="true"></span>{notice.text}<span aria-hidden="true" class="text-gold-2">→</span>
-            </a>
-          ) : (
-            <span class="inline-flex items-center gap-2.5 rounded-full border border-gold/45 bg-night/55 py-1.5 pr-4 pl-3 text-[0.86rem] text-cream backdrop-blur-sm">
-              <span class="size-1.5 rounded-full bg-gold" aria-hidden="true"></span>{notice.text}
-            </span>
-          )}
-        </p>
-      )}
+      {/* The kitchen app can change or remove this (site.ts); it shows once that's known */}
+      <p class="hero-rise mb-6" style="--d:.6s" data-live-notice data-notice-until={notice?.until} hidden={!notice}>
+        <a href={notice?.href || undefined} class="hero-notice inline-flex items-center gap-2.5 rounded-full border border-gold/45 bg-night/55 py-1.5 pr-4 pl-3 text-[0.86rem] text-cream no-underline backdrop-blur-sm transition-colors [&[href]]:hover:border-gold [&[href]]:hover:bg-night/75">
+          <span class="size-1.5 rounded-full bg-gold" aria-hidden="true"></span><span data-notice-text>{notice?.text}</span><span aria-hidden="true" class="text-gold-2" hidden={!notice?.href} data-notice-arrow>→</span>
+        </a>
+      </p>
       <p class="eyebrow hero-rise mb-6 text-gold-2 max-[560px]:tracking-[0.16em]" style="--d:.75s">Family owned · Downtown Tehachapi</p>
       <h1 class="display-1 mb-6">
         <span class="hero-line" style="--d:.25s"><span>Homemade Italian</span></span>

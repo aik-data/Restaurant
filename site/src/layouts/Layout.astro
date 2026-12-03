@@ -13,7 +13,7 @@ import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
 interface Props {
   title: string;
   description: string;
-  page: "home" | "order" | "events" | "notfound" | "legal";
+  page: "home" | "order" | "events" | "pickup" | "notfound" | "legal";
   /** The largest photo above the fold, preloaded so it shows sooner */
   lcp?: Pic;
   /** false for pages that shouldn't name a canonical address (the 404 page) */
@@ -21,6 +21,8 @@ interface Props {
 }
 const { title, description, page, lcp, canonical = true } = Astro.props;
 const home = page === "home";
+// Online pickup ordering: "pickup" = the site's own page, a full URL = someone else's
+const pickup = D.info.orderOnline ? (/^https?:/.test(D.info.orderOnline) ? D.info.orderOnline : asset(D.info.orderOnline)) : "";
 const directions = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(D.info.mapsQuery);
 const share = await pic("img/hero-pasta.jpg", [1200], 78, "jpg");
 const shareUrl = new URL(share.src, Astro.site).href;
@@ -102,7 +104,7 @@ const ld = {
       </div>
     )}
 
-    <Header client:load page={page} schedule={D.info.schedule} phone={D.info.phone} phoneHref={D.info.phoneHref} />
+    <Header client:load page={page} schedule={D.info.schedule} phone={D.info.phone} phoneHref={D.info.phoneHref} pickup={pickup} />
 
     <main id="main">
       <slot />
