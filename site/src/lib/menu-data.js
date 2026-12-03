@@ -32,9 +32,9 @@ export const PERFETTO = {
     // Where catering orders and private event requests are emailed, and where a
     // customer's reply to their confirmation goes. Several: separate with commas.
     orderEmail: "eatperfetto@gmail.com",
-    // Where the catering order form sends requests (the email backend).
-    // Leave empty until the backend is set up: the form then shows a preview instead of sending.
-    cateringEndpoint: "",
+    // The email backend that the catering and event forms send to (the Cloudflare
+    // Worker in worker/). Empty = the forms show a preview instead of sending.
+    cateringEndpoint: "https://perfetto-catering.eatperfetto.workers.dev",
     mapsQuery: "Perfetto Italian Restaurant, 209 S Green St, Tehachapi, CA 93561",
     hours: [
       { days: "Tuesday – Saturday", time: "4:30 – 8:00 PM" },

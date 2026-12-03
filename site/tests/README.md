@@ -23,7 +23,7 @@ From the `site` folder:
 ```sh
 npm ci
 npx playwright install chromium   # first time only
-npm test                          # unit tests, both builds, browser tests
+npm test                          # unit tests, the builds, browser tests
 ```
 
 `npm run test:unit` runs only the fast unit tests. The browser tests use

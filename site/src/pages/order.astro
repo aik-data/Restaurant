@@ -9,7 +9,9 @@ import { asset } from "@/lib/utils";
 // Sits under a dark overlay, so it can be lighter than the other photos
 const photo = await pic(D.media.catering.src, [480, 768, 1280, 1920], 60);
 // A test build can point the forms somewhere else: PUBLIC_CATERING_ENDPOINT=... npm run build
-const endpoint = import.meta.env.PUBLIC_CATERING_ENDPOINT || D.info.cateringEndpoint;
+// PUBLIC_CATERING_ENDPOINT overrides the address for test builds ("none" = preview mode)
+const override = import.meta.env.PUBLIC_CATERING_ENDPOINT;
+const endpoint = override === "none" ? "" : override || D.info.cateringEndpoint;
 const steps = ["Event details", "Package & dishes", "Trays & extras", "Pickup or delivery", "Your info"];
 ---
 <Layout

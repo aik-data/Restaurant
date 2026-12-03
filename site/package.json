@@ -10,7 +10,8 @@
     "test:unit": "node --test tests/unit/*.test.mjs",
     "build:test": "PUBLIC_CATERING_ENDPOINT=http://localhost:8787/ astro build --outDir dist-test",
     "test:e2e": "playwright test",
-    "test": "npm run test:unit && npm run build && npm run build:test && npm run test:e2e"
+    "test": "npm run test:unit && npm run build && npm run build:test && npm run build:nomail && npm run test:e2e",
+    "build:nomail": "PUBLIC_CATERING_ENDPOINT=none astro build --outDir dist-nomail"
   },
   "dependencies": {
     "@astrojs/react": "^7.1.9",

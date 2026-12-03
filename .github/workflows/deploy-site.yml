@@ -59,6 +59,9 @@ jobs:
       - name: Build a test copy (forms send to a local test server)
         run: npm run build:test
 
+      - name: Build a copy with no email backend (for the preview-mode tests)
+        run: npm run build:nomail
+
       - name: Install the test browser
         run: npx playwright install --with-deps chromium
 

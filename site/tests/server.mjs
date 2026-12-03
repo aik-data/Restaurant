@@ -1,7 +1,7 @@
 /*
  * Test servers for the browser tests (started by playwright.config.ts):
  *   :8788  the test build (dist-test, forms send to the Worker below), at /Restaurant/ like GitHub Pages
- *   :8789  the normal build (dist, forms in preview mode)
+ *   :8789  a copy built with no email backend (dist-nomail, forms in preview mode)
  *   :8787  the real email Worker (worker/src/index.js) with a fake email service:
  *          emails are kept in memory instead of sent. GET /__sent lists them,
  *          POST /__reset clears them.
@@ -75,4 +75,4 @@ function site(root, port) {
     .listen(port, () => console.log(`serving ${path.basename(root)} on :${port}`));
 }
 site(path.resolve(here, "../dist-test"), 8788);
-site(path.resolve(here, "../dist"), 8789);
+site(path.resolve(here, "../dist-nomail"), 8789);

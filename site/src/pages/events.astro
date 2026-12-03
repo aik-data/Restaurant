@@ -8,7 +8,9 @@ import { asset } from "@/lib/utils";
 
 // Sits under a dark overlay, so it can be lighter than the other photos
 const photo = await pic(D.media.events.src, [480, 768, 1280, 1920, 2400], 60);
-const endpoint = import.meta.env.PUBLIC_CATERING_ENDPOINT || D.info.cateringEndpoint;
+// PUBLIC_CATERING_ENDPOINT overrides the address for test builds ("none" = preview mode)
+const override = import.meta.env.PUBLIC_CATERING_ENDPOINT;
+const endpoint = override === "none" ? "" : override || D.info.cateringEndpoint;
 const perks = [
   { title: "Our dining room, your party", text: "Reserve a section, or ask about having the restaurant to yourselves on Sundays and Mondays." },
   { title: "Menus your way", text: "Family-style platters, a buffet, or a set menu built from our dinner favorites." },
