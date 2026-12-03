@@ -23,7 +23,7 @@ const { slides, phoneHref, notice } = Astro.props;
 const PANS = [["-2%", "-1.5%"], ["2%", "-1%"], ["-1.5%", "1.5%"], ["1.5%", "1%"]];
 const magnet = { padding: 50, strength: 4, max: 14, class: "max-[560px]:flex-auto", innerClass: "max-[560px]:[&>a]:w-full" };
 ---
-<section id="hero" aria-label="Perfetto Italian Restaurant" class="relative h-svh min-h-[640px] overflow-hidden bg-night text-cream" data-hero>
+<section id="hero" aria-label="Perfetto Italian Restaurant" class="relative flex min-h-[max(640px,100svh)] flex-col justify-end overflow-hidden bg-night text-cream" data-hero>
   <div class="absolute inset-0">
     {slides.map((s, i) => {
       const [kx, ky] = PANS[i % PANS.length];
@@ -40,23 +40,24 @@ const magnet = { padding: 50, strength: 4, max: 14, class: "max-[560px]:flex-aut
   </div>
   <div class="hero-shade pointer-events-none absolute inset-0 z-[2]"></div>
 
-  <div class="absolute inset-x-0 bottom-[140px] z-[3] max-[900px]:bottom-[120px]">
+  {/* In the page flow (not pinned to the bottom), so on a short phone screen the hero grows instead of sliding under the header */}
+  <div class="relative z-[3] pt-[calc(var(--header-h)+24px)] pb-[140px] max-[900px]:pt-[calc(var(--header-h)+16px)] max-[900px]:pb-[104px]">
     <div class="container-site">
       {/* The kitchen app can change or remove this (site.ts); it shows once that's known */}
-      <p class="hero-rise mb-6" style="--d:.6s" data-live-notice data-notice-until={notice?.until} hidden={!notice}>
+      <p class="hero-rise mb-6 max-[560px]:mb-4" style="--d:.6s" data-live-notice data-notice-until={notice?.until} hidden={!notice}>
         <a href={notice?.href || undefined} class="hero-notice inline-flex items-center gap-2.5 rounded-full border border-gold/45 bg-night/55 py-1.5 pr-4 pl-3 text-[0.86rem] text-cream no-underline backdrop-blur-sm transition-colors [&[href]]:hover:border-gold [&[href]]:hover:bg-night/75">
           <span class="size-1.5 rounded-full bg-gold" aria-hidden="true"></span><span data-notice-text>{notice?.text}</span><span aria-hidden="true" class="text-gold-2" hidden={!notice?.href} data-notice-arrow>→</span>
         </a>
       </p>
-      <p class="eyebrow hero-rise mb-6 text-gold-2 max-[560px]:tracking-[0.16em]" style="--d:.75s">Family owned · Downtown Tehachapi</p>
-      <h1 class="display-1 mb-6">
+      <p class="eyebrow hero-rise mb-6 text-gold-2 max-[560px]:mb-4 max-[560px]:tracking-[0.16em]" style="--d:.75s">Family owned · Downtown Tehachapi</p>
+      <h1 class="display-1 mb-6 max-[560px]:mb-4">
         <span class="hero-line" style="--d:.25s"><span>Homemade Italian</span></span>
         <span class="hero-line" style="--d:.4s"><span><em class="text-gold-2">in Downtown Tehachapi.</em></span></span>
       </h1>
       <p class="hero-rise max-w-[33rem] text-[1.15rem] text-cream/85" style="--d:.75s">
         Fresh pasta, lamb, seafood and the lasagna everyone talks about. Dinner Tuesday through Saturday.
       </p>
-      <div class="hero-rise mt-8 flex flex-wrap gap-3.5" style="--d:.9s">
+      <div class="hero-rise mt-8 flex flex-wrap gap-3.5 max-[560px]:mt-6" style="--d:.9s">
         <Magnet {...magnet}>
           <a class={buttonVariants({ variant: "gold" })} href={phoneHref}>Reserve a table</a>
         </Magnet>

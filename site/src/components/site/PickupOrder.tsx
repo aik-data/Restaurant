@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { cash, money } from "@/lib/format";
 import { asset, cn } from "@/lib/utils";
-import { Field, FormMessage, Section, Stepper, SummaryCard, fieldInvalid, inputClass } from "./form-kit";
+import { Field, FormMessage, Section, Stepper, SummaryCard, fieldInvalid, headerHeight, inputClass, scrollUnderHeader } from "./form-kit";
 import { MobileTotal } from "./order/EstimateCard";
 
 const DRAFT_KEY = "perfetto-pickup-draft";
@@ -126,7 +126,8 @@ export default function PickupOrder() {
     setInvalid(bad);
     if (!items.length) {
       setMsg({ kind: "err", body: "Add at least one dish to your order.", cause: "items" });
-      document.getElementById("pickup-menu")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      const menuEl = document.getElementById("pickup-menu");
+      if (menuEl) scrollUnderHeader(menuEl, 8, true);
       return;
     }
     if (totals.problems.length) { setMsg({ kind: "err", body: totals.problems[0] }); return; }
@@ -182,6 +183,10 @@ export default function PickupOrder() {
           )}
 
           <Section n={1} title="Choose your dishes">
+            {/* "Place order" with nothing in it brings you here, so say why here too (the summary is further down on phones) */}
+            {msg?.cause === "items" && (
+              <p className="mb-3 rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3 text-[0.95rem] text-ink">Add at least one dish to your order first.</p>
+            )}
             <MenuPager menu={menu} cart={cart} onQty={setQty} />
           </Section>
 
@@ -309,24 +314,77 @@ export default function PickupOrder() {
 }
 
 /**
- * The pickup menu, one section at a time: swipe left and right (or use the
- * tabs, the arrows, or "Next") to move between Appetizers, Salads, Entrées...
- * The tabs stay in view while you scroll down a long section.
+ * The pickup menu, one section at a time. Swipe left or right and the
+ * section follows your finger, then always settles on a whole section. The
+ * tabs, the arrows (computers), the keyboard and "Next" do the same. The tabs
+ * stay in view while you scroll down a long section, and moving to another
+ * section starts at its top.
+ *
+ * The sliding is done here rather than with the browser's scroll snapping,
+ * which on iPhones can stop half-way between two sections.
  */
 function MenuPager({ menu, cart, onQty }: { menu: MenuSection[]; cart: Record<string, number>; onQty: (id: string, q: number) => void }) {
   const [active, setActive] = useState(0);
   const [height, setHeight] = useState<number>();
   const wrap = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const panels = useRef<(HTMLDivElement | null)[]>([]);
+  const at = useRef(0); // the section showing, or the one the track is sliding to
+  const shownId = useRef(menu[0]?.id);
+  const swiped = useRef(false); // a swipe just ended: it mustn't also tap the dish under the finger
   const reduce = useReducedMotion();
-  const first = useRef(true);
+  const count = menu.length;
 
-  // Tonight's special can come and go; keep the current tab in range
-  useEffect(() => { if (active > menu.length - 1) setActive(Math.max(0, menu.length - 1)); }, [menu.length, active]);
+  /** Put the track at section i, sliding over `ms` (0: jump) */
+  const place = (i: number, ms: number) => {
+    const t = track.current;
+    const v = viewport.current;
+    if (!t || !v) return;
+    t.style.transition = ms > 0 ? `transform ${ms}ms cubic-bezier(0.25, 1, 0.5, 1)` : "none";
+    t.style.transform = `translate3d(${-i * v.clientWidth}px, 0, 0)`;
+  };
+  /** Show section `to`. If you'd scrolled down past the top of the menu, the new section starts at its top. */
+  const go = (to: number, ms = 380) => {
+    const i = Math.max(0, Math.min(count - 1, to));
+    place(i, reduce ? 0 : ms);
+    if (i === at.current) return;
+    at.current = i;
+    shownId.current = menu[i]?.id;
+    setActive(i);
+    const w = wrap.current;
+    if (w && w.getBoundingClientRect().top < headerHeight() + 4) scrollUnderHeader(w, 8);
+  };
+  const goRef = useRef(go);
+  goRef.current = go;
+  const focusTab = (i: number) => tabs.current?.querySelector<HTMLElement>(`[data-tab="${i}"]`)?.focus({ preventScroll: true });
 
-  // The track is as tall as the section showing, so short sections don't leave a gap
+  // Tonight's special can appear or go away while the page is open: stay on the same section
+  const ids = menu.map((s) => s.id).join();
+  useLayoutEffect(() => {
+    let i = menu.findIndex((s) => s.id === shownId.current);
+    if (i < 0) i = Math.min(at.current, count - 1);
+    if (i !== at.current) { at.current = i; setActive(i); }
+    place(i, 0);
+    shownId.current = menu[i]?.id;
+  }, [ids]);
+
+  // Phone turned sideways or the window resized: keep the same section lined up
+  useEffect(() => {
+    const v = viewport.current;
+    if (!v) return;
+    let width = v.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (v.clientWidth === width) return; // only the height changed (it follows the section)
+      width = v.clientWidth;
+      place(at.current, 0);
+    });
+    ro.observe(v);
+    return () => ro.disconnect();
+  }, []);
+
+  // As tall as the section showing, so a short section doesn't leave a gap
   useLayoutEffect(() => {
     const p = panels.current[active];
     if (!p) return;
@@ -334,42 +392,117 @@ function MenuPager({ menu, cart, onQty }: { menu: MenuSection[]; cart: Record<st
     const ro = new ResizeObserver(() => setHeight(p.offsetHeight));
     ro.observe(p);
     return () => ro.disconnect();
-  }, [active, menu]);
+  }, [active, ids]);
 
-  // A new section: its tab slides into view, and the page goes back to the section's top if you'd scrolled past it
+  // The current tab slides into the middle of the tab row
   useEffect(() => {
-    if (first.current) { first.current = false; return; }
     const row = tabs.current;
     const tab = row?.querySelector<HTMLElement>(`[data-tab="${active}"]`);
-    if (row && tab) row.scrollTo({ left: tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2, behavior: reduce ? "auto" : "smooth" });
-    if (wrap.current && wrap.current.getBoundingClientRect().top < 0) wrap.current.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    if (row && tab && row.scrollWidth > row.clientWidth) {
+      row.scrollTo({ left: tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2, behavior: reduce ? "auto" : "smooth" });
+    }
   }, [active, reduce]);
 
-  const go = (i: number) => {
-    const el = track.current;
-    if (!el || i < 0 || i >= menu.length) return;
-    setActive(i);
-    el.scrollTo({ left: i * el.clientWidth, behavior: reduce ? "auto" : "smooth" });
-  };
-  // Swiping: whichever section is mostly in view is the current one
-  const onScroll = () => {
-    const el = track.current;
-    if (!el) return;
-    const i = Math.round(el.scrollLeft / el.clientWidth);
-    if (i !== active && i >= 0 && i < menu.length) setActive(i);
-  };
+  // Swiping with a finger. Up-and-down movement is left to the page; sideways movement drags the sections.
+  useEffect(() => {
+    const v = viewport.current;
+    const t = track.current;
+    if (!v || !t) return;
+    let mode: "" | "x" | "y" = "";
+    let x0 = 0, y0 = 0, lastX = 0, lastT = 0, vx = 0, base = 0, width = 1, from = 0;
+    const offset = () => {
+      const m = getComputedStyle(t).transform;
+      return m && m !== "none" ? new DOMMatrixReadOnly(m).m41 : 0;
+    };
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length > 1) { mode = "y"; return; } // two fingers: zooming
+      const p = e.touches[0];
+      x0 = lastX = p.clientX;
+      y0 = p.clientY;
+      lastT = e.timeStamp;
+      vx = 0;
+      mode = "";
+      swiped.current = false;
+    };
+    const onMove = (e: TouchEvent) => {
+      if (mode === "y" || e.touches.length !== 1) return;
+      const p = e.touches[0];
+      const dx = p.clientX - x0;
+      const dy = p.clientY - y0;
+      if (!mode) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (Math.abs(dy) >= Math.abs(dx)) { mode = "y"; return; }
+        mode = "x";
+        swiped.current = true;
+        width = v.clientWidth || 1;
+        from = at.current;
+        base = offset(); // catch the track wherever it is, even mid-slide
+        t.style.transition = "none";
+      }
+      if (e.cancelable) e.preventDefault(); // keep the page still while swiping sideways
+      const dt = e.timeStamp - lastT;
+      if (dt > 0) vx = 0.7 * ((p.clientX - lastX) / dt) + 0.3 * vx;
+      lastX = p.clientX;
+      lastT = e.timeStamp;
+      const min = -(count - 1) * width;
+      let x = base + dx;
+      if (x > 0) x /= 3; // stretchy at the first and last section
+      else if (x < min) x = min + (x - min) / 3;
+      t.style.transform = `translate3d(${x}px, 0, 0)`;
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (mode !== "x") { if (!e.touches.length) mode = ""; return; }
+      mode = "";
+      if (e.timeStamp - lastT > 100) vx = 0; // held still before letting go: not a flick
+      const x = offset();
+      const pos = -x / width; // 1.3 = 30% of the way from section 1 to section 2
+      const flick = Math.abs(vx) > 0.25;
+      let to = flick ? (vx < 0 ? Math.floor(pos) + 1 : Math.ceil(pos) - 1) : Math.round(pos);
+      to = Math.max(from - 1, Math.min(from + 1, to)); // one section per swipe
+      to = Math.max(0, Math.min(count - 1, to));
+      const left = Math.abs(-to * width - x);
+      const ms = flick ? left / Math.abs(vx) : 200 + left * 0.5;
+      goRef.current(to, Math.round(Math.min(420, Math.max(200, ms))));
+      window.setTimeout(() => { swiped.current = false; }, 400);
+    };
+    // Trackpads: a sideways two-finger swipe moves one section
+    let acc = 0, locked = false, quiet = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+      e.preventDefault(); // and don't go back a page
+      window.clearTimeout(quiet);
+      quiet = window.setTimeout(() => { locked = false; acc = 0; }, 180);
+      if (locked) return;
+      acc += e.deltaX;
+      if (Math.abs(acc) >= 50) { locked = true; goRef.current(at.current + (acc > 0 ? 1 : -1)); }
+    };
+    v.addEventListener("touchstart", onStart, { passive: true });
+    v.addEventListener("touchmove", onMove, { passive: false });
+    v.addEventListener("touchend", onEnd);
+    v.addEventListener("touchcancel", onEnd);
+    v.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      v.removeEventListener("touchstart", onStart);
+      v.removeEventListener("touchmove", onMove);
+      v.removeEventListener("touchend", onEnd);
+      v.removeEventListener("touchcancel", onEnd);
+      v.removeEventListener("wheel", onWheel);
+      window.clearTimeout(quiet);
+    };
+  }, [count]);
+
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (!step) return;
+    const i = { ArrowRight: active + 1, ArrowLeft: active - 1, Home: 0, End: count - 1 }[e.key];
+    if (i === undefined) return;
     e.preventDefault();
-    const i = Math.min(menu.length - 1, Math.max(0, active + step));
-    go(i);
-    tabs.current?.querySelector<HTMLElement>(`[data-tab="${i}"]`)?.focus();
+    const to = Math.max(0, Math.min(count - 1, i));
+    go(to);
+    focusTab(to);
   };
   const inCart = (s: MenuSection) => s.items.reduce((n, it) => n + (cart[it.id] || 0), 0);
 
   return (
-    <div id="pickup-menu" ref={wrap} className="scroll-mt-[calc(var(--header-h)+8px)]">
+    <div id="pickup-menu" ref={wrap}>
       <div className="below-header sticky z-10 -mx-1 mb-2 flex items-center gap-2 border-b border-border bg-paper/95 px-1 py-3 backdrop-blur-sm">
         <div ref={tabs} role="tablist" aria-label="Menu sections" onKeyDown={onTabKey} className="relative flex min-w-0 flex-1 gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {menu.map((s, i) => {
@@ -407,42 +540,45 @@ function MenuPager({ menu, cart, onQty }: { menu: MenuSection[]; cart: Record<st
           <button type="button" onClick={() => go(active - 1)} disabled={active === 0} aria-label="Previous section" className="grid size-10 cursor-pointer place-items-center rounded-full border border-ink/15 bg-white text-ink hover:border-ink disabled:cursor-default disabled:opacity-35 disabled:hover:border-ink/15">
             <IconChevronLeft size={18} stroke={1.75} />
           </button>
-          <button type="button" onClick={() => go(active + 1)} disabled={active === menu.length - 1} aria-label="Next section" className="grid size-10 cursor-pointer place-items-center rounded-full border border-ink/15 bg-white text-ink hover:border-ink disabled:cursor-default disabled:opacity-35 disabled:hover:border-ink/15">
+          <button type="button" onClick={() => go(active + 1)} disabled={active === count - 1} aria-label="Next section" className="grid size-10 cursor-pointer place-items-center rounded-full border border-ink/15 bg-white text-ink hover:border-ink disabled:cursor-default disabled:opacity-35 disabled:hover:border-ink/15">
             <IconChevronRight size={18} stroke={1.75} />
           </button>
         </div>
       </div>
 
       <div
-        ref={track}
-        onScroll={onScroll}
-        style={height ? { height } : undefined}
-        className="flex snap-x snap-mandatory items-start overflow-x-auto overflow-y-hidden overscroll-x-contain transition-[height] duration-300 ease-out [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        ref={viewport}
+        data-menu-viewport=""
+        onClickCapture={(e) => { if (swiped.current) { e.stopPropagation(); e.preventDefault(); } }}
+        style={{ height, touchAction: "pan-y pinch-zoom" }}
+        className="-mx-1.5 overflow-hidden overscroll-x-contain transition-[height] duration-[250ms] ease-out"
       >
-        {menu.map((s, i) => (
-          <div
-            key={s.id}
-            id={`pm-${s.id}`}
-            ref={(el) => { panels.current[i] = el; }}
-            role="tabpanel"
-            aria-labelledby={`pt-${s.id}`}
-            inert={i !== active}
-            className="w-full shrink-0 snap-start snap-always px-0.5"
-          >
-            <div className="flex items-baseline justify-between gap-4 pt-3">
-              <h3 className={cn("kicker m-0", s.id === "special" && "text-tomato")}>{s.title}</h3>
-              <span className="text-[0.8rem] text-faint [@media(hover:hover)]:hidden" aria-hidden="true">Swipe for more ‹ ›</span>
+        <div ref={track} data-menu-track="" className="flex items-start will-change-transform">
+          {menu.map((s, i) => (
+            <div
+              key={s.id}
+              id={`pm-${s.id}`}
+              ref={(el) => { panels.current[i] = el; }}
+              role="tabpanel"
+              aria-labelledby={`pt-${s.id}`}
+              inert={i !== active}
+              className="w-full shrink-0 px-1.5 pb-2"
+            >
+              <div className="flex items-baseline justify-between gap-4 pt-3">
+                <h3 className={cn("kicker m-0", s.id === "special" && "text-tomato")}>{s.title}</h3>
+                <span className="text-[0.8rem] text-faint [@media(hover:hover)]:hidden" aria-hidden="true">Swipe for more ‹ ›</span>
+              </div>
+              {s.items.map((it) => (
+                <DishRow key={it.id} it={it} qty={cart[it.id] ?? 0} onQty={(q) => onQty(it.id, q)} />
+              ))}
+              {i < count - 1 && (
+                <button type="button" onClick={() => { go(i + 1); focusTab(i + 1); }} className="mt-5 mb-1 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-ink/20 bg-white px-5 text-[0.92rem] font-medium text-ink transition-colors hover:border-ink">
+                  Next: {menu[i + 1].title} <IconArrowRight size={16} stroke={1.75} aria-hidden="true" />
+                </button>
+              )}
             </div>
-            {s.items.map((it) => (
-              <DishRow key={it.id} it={it} qty={cart[it.id] ?? 0} onQty={(q) => onQty(it.id, q)} />
-            ))}
-            {i < menu.length - 1 && (
-              <button type="button" onClick={() => go(i + 1)} className="mt-5 mb-1 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-ink/20 bg-white px-5 text-[0.92rem] font-medium text-ink transition-colors hover:border-ink">
-                Next: {menu[i + 1].title} <IconArrowRight size={16} stroke={1.75} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -476,9 +612,9 @@ function DishRow({ it, qty, onQty }: { it: MenuItem; qty: number; onQty: (q: num
 function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
   const top = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  // Start at the top of the confirmation, wherever the page was scrolled
+  // Start at the top of the confirmation, just under the header, wherever the page was scrolled
   useLayoutEffect(() => {
-    top.current?.scrollIntoView({ block: "start" });
+    if (top.current) scrollUnderHeader(top.current, 24);
     heading.current?.focus({ preventScroll: true });
   }, []);
   return (
@@ -486,7 +622,7 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
       ref={top}
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      className="mx-auto grid max-w-[900px] scroll-mt-[calc(var(--header-h)+24px)] grid-cols-[minmax(0,1fr)_320px] gap-10 max-[860px]:grid-cols-1"
+      className="mx-auto grid max-w-[900px] grid-cols-[minmax(0,1fr)_320px] gap-10 max-[860px]:grid-cols-1"
     >
       <div role="status">
         <p className="mb-2 flex items-center gap-2 text-[0.85rem] font-semibold tracking-[0.14em] text-gold-ink uppercase"><IconCheck size={18} stroke={2.5} /> Pickup order placed{done.test ? " (test)" : ""}</p>

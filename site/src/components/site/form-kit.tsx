@@ -13,6 +13,19 @@ export const inputClass =
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+export const headerHeight = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header-h")) || 0;
+/** Scroll the page so `el` sits `gap` pixels under the site header (a confirmation, a section) */
+export function scrollUnderHeader(el: Element, gap: number, smooth = false) {
+  const top = window.scrollY + el.getBoundingClientRect().top - headerHeight() - gap;
+  if (smooth) return window.scrollTo({ top, behavior: "smooth" });
+  // At once. The page scrolls smoothly by default (CSS), and older iPhones don't know behavior "instant".
+  const root = document.documentElement;
+  const before = root.style.scrollBehavior;
+  root.style.scrollBehavior = "auto";
+  window.scrollTo(0, top);
+  root.style.scrollBehavior = before;
+}
+
 /** Local date two days from today, as YYYY-MM-DD (the earliest bookable day) */
 export function twoDaysOut(from = new Date()) {
   const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 2);

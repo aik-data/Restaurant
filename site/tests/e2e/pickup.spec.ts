@@ -1,7 +1,8 @@
 /* Online pickup ordering (test mode): menu, pickup times, tip, totals and sending. */
+import type { Page } from "@playwright/test";
 import { test, expect, resetEmails, sentEmails, setNow, status } from "./helpers";
 
-const place = (page: import("@playwright/test").Page) => page.getByRole("button", { name: /Place test order/ }).click();
+const place = (page: Page) => page.getByRole("button", { name: /Place test order/ }).click();
 
 test("a pickup order is checked, totaled and sent, and shows its kitchen ticket", async ({ page }) => {
   await resetEmails();
@@ -21,6 +22,8 @@ test("a pickup order is checked, totaled and sent, and shows its kitchen ticket"
 
   await place(page);
   await expect(status(page)).toContainText("Add at least one dish");
+  // ...and next to the menu, where the page takes you
+  await expect(page.getByText("Add at least one dish to your order first.")).toBeInViewport();
 
   // One menu section at a time
   await expect(page.getByRole("tab", { name: "Appetizers" })).toHaveAttribute("aria-selected", "true");
@@ -93,16 +96,92 @@ test("as soon as possible is the default pickup time, and the confirmation and e
   expect(mail[1].html).not.toMatch(/email you when/i);
 });
 
-test("swiping the menu moves between sections", async ({ page }) => {
+/** Where the menu rests: 1.0 = exactly on the second section, 1.4 = stuck between two */
+const menuPosition = (page: Page) =>
+  page.evaluate(() => {
+    const v = document.querySelector<HTMLElement>("[data-menu-viewport]")!;
+    const t = document.querySelector<HTMLElement>("[data-menu-track]")!;
+    return -new DOMMatrixReadOnly(getComputedStyle(t).transform).m41 / v.clientWidth;
+  });
+const selectedTab = (page: Page) => page.getByRole("tab", { selected: true });
+
+/** A finger swipe across the screen (real touch events) */
+async function swipe(page: Page, from: { x: number; y: number }, dx: number, ms = 160) {
+  const cdp = await page.context().newCDPSession(page);
+  const steps = 8;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x, y: from.y }] });
+  for (let i = 1; i <= steps; i++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x + (dx * i) / steps, y: from.y }] });
+    await page.waitForTimeout(ms / steps);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+}
+
+test("phones: swiping the menu always settles on a whole section", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "touch screens");
   await setNow(page);
-  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("pickup");
-  const track = page.locator("#pm-appetizers").locator("..");
-  await track.evaluate((el) => el.scrollTo({ left: el.clientWidth, behavior: "instant" }));
-  await expect(page.getByRole("tab", { name: "Salads" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("button", { name: "Add Caesar Salad" })).toBeInViewport();
+  const box = (await page.locator("[data-menu-viewport]").boundingBox())!;
+  const mid = { x: box.x + box.width * 0.75, y: box.y + 120 };
+
+  await swipe(page, mid, -220);
+  await expect(selectedTab(page)).toHaveText("Salads");
+  await expect.poll(() => menuPosition(page)).toBe(1);
+
+  // A short, slow drag springs back
+  await swipe(page, mid, -80, 700);
+  await expect.poll(() => menuPosition(page)).toBe(1);
+  await expect(selectedTab(page)).toHaveText("Salads");
+
+  // A swipe that starts on a dish's Add button moves the menu, and doesn't add the dish
+  const add = page.getByRole("button", { name: "Add Caesar Salad" });
+  const a = (await add.boundingBox())!;
+  await swipe(page, { x: a.x + a.width / 2, y: a.y + a.height / 2 }, -220);
+  await expect(selectedTab(page)).toHaveText("Entrées");
+  await expect.poll(() => menuPosition(page)).toBe(2);
+  await expect(page.getByRole("tab", { name: /^Salads/ })).toHaveText("Salads");
+
+  await swipe(page, { x: box.x + 40, y: box.y + 120 }, 220);
+  await expect(selectedTab(page)).toHaveText("Salads");
+  await expect.poll(() => menuPosition(page)).toBe(1);
+
+  // Next: Entrées
   await page.getByRole("button", { name: /^Next: Entrées/ }).click();
-  await expect(page.getByRole("tab", { name: "Entrées" })).toHaveAttribute("aria-selected", "true");
+  await expect(selectedTab(page)).toHaveText("Entrées");
+  await expect.poll(() => menuPosition(page)).toBe(2);
+});
+
+test("computers: arrows, keyboard and trackpad move between menu sections", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "mouse and keyboard");
+  await setNow(page);
+  await page.goto("pickup");
+  await page.getByRole("button", { name: "Next section" }).click();
+  await expect(selectedTab(page)).toHaveText("Salads");
+  await expect.poll(() => menuPosition(page)).toBe(1);
+  await page.getByRole("button", { name: "Previous section" }).click();
+  await expect(selectedTab(page)).toHaveText("Appetizers");
+
+  // Keyboard: arrow keys and End move along the tabs
+  await selectedTab(page).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Salads" })).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(selectedTab(page)).toHaveText("Drinks");
+  await page.keyboard.press("Home");
+  await expect(selectedTab(page)).toHaveText("Appetizers");
+
+  // A sideways two-finger trackpad swipe
+  const box = (await page.locator("[data-menu-viewport]").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 100);
+  await page.mouse.wheel(120, 0);
+  await expect(selectedTab(page)).toHaveText("Salads");
+  await expect.poll(() => menuPosition(page)).toBe(1);
+  // Ordinary scrolling still scrolls the page
+  const y = await page.evaluate(() => scrollY);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(y);
+  await expect(selectedTab(page)).toHaveText("Salads");
 });
 
 test("after the last pickup time, online ordering says when it opens again", async ({ page }) => {

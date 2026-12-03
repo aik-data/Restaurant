@@ -48,8 +48,14 @@ test("a full Classic Dinner order is checked, priced and emailed", async ({ page
   await expect(page.locator("aside strong").first()).toHaveText("$1,345", { timeout: 10_000 });
 
   await send(page);
-  await expect(status(page)).toContainText("Thank you! Your request was sent.");
-  await expect(status(page)).toContainText("test@example.com");
+  // A thank-you screen, at the top of the page (not wherever the long form left off)
+  const thanks = page.getByRole("heading", { name: "Thank you, Test!" });
+  await expect(thanks).toBeInViewport();
+  await expect(thanks).toBeFocused();
+  await expect(page.getByRole("status").first()).toContainText("Your request was sent.");
+  await expect(page.getByRole("status").first()).toContainText("test@example.com");
+  await expect(page.locator("main")).toContainText("Team dinner / banquet");
+  await expect(page.locator("main")).toContainText("$1,345");
 
   const mail = await sentEmails();
   expect(mail).toHaveLength(2);
@@ -61,6 +67,7 @@ test("a full Classic Dinner order is checked, priced and emailed", async ({ page
   expect(mail.find((m) => m.to[0] === "test@example.com")).toBeTruthy();
 
   // The form is cleared, and so is the saved draft
+  await page.getByRole("button", { name: "Start another request" }).click();
   await expect(page.locator("#f-guests")).toHaveValue("20");
   await expect(page.locator("#pkg-none")).toHaveAttribute("aria-checked", "true");
   await page.waitForTimeout(600);
@@ -106,7 +113,7 @@ test("trays-only order, and dates too soon are refused", async ({ page }) => {
 
   await page.locator("#f-date").fill(inDays(4));
   await send(page);
-  await expect(status(page)).toContainText("Thank you!");
+  await expect(page.getByRole("heading", { name: "Thank you, Pat!" })).toBeInViewport();
   const mail = await sentEmails();
   expect(mail[0].text).toContain("Bolognese Lasagna");
 });
