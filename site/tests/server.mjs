@@ -6,7 +6,7 @@
  *          and an in-memory database: emails are kept instead of sent.
  *          GET /__sent lists them (GET /__pushes the notifications), POST /__reset clears them and the database,
  *          POST /__now {"now": ISO time} sets the Worker's clock (the browser
- *          tests set the page's clock to match). The kitchen PIN is 246810.
+ *          tests set the page's clock to match). The kitchen app's staff PIN is 246810, the owner PIN 975310.
  */
 import http from "node:http";
 import fs from "node:fs";
@@ -35,6 +35,7 @@ const env = {
   ALLOWED_ORIGINS: "http://localhost:8788",
   DB: fakeD1(),
   KITCHEN_PIN: "246810",
+  OWNER_PIN: "975310",
   PICKUP_MODE: "test",
   // The browser tests' stand-in for a phone's push service (kitchen.spec.ts): notifications to it are recorded at /__pushes
   PUSH_TEST_ORIGIN: "http://localhost:8787",

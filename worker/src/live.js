@@ -4,6 +4,8 @@
  * day they were set, so they reset themselves the next morning.
  * Sold-out dishes stay sold out until someone turns them back on, unless the
  * owners choose "bring sold-out dishes back each morning" (soldOutDaily).
+ * Kitchen staff can only mark a dish "sold out tonight", which always comes
+ * back the next morning (soldOutTonight).
  * Past closures and catering blackout dates drop off on their own.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
@@ -17,11 +19,22 @@ function noticeFrom(settings, today) {
   return { text: n.text, href: n.href || "", until: n.until || "" };
 }
 
-/** The dishes sold out right now: the saved list, or only today's when they come back each morning */
-export function currentSoldOut(settings, today) {
+/** The dishes the owners marked sold out: the saved list, or only today's when they come back each morning */
+export function ownerSoldOut(settings, today) {
   const so = settings.soldOut;
   if (!so || !Array.isArray(so.ids)) return [];
   return settings.soldOutDaily && so.date !== today ? [] : so.ids;
+}
+
+/** The dishes the kitchen marked "sold out tonight": always back the next morning */
+export function tonightSoldOut(settings, today) {
+  const so = settings.soldOutTonight;
+  return so && so.date === today && Array.isArray(so.ids) ? so.ids : [];
+}
+
+/** Every dish sold out right now */
+export function currentSoldOut(settings, today) {
+  return [...new Set([...ownerSoldOut(settings, today), ...tonightSoldOut(settings, today)])];
 }
 
 export async function liveStatus(env, now = new Date()) {

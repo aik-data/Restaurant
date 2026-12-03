@@ -8,7 +8,8 @@
  *   sends           orders and requests sent from each connection, for the hourly limits
  *   requests        catering orders and private event inquiries, for the kitchen app's Catering tab
  *   push_subs       phones that get a notification for each new order or request
- *   vault           keys the Worker makes for itself (the push notification key); never sent out
+ *   vault           keys the Worker makes for itself (the push notification key) and the
+ *                   staff PIN once the owners change it in the app (salted hash); never sent out
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -256,6 +257,11 @@ export async function vaultGet(env, key) {
   const d = await db(env);
   const r = await d.prepare("SELECT value FROM vault WHERE key = ?1").bind(key).first();
   return r ? JSON.parse(r.value) : null;
+}
+
+export async function vaultSet(env, key, value) {
+  const d = await db(env);
+  await d.prepare("INSERT INTO vault (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(key, JSON.stringify(value)).run();
 }
 
 /** Stores a value unless one is already there, and returns whichever is stored (so two at once agree) */

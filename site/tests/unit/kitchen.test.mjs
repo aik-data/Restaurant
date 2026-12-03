@@ -278,3 +278,156 @@ test("without a PIN the kitchen app reports it isn't set up", async () => {
   assert.equal(code, 503);
   assert.match(body.error, /isn't set up yet/);
 });
+
+/* ---------- two PINs: the kitchen view and the owners' ---------- */
+
+const OWNER = "975310";
+const signIn = async (pin, extra = {}, ip) => call("POST", "/kitchen/login", { pin, name: "Rosa", ...extra }, null, ip);
+
+test("until the owner PIN is set, the staff PIN opens everything (as before)", async () => {
+  const [, p] = await signIn("246810");
+  assert.equal(p.role, "owner");
+  const [, st] = await call("GET", "/kitchen/state", null, p.token);
+  assert.equal(st.ownerPin, false, "the owners' settings say the staff aren't kept out yet");
+  assert.match((await act(p.token, { action: "staffPin", pin: "1111" }))[1].error, /Set the owner PIN first/);
+});
+
+test("with an owner PIN: the staff PIN opens the kitchen view, the owner PIN everything", async () => {
+  env.OWNER_PIN = OWNER;
+  const [, k] = await signIn("246810");
+  const [, o] = await signIn(OWNER);
+  assert.equal(k.role, "kitchen");
+  assert.equal(o.role, "owner");
+  assert.ok(k.expires - Date.now() > 179 * 864e5, "the kitchen tablet stays signed in");
+  // Both PINs set the same: the owner PIN wins
+  env.KITCHEN_PIN = OWNER;
+  assert.equal((await signIn(OWNER))[1].role, "owner");
+  env.KITCHEN_PIN = "246810";
+  // A kitchen pass can't be turned into an owner pass by editing it
+  const [payload, sig] = k.token.split(".");
+  const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(payload, "base64url").toString()), r: "owner" })).toString("base64url") + "." + sig;
+  assert.equal((await call("GET", "/kitchen/state", null, forged))[0], 401);
+});
+
+test("the kitchen view: orders without prices or email, upcoming catering without money, no change log", async () => {
+  env.OWNER_PIN = OWNER;
+  await call("POST", "/pickup", order());
+  await call("POST", "/", { eventType: "Holiday party", date: "2026-12-19", guests: "20", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 1 }], extras: [], website: "" }, null, "5.5.5.5");
+  await call("POST", "/", { kind: "event", eventType: "Birthday", date: "2026-12-20", guests: "30", name: "Lee Park", phone: "661-555-0102", email: "lee@example.com", budget: "$2,000", website: "" }, null, "6.6.6.6");
+  const [, k] = await signIn("246810");
+  const [, st] = await call("GET", "/kitchen/state", null, k.token);
+  assert.equal(st.role, "kitchen");
+  const o = st.orders[0];
+  for (const key of ["subtotal", "tax", "tip", "total", "email"]) assert.ok(!(key in o), `no ${key} on a kitchen order`);
+  assert.ok(!("price" in o.items[0]) && !("amount" in o.items[0]));
+  assert.equal(o.items[0].side, "Soup");
+  assert.ok(o.ticket.includes("PAID ONLINE") || o.ticket.includes("TEST ORDER: NOT CHARGED"));
+  assert.ok(!o.ticket.some((l) => /\$|TOTAL|Subtotal|Tip/.test(l)), "no money on the kitchen ticket");
+  assert.ok(o.ticket.some((l) => l.includes("Bolognese Lasagna")));
+  assert.deepEqual(st.log, []);
+  const json = JSON.stringify(st.requests);
+  assert.equal(st.requests.length, 2, "the catering order and the event inquiry");
+  assert.doesNotMatch(json, /sam@example\.com|"total"|"quote"|"amount"|Budget|\$2,000/, "no money, quotes, budgets or email addresses");
+  assert.match(json, /Tuscan/i, "what to make is there");
+  // The owners see it all
+  const [, o2] = await signIn(OWNER);
+  const [, full] = await call("GET", "/kitchen/state", null, o2.token);
+  assert.equal(full.orders[0].total, 83.33);
+  assert.ok(full.orders[0].ticket.some((l) => l.includes("TOTAL")));
+  assert.equal(full.ownerPin, true);
+  assert.match(JSON.stringify(full.requests), /Budget/);
+  assert.ok(full.log.length > 0);
+});
+
+test("kitchen staff can mark ready and picked up, pause, set busy mode and mark sold out tonight; nothing else", async () => {
+  env.OWNER_PIN = OWNER;
+  await call("POST", "/pickup", order());
+  const [, k] = await signIn("246810");
+  let [, st] = await call("GET", "/kitchen/state", null, k.token);
+  const id = st.orders[0].id;
+  assert.equal((await act(k.token, { action: "order.status", id, status: "ready" }))[0], 200);
+  assert.equal((await act(k.token, { action: "order.status", id, status: "picked_up" }))[0], 200);
+  assert.equal((await act(k.token, { action: "pause", value: true }))[0], 200);
+  assert.equal((await act(k.token, { action: "pause", value: false }))[0], 200);
+  assert.equal((await act(k.token, { action: "busy", minutes: 45 }))[0], 200);
+  let code, body;
+  [code, body] = await act(k.token, { action: "order.status", id, status: "cancelled" });
+  assert.equal(code, 403);
+  assert.match(body.error, /Only the owners can cancel/);
+  for (const a of [
+    { action: "soldOut", id: "caesar-salad", value: true },
+    { action: "soldOut.clear" },
+    { action: "special", name: "Osso Buco", price: 32 },
+    { action: "notice", text: "Hi", href: "" },
+    { action: "closure.add", start: "2026-12-24", type: "closed" },
+    { action: "blackout.add", date: "2026-12-24" },
+    { action: "slotLimit", value: 2 },
+    { action: "staffPin", pin: "1234" },
+    { action: "request.status", id: 1, status: "confirmed" },
+  ]) {
+    [code, body] = await act(k.token, a);
+    assert.equal(code, 403, a.action);
+    assert.match(body.error, /Only the owners/);
+  }
+  assert.equal((await call("GET", "/kitchen/history", null, k.token))[0], 403, "no sales");
+  // A cancelled order stays cancelled for the kitchen
+  const [, o] = await signIn(OWNER);
+  await act(o.token, { action: "order.status", id, status: "cancelled" });
+  assert.equal((await act(k.token, { action: "order.status", id, status: "ready" }))[0], 403);
+  assert.equal((await call("GET", "/kitchen/history", null, o.token))[0], 200);
+});
+
+test("sold out tonight: back the next morning; the kitchen can't bring back what the owners took off", async () => {
+  env.OWNER_PIN = OWNER;
+  const [, k] = await signIn("246810");
+  const [, o] = await signIn(OWNER);
+  let [code, st] = await act(k.token, { action: "soldOut.tonight", id: "caesar-salad", value: true });
+  assert.equal(code, 200);
+  assert.deepEqual(st.soldOutTonight, ["caesar-salad"]);
+  assert.ok((await status()).soldOut.includes("caesar-salad"));
+  // A mistake: the kitchen puts it back
+  [, st] = await act(k.token, { action: "soldOut.tonight", id: "caesar-salad", value: false });
+  assert.ok(!(await status()).soldOut.includes("caesar-salad"));
+  // The owners take a dish off (it stays off: "bring back each morning" is off)
+  await act(o.token, { action: "soldOut", id: "bolognese-lasagna", value: true });
+  [code, st] = await act(k.token, { action: "soldOut.tonight", id: "bolognese-lasagna", value: false });
+  assert.equal(code, 400);
+  assert.match(st.error, /only they can put it back/);
+  // Tonight's comes back tomorrow; the owners' stays
+  await act(k.token, { action: "soldOut.tonight", id: "caesar-salad", value: true });
+  env.TEST_NOW = "2026-12-02T18:00:00Z";
+  assert.deepEqual((await status()).soldOut, ["bolognese-lasagna"]);
+  // The owners putting a dish back clears the kitchen's mark too
+  env.TEST_NOW = "2026-12-01T23:00:00Z";
+  await act(o.token, { action: "soldOut", id: "caesar-salad", value: false });
+  assert.ok(!(await status()).soldOut.includes("caesar-salad"));
+});
+
+test("unlocking the owner view on the kitchen tablet: owner PIN only, for an hour", async () => {
+  env.OWNER_PIN = OWNER;
+  let [code, body] = await signIn("246810", { unlock: true });
+  assert.equal(code, 401);
+  assert.match(body.error, /isn't the owner PIN/);
+  [code, body] = await signIn(OWNER, { unlock: true });
+  assert.equal(code, 200);
+  assert.equal(body.role, "owner");
+  assert.ok(body.expires - Date.now() <= 60 * 60_000 && body.expires - Date.now() > 59 * 60_000);
+  const [, st] = await call("GET", "/kitchen/state", null, body.token);
+  assert.match(st.log.find((l) => /Unlocked/.test(l.action)).action, /Unlocked the owner settings/);
+});
+
+test("the owners change the staff PIN: the old one stops working and kitchen devices sign in again", async () => {
+  env.OWNER_PIN = OWNER;
+  const [, k] = await signIn("246810");
+  const [, o] = await signIn(OWNER);
+  assert.match((await act(o.token, { action: "staffPin", pin: "12" }))[1].error, /4 to 8 numbers/);
+  assert.match((await act(o.token, { action: "staffPin", pin: OWNER }))[1].error, /different from the owner PIN/);
+  const [code, st] = await act(o.token, { action: "staffPin", pin: "4321" });
+  assert.equal(code, 200);
+  assert.equal(st.staffPinChanged, true);
+  assert.match(st.log[0].action, /Changed the staff PIN/);
+  assert.equal((await call("GET", "/kitchen/state", null, k.token))[0], 401, "kitchen devices signed out");
+  assert.equal((await call("GET", "/kitchen/state", null, o.token))[0], 200, "the owners stay signed in");
+  assert.equal((await signIn("246810"))[0], 401, "the old staff PIN");
+  assert.equal((await signIn("4321"))[1].role, "kitchen");
+});

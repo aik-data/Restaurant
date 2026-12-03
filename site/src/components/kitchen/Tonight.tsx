@@ -1,16 +1,18 @@
 /*
- * Tonight: is online ordering on, how busy is the kitchen, and the orders,
- * in pickup-time order, with Ready, Picked up and the kitchen ticket. Ready
- * and Picked up are just for the kitchen; customers aren't emailed.
+ * Orders: is online ordering on, how busy is the kitchen, and tonight's
+ * orders in pickup-time order, with Ready, Picked up and the kitchen ticket.
+ * Ready and Picked up are just for the kitchen; customers aren't emailed.
+ * Kitchen staff (role "kitchen") see no prices or sales, can't cancel, and
+ * mark dishes "sold out tonight" here; the owners see it all.
  */
 import { useState } from "react";
-import { IconAlertTriangle, IconPhone, IconPrinter, IconReceipt } from "@tabler/icons-react";
+import { IconAlertTriangle, IconLogout, IconPhone, IconPrinter, IconReceipt, IconSearch } from "@tabler/icons-react";
 import { optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Order, State } from "./api";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, Choice, Toggle } from "./ui";
+import { Btn, Card, Choice, fieldClass, Toggle } from "./ui";
 import { usePush, useWakeLock } from "./device";
 
 const STATUS: Record<Order["status"], { label: string; cls: string }> = {
@@ -20,14 +22,15 @@ const STATUS: Record<Order["status"], { label: string; cls: string }> = {
   cancelled: { label: "Cancelled", cls: "bg-ink/10 text-ink-soft line-through" },
 };
 
-export default function Tonight({ state, run, busy, onPrint, token }: { state: State; run: Run; busy: boolean; onPrint: (lines: string[]) => void; token: string }) {
+export default function Tonight({ state, run, busy, onPrint, token, onSignOut }: { state: State; run: Run; busy: boolean; onPrint: (lines: string[]) => void; token: string; onSignOut: () => void }) {
   const { live, slots } = state;
+  const owner = state.role === "owner";
   const [view, setView] = useState<"todo" | "done">("todo");
   const todo = state.orders.filter((o) => o.status === "new" || o.status === "ready");
   const done = state.orders.filter((o) => o.status === "picked_up" || o.status === "cancelled");
   const shown = view === "todo" ? todo : done;
   const soldOut = state.menu.flatMap((s) => s.items).filter((d) => d.soldOut).map((d) => d.name);
-  const sales = state.orders.filter((o) => o.status !== "cancelled").reduce((n, o) => n + o.total, 0);
+  const sales = state.orders.filter((o) => o.status !== "cancelled").reduce((n, o) => n + (o.total ?? 0), 0);
 
   const headline =
     slots.open ? { text: "Taking online orders", tone: "text-[#2F7A47]", dot: "bg-[#3DA35D]" }
@@ -53,7 +56,7 @@ export default function Tonight({ state, run, busy, onPrint, token }: { state: S
             <strong>Test mode:</strong> online payment isn't connected yet, so no cards are charged and every order is marked TEST.
           </p>
         )}
-        {soldOut.length > 0 && (
+        {owner && soldOut.length > 0 && (
           <p className="mt-3 mb-0 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.9rem] text-ink">
             <strong className="text-tomato">Sold out:</strong> {soldOut.join(", ")}. Change this on the Menu tab.
           </p>
@@ -73,14 +76,14 @@ export default function Tonight({ state, run, busy, onPrint, token }: { state: S
       <section aria-labelledby="orders-title">
         <div className="mt-2 mb-3 flex items-end justify-between gap-3 px-1">
           <h2 id="orders-title" className="m-0 font-display text-[1.8rem] text-ink">Tonight's orders</h2>
-          <p className="m-0 text-[0.86rem] text-ink-soft tabular-nums">{state.orders.length} · {cash(sales)}</p>
+          <p className="m-0 text-[0.86rem] text-ink-soft tabular-nums">{state.orders.length}{owner ? ` · ${cash(sales)}` : ` order${state.orders.length === 1 ? "" : "s"}`}</p>
         </div>
         <div className="mb-3 flex gap-2">
           <Choice label="Show" value={view} onChange={setView} options={[{ value: "todo", label: `To do (${todo.length})` }, { value: "done", label: `Done (${done.length})` }]} />
         </div>
         {shown.length ? (
-          <ol className="m-0 grid list-none gap-3 p-0">
-            {shown.map((o) => <OrderCard key={o.id} o={o} run={run} busy={busy} onPrint={onPrint} />)}
+          <ol className="m-0 grid list-none items-start gap-3 p-0 min-[900px]:grid-cols-2">
+            {shown.map((o) => <OrderCard key={o.id} o={o} owner={owner} run={run} busy={busy} onPrint={onPrint} />)}
           </ol>
         ) : (
           <p className="rounded-xl border border-dashed border-ink/20 px-5 py-8 text-center text-ink-soft">
@@ -88,30 +91,91 @@ export default function Tonight({ state, run, busy, onPrint, token }: { state: S
           </p>
         )}
       </section>
-      <Card title="How soon can orders be ready?" hint={`"As soon as possible" orders and the first pickup time are this far from now. Goes back to normal tomorrow.`}>
-        <Choice
-          label="Ready in"
-          value={live.busyMinutes || 0}
-          disabled={busy}
-          onChange={(v) => run({ action: "busy", minutes: v })}
-          options={[{ value: 0, label: `Normal (${state.pickup.leadMinutes} min)` }, { value: 45, label: "45 min" }, { value: 60, label: "60 min" }]}
-        />
-        <p className="mt-5 mb-2 text-[0.95rem] font-medium text-ink">Most orders for the same 15 minutes</p>
-        <Choice
-          label="Most orders per 15 minutes"
-          value={live.slotLimit || 0}
-          disabled={busy}
-          onChange={(v) => run({ action: "slotLimit", value: v })}
-          options={[{ value: 0, label: "No limit" }, { value: 2, label: "2" }, { value: 3, label: "3" }, { value: 4, label: "4" }, { value: 6, label: "6" }]}
-        />
-      </Card>
-      <ThisPhone token={token} />
+      <div className="grid items-start gap-4 min-[900px]:grid-cols-2">
+        <Card title="How soon can orders be ready?" hint={`"As soon as possible" orders and the first pickup time are this far from now. Goes back to normal tomorrow.`}>
+          <Choice
+            label="Ready in"
+            value={live.busyMinutes || 0}
+            disabled={busy}
+            onChange={(v) => run({ action: "busy", minutes: v })}
+            options={[{ value: 0, label: `Normal (${state.pickup.leadMinutes} min)` }, { value: 45, label: "45 min" }, { value: 60, label: "60 min" }]}
+          />
+          {owner && (
+            <>
+              <p className="mt-5 mb-2 text-[0.95rem] font-medium text-ink">Most orders for the same 15 minutes</p>
+              <Choice
+                label="Most orders per 15 minutes"
+                value={live.slotLimit || 0}
+                disabled={busy}
+                onChange={(v) => run({ action: "slotLimit", value: v })}
+                options={[{ value: 0, label: "No limit" }, { value: 2, label: "2" }, { value: 3, label: "3" }, { value: 4, label: "4" }, { value: 6, label: "6" }]}
+              />
+            </>
+          )}
+        </Card>
+        {!owner && <SoldOutTonight state={state} run={run} busy={busy} />}
+      </div>
+      <ThisPhone token={token} who={owner ? "" : state.who} onSignOut={onSignOut} />
     </div>
   );
 }
 
-/** Keep the screen on, and notifications: set on each phone */
-function ThisPhone({ token }: { token: string }) {
+/**
+ * Kitchen staff: take a dish off online orders for the rest of tonight (back
+ * by itself tomorrow morning). Dishes the owners took off show here too, but
+ * only the owners can put those back.
+ */
+function SoldOutTonight({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const tonight = new Set(state.soldOutTonight);
+  const all = state.menu.flatMap((s) => s.items);
+  const soldOut = all.filter((d) => d.soldOut);
+  const match = (name: string) => name.toLowerCase().includes(q.trim().toLowerCase());
+  const row = (d: (typeof all)[number]) => (
+    <li key={d.id}>
+      <Toggle
+        label={d.name}
+        detail={d.soldOut ? (tonight.has(d.id) ? <span className="font-semibold text-tomato">Sold out tonight</span> : <span className="font-semibold text-tomato">Taken off by the owners</span>) : undefined}
+        on={d.soldOut}
+        tone="tomato"
+        disabled={busy || (d.soldOut && !tonight.has(d.id))}
+        onChange={(v) => run({ action: "soldOut.tonight", id: d.id, value: v })}
+      />
+    </li>
+  );
+  return (
+    <Card title="Sold out tonight" hint="Ran out of something? Take it off online orders for the rest of tonight. It's back on the menu by itself tomorrow morning.">
+      {soldOut.length > 0 ? (
+        <ul className="m-0 mb-3 list-none divide-y divide-ink/10 rounded-lg bg-tomato/8 px-3.5 py-0">{soldOut.map(row)}</ul>
+      ) : (
+        <p className="mt-0 mb-3 text-[0.95rem] text-ink">Everything is available.</p>
+      )}
+      <Btn kind="light" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{open ? "Done" : "Mark a dish sold out"}</Btn>
+      {open && (
+        <div className="mt-3">
+          <div className="relative mb-1">
+            <IconSearch size={18} stroke={1.6} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
+            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a dish" aria-label="Find a dish" className={cn(fieldClass, "pl-10")} />
+          </div>
+          {state.menu.map((s) => {
+            const items = s.items.filter((d) => !d.soldOut && match(d.name));
+            if (!items.length) return null;
+            return (
+              <div key={s.id} className="mt-3">
+                <h3 className="m-0 font-sans text-[0.76rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">{s.title}</h3>
+                <ul className="m-0 list-none divide-y divide-ink/10 p-0">{items.map(row)}</ul>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** Keep the screen on, and notifications: set on each phone (and, for kitchen staff, signing out) */
+function ThisPhone({ token, who, onSignOut }: { token: string; who: string; onSignOut: () => void }) {
   const awake = useWakeLock();
   const push = usePush(token);
   const pushText: Record<string, string> = {
@@ -155,13 +219,19 @@ function ThisPhone({ token }: { token: string }) {
           )}
           {push.error && <p role="alert" className="mt-2 mb-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.9rem] text-tomato">{push.error}</p>}
         </div>
+        {who && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-ink/10 pt-4">
+            <p className="m-0 text-[0.95rem] text-ink">Signed in as <strong>{who}</strong> (kitchen)</p>
+            <Btn kind="light" onClick={() => { if (confirm("Sign out of the kitchen app on this device?")) onSignOut(); }}><IconLogout size={18} stroke={1.6} /> Sign out</Btn>
+          </div>
+        )}
       </div>
     </Card>
   );
 }
 
 /** Emails about an order that didn't go out */
-export function EmailFlags({ emailed, confirmation }: { emailed: boolean | null; confirmation: boolean | null }) {
+export function EmailFlags({ emailed, confirmation }: { emailed?: boolean | null; confirmation?: boolean | null }) {
   if (emailed !== false && confirmation !== false) return null;
   return (
     <p className="mt-2 mb-0 flex gap-2 rounded-lg bg-tomato/10 px-3 py-2 text-[0.9rem] leading-snug text-ink">
@@ -175,7 +245,7 @@ export function EmailFlags({ emailed, confirmation }: { emailed: boolean | null;
   );
 }
 
-function OrderCard({ o, run, busy, onPrint }: { o: Order; run: Run; busy: boolean; onPrint: (lines: string[]) => void }) {
+function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean; run: Run; busy: boolean; onPrint: (lines: string[]) => void }) {
   const [ticket, setTicket] = useState(false);
   const st = STATUS[o.status];
   const set = (status: Order["status"]) => run({ action: "order.status", id: o.id, status });
@@ -202,21 +272,21 @@ function OrderCard({ o, run, busy, onPrint }: { o: Order; run: Run; busy: boolea
               <strong className="tabular-nums">{l.qty} ×</strong> {l.name}
               {optionsText(l) && <span className="block pl-[1.9em] text-[0.92rem] font-medium text-tomato">{optionsText(l)}</span>}
             </span>
-            <span className="text-ink-soft tabular-nums">{cash(l.amount)}</span>
+            {l.amount != null && <span className="text-ink-soft tabular-nums">{cash(l.amount)}</span>}
           </li>
         ))}
       </ul>
       {o.notes && <p className="mt-2 mb-0 rounded-lg bg-gold/18 px-3 py-2 text-[0.95rem] text-ink"><strong>Note:</strong> {o.notes}</p>}
       <EmailFlags emailed={o.emailed} confirmation={o.confirmation_sent} />
       <p className="mt-3 mb-0 flex justify-between border-t border-ink/10 pt-2 text-[0.95rem] text-ink-soft">
-        <span>{o.test ? "Test: not charged" : "Paid online"}{o.tip > 0 ? ` · tip ${cash(o.tip)}` : ""}</span>
-        <strong className="text-ink tabular-nums">{cash(o.total)}</strong>
+        <span>{o.test ? "Test: not charged" : <><strong className="font-semibold text-[#2F7A47]">Paid online</strong>{!owner && " · nothing to collect"}</>}{(o.tip ?? 0) > 0 ? ` · tip ${cash(o.tip!)}` : ""}</span>
+        {o.total != null && <strong className="text-ink tabular-nums">{cash(o.total)}</strong>}
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2">
         {o.status === "new" && <Btn kind="gold" disabled={busy} onClick={() => set("ready")} className="flex-1">Ready</Btn>}
         {o.status === "ready" && <Btn kind="dark" disabled={busy} onClick={() => set("picked_up")} className="flex-1">Picked up</Btn>}
-        {(o.status === "picked_up" || o.status === "cancelled") && <Btn kind="light" disabled={busy} onClick={() => set(o.status === "cancelled" ? "new" : "ready")}>Undo</Btn>}
+        {(o.status === "picked_up" || (owner && o.status === "cancelled")) && <Btn kind="light" disabled={busy} onClick={() => set(o.status === "cancelled" ? "new" : "ready")}>Undo</Btn>}
         <Btn kind="light" aria-expanded={ticket} onClick={() => setTicket((t) => !t)}><IconReceipt size={18} stroke={1.6} /> Ticket</Btn>
       </div>
       {ticket && (
@@ -224,7 +294,7 @@ function OrderCard({ o, run, busy, onPrint }: { o: Order; run: Run; busy: boolea
           <pre className="m-0 overflow-x-auto rounded-lg bg-paper p-3.5 font-mono text-[0.78rem] leading-relaxed text-ink">{o.ticket.join("\n")}</pre>
           <div className="mt-2 flex flex-wrap justify-between gap-2">
             <Btn kind="light" onClick={() => onPrint(o.ticket)}><IconPrinter size={18} stroke={1.6} /> Print</Btn>
-            {o.status !== "cancelled" && o.status !== "picked_up" && (
+            {owner && o.status !== "cancelled" && o.status !== "picked_up" && (
               <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Cancel order ${o.number} for ${o.name}? Call the customer to let them know.`)) set("cancelled"); }}>Cancel order</Btn>
             )}
           </div>

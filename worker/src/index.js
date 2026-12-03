@@ -28,13 +28,16 @@
  *                                 (eatperfetto@gmail.com).
  *   CATERING_FROM_EMAIL  secret   sender on a domain verified in Resend,
  *                                 e.g. "Perfetto Catering <catering@perfettotehachapi.com>"
+ *   EVENTS_FROM_EMAIL    optional sender for private event inquiries; unset, it's
+ *                                 "Perfetto Events <events@...>" on the catering sender's domain
+ *   PICKUP_FROM_EMAIL    optional sender for pickup orders; unset, "Perfetto Pickup Orders <pickup@...>"
  *   ALLOWED_ORIGINS      variable websites allowed to send orders (set in wrangler.toml)
  */
 
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import * as EST from "../../site/src/lib/estimate.js";
 import { quotePdfBase64 } from "./quote-pdf.js";
-import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, detailsTableHtml, layout, sendEmail, allowedOrigin, respond, nowFor, isDate, clientKey } from "./shared.js";
+import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, detailsTableHtml, layout, sendEmail, senderFor, allowedOrigin, respond, nowFor, isDate, clientKey } from "./shared.js";
 import { liveStatus } from "./live.js";
 import { recentSends, recordSend, insertRequest } from "./store.js";
 import { notify, inBackground } from "./push.js";
@@ -261,7 +264,8 @@ function restaurantEventEmail(ev) {
 
 function customerEventEmail(ev) {
   const firstName = ev.name.split(" ")[0];
-  const subject = "We received your private event inquiry: Perfetto Italian Restaurant";
+  const day = new Date(ev.date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+  const subject = `Your event inquiry for ${day}`;
   const html = layout(`Thanks, ${firstName}! Let's plan your event.`, `
     <p style="margin:0 0 20px;">We received your inquiry and will be in touch within one business day to talk about dates, menu and details. Nothing is booked or charged yet.</p>
     <h2 style="font-size:16px;margin:0 0 6px;">What you told us</h2>
@@ -279,8 +283,9 @@ function customerEventEmail(ev) {
 /* ---------- sending: restaurant copy first, then the customer's confirmation ---------- */
 
 /** Returns { setUp, emailed (the restaurant's copy went), confirmationSent } */
-async function deliver(env, customerAddress, ownerMsg, customerMsg, attachments = []) {
+async function deliver(env, kind, customerAddress, ownerMsg, customerMsg, attachments = []) {
   const { RESEND_API_KEY, CATERING_FROM_EMAIL } = env;
+  const from = senderFor(env, kind);
   // The order inbox: the dashboard setting if there is one, else the menu file's
   const CATERING_TO_EMAIL = String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "");
   if (!RESEND_API_KEY || !CATERING_TO_EMAIL || !CATERING_FROM_EMAIL) {
@@ -292,7 +297,7 @@ async function deliver(env, customerAddress, ownerMsg, customerMsg, attachments 
   // 1. The restaurant's copy: if this fails, the customer is told to call
   try {
     await sendEmail(RESEND_API_KEY, {
-      from: CATERING_FROM_EMAIL, to: restaurantInbox, reply_to: customerAddress,
+      from, to: restaurantInbox, reply_to: customerAddress,
       subject: ownerMsg.subject, html: ownerMsg.html, text: ownerMsg.text,
       ...(attachments.length ? { attachments } : {}),
     });
@@ -305,7 +310,7 @@ async function deliver(env, customerAddress, ownerMsg, customerMsg, attachments 
   let confirmationSent = true;
   try {
     await sendEmail(RESEND_API_KEY, {
-      from: CATERING_FROM_EMAIL, to: [customerAddress], reply_to: restaurantInbox,
+      from, to: [customerAddress], reply_to: restaurantInbox,
       subject: customerMsg.subject, html: customerMsg.html, text: customerMsg.text,
       ...(attachments.length ? { attachments } : {}),
     });
@@ -329,7 +334,7 @@ const tooMany = (origin) => respond(429, { error: `You've sent several requests 
  * to call), notifies the owners' phones, and counts it toward the hourly limit.
  */
 async function sendAndSave(env, ctx, who, origin, record, emails) {
-  const sent = await deliver(env, record.email, ...emails);
+  const sent = await deliver(env, record.kind, record.email, ...emails);
   if (!sent.setUp) return respond(500, { error: "Email is not set up yet." }, origin);
   await insertRequest(env, { ...record, emailed: sent.emailed, confirmation_sent: sent.confirmationSent });
   const shortDate = new Date(record.event_date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });

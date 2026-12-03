@@ -16,14 +16,17 @@ import { pickupSlots, pickupTotals, toMinutes, timeLabel, optionsText } from "..
 import { liveStatus } from "./live.js";
 import { insertOrder, hasDatabase, recentSends, recordSend, setOrderEmails } from "./store.js";
 import { notify, inBackground } from "./push.js";
-import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
+import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
 
 const WIDTH = 32; // characters across a receipt printer
 const pad = (left, right) => left + " ".repeat(Math.max(1, WIDTH - left.length - right.length)) + right;
 const rule = "-".repeat(WIDTH);
+/** "3 items" */
+const itemCount = (order) => { const n = order.items.reduce((t, l) => t + (Number(l.qty) || 0), 0); return `${n} item${n === 1 ? "" : "s"}`; };
 
 /** The kitchen ticket, line by line, as it prints */
-export function ticketLines(order) {
+/** The kitchen ticket. prices: false leaves the money off (what kitchen staff see; the owners see it all) */
+export function ticketLines(order, { prices = true } = {}) {
   const out = [
     order.test ? "ONLINE PICKUP          ** TEST **" : "ONLINE PICKUP",
     pad(order.number, (order.asap ? "ASAP ~" : "Pickup ") + timeLabel(toMinutes(order.pickup_time))),
@@ -32,7 +35,7 @@ export function ticketLines(order) {
     rule,
   ];
   for (const l of order.items) {
-    out.push(pad(`${l.qty}  ${l.name}`.slice(0, WIDTH - 9), money(l.amount)));
+    out.push(prices ? pad(`${l.qty}  ${l.name}`.slice(0, WIDTH - 9), money(l.amount)) : `${l.qty}  ${l.name}`.slice(0, WIDTH));
     // The side and extras, indented under the dish
     if (l.side) out.push(`   Side: ${l.side}`.slice(0, WIDTH));
     for (const a of l.addOns || []) out.push(`   + ${a.name}`.slice(0, WIDTH));
@@ -47,7 +50,7 @@ export function ticketLines(order) {
     if (line) out.push(line);
     out.push(rule);
   }
-  out.push(pad("Subtotal", money(order.subtotal)), pad("Tax", money(order.tax)), pad("Tip", money(order.tip)), pad("TOTAL", money(order.total)));
+  if (prices) out.push(pad("Subtotal", money(order.subtotal)), pad("Tax", money(order.tax)), pad("Tip", money(order.tip)), pad("TOTAL", money(order.total)));
   out.push(order.test ? "TEST ORDER: NOT CHARGED" : "PAID ONLINE");
   return out;
 }
@@ -103,7 +106,7 @@ function customerPickupEmail(order) {
 }
 
 /** Pickup emails come from their own sender, so they stand out from catering in the inbox */
-const fromFor = (env) => env.PICKUP_FROM_EMAIL || env.CATERING_FROM_EMAIL;
+const fromFor = (env) => senderFor(env, "pickup");
 
 const inbox = (env) => String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "").split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -154,7 +157,7 @@ export async function handlePickup(request, env, origin, ctx) {
   // A notification on the owners' phones, sent while the emails go out
   const pushed = notify(env, {
     title: `New pickup order ${order.number}${order.test ? " (test)" : ""}`,
-    body: `${whenText(order)} · ${name} · ${money(order.total)}`,
+    body: `${whenText(order)} · ${name} · ${itemCount(order)}`,
     tag: order.number,
   });
 

@@ -205,6 +205,12 @@ test("private event inquiries", async () => {
   assert.equal(sent[0].reply_to, "ana@example.com");
   assert.match(sent[0].subject, /New private event inquiry: Rehearsal dinner, \w{3}, \w{3} \d+, 35 guests/);
   assert.equal(sent[1].to[0], "ana@example.com");
+  // From "Perfetto Events", not catering, on the catering sender's domain
+  assert.equal(sent[0].from, "Perfetto Events <events@example.com>");
+  assert.equal(sent[1].from, "Perfetto Events <events@example.com>");
+  assert.match(sent[1].subject, /^Your event inquiry for \w+day, \w+ \d+$/);
+  // A plain letter, not a newsletter design (Gmail's Promotions tab)
+  assert.doesNotMatch(sent[1].html, /background:#7a1f1f|<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background/);
   assert.equal(sent[0].attachments, undefined, "event inquiries have no quote PDF");
   assert.ok(sent[0].html.includes("Family-style platters") && !sent[0].html.includes("<b>Ruiz"));
   assert.match((await json(await post({ ...ev, date: "2020-02-02" })))[1].error, /future/);

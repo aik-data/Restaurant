@@ -1,9 +1,9 @@
 /*
- * Website: the notice above the home page headline, who changed what
- * (activity log), and this phone's sign-in.
+ * Settings (owners only): the notice above the home page headline, the staff
+ * PIN, who changed what (activity log), and this phone's sign-in.
  */
 import { useEffect, useState, type FormEvent } from "react";
-import { IconArrowRight, IconDeviceMobile, IconLogout } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowRight, IconDeviceMobile, IconLock, IconLogout } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import type { State } from "./api";
 import type { Run } from "./KitchenApp";
@@ -22,10 +22,11 @@ const MAX = 90;
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export default function WebsiteTab({ state, run, busy, who, onSignOut }: { state: State; run: Run; busy: boolean; who: string; onSignOut: () => void }) {
+export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut }: { state: State; run: Run; busy: boolean; who: string; unlocked: boolean; onSignOut: () => void }) {
   return (
     <div className="grid gap-4">
       <Notice state={state} run={run} busy={busy} />
+      <StaffAccess state={state} run={run} busy={busy} />
 
       <Card title="Recent changes" hint="Every change made in this app, newest first.">
         {state.log.length ? (
@@ -42,8 +43,14 @@ export default function WebsiteTab({ state, run, busy, who, onSignOut }: { state
         )}
       </Card>
 
+      {unlocked ? (
+        <Card title="Owner view">
+          <p className="mt-0 mb-4 text-[0.95rem] text-ink">Unlocked by <strong>{who}</strong> on this tablet. It locks by itself after 10 minutes without a tap.</p>
+          <Btn kind="dark" onClick={onSignOut}><IconLock size={18} stroke={1.6} /> Lock now</Btn>
+        </Card>
+      ) : (
       <Card title="This phone">
-        <p className="mt-0 mb-4 text-[0.95rem] text-ink">Signed in as <strong>{who}</strong>. Your name goes next to each change you make.</p>
+        <p className="mt-0 mb-4 text-[0.95rem] text-ink">Signed in as <strong>{who}</strong> (owner). Your name goes next to each change you make.</p>
         <details className="mb-4 rounded-lg bg-paper px-4 py-3 text-[0.92rem] text-ink">
           <summary className="flex cursor-pointer items-center gap-2 font-semibold"><IconDeviceMobile size={18} stroke={1.6} aria-hidden="true" /> Put this app on the home screen</summary>
           <p className="mt-3 mb-1"><strong>iPhone (Safari):</strong> tap the Share button, then “Add to Home Screen”.</p>
@@ -51,7 +58,48 @@ export default function WebsiteTab({ state, run, busy, who, onSignOut }: { state
         </details>
         <Btn kind="light" onClick={() => { if (confirm("Sign out of the kitchen app on this phone?")) onSignOut(); }}><IconLogout size={18} stroke={1.6} /> Sign out</Btn>
       </Card>
+      )}
     </div>
+  );
+}
+
+/**
+ * Who can see what: the staff PIN opens only the kitchen view (orders without
+ * prices, upcoming catering) once there's an owner PIN. Changing the staff
+ * PIN signs every kitchen device out.
+ */
+function StaffAccess({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
+  const [pin, setPin] = useState("");
+  if (!state.ownerPin) {
+    return (
+      <Card title="Staff access">
+        <p className="m-0 flex gap-2 rounded-lg bg-gold/18 px-3.5 py-3 text-[0.92rem] leading-snug text-ink">
+          <IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" />
+          <span>
+            There's no owner PIN yet, so the staff PIN opens everything here, sales included. Add an owner PIN in Cloudflare
+            (the perfetto-catering Worker, Settings, Variables and Secrets, a secret named <strong>OWNER_PIN</strong>). After that the staff PIN
+            opens only the kitchen view, and you sign in with the owner PIN.
+          </span>
+        </p>
+      </Card>
+    );
+  }
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!confirm("Change the staff PIN? Every kitchen device signs out and needs the new PIN.")) return;
+    if (await run({ action: "staffPin", pin: pin.trim() })) setPin("");
+  }
+  return (
+    <Card title="Staff access" hint="The staff PIN opens the kitchen view: tonight's orders without prices, Ready and Picked up, pause, busy mode, sold out tonight, and upcoming catering. Nothing on this page.">
+      <form onSubmit={submit} className="flex flex-wrap items-end gap-2" noValidate>
+        <div className="min-w-[180px] flex-1">
+          <Label htmlFor="staff-pin">New staff PIN</Label>
+          <input id="staff-pin" className={cn(fieldClass, "tracking-[0.3em]")} type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} maxLength={8} placeholder="4 to 8 numbers" />
+        </div>
+        <Btn type="submit" kind="dark" disabled={busy || pin.trim().length < 4}>Change staff PIN</Btn>
+      </form>
+      <p className="mt-3 mb-0 text-[0.86rem] text-ink-soft">Change it when someone leaves. Every kitchen device signs out and needs the new PIN.{state.staffPinChanged ? "" : " (Right now it's the one set in Cloudflare.)"}</p>
+    </Card>
   );
 }
 

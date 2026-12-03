@@ -10,7 +10,7 @@ import { IconChevronDown, IconDownload, IconLoader2, IconSearch } from "@tabler/
 import { addDays, optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { fetchHistory, SignedOut, type History, type Order } from "./api";
+import { fetchHistory, SignedOut, type History, type FullOrder as Order } from "./api";
 import { Btn, Card, fieldClass, Label, shortDate } from "./ui";
 import { EmailFlags } from "./Tonight";
 

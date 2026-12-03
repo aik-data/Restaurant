@@ -34,24 +34,42 @@ export function detailsTableHtml(rows) {
     `</table>`;
 }
 
+/**
+ * Every email's frame: a plain letter (a small name at the top, the message,
+ * the address at the bottom). Deliberately not a newsletter design (no
+ * colored banner or boxed card): Gmail files designed, banner-topped emails
+ * under Promotions, and these are personal replies to a customer's request.
+ */
 export function layout(title, inner) {
-  return `<!doctype html><html><body style="margin:0;padding:0;background:#f7f1e6;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f1e6;padding:24px 12px;">
-<tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;font-family:Helvetica,Arial,sans-serif;color:#2b211c;line-height:1.5;">
-<tr><td style="background:#7a1f1f;padding:20px 28px;">
-  <div style="font-family:Georgia,serif;font-style:italic;font-weight:bold;font-size:26px;color:#ffffff;">Perfetto</div>
-  <div style="font-size:11px;letter-spacing:3px;text-transform:uppercase;color:#f3d9a4;">Italian Restaurant · Tehachapi</div>
-</td></tr>
-<tr><td style="padding:28px;">
-  <h1 style="font-family:Georgia,serif;font-weight:normal;font-size:24px;margin:0 0 16px;">${escapeHtml(title)}</h1>
+  return `<!doctype html><html><body style="margin:0;padding:0;">
+<div style="max-width:600px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;font-size:15px;color:#2b211c;line-height:1.55;">
+  <p style="margin:0 0 18px;font-family:Georgia,serif;font-style:italic;font-size:20px;color:#7a1f1f;">Perfetto</p>
+  <h1 style="font-family:Georgia,serif;font-weight:normal;font-size:22px;line-height:1.3;margin:0 0 16px;">${escapeHtml(title)}</h1>
   ${inner}
-</td></tr>
-<tr><td style="padding:16px 28px;background:#fcf9f3;font-size:12px;color:#6b5e57;">
-  ${escapeHtml(DATA.info.name)} · ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)} · ${escapeHtml(DATA.info.phone)}
-</td></tr>
-</table>
-</td></tr></table></body></html>`;
+  <p style="margin:28px 0 0;padding-top:12px;border-top:1px solid #eee3d1;font-size:12px;color:#6b5e57;">
+    ${escapeHtml(DATA.info.name)} · ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)} · ${escapeHtml(DATA.info.phone)}
+  </p>
+</div></body></html>`;
+}
+
+/**
+ * Who an email is from, by what it's about, so each stands out in the inbox:
+ * catering is CATERING_FROM_EMAIL; private events and pickup orders have
+ * their own (EVENTS_FROM_EMAIL, PICKUP_FROM_EMAIL), or else the same domain
+ * as the catering sender with their own name:
+ *   "Perfetto Catering <catering@perfettotehachapi.com>"
+ *   -> "Perfetto Events <events@perfettotehachapi.com>"
+ * (Any address on a domain verified in Resend can send; replies go to the
+ * restaurant's inbox through reply_to.)
+ */
+export function senderFor(env, kind) {
+  const base = env.CATERING_FROM_EMAIL || "";
+  if (kind === "catering") return base;
+  const own = kind === "event" ? env.EVENTS_FROM_EMAIL : env.PICKUP_FROM_EMAIL;
+  if (own) return own;
+  const domain = (/@([^\s>]+)>?\s*$/.exec(base) || [])[1];
+  if (!domain) return base;
+  return kind === "event" ? `Perfetto Events <events@${domain}>` : `Perfetto Pickup Orders <pickup@${domain}>`;
 }
 
 export async function sendEmail(apiKey, message) {

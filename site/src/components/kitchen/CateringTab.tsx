@@ -3,6 +3,8 @@
  * website, by event date, with where each one stands (new, confirmed,
  * invoiced, paid, or declined). Changing the status is just for the
  * restaurant: nobody is emailed. Also the days catering is fully booked.
+ * Kitchen staff see only what's coming up and what to make: no prices,
+ * quotes, email addresses or status buttons (the server leaves those out).
  */
 import { useState } from "react";
 import { IconAlertTriangle, IconChevronDown, IconMail, IconPhone, IconTrash } from "@tabler/icons-react";
@@ -34,6 +36,7 @@ function fromToday(today: string, ymd: string) {
 
 export default function CateringTab({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
   const [view, setView] = useState<"open" | "done">("open");
+  if (state.role !== "owner") return <KitchenCatering state={state} />;
   const open = state.requests.filter((r) => r.status === "new" || r.status === "confirmed" || r.status === "invoiced");
   const done = state.requests.filter((r) => r.status === "paid" || r.status === "declined").reverse();
   const shown = view === "open" ? open : done;
@@ -65,11 +68,31 @@ export default function CateringTab({ state, run, busy }: { state: State; run: R
   );
 }
 
-function RequestCard({ r, today, run, busy }: { r: Request; today: string; run: Run; busy: boolean }) {
-  const [more, setMore] = useState(false);
+/** The kitchen's list: upcoming catering jobs and events, soonest first, with what to make */
+function KitchenCatering({ state }: { state: State }) {
+  const list = state.requests;
+  return (
+    <section aria-labelledby="requests-title">
+      <div className="mt-2 mb-3 px-1">
+        <h2 id="requests-title" className="m-0 font-display text-[1.8rem] text-ink">Upcoming catering</h2>
+        <p className="m-0 mt-1 text-[0.9rem] text-ink-soft">Catering orders and private events coming up, soonest first. "New" ones aren't confirmed with the customer yet.</p>
+      </div>
+      {list.length ? (
+        <ol className="m-0 grid list-none items-start gap-3 p-0 min-[900px]:grid-cols-2">
+          {list.map((r) => <RequestCard key={r.id} r={r} today={state.today} kitchen />)}
+        </ol>
+      ) : (
+        <p className="rounded-xl border border-dashed border-ink/20 px-5 py-8 text-center text-ink-soft">No catering or private events coming up.</p>
+      )}
+    </section>
+  );
+}
+
+function RequestCard({ r, today, run, busy, kitchen = false }: { r: Request; today: string; run?: Run; busy?: boolean; kitchen?: boolean }) {
+  const [more, setMore] = useState(kitchen);
   const st = STATUS[r.status];
   const next = NEXT[r.status];
-  const set = (status: Request["status"]) => run({ action: "request.status", id: r.id, status });
+  const set = (status: Request["status"]) => run?.({ action: "request.status", id: r.id, status });
   const past = r.event_date < today;
   return (
     <li className={cn("rounded-xl bg-white p-5 shadow-[0_14px_30px_-24px_rgb(28_22_18/.5)]", r.status === "new" && "ring-2 ring-tomato/40")}>
@@ -86,9 +109,11 @@ function RequestCard({ r, today, run, busy }: { r: Request; today: string; run: 
         <a href={"tel:" + r.phone.replace(/[^\d+]/g, "")} className="inline-flex min-h-10 items-center gap-1.5 text-[0.95rem] text-ink-soft underline-offset-2 hover:underline">
           <IconPhone size={16} stroke={1.6} aria-hidden="true" /> {r.phone}
         </a>
-        <a href={"mailto:" + r.email} className="inline-flex min-h-10 min-w-0 items-center gap-1.5 text-[0.95rem] break-all text-ink-soft underline-offset-2 hover:underline">
-          <IconMail size={16} stroke={1.6} aria-hidden="true" /> {r.email}
-        </a>
+        {r.email && (
+          <a href={"mailto:" + r.email} className="inline-flex min-h-10 min-w-0 items-center gap-1.5 text-[0.95rem] break-all text-ink-soft underline-offset-2 hover:underline">
+            <IconMail size={16} stroke={1.6} aria-hidden="true" /> {r.email}
+          </a>
+        )}
       </div>
       {(r.total != null || r.quote) && (
         <p className="mt-1 mb-0 flex justify-between gap-3 border-t border-ink/10 pt-2 text-[0.95rem] text-ink-soft">
@@ -96,13 +121,13 @@ function RequestCard({ r, today, run, busy }: { r: Request; today: string; run: 
           {r.total != null && <strong className="text-ink tabular-nums">Estimate {cash(r.total)}</strong>}
         </p>
       )}
-      {!r.emailed && (
+      {!kitchen && !r.emailed && (
         <p className="mt-2 mb-0 flex gap-2 rounded-lg bg-tomato/10 px-3 py-2 text-[0.9rem] leading-snug text-ink">
           <IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-tomato" aria-hidden="true" />
           <span>This one's email to you didn't go out, and the website asked them to call. Call them back if they haven't.</span>
         </p>
       )}
-      {r.emailed && !r.confirmation_sent && (
+      {!kitchen && r.emailed && !r.confirmation_sent && (
         <p className="mt-2 mb-0 flex gap-2 rounded-lg bg-gold/18 px-3 py-2 text-[0.9rem] leading-snug text-ink">
           <IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" />
           <span>Their confirmation email didn't go out, so they may not have a copy.</span>
@@ -130,10 +155,11 @@ function RequestCard({ r, today, run, busy }: { r: Request; today: string; run: 
           )}
           {r.details.chafers && <p className="mt-2 mb-0">Chafing dishes requested.</p>}
           {r.notes && <p className="mt-3 mb-0 whitespace-pre-wrap"><strong>Notes:</strong> {r.notes}</p>}
-          <p className="mt-3 mb-0 text-[0.82rem] text-ink-soft">Sent {new Date(r.created_at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>
+          {!kitchen && <p className="mt-3 mb-0 text-[0.82rem] text-ink-soft">Sent {new Date(r.created_at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
         </div>
       )}
 
+      {!kitchen && (
       <div className="mt-4 flex flex-wrap gap-2">
         {next && <Btn kind={r.status === "new" ? "gold" : "dark"} disabled={busy} onClick={() => set(next.to)} className="flex-1">{next.label}</Btn>}
         {r.status !== "declined" && r.status !== "paid" && (
@@ -143,6 +169,7 @@ function RequestCard({ r, today, run, busy }: { r: Request; today: string; run: 
           <Btn kind="light" disabled={busy} onClick={() => set(r.status === "paid" ? "invoiced" : r.status === "declined" ? "new" : r.status === "invoiced" ? "confirmed" : "new")}>Undo</Btn>
         )}
       </div>
+      )}
     </li>
   );
 }

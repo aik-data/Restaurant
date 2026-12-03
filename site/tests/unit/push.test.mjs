@@ -124,7 +124,7 @@ test("a phone turns notifications on, gets a test, and gets one for each new ord
   assert.equal(pushes.length, 2);
   const msg = await decrypt(ph, pushes[1].body);
   assert.equal(msg.title, "New pickup order P-1001 (test)");
-  assert.match(msg.body, /^ASAP, about 4:30 PM · Maria Lopez · \$15\.16$/);
+  assert.match(msg.body, /^ASAP, about 4:30 PM · Maria Lopez · 1 item$/);
 
   // A catering request and an event inquiry
   await call("POST", "/", { eventType: "Holiday party", date: "2026-12-19", guests: "20", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 1 }], extras: [], website: "" }, null, "5.5.5.5");

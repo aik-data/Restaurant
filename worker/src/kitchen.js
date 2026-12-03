@@ -2,15 +2,27 @@
  * The Perfetto Kitchen app's backend (/kitchen/...), used by
  * perfettotehachapi.com/kitchen on the owners' phones.
  * ------------------------------------------------------------
- * Sign-in: the staff PIN (the KITCHEN_PIN secret on this Worker) and a name
- * ("Mom", "Dad") that goes in the change log. The phone then keeps a signed
- * pass for 180 days. Changing KITCHEN_PIN signs every phone out.
+ * Two PINs, two views. Sign-in is a PIN and a name ("Mom", "Dad") that goes in
+ * the change log; the phone then keeps a signed pass for 180 days.
+ *   - Staff PIN -> the kitchen view: tonight's pickup orders (no prices),
+ *     Ready / Picked up, pause, busy mode, "sold out tonight", and upcoming
+ *     catering jobs (no prices). The KITCHEN_PIN secret, until the owners
+ *     change it in the app (stored as a salted hash in the vault).
+ *   - Owner PIN -> everything: sales, the menu, hours, the website notice,
+ *     catering statuses, cancelling orders, changing the staff PIN.
+ *     The OWNER_PIN secret. Until it's set, the staff PIN opens everything
+ *     (as before the two views existed).
+ * On the shared kitchen tablet the owner PIN "unlocks" the owner view for an
+ * hour (the app locks it again after 10 minutes without use), and the
+ * tablet stays signed in with the staff PIN underneath.
+ * Every request is checked here, so a staff pass can't read sales or change
+ * settings however it's sent. Changing a PIN signs out the passes made with it.
  * Wrong PINs are counted: 8 in 15 minutes locks that connection out for a while.
  *
- *   POST /kitchen/login   { pin, name }     -> { token, name }
+ *   POST /kitchen/login   { pin, name, unlock? } -> { token, name, role, expires }
  *   GET  /kitchen/state                     -> everything the app shows
  *   POST /kitchen/action  { action, ... }   -> the new state
- *   GET  /kitchen/history?from&to&q         -> past pickup orders with daily totals
+ *   GET  /kitchen/history?from&to&q         -> past pickup orders with daily totals (owner)
  *   GET  /kitchen/push/key                  -> the key a phone needs to turn notifications on
  *   POST /kitchen/push/subscribe   { subscription }   this phone gets notifications
  *   POST /kitchen/push/unsubscribe { endpoint }       ...and stops
@@ -18,27 +30,23 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, pickupMenu, pickupSlots, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
-import { liveStatus, currentSoldOut } from "./live.js";
-import { getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub } from "./store.js";
+import { liveStatus, ownerSoldOut, tonightSoldOut } from "./live.js";
+import { getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet } from "./store.js";
 import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate } from "./shared.js";
 import { ticketLines } from "./pickup-orders.js";
 
 const PASS_DAYS = 180;
+const UNLOCK_MINUTES = 60;
 const MAX_WRONG_PINS = 8;
 const LOCKOUT_MINUTES = 15;
 
-/* ---------- signed passes ---------- */
+/* ---------- PINs and signed passes ---------- */
 
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 // Back to text as UTF-8, so a name like "Papà" comes back as it was typed
 const fromB64url = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
-
-async function sign(env, payload) {
-  // Keyed with two secrets: the PIN (so changing it signs phones out) and the long random email key
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(`${env.KITCHEN_PIN}:${env.RESEND_API_KEY || ""}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return b64url(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
-}
+const sha256 = async (text) => b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 
 function sameText(a, b) {
   if (a.length !== b.length) return false;
@@ -47,39 +55,100 @@ function sameText(a, b) {
   return diff === 0;
 }
 
-async function makePass(env, name) {
-  const payload = b64url(new TextEncoder().encode(JSON.stringify({ n: name, e: Date.now() + PASS_DAYS * 864e5 })));
-  return payload + "." + (await sign(env, payload));
+/** The staff PIN the owners set in the app ({ salt, hash }), or null while it's still KITCHEN_PIN */
+const storedStaffPin = (env) => vaultGet(env, "staffPin").catch(() => null);
+
+async function isStaffPin(env, pin) {
+  const stored = await storedStaffPin(env);
+  if (stored) return sameText(await sha256(stored.salt + ":" + pin), stored.hash);
+  return sameText(pin, String(env.KITCHEN_PIN));
+}
+const isOwnerPin = (env, pin) => !!env.OWNER_PIN && sameText(pin, String(env.OWNER_PIN));
+
+/**
+ * What a pass of each kind is signed with: its PIN (so changing the PIN signs
+ * those passes out) and the long random email key. Kitchen and owner passes
+ * use different keys, so one can't pass for the other.
+ */
+async function sign(env, role, payload) {
+  const pin = role === "owner"
+    ? (env.OWNER_PIN ? "owner-pin:" + env.OWNER_PIN : "staff-pin-opens-all:" + env.KITCHEN_PIN)
+    : ((await storedStaffPin(env))?.hash || "staff-pin:" + env.KITCHEN_PIN);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(`${role}:${pin}:${env.RESEND_API_KEY || ""}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64url(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
 }
 
-/** The name on a valid pass, or "" */
+async function makePass(env, name, role, minutes) {
+  const expires = Date.now() + minutes * 60_000;
+  const payload = b64url(new TextEncoder().encode(JSON.stringify({ n: name, r: role, e: expires })));
+  return { token: payload + "." + (await sign(env, role, payload)), expires };
+}
+
+/** Who a valid pass belongs to and what it opens ({ who, role }), or null */
 async function checkPass(env, request) {
   const m = /^Bearer (.+)\.(.+)$/.exec(request.headers.get("Authorization") || "");
-  if (!m) return "";
-  if (!sameText(await sign(env, m[1]), m[2])) return "";
-  try {
-    const { n, e } = JSON.parse(fromB64url(m[1]));
-    return e > Date.now() && typeof n === "string" ? n : "";
-  } catch { return ""; }
+  if (!m) return null;
+  let p;
+  try { p = JSON.parse(fromB64url(m[1])); } catch { return null; }
+  if (!p || typeof p.n !== "string" || !(p.e > Date.now()) || (p.r !== "kitchen" && p.r !== "owner")) return null;
+  if (!sameText(await sign(env, p.r, m[1]), m[2])) return null;
+  return { who: p.n, role: p.r };
 }
 
 /* ---------- what the app shows ---------- */
 
-async function state(env, who) {
+/** An order as kitchen staff see it: what to cook and who it's for, no money and no email address */
+function forKitchen(o) {
+  const { subtotal, tax, tip, total, email, ...rest } = o;
+  return {
+    ...rest,
+    items: (o.items || []).map(({ price, amount, ...l }) => (l.addOns ? { ...l, addOns: l.addOns.map(({ price: _p, ...a }) => a) } : l)),
+    ticket: ticketLines(o, { prices: false }),
+  };
+}
+
+/** Catering as kitchen staff see it: upcoming jobs (not declined), what to make, no prices, quotes or budgets */
+function cateringForKitchen(requests, today) {
+  return requests
+    .filter((r) => r.event_date >= today && r.status !== "declined")
+    .map((r) => ({
+      // Billing steps (invoiced, paid) are the owners' business: to the kitchen it's new or confirmed
+      id: r.id, kind: r.kind, event_date: r.event_date, name: r.name, phone: r.phone, guests: r.guests, title: r.title, notes: r.notes, status: r.status === "new" ? "new" : "confirmed", created_at: r.created_at,
+      details: {
+        rows: (r.details.rows || []).filter(([k]) => k !== "Budget"),
+        lines: (r.details.lines || []).map((l) => ({ label: l.label, sub: !!l.sub })),
+        chafers: !!r.details.chafers,
+      },
+    }));
+}
+
+async function state(env, { who, role }) {
   const now = nowFor(env);
   const live = await liveStatus(env, now);
   const orders = await ordersOn(env, live.date);
-  return {
+  const settings = await getSettings(env);
+  const common = {
     who,
+    role,
     today: live.date,
     live,
     menu: pickupMenu(DATA, live),
     slots: pickupSlots(DATA, live, now),
+    soldOutTonight: tonightSoldOut(settings, live.date),
+    schedule: DATA.info.schedule,
+    pickup: { leadMinutes: DATA.pickup.leadMinutes },
+  };
+  if (role === "kitchen") {
+    return { ...common, orders: orders.map(forKitchen), requests: cateringForKitchen(await listRequests(env), live.date), log: [] };
+  }
+  return {
+    ...common,
     orders: orders.map((o) => ({ ...o, ticket: ticketLines(o) })),
     requests: await listRequests(env),
     log: await recentLog(env, 30),
-    schedule: DATA.info.schedule,
-    pickup: { leadMinutes: DATA.pickup.leadMinutes },
+    // So the owners' settings can say whether the staff really are kept out of them
+    ownerPin: !!env.OWNER_PIN,
+    staffPinChanged: !!(await storedStaffPin(env)),
   };
 }
 
@@ -93,26 +162,52 @@ const hoursText = (open, close) => `${timeLabel(toMinutes(open))} to ${timeLabel
 class Refusal extends Error {}
 const refuse = (msg) => { throw new Refusal(msg); };
 
-async function apply(env, who, a, today) {
+// What kitchen staff may change; everything else is for the owners
+const KITCHEN_CAN = new Set(["order.status", "pause", "busy", "soldOut.tonight"]);
+class NotAllowed extends Error {}
+
+async function apply(env, { who, role }, a, today) {
+  if (role !== "owner") {
+    if (!KITCHEN_CAN.has(a.action)) throw new NotAllowed("Only the owners can change that.");
+    if (a.action === "order.status" && !["ready", "picked_up"].includes(a.status)) throw new NotAllowed("Only the owners can cancel an order or bring one back.");
+  }
   const s = await getSettings(env);
-  const log = (text) => addLog(env, who, text);
+  // Each change is logged, and its words come back to the app ("Saved: Marked P-1001 ready")
+  const log = async (text) => { await addLog(env, who, text); return text; };
   const menu = new Map(pickupMenu(DATA, await liveStatus(env, nowFor(env))).flatMap((sec) => sec.items).map((it) => [it.id, it]));
 
   switch (a.action) {
     case "soldOut": {
       const dish = menu.get(String(a.id));
       if (!dish) refuse("That dish isn't on the pickup menu.");
-      const ids = new Set(currentSoldOut(s, today));
+      const ids = new Set(ownerSoldOut(s, today));
       if (a.value) ids.add(dish.id); else ids.delete(dish.id);
       await setSetting(env, "soldOut", { date: today, ids: [...ids] });
+      // Back on the menu means back, whoever marked it
+      if (!a.value) await setSetting(env, "soldOutTonight", { date: today, ids: tonightSoldOut(s, today).filter((id) => id !== dish.id) });
       return log(a.value ? `Marked ${dish.name} sold out${s.soldOutDaily ? " for tonight" : ""}` : `Put ${dish.name} back on the menu`);
+    }
+    case "soldOut.tonight": {
+      // The kitchen's own: always back the next morning, and it can't bring back what the owners took off
+      const dish = menu.get(String(a.id));
+      if (!dish) refuse("That dish isn't on the pickup menu.");
+      const tonight = new Set(tonightSoldOut(s, today));
+      if (a.value) {
+        tonight.add(dish.id);
+      } else {
+        if (!tonight.has(dish.id) && ownerSoldOut(s, today).includes(dish.id)) refuse(`The owners took ${dish.name} off the menu, so only they can put it back.`);
+        tonight.delete(dish.id);
+      }
+      await setSetting(env, "soldOutTonight", { date: today, ids: [...tonight] });
+      return log(a.value ? `Marked ${dish.name} sold out for tonight` : `Put ${dish.name} back on the menu`);
     }
     case "soldOut.clear":
       await setSetting(env, "soldOut", { date: today, ids: [] });
+      await setSetting(env, "soldOutTonight", { date: today, ids: [] });
       return log("Put every sold-out dish back on the menu");
     case "soldOutDaily": {
       // Switching keeps what's sold out right now; the new rule applies from tomorrow
-      await setSetting(env, "soldOut", { date: today, ids: currentSoldOut(s, today) });
+      await setSetting(env, "soldOut", { date: today, ids: ownerSoldOut(s, today) });
       await setSetting(env, "soldOutDaily", !!a.value);
       return log(a.value ? "Sold-out dishes now come back each morning" : "Sold-out dishes now stay sold out until turned back on");
     }
@@ -128,7 +223,7 @@ async function apply(env, who, a, today) {
     case "special": {
       if (a.clear) {
         await setSetting(env, "special", null);
-        await setSetting(env, "soldOut", { date: today, ids: currentSoldOut(s, today).filter((id) => id !== "special") });
+        await clearSpecialSoldOut(env, s, today);
         return log("Removed tonight's special");
       }
       const name = oneLine(clean(a.name, 60));
@@ -137,9 +232,7 @@ async function apply(env, who, a, today) {
       if (!name) refuse("Give the special a name.");
       if (!(price >= 1 && price <= 500)) refuse("Enter a price between $1 and $500.");
       // A new special starts out available (yesterday's may have sold out)
-      if (s.special?.date !== today || s.special?.name !== name) {
-        await setSetting(env, "soldOut", { date: today, ids: currentSoldOut(s, today).filter((id) => id !== "special") });
-      }
+      if (s.special?.date !== today || s.special?.name !== name) await clearSpecialSoldOut(env, s, today);
       await setSetting(env, "special", { date: today, name, desc, price });
       return log(`Set tonight's special: ${name}, $${price}`);
     }
@@ -205,10 +298,20 @@ async function apply(env, who, a, today) {
     case "order.status": {
       const order = await getOrder(env, Number(a.id));
       if (!order) refuse("That order wasn't found.");
+      if (role !== "owner" && order.status === "cancelled") throw new NotAllowed("Only the owners can bring back a cancelled order.");
       if (!["new", "ready", "picked_up", "cancelled"].includes(a.status)) refuse("Unknown order status.");
       await setOrderStatus(env, order.id, a.status);
       const words = { new: "back to new", ready: order.status === "new" ? "ready" : "back to ready", picked_up: "picked up", cancelled: "cancelled" };
       return log(`Marked ${order.number} ${words[a.status] || a.status}`);
+    }
+    case "staffPin": {
+      const pin = String(a.pin ?? "").trim();
+      if (!env.OWNER_PIN) refuse("Set the owner PIN first (OWNER_PIN in Cloudflare), so the staff PIN only opens the kitchen view.");
+      if (!/^\d{4,8}$/.test(pin)) refuse("The staff PIN is 4 to 8 numbers.");
+      if (pin === String(env.OWNER_PIN)) refuse("Choose a staff PIN that's different from the owner PIN.");
+      const salt = b64url(crypto.getRandomValues(new Uint8Array(16)));
+      await vaultSet(env, "staffPin", { salt, hash: await sha256(salt + ":" + pin), at: new Date().toISOString() });
+      return log("Changed the staff PIN (kitchen devices sign in again with the new one)");
     }
     case "request.status": {
       const r = await getRequest(env, Number(a.id));
@@ -221,6 +324,12 @@ async function apply(env, who, a, today) {
     default:
       refuse("Unknown change.");
   }
+}
+
+/** A new special starts out available, and a removed one leaves nothing sold out behind */
+async function clearSpecialSoldOut(env, s, today) {
+  await setSetting(env, "soldOut", { date: today, ids: ownerSoldOut(s, today).filter((id) => id !== "special") });
+  await setSetting(env, "soldOutTonight", { date: today, ids: tonightSoldOut(s, today).filter((id) => id !== "special") });
 }
 
 /* ---------- order history ---------- */
@@ -291,22 +400,29 @@ export async function handleKitchen(request, env, origin, path) {
     }
     const body = (await readJson(request, 2000)) || {};
     const name = oneLine(clean(body.name, 30));
-    if (!sameText(String(body.pin ?? ""), String(env.KITCHEN_PIN))) {
+    const pin = String(body.pin ?? "").trim();
+    const unlock = body.unlock === true;
+    // The owner PIN first, so it still opens everything if both PINs were set the same
+    const role = isOwnerPin(env, pin) ? "owner" : await isStaffPin(env, pin) ? (env.OWNER_PIN ? "kitchen" : "owner") : "";
+    if (!role || (unlock && role !== "owner")) {
       await recordFailedLogin(env, ip);
-      return respond(401, { error: "That PIN isn't right." }, origin);
+      return respond(401, { error: unlock ? "That isn't the owner PIN." : "That PIN isn't right." }, origin);
     }
     if (!name) return respond(400, { error: "Enter your name, so changes show who made them." }, origin);
     await clearFailedLogins(env, ip);
-    await addLog(env, name, "Signed in to the kitchen app");
-    return respond(200, { token: await makePass(env, name), name }, origin);
+    await addLog(env, name, unlock ? "Unlocked the owner settings on the kitchen tablet" : role === "owner" ? "Signed in to the kitchen app (owner)" : "Signed in to the kitchen app (kitchen view)");
+    const pass = await makePass(env, name, role, unlock ? UNLOCK_MINUTES : PASS_DAYS * 24 * 60);
+    return respond(200, { ...pass, name, role }, origin);
   }
 
-  const who = await checkPass(env, request);
-  if (!who) return respond(401, { error: "Please sign in again." }, origin);
+  const user = await checkPass(env, request);
+  if (!user) return respond(401, { error: "Please sign in again." }, origin);
+  const who = user.who;
 
-  if (path === "/kitchen/state" && request.method === "GET") return respond(200, await state(env, who), origin);
+  if (path === "/kitchen/state" && request.method === "GET") return respond(200, await state(env, user), origin);
 
   if (path === "/kitchen/history" && request.method === "GET") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can see sales." }, origin);
     try {
       return respond(200, await history(env, new URL(request.url), tehachapiNow(nowFor(env)).date), origin);
     } catch (err) {
@@ -341,13 +457,15 @@ export async function handleKitchen(request, env, origin, path) {
   if (path === "/kitchen/action" && request.method === "POST") {
     const body = await readJson(request, 4000);
     if (!body || typeof body.action !== "string") return respond(400, { error: "Invalid request." }, origin);
+    let done = "";
     try {
-      await apply(env, who, body, tehachapiNow(nowFor(env)).date);
+      done = (await apply(env, user, body, tehachapiNow(nowFor(env)).date)) || "";
     } catch (err) {
+      if (err instanceof NotAllowed) return respond(403, { error: err.message }, origin);
       if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
       throw err;
     }
-    return respond(200, await state(env, who), origin);
+    return respond(200, { ...(await state(env, user)), done }, origin);
   }
   return respond(404, { error: "Not found" }, origin);
 }

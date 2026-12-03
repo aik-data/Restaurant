@@ -7,14 +7,16 @@
 import { test, expect, placePickupOrder, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
 import type { Page } from "@playwright/test";
 
-const PIN = "246810";
+const STAFF = "246810";
+const OWNER = "975310";
 const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp(`^${name}`) });
 const saved = (page: Page, text: string | RegExp) => expect(page.getByRole("status").filter({ hasText: text })).toBeVisible();
 
-async function signIn(page: Page) {
+/** Signs in with the owner PIN (everything), or the staff PIN (the kitchen view) */
+async function signIn(page: Page, pin = OWNER) {
   await page.goto("kitchen");
-  await page.getByLabel("Your name").fill("Mom");
-  await page.getByLabel("Staff PIN").fill(PIN);
+  await page.getByLabel("Your name").fill(pin === OWNER ? "Mom" : "Luis");
+  await page.getByLabel("PIN", { exact: true }).fill(pin);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("Taking online orders")).toBeVisible();
 }
@@ -26,11 +28,11 @@ test("signing in: a wrong PIN is refused, the right one keeps the phone signed i
   await expect(page).toHaveTitle("Perfetto Kitchen");
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/kitchen.webmanifest");
   await page.getByLabel("Your name").fill("Mom");
-  await page.getByLabel("Staff PIN").fill("111111");
+  await page.getByLabel("PIN", { exact: true }).fill("111111");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("alert")).toContainText("That PIN isn't right.");
 
-  await page.getByLabel("Staff PIN").fill(PIN);
+  await page.getByLabel("PIN", { exact: true }).fill(OWNER);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("Taking online orders")).toBeVisible();
   await page.reload();
@@ -90,7 +92,7 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await saved(page, /Closed Fri, Dec 25/);
 
   // Website: the home page notice
-  await tab(page, "Website").click();
+  await tab(page, "Settings").click();
   await page.getByLabel("Notice", { exact: true }).fill("Closed Christmas Day");
   await page.getByLabel("When tapped, go to").selectOption("#visit");
   await page.getByRole("button", { name: "Save notice" }).click();
@@ -155,7 +157,7 @@ test("removing the home page notice hides it on the home page", async ({ page })
   await page.goto("./");
   await expect(page.locator("[data-live-notice]")).toHaveText(/Now booking holiday parties/);
   await signIn(page);
-  await tab(page, "Website").click();
+  await tab(page, "Settings").click();
   await page.getByRole("button", { name: "Remove" }).click();
   await saved(page, "Removed the home page notice");
   await page.goto("./");
@@ -173,7 +175,7 @@ test("history: past orders with daily totals, search, and a spreadsheet file", a
   await signIn(page);
   await page.getByRole("listitem").filter({ hasText: "P-1003" }).waitFor();
 
-  await tab(page, "History").click();
+  await tab(page, "Sales").click();
   await expect(page.getByRole("radio", { name: "Last 7 days" })).toHaveAttribute("aria-checked", "true");
   const totals = page.getByRole("region", { name: "Totals" });
   await expect(totals).toContainText("Orders3");
@@ -278,4 +280,104 @@ test("notifications: turning them on, a test, and one for a new order (with a st
   await expect(awake).toHaveAttribute("aria-checked", "true");
   await page.reload();
   await expect(page.getByRole("switch", { name: /Keep the screen on/ })).toHaveAttribute("aria-checked", "true");
+});
+
+test("kitchen view (staff PIN): orders without prices, sold out tonight, upcoming catering, and nothing of the owners'", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await placePickupOrder();
+  const post = (body: Record<string, unknown>) => fetch(WORKER + "/", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" }, body: JSON.stringify(body) });
+  await post({ eventType: "Holiday party", date: "2026-12-19", guests: "24", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 2 }], extras: [], notes: "Office party", website: "" });
+  await signIn(page, STAFF);
+
+  // Only Orders and Catering
+  const nav = page.getByRole("navigation", { name: "Kitchen app" });
+  await expect(nav.getByRole("button")).toHaveText([/^Orders/, /^Catering/]);
+  // The order: what to cook and who it's for; no money, no cancelling
+  const card = page.getByRole("listitem").filter({ hasText: "P-1001" });
+  await expect(card).toContainText("Maria Lopez");
+  await expect(card).toContainText("Soup");
+  await expect(card).toContainText("Test: not charged"); // a real order says "Paid online · nothing to collect"
+  await expect(card).not.toContainText("$");
+  await expect(page.getByText(/^\d+ orders?$/)).toBeVisible();
+  await card.getByRole("button", { name: "Ticket" }).click();
+  await expect(card.locator("pre")).toContainText("Bolognese Lasagna");
+  await expect(card.locator("pre")).not.toContainText("TOTAL");
+  await expect(card.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
+  await expect(page.getByLabel("Most orders per 15 minutes")).toHaveCount(0);
+  await card.getByRole("button", { name: "Ready", exact: true }).click();
+  await saved(page, "Marked P-1001 ready");
+
+  // Sold out tonight, and it shows on the pickup page
+  await page.getByRole("button", { name: "Mark a dish sold out" }).click();
+  await page.getByLabel("Find a dish").fill("caesar");
+  await page.getByRole("switch", { name: /Caesar Salad/ }).click();
+  await saved(page, "Marked Caesar Salad sold out for tonight");
+  await expect(page.getByRole("switch", { name: /Caesar Salad/ }).first()).toContainText("Sold out tonight");
+
+  // Catering: what to make, no prices, quotes or status buttons
+  await nav.getByRole("button", { name: /^Catering/ }).click();
+  const sam = page.getByRole("listitem").filter({ hasText: "Sam Reyes" });
+  await expect(sam).toContainText("Holiday party");
+  await expect(sam).toContainText("Office party");
+  await expect(sam).toContainText(/Tuscan/i);
+  await expect(sam).not.toContainText("$");
+  await expect(sam).not.toContainText("Quote");
+  await expect(sam).not.toContainText("sam@example.com");
+  await expect(sam.getByRole("button", { name: /Confirmed with them|Decline/ })).toHaveCount(0);
+
+  // The owners' parts aren't reachable with this pass, even asked for directly
+  const pass = await page.evaluate(() => JSON.parse(localStorage.getItem("perfetto-kitchen-pass") || "{}").token as string);
+  const history = await fetch(WORKER + "/kitchen/history", { headers: { Authorization: "Bearer " + pass, Origin: "http://localhost:8788" } });
+  expect(history.status).toBe(403);
+
+  await page.goto("pickup");
+  await expect(page.locator("#pm-salads").getByText("Sold out", { exact: true })).toBeVisible();
+});
+
+test("the owner view on the kitchen tablet: unlock with the owner PIN, then it locks again", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await placePickupOrder();
+  await signIn(page, STAFF);
+  const nav = page.getByRole("navigation", { name: "Kitchen app" });
+  await page.getByRole("button", { name: "Owner" }).click();
+  const dialog = page.getByRole("dialog", { name: "Owner view" });
+  await dialog.getByLabel("Your name").fill("Mom");
+  await dialog.getByLabel("Owner PIN").fill("246810");
+  await dialog.getByRole("button", { name: "Unlock" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("That isn't the owner PIN.");
+  await dialog.getByLabel("Owner PIN").fill(OWNER);
+  await dialog.getByRole("button", { name: "Unlock" }).click();
+  await expect(nav.getByRole("button")).toHaveText([/^Orders/, "Sales", /^Catering/, "Menu", "Hours", "Settings"]);
+  await expect(page.getByText(/Owner view, unlocked by Mom/)).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "P-1001" })).toContainText("$83.33");
+
+  // The staff PIN can be changed here; then kitchen devices need the new one
+  await nav.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("New staff PIN").fill("4321");
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Change staff PIN" }).click();
+  await saved(page, /Changed the staff PIN/);
+
+  // Lock: back to the kitchen view (and since the staff PIN changed, this tablet signs in again)
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  await expect(page.getByLabel("PIN", { exact: true })).toBeVisible();
+  await page.getByLabel("Your name").fill("Luis");
+  await page.getByLabel("PIN", { exact: true }).fill("4321");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(nav.getByRole("button")).toHaveText([/^Orders/, /^Catering/]);
+  await expect(page.getByRole("listitem").filter({ hasText: "P-1001" })).not.toContainText("$");
+
+  // Locks by itself after 10 minutes without a tap
+  await page.clock.install({ time: new Date("2026-12-01T23:00:00Z") });
+  await page.reload();
+  await page.getByRole("button", { name: "Owner" }).click();
+  await dialog.getByLabel("Your name").fill("Mom");
+  await dialog.getByLabel("Owner PIN").fill(OWNER);
+  await dialog.getByRole("button", { name: "Unlock" }).click();
+  await expect(nav.getByRole("button", { name: "Sales" })).toBeVisible();
+  await page.clock.runFor(11 * 60_000);
+  await expect(nav.getByRole("button", { name: "Sales" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Owner" })).toBeVisible();
 });

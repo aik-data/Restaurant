@@ -31,12 +31,26 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
     expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")})`)).toEqual([]);
   };
   await check();
-  await page.getByLabel("Your name").fill("Mom");
-  await page.getByLabel("Staff PIN").fill("246810");
+  const nav = (tab: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp("^" + tab) });
+  // The kitchen view (staff PIN), and the owner PIN box on it
+  await page.getByLabel("Your name").fill("Luis");
+  await page.getByLabel("PIN", { exact: true }).fill("246810");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("Taking online orders")).toBeVisible();
-  for (const tab of ["Tonight", "Menu", "Hours", "Website"]) {
-    await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp("^" + tab) }).click();
+  await check();
+  await nav("Catering").click();
+  await page.waitForTimeout(300);
+  await check();
+  await page.getByRole("button", { name: "Owner" }).click();
+  await expect(page.getByRole("dialog", { name: "Owner view" })).toBeVisible();
+  await check();
+  // The owner view, on each of its screens
+  await page.getByRole("dialog").getByLabel("Your name").fill("Mom");
+  await page.getByLabel("Owner PIN").fill("975310");
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(nav("Settings")).toBeVisible();
+  for (const tab of ["Orders", "Menu", "Hours", "Settings"]) {
+    await nav(tab).click();
     await page.waitForTimeout(300);
     await check();
   }
