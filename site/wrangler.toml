@@ -1,0 +1,16 @@
+# The website on Cloudflare (Workers & Pages → perfetto-site), at
+# perfettotehachapi.com. Cloudflare builds it from this folder on every change
+# to main with `npm run build:cloudflare` (unit tests, then the site built for
+# the restaurant's domain) and publishes the dist folder. No code runs on the
+# server: Cloudflare serves the built files.
+
+name = "perfetto-site"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./dist"
+# Unknown addresses get the site's own "page not found" page
+not_found_handling = "404-page"
+# Pages are served without ".html": /order shows order.html, and an old link to
+# /order.html is redirected there
+html_handling = "auto-trailing-slash"

@@ -60,8 +60,8 @@ export default function EstimateCard({ r, sending, msg, ref }: { r: CateringOrde
       </p>
       <p className="mt-2 mb-0 text-[0.8rem] text-faint">
         We use your details only to answer your request. See our{" "}
-        <a className="text-cream underline underline-offset-2" href={asset("privacy.html")}>privacy policy</a> and{" "}
-        <a className="text-cream underline underline-offset-2" href={asset("terms.html")}>terms</a>.
+        <a className="text-cream underline underline-offset-2" href={asset("privacy")}>privacy policy</a> and{" "}
+        <a className="text-cream underline underline-offset-2" href={asset("terms")}>terms</a>.
       </p>
       <FormMessage msg={msg} />
     </SummaryCard>

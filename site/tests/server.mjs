@@ -64,6 +64,8 @@ function site(root, port) {
       }
       let rel = decodeURIComponent(u.pathname.slice("/Restaurant".length)) || "/";
       if (rel.endsWith("/")) rel += "index.html";
+      // "/order" serves order.html, as GitHub Pages and Cloudflare do
+      if (!path.extname(rel) && fs.existsSync(path.join(root, rel + ".html"))) rel += ".html";
       const file = path.join(root, rel);
       if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
         res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });

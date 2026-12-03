@@ -24,8 +24,8 @@ const home = page === "home";
 const directions = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(D.info.mapsQuery);
 const share = await pic("img/hero-pasta.jpg", [1200], 78, "jpg");
 const shareUrl = new URL(share.src, Astro.site).href;
-// "/Restaurant/index.html" -> "/Restaurant/", the address every link uses
-const pageUrl = new URL(Astro.url.pathname.replace(/index\.html$/, ""), Astro.site).href;
+// The address every link uses: "/index.html" -> "/", "/order.html" -> "/order"
+const pageUrl = new URL(Astro.url.pathname.replace(/index\.html$/, "").replace(/\.html$/, ""), Astro.site).href;
 
 // Local SEO: tells Google this is a restaurant that caters
 const ld = {
@@ -132,7 +132,7 @@ const ld = {
         <a href={directions} target="_blank" rel="noopener" class="flex flex-1 items-center justify-center gap-1.5 rounded-full py-3 text-[0.92rem] font-medium text-cream no-underline active:bg-cream/10">
           <IconMapPin size={18} stroke={1.6} aria-hidden="true" /> Directions
         </a>
-        <a href={asset("order.html")} class="flex flex-[1.25] items-center justify-center gap-1.5 rounded-full bg-gold py-3 text-[0.92rem] font-semibold text-[#1A120B] no-underline">
+        <a href={asset("order")} class="flex flex-[1.25] items-center justify-center gap-1.5 rounded-full bg-gold py-3 text-[0.92rem] font-semibold text-[#1A120B] no-underline">
           Catering <span aria-hidden="true">→</span>
         </a>
       </nav>

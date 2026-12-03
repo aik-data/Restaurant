@@ -7,7 +7,7 @@ test("hero: first photo, notice, live status, and the slideshow", async ({ page 
   await expect(page.locator("#hero h1")).toContainText("Homemade Italian");
   await expect(page.locator("[data-open-status]").first()).toHaveText(/Open now|Opening tonight|Closed (today|for tonight)/);
   await expect(page.locator("[data-open-status]").first()).toHaveAttribute("data-state", /open|soon|closed/);
-  await expect(page.getByRole("link", { name: /Now booking holiday parties/ })).toHaveAttribute("href", /order\.html$/);
+  await expect(page.getByRole("link", { name: /Now booking holiday parties/ })).toHaveAttribute("href", /\/order$/);
 
   // The other photos load after the first, then the dots switch photos (desktop only)
   await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLImageElement>(".hero-slide img")].every((i) => !!i.currentSrc))).toBe(true);
@@ -61,7 +61,7 @@ test("phones: the action bar slides up after the hero", async ({ page }, info) =
   await expect(bar).not.toHaveAttribute("inert", "");
   await expect(bar.getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:+16618221711");
   await expect(bar.getByRole("link", { name: "Directions" })).toHaveAttribute("href", /google\.com\/maps\/dir/);
-  await expect(bar.getByRole("link", { name: /Catering/ })).toHaveAttribute("href", /order\.html$/);
+  await expect(bar.getByRole("link", { name: /Catering/ })).toHaveAttribute("href", /\/order$/);
   await expect.poll(() => bar.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight)).toBe(true);
 });
 

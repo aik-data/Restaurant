@@ -56,10 +56,10 @@ export const PERFETTO = {
    * A short line above the headline on the home page, for holiday catering,
    * holiday hours or a special. Set text to "" to hide it. It also hides
    * itself the day after `until` ("YYYY-MM-DD"). `href` is optional: a page
-   * of this site ("order.html", "events.html", "#menu") or a full web address. */
+   * of this site ("order", "events", "#menu") or a full web address. */
   notice: {
     text: "Now booking holiday parties and catering",
-    href: "order.html",
+    href: "order",
     until: "2026-12-31",
   },
 

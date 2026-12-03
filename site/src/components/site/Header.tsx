@@ -18,10 +18,10 @@ export default function Header({ page, schedule, phone, phoneHref }: { page: Pag
   const links = [
     { label: "Menu", href: onHome("#menu") },
     { label: page === "order" ? "Catering info" : "Catering", href: onHome("#catering") },
-    { label: "Private events", href: asset("events.html"), current: page === "events" },
+    { label: "Private events", href: asset("events"), current: page === "events" },
     { label: "Visit", href: onHome("#visit") },
   ];
-  const cta = page === "order" ? { label: `Call ${phone}`, href: phoneHref } : { label: "Order catering", href: asset("order.html") };
+  const cta = page === "order" ? { label: `Call ${phone}`, href: phoneHref } : { label: "Order catering", href: asset("order") };
 
   const [solid, setSolid] = useState(!home);
   const [tucked, setTucked] = useState(false);
@@ -139,7 +139,7 @@ export default function Header({ page, schedule, phone, phoneHref }: { page: Pag
                 className="mt-8 flex animate-in flex-col gap-3 fill-mode-both duration-700 ease-out-expo fade-in slide-in-from-bottom-3"
                 style={{ animationDelay: "420ms" }}
               >
-                <a href={asset("order.html")} className={buttonVariants({ variant: "gold", className: "w-full" })}>
+                <a href={asset("order")} className={buttonVariants({ variant: "gold", className: "w-full" })}>
                   Order catering <IconArrowRight size={18} stroke={1.5} />
                 </a>
                 <a href={phoneHref} className={buttonVariants({ variant: "light", className: "w-full" })}>

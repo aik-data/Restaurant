@@ -146,7 +146,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
         </ul>
         <div data-reveal>
           <Magnet {...magnet}>
-            <a href={asset("order.html")} class={buttonVariants({ variant: "gold" })}>Start a catering order <span aria-hidden="true">→</span></a>
+            <a href={asset("order")} class={buttonVariants({ variant: "gold" })}>Start a catering order <span aria-hidden="true">→</span></a>
           </Magnet>
         </div>
       </div>
@@ -199,7 +199,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
                   <li class="border-b border-border py-2.5 text-gold-2"><strong class="font-medium">Optional: {(u.title ?? "").replace(/^Add /, "add ")}</strong> +{money(u.perPerson ?? 0)} per person</li>
                 ))}
               </ul>
-              <a href={asset(`order.html?package=${p.id}`)} class={buttonVariants({ variant: p.featured ? "gold" : "light", className: "w-full" })}>Order {p.name}</a>
+              <a href={asset(`order?package=${p.id}`)} class={buttonVariants({ variant: p.featured ? "gold" : "light", className: "w-full" })}>Order {p.name}</a>
             </Card>
           </div>
         ))}
@@ -246,7 +246,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
         </div>
         <div data-reveal>
           <Magnet {...magnet}>
-            <a href={asset("order.html")} class={buttonVariants({ variant: "gold", size: "lg" })}>Start your catering order <span aria-hidden="true">→</span></a>
+            <a href={asset("order")} class={buttonVariants({ variant: "gold", size: "lg" })}>Start your catering order <span aria-hidden="true">→</span></a>
           </Magnet>
         </div>
       </div>
@@ -265,7 +265,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
       <p class="lede mb-8 text-cream/85" data-reveal>Rehearsal dinners, birthdays, showers, business dinners and holiday parties. Reserve a section, or ask about having the restaurant to yourselves on Sundays and Mondays.</p>
       <div data-reveal>
         <Magnet {...magnet}>
-          <a href={asset("events.html")} class={buttonVariants({ variant: "gold" })}>Plan a private event <span aria-hidden="true">→</span></a>
+          <a href={asset("events")} class={buttonVariants({ variant: "gold" })}>Plan a private event <span aria-hidden="true">→</span></a>
         </Magnet>
       </div>
     </div>
