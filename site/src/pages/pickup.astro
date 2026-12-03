@@ -2,6 +2,7 @@
 import Layout from "@/layouts/Layout.astro";
 import PageHero from "@/components/site/PageHero.astro";
 import PickupOrder from "@/components/site/PickupOrder";
+import OrderingStatus from "@/components/site/OrderingStatus.astro";
 import { D } from "@/lib/data";
 import { pic } from "@/lib/images";
 import { asset } from "@/lib/utils";
@@ -22,6 +23,7 @@ const steps = ["Choose your dishes", "As soon as possible, or later tonight", "P
     lede={`Order dinner for pickup tonight at ${D.info.address}. Get it as soon as it's ready, usually ${D.pickup.readyText}, or choose a time later tonight.`}
   >
     <Fragment slot="title">Order <em>pickup</em></Fragment>
+    <OrderingStatus tone="dark" class="mb-7" />
     <ol class="m-0 flex list-none flex-wrap gap-x-6 gap-y-2 p-0">
       {steps.map((s, i) => (
         <li class="text-[0.86rem] text-cream/80"><span class="mr-1 text-gold tabular-nums">{String(i + 1).padStart(2, "0")}</span>{" "}{s}</li>

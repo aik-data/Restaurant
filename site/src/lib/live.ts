@@ -23,6 +23,9 @@ export type Live = {
 
 let pending: Promise<Live | null> | null = null;
 
+/** Sent on window with the new settings each time they load */
+export const LIVE_EVENT = "pf-live";
+
 /** The live settings, or null when there's no backend or it can't be reached */
 export function loadLive(fresh = false): Promise<Live | null> {
   const url = backendUrl("status");
@@ -32,6 +35,11 @@ export function loadLive(fresh = false): Promise<Live | null> {
     const timer = setTimeout(() => ctrl.abort(), 6000);
     pending = fetch(url, { cache: "no-store", signal: ctrl.signal })
       .then((r) => (r.ok ? (r.json() as Promise<Live>) : null))
+      .then((l) => {
+        // Anything on the page that shows live settings can catch up (site.ts listens)
+        if (l) window.dispatchEvent(new CustomEvent<Live>(LIVE_EVENT, { detail: l }));
+        return l;
+      })
       .catch(() => null)
       .finally(() => clearTimeout(timer));
   }

@@ -1,0 +1,55 @@
+---
+/**
+ * "● Online ordering is open · Earliest pickup about 6:00 PM. Taking orders
+ * until 7:00 PM." As built it shows the regular online ordering hours; the
+ * page script (src/scripts/site.ts) fills in whether it's open right now, in
+ * Tehachapi time, with the kitchen app's pause, busy mode, full times and
+ * holiday hours, and keeps it current. Same rules as the order form
+ * (orderingStatus in lib/pickup.js), so it never says open when the form
+ * wouldn't take an order.
+ */
+import { D } from "@/lib/data";
+import { orderingHours } from "@/lib/pickup.js";
+import { cn } from "@/lib/utils";
+
+interface Props {
+  /** dark: over a photo (pickup page); light: on paper (home page) */
+  tone?: "dark" | "light";
+  /** one centered line without the regular hours (home page menu heading) */
+  compact?: boolean;
+  class?: string;
+  [attr: string]: unknown;
+}
+const { tone = "light", compact = false, class: className = "", ...rest } = Astro.props;
+const hours = orderingHours(D);
+const dark = tone === "dark";
+---
+<div
+  {...rest}
+  data-ordering-status={JSON.stringify({ schedule: D.info.schedule, pickup: D.pickup })}
+  class={cn(
+    "ordering-status rounded-md border",
+    dark ? "border-cream/15 bg-night/60 text-cream backdrop-blur-sm" : "border-border bg-white text-ink shadow-[0_20px_40px_-32px_rgb(28_22_18/.45)]",
+    compact ? "inline-block px-5 py-3 text-center text-[0.95rem]" : "max-w-[40rem] px-5 py-4",
+    className
+  )}
+>
+  <p class={cn("m-0 flex flex-wrap items-center gap-x-3 gap-y-1", compact && "justify-center")}>
+    <span data-os-head class="inline-flex items-center gap-2.5">
+      <i class="status-dot" aria-hidden="true"></i>
+      <strong data-os-title class={cn("font-semibold", !compact && "text-[1.08rem]")}>Online ordering</strong>
+    </span>
+    <span data-os-detail class={cn(dark ? "text-cream/85" : "text-ink-soft", !compact && "basis-full pl-[18px]")}>{hours}</span>
+    <a
+      data-os-call
+      hidden
+      href={D.info.phoneHref}
+      class={cn("font-medium whitespace-nowrap underline underline-offset-2", dark ? "text-gold-2" : "text-ink", !compact && "pl-[18px]")}
+    >Call {D.info.phone}</a>
+  </p>
+  {!compact && (
+    <p data-os-hours hidden class={cn("m-0 mt-3 border-t pt-3 pl-[18px] text-[0.84rem]", dark ? "border-cream/12 text-cream/65" : "border-border text-ink-soft")}>
+      Online ordering: {hours}
+    </p>
+  )}
+</div>

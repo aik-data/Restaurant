@@ -119,7 +119,10 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await page.getByRole("switch", { name: /Pause online orders tonight/ }).click();
   await saved(page, "Paused online orders for tonight");
   await page.goto("pickup");
-  await expect(page.getByText("Online ordering is paused tonight.")).toBeVisible();
+  const box = page.locator("[data-ordering-status]");
+  await expect(box).toContainText("Online ordering is paused tonight");
+  await expect(box.getByRole("link", { name: /Call \(661\) 822-1711/ })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Online ordering is paused tonight." })).toContainText("Please call us to order at (661) 822-1711.");
   await expect(page.getByRole("button", { name: /Place test order/ })).toBeDisabled();
 
   // ...and the home page leads with catering, even at 5 PM on a Tuesday

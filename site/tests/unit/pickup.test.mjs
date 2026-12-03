@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERFETTO as D } from "../../src/lib/menu-data.js";
-import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus } from "../../src/lib/pickup.js";
+import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, daysText } from "../../src/lib/pickup.js";
 
 const at = (local) => new Date(local + "-08:00");
 const times = (r) => r.slots.map((s) => s.time);
@@ -167,4 +167,38 @@ test("the home page leads with pickup while online ordering is open, from an hou
   assert.equal(focus("2026-12-24T17:00", { closures: [{ start: "2026-12-24", type: "closed" }] }), false, "a holiday");
   assert.equal(focus("2026-12-24T11:30", { closures: [{ start: "2026-12-24", type: "hours", open: "12:00", close: "15:00" }] }), true, "special hours count");
   assert.equal(pickupFocus({ pickup: D.pickup, info: { schedule: D.info.schedule } }, null, at("2026-12-01T17:00")), true, "works with just the schedule and pickup settings");
+});
+
+test("online ordering open or closed, in words: when it opens and the last time to order", () => {
+  const st = (local, live = {}) => orderingStatus(D, live, at(local));
+  assert.equal(orderingHours(D), "Tuesday – Saturday · pickup 4:30 – 7:30 PM · order ahead any time that day, until 7:00 PM");
+  assert.equal(daysText([2, 3, 4, 5, 6]), "Tuesday – Saturday");
+  assert.equal(daysText([1, 3]), "Monday, Wednesday");
+
+  let s = st("2026-12-01T10:00");
+  assert.equal(s.state, "open", "Tuesday morning: order ahead");
+  assert.equal(s.title, "Online ordering is open");
+  assert.equal(s.detail, "Order ahead now for pickup from 4:30 PM tonight. Taking orders until 7:00 PM.");
+  s = st("2026-12-01T17:30");
+  assert.equal(s.detail, "Earliest pickup about 6:00 PM. Taking orders until 7:00 PM.");
+  assert.equal(st("2026-12-01T19:00").state, "open", "7:00 is the last minute");
+  s = st("2026-12-01T17:30", { busyMinutes: 45 });
+  assert.equal(s.detail, "Earliest pickup about 6:15 PM (we're busy tonight). Taking orders until 6:45 PM.", "busy mode moves the last order earlier");
+  s = st("2026-12-01T17:30", { slotLimit: 1, counts: { "19:15": 1, "19:30": 1 } });
+  assert.equal(s.detail, "Earliest pickup about 6:00 PM. Taking orders until 6:30 PM.", "the last times are full");
+
+  s = st("2026-12-01T19:01");
+  assert.deepEqual([s.state, s.reason, s.title, s.detail], ["closed", "done", "Online ordering is closed for tonight", "Opens again tomorrow (Wednesday) for pickup from 4:30 PM."]);
+  s = st("2026-12-05T21:00");
+  assert.equal(s.detail, "Opens again Tuesday for pickup from 4:30 PM.", "Saturday night");
+  s = st("2026-12-06T12:00");
+  assert.deepEqual([s.title, s.detail], ["Online ordering is closed today", "Opens again Tuesday for pickup from 4:30 PM."]);
+  s = st("2026-12-01T17:30", { paused: true });
+  assert.deepEqual([s.state, s.title, s.call], ["closed", "Online ordering is paused tonight", true]);
+  s = st("2026-12-01T17:30", { slotLimit: 1, counts: { "18:00": 1, "18:15": 1, "18:30": 1, "18:45": 1, "19:00": 1, "19:15": 1, "19:30": 1 } });
+  assert.deepEqual([s.state, s.title, s.call], ["closed", "Tonight's pickup times are all taken", true]);
+  s = st("2026-12-05T21:00", { closures: [{ start: "2026-12-08", end: "2026-12-31", type: "closed" }] });
+  assert.equal(s.detail, "Opens again Friday, January 1 for pickup from 4:30 PM.", "a long holiday gives the date");
+  s = st("2026-12-24T11:00", { closures: [{ start: "2026-12-24", type: "hours", open: "12:00", close: "15:00" }] });
+  assert.equal(s.detail, "Order ahead now for pickup from 12:00 PM today. Taking orders until 2:00 PM.", "special hours");
 });

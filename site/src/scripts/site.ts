@@ -6,13 +6,13 @@
  *   - content that eases in              data-reveal
  *   - photos: curtain lifts, then drift  .reveal-img, data-parallax="0.08"
  *   - hero slideshow, dish band, magnetic buttons (hero.ts, band.ts, magnet.ts)
- *   - live open/closed lines, phone order bar after the hero, prototype notice, footer year
+ *   - live open/closed lines, online ordering open/closed, phone order bar after the hero, prototype notice, footer year
  *   - what the kitchen app sets: the home page notice, tonight's special, holiday hours
  */
 import { scroll } from "motion";
 import { openStatus } from "@/lib/status";
-import { loadLive, type Live } from "@/lib/live";
-import { liveSchedule, pickupFocus, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { loadLive, LIVE_EVENT, type Live } from "@/lib/live";
+import { liveSchedule, orderingStatus, pickupFocus, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { BACKEND } from "@/lib/endpoint";
 import { money } from "@/lib/format";
 import { asset } from "@/lib/utils";
@@ -168,6 +168,49 @@ const tickFocus = () => {
 };
 if (focusCfg) window.setInterval(tickFocus, 60_000);
 
+/* ---------- Online ordering open or closed (OrderingStatus.astro) ---------- */
+// Waits for the kitchen app's settings (a pause shouldn't flash "open" first); without a backend,
+// or if it can't be reached, it goes by the schedule alone
+const orderingEls = document.querySelectorAll<HTMLElement>("[data-ordering-status]");
+let liveTried = !BACKEND;
+const tickOrdering = () => {
+  if (!liveTried) return;
+  orderingEls.forEach((el) => {
+    try {
+      const { schedule, pickup } = JSON.parse(el.dataset.orderingStatus ?? "");
+      const st = orderingStatus({ pickup, info: { schedule } }, live);
+      const text = (sel: string, t: string) => {
+        const n = el.querySelector(sel);
+        if (n && n.textContent !== t) n.textContent = t;
+      };
+      el.dataset.state = st.state;
+      el.querySelector("[data-os-head]")?.setAttribute("data-state", st.state);
+      text("[data-os-title]", st.title);
+      text("[data-os-detail]", st.detail);
+      const call = el.querySelector<HTMLElement>("[data-os-call]");
+      if (call) call.hidden = !st.call;
+      const hours = el.querySelector<HTMLElement>("[data-os-hours]");
+      if (hours) hours.hidden = false;
+    } catch {
+      /* keep the regular hours */
+    }
+  });
+};
+if (orderingEls.length) {
+  tickOrdering();
+  window.setInterval(tickOrdering, 60_000);
+  // The pickup form reloads the settings every minute; elsewhere, every 5 minutes
+  if (BACKEND && root.dataset.page !== "pickup") window.setInterval(() => loadLive(true), 300_000);
+}
+// Each time the settings load again (here or by the pickup form), everything catches up
+window.addEventListener(LIVE_EVENT, (e) => {
+  live = (e as CustomEvent<Live>).detail;
+  liveTried = true;
+  tickStatus();
+  tickFocus();
+  tickOrdering();
+});
+
 /* ---------- What the kitchen app sets ---------- */
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
 const noticeEl = document.querySelector<HTMLElement>("[data-live-notice]");
@@ -219,15 +262,17 @@ function showHolidayHours(closures: Live["closures"]) {
 // Without the backend (or if it's slow), the notice from menu-data.js shows as built
 if (noticeEl) window.setTimeout(() => noticeEl.classList.add("is-ready"), BACKEND ? 2500 : 0);
 if (noticeEl && noticeEl.dataset.noticeUntil && today() > noticeEl.dataset.noticeUntil) noticeEl.hidden = true;
-if (BACKEND && (noticeEl || specialEl || hoursEl || statusLines.length || focusCfg)) {
+if (BACKEND && (noticeEl || specialEl || hoursEl || statusLines.length || focusCfg || orderingEls.length)) {
   loadLive().then((l) => {
-    if (!l) { noticeEl?.classList.add("is-ready"); return; }
+    liveTried = true;
+    if (!l) { noticeEl?.classList.add("is-ready"); tickOrdering(); return; }
     live = l;
     showNotice(l.notice);
     showSpecial(l.special);
     showHolidayHours(l.closures);
     tickStatus();
     tickFocus();
+    tickOrdering();
   });
 }
 

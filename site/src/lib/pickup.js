@@ -202,6 +202,63 @@ export function pickupSlots(data, live, now = new Date()) {
   return { ...base, open: true, reason: "", message: "", asap, slots: all.filter((s) => toMinutes(s.time) > asapMin), readyText, busy };
 }
 
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** [2, 3, 4, 5, 6] -> "Tuesday – Saturday"; [1, 3] -> "Monday, Wednesday" */
+export function daysText(days) {
+  const d = [...new Set(days)].sort((a, b) => a - b);
+  const consecutive = d.length > 2 && d.every((x, i) => i === 0 || x === d[i - 1] + 1);
+  return consecutive ? `${DAY_NAMES[d[0]]} – ${DAY_NAMES[d[d.length - 1]]}` : d.map((x) => DAY_NAMES[x]).join(", ");
+}
+
+/**
+ * The regular online ordering hours, for the pickup page and home page:
+ * "Tuesday – Saturday · pickup 4:30 – 7:30 PM · order ahead any time that day, until 7:00 PM"
+ */
+export function orderingHours(data) {
+  const cfg = data.pickup, s = data.info.schedule;
+  const last = toMinutes(s.close) - cfg.lastPickup;
+  return `${daysText(s.days)} · pickup ${timeLabel(toMinutes(s.open)).replace(" PM", "")} – ${timeLabel(last)} · order ahead any time that day, until ${timeLabel(last - cfg.leadMinutes)}`;
+}
+
+/**
+ * Is online ordering open right now, in words, for the "Online ordering is
+ * open" box on the pickup page and the home page. Same rules as pickupSlots
+ * (orders are taken all day on open days, until the last pickup time can't
+ * be met), so it never says open when the order form wouldn't take an order.
+ * Returns { state: "open" | "closed", reason, title, detail, call }
+ *   call: true when calling is the way to order tonight (paused, full)
+ */
+export function orderingStatus(data, live, now = new Date()) {
+  const s = pickupSlots(data, live, now);
+  const t = tehachapiNow(now);
+  const nextText = () => {
+    const n = nextOpenDay(t.date, data.info.schedule, live || {});
+    if (!n) return "";
+    const fmt = (o) => new Date(n.date + "T12:00:00Z").toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
+    const day = n.inDays === 1 ? `tomorrow (${fmt({ weekday: "long" })})` : n.inDays < 7 ? fmt({ weekday: "long" }) : fmt({ weekday: "long", month: "long", day: "numeric" });
+    return `Opens again ${day} for pickup from ${timeLabel(toMinutes(n.open))}.`;
+  };
+  const closed = (reason, title, detail, call = false) => ({ state: "closed", reason, title, detail, call });
+  if (s.reason === "closed") return closed("closed", "Online ordering is closed today", nextText() || "Please call us.");
+  if (s.reason === "paused") return closed("paused", "Online ordering is paused tonight", "Please call us to order.", true);
+  if (s.reason === "full") return closed("full", "Tonight's pickup times are all taken", "Please call us to order.", true);
+  if (s.reason === "done") return closed("done", "Online ordering is closed for tonight", nextText() || "Please call us.");
+
+  // Open: the last order is the last pickup time with room, minus tonight's prep time
+  const cfg = data.pickup;
+  const hours = hoursOn(t.date, data.info.schedule, live || {});
+  const lead = Math.max(cfg.leadMinutes, live?.busyMinutes || 0);
+  const free = s.slots.filter((x) => !x.full);
+  const lastPickup = free.length ? toMinutes(free[free.length - 1].time) : toMinutes(s.asap.time);
+  const orderBy = timeLabel(Math.max(t.minutes, lastPickup - lead));
+  const opens = toMinutes(hours.open);
+  const detail = t.minutes < opens
+    ? `Order ahead now for pickup from ${timeLabel(opens)} ${opens >= 16 * 60 ? "tonight" : "today"}. Taking orders until ${orderBy}.`
+    : `Earliest pickup about ${s.asap.label}${s.busy ? " (we're busy tonight)" : ""}. Taking orders until ${orderBy}.`;
+  return { state: "open", reason: "", title: "Online ordering is open", detail, call: false };
+}
+
 /**
  * Should the website lead with pickup right now? Yes while online ordering is
  * taking orders for tonight, from focusLeadMinutes before opening (so people

@@ -7,6 +7,7 @@ import MenuBoard from "@/components/site/MenuBoard";
 import Reviews from "@/components/site/Reviews";
 import TraysAccordion from "@/components/site/TraysAccordion";
 import StatusLine from "@/components/site/StatusLine.astro";
+import OrderingStatus from "@/components/site/OrderingStatus.astro";
 import Magnet from "@/components/site/Magnet.astro";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -44,6 +45,8 @@ const photos = Object.fromEntries(
 // Online pickup ordering: "pickup" = the site's own page, a full URL = someone else's
 const pickupHref = info.orderOnline && !/^https?:/.test(info.orderOnline) ? asset(info.orderOnline) : info.orderOnline;
 const pickupExternal = /^https?:/.test(info.orderOnline);
+// "Online ordering is open / closed" boxes, for our own pickup page (not another company's ordering site)
+const ownPickup = !!info.orderOnline && !pickupExternal && !!D.pickup;
 // Optional notice above the hero headline (menu-data.js); hidden after its "until" date
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: info.schedule.timeZone }).format(new Date());
 const notice =
@@ -109,6 +112,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
             <span>Pickup orders: call <a class="whitespace-nowrap text-ink underline underline-offset-[3px]" href={info.phoneHref}>{info.phone}</a></span>
           )}
         </p>
+        {ownPickup && <OrderingStatus compact class="mt-6" data-reveal />}
       </header>
       <div data-live-special hidden class="mx-auto mb-10 flex max-w-[760px] flex-wrap items-center justify-between gap-x-8 gap-y-4 rounded-md border border-gold-ink/25 bg-white px-7 py-5 shadow-[0_20px_40px_-30px_rgb(28_22_18/.45)]">
         <div>
@@ -314,6 +318,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
             <dl class="m-0 grid grid-cols-[auto_1fr] gap-x-8 gap-y-2 text-[0.97rem]"></dl>
           </div>
         </div>
+        {ownPickup && <OrderingStatus class="mb-5 max-w-none" data-reveal />}
         <p class="text-[0.92rem] text-ink-soft" data-reveal>It gets busy, so reservations are recommended. {info.orderOnline ? "You can also order pickup online." : "Call ahead for pickup orders."}</p>
         <div class="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4" data-reveal>
           <Magnet {...magnet}>

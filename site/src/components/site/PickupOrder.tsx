@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { MotionConfig, motion, useInView, useReducedMotion } from "motion/react";
 import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLeaf, IconLoader2, IconPlus, IconStarFilled, IconX } from "@tabler/icons-react";
 import { D } from "@/lib/data";
-import { lineKey, optionsText, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { lineKey, optionsText, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { loadLive, type Live } from "@/lib/live";
 import { backendUrl } from "@/lib/endpoint";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
@@ -51,12 +51,6 @@ function saveMe(m: Me | null) {
     /* private mode: nothing remembered */
   }
 }
-const CLOSED_TITLE: Record<string, string> = {
-  paused: "Online ordering is paused tonight.",
-  full: "Tonight's pickup times are all taken.",
-  done: "Online ordering is closed for tonight.",
-  closed: "We're closed today.",
-};
 
 /**
  * Online pickup ordering: pick dishes (one menu section at a time, swipe or
@@ -133,6 +127,8 @@ export default function PickupOrder() {
 
   const menu = useMemo(() => pickupMenu(D, live) as MenuSection[], [live]);
   const slots = useMemo(() => pickupSlots(D, live, now) as Slots, [live, now]);
+  // Why it's closed and when it opens again, in the same words as the box at the top of the page
+  const status = useMemo(() => orderingStatus(D, live, now), [live, now]);
   const items = Object.entries(cart).filter(([, q]) => q > 0).map(([key, qty]) => {
     const { id, side, addOns } = parseLineKey(key);
     return { id, qty, ...(side ? { side } : {}), ...(addOns.length ? { addOns } : {}) };
@@ -243,14 +239,6 @@ export default function PickupOrder() {
     <MotionConfig reducedMotion="user">
       <form onSubmit={submit} noValidate className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-[clamp(2.5rem,5vw,4.5rem)] max-[1060px]:grid-cols-1">
         <div className="min-w-0">
-          {closedNotice && (
-            <div role="status" className="mb-8 rounded-md border border-tomato/35 bg-[#FFF4F1] px-5 py-4 text-ink">
-              <strong className="font-semibold">{CLOSED_TITLE[slots.reason] || CLOSED_TITLE.closed}</strong>{" "}
-              {slots.message.match(/Online ordering opens again[^.]*\./)?.[0] ?? ""} You can still call us at{" "}
-              <a className="whitespace-nowrap underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>.
-            </div>
-          )}
-
           <Section n={1} title="Choose your dishes">
             {/* "Place order" with nothing in it brings you here, so say why here too (the summary is further down on phones) */}
             {msg?.cause === "items" && (
@@ -294,7 +282,14 @@ export default function PickupOrder() {
                 </p>
               </div>
             ) : (
-              <p className="m-0 text-[0.95rem] text-ink-soft">{loaded ? slots.message : "Checking tonight's pickup times…"}</p>
+              <p role="status" className={cn("m-0 text-[0.95rem]", loaded ? "max-w-[440px] rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3 text-ink" : "text-ink-soft")}>
+                {loaded ? (
+                  <>
+                    <strong className="font-semibold">{status.title}.</strong> {status.call ? "Please call us to order at" : `${status.detail} You can still call us at`}{" "}
+                    <a className="whitespace-nowrap underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>.
+                  </>
+                ) : "Checking tonight's pickup times…"}
+              </p>
             )}
           </Section>
 

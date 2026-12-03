@@ -198,6 +198,8 @@ test("phones: swiping the menu always settles on a whole section", async ({ page
   test.skip(info.project.name !== "phone", "touch screens");
   await setNow(page);
   await page.goto("pickup");
+  // The menu starts below the opening box on a phone; bring it on screen to touch it
+  await page.locator("[data-menu-viewport]").evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   const box = (await page.locator("[data-menu-viewport]").boundingBox())!;
   const mid = { x: box.x + box.width * 0.75, y: box.y + 120 };
 
@@ -260,19 +262,48 @@ test("computers: arrows, keyboard and trackpad move between menu sections", asyn
   await expect(selectedTab(page)).toHaveText("Salads");
 });
 
+test("the top of the pickup page says whether online ordering is open, and until when", async ({ page }) => {
+  await resetEmails();
+  const box = page.locator("[data-ordering-status]");
+  // Tuesday morning: order ahead for tonight
+  await setNow(page, "2026-12-01T18:00:00Z");
+  await page.goto("pickup");
+  await expect(box.locator("[data-os-title]")).toHaveText("Online ordering is open");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Order ahead now for pickup from 4:30 PM tonight. Taking orders until 7:00 PM.");
+  await expect(box).toContainText("Online ordering: Tuesday – Saturday · pickup 4:30 – 7:30 PM · order ahead any time that day, until 7:00 PM");
+  await expect(box.locator("[data-os-head]")).toHaveAttribute("data-state", "open");
+  await expect(box.getByRole("link", { name: /Call/ })).toBeHidden();
+  // Tuesday 5:30 PM: the earliest pickup
+  await setNow(page, "2026-12-02T01:30:00Z");
+  await page.goto("pickup");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Earliest pickup about 6:00 PM. Taking orders until 7:00 PM.");
+  await expect(page.getByRole("button", { name: /Place test order/ })).toBeEnabled();
+});
+
 test("after the last pickup time, online ordering says when it opens again", async ({ page }) => {
   await resetEmails();
   await setNow(page, "2026-12-02T03:45:00Z"); // Tuesday 7:45 PM
   await page.goto("pickup");
-  await expect(page.getByText("Online ordering is closed for tonight.").first()).toBeVisible();
-  await expect(page.getByText(/opens again tomorrow at 4:30 PM/).first()).toBeVisible();
+  const box = page.locator("[data-ordering-status]");
+  await expect(box.locator("[data-os-title]")).toHaveText("Online ordering is closed for tonight");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Opens again tomorrow (Wednesday) for pickup from 4:30 PM.");
+  await expect(box.locator("[data-os-head]")).toHaveAttribute("data-state", "closed");
+  // ...and the pickup time step says the same, with the phone number
+  await expect(page.getByRole("status").filter({ hasText: "Online ordering is closed for tonight." })).toContainText("Opens again tomorrow (Wednesday) for pickup from 4:30 PM. You can still call us at (661) 822-1711.");
   await expect(page.getByRole("button", { name: /Place test order/ })).toBeDisabled();
+  // Saturday night: back Tuesday
+  await setNow(page, "2026-12-06T05:00:00Z");
+  await page.goto("pickup");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Opens again Tuesday for pickup from 4:30 PM.");
 });
 
 test("the home page links to online pickup", async ({ page }) => {
   await page.goto("./");
   await expect(page.locator("#menu").getByRole("link", { name: /Order pickup online/ })).toHaveAttribute("href", "/pickup");
   await expect(page.locator("#visit").getByRole("link", { name: "Order pickup online" })).toHaveAttribute("href", "/pickup");
+  // ...and says whether online ordering is open, under the menu heading and by the hours
+  await expect(page.locator("#menu [data-ordering-status] [data-os-title]")).toHaveText(/^Online ordering is (open|closed|paused)/);
+  await expect(page.locator("#visit [data-ordering-status] [data-os-title]")).toHaveText(/^Online ordering is (open|closed|paused)/);
 });
 
 test("entrées and pasta: salad or soup is chosen, chicken or shrimp adds to the price, each way is its own line", async ({ page }) => {

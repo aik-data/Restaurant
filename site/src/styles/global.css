@@ -259,6 +259,8 @@
   .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--gold); }
   [data-state="open"] > .status-dot { background: var(--open); animation: ping-soft 2.2s infinite; }
   [data-state="closed"] > .status-dot { background: #9A8D80; }
+  /* Online ordering box (OrderingStatus.astro): closed reads at a glance */
+  .ordering-status [data-state="closed"] > .status-dot { background: var(--tomato); }
 
   /* Hero headline lines */
   .hero-line { display: block; overflow: hidden; padding-bottom: 0.06em; }
