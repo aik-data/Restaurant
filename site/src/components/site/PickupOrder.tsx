@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { MotionConfig, motion, useInView, useReducedMotion } from "motion/react";
 import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLeaf, IconLoader2, IconStarFilled } from "@tabler/icons-react";
 import { D } from "@/lib/data";
-import { pickupMenu, pickupSlots, pickupTotals } from "@/lib/pickup.js";
+import { pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { loadLive, type Live } from "@/lib/live";
 import { backendUrl } from "@/lib/endpoint";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
@@ -48,6 +48,8 @@ export default function PickupOrder() {
   const [now, setNow] = useState(() => new Date());
   const [cart, setCart] = useState<Record<string, number>>({});
   const [time, setTime] = useState(ASAP);
+  // Set when a time the customer chose stops being available and goes back to "as soon as possible"
+  const [timeNote, setTimeNote] = useState("");
   const [f, setF] = useState(blank);
   const [tip, setTip] = useState<Tip>({ kind: "percent", value: 15 });
   const [customTip, setCustomTip] = useState("");
@@ -104,9 +106,15 @@ export default function PickupOrder() {
     setMsg({ kind: "err", body: names.length ? `Sorry, ${names.join(" and ")} ${names.length > 1 ? "are" : "is"} sold out, so we took ${names.length > 1 ? "them" : "it"} out of your order.` : "A dish in your order is no longer available tonight, so we took it out." });
   }, [menu, cart, loaded]);
 
-  // A later time that has passed or filled up goes back to "as soon as possible"
+  // A later time that has passed or filled up goes back to "as soon as possible", with a note saying so
+  // (also by the order button, in place of the server's "choose another time", if that's what just happened)
   useEffect(() => {
-    if (time !== ASAP && !slots.slots.some((s) => s.time === time && !s.full)) setTime(ASAP);
+    if (time === ASAP || slots.slots.some((s) => s.time === time && !s.full)) return;
+    setTime(ASAP);
+    if (!slots.open || !slots.asap) return;
+    const note = `${timeLabel(toMinutes(time))} isn't available anymore, so your order is set for as soon as possible (about ${slots.asap.label}). You can choose another time.`;
+    setTimeNote(note);
+    setMsg((m) => (m?.cause === "time" ? { kind: "err", body: note, cause: "time" } : m));
   }, [slots, time]);
 
   const set = (k: keyof typeof blank) => (v: string) => {
@@ -153,11 +161,13 @@ export default function PickupOrder() {
         setDone({ ...body, email: f.email.trim() });
         setCart({});
         setTime(ASAP);
+        setTimeNote("");
         clearDraft(DRAFT_KEY);
         loadLive(true).then(setLive);
-      } else if (res.status === 400 && body.error) {
-        setMsg({ kind: "err", body: body.error });
-        loadLive(true).then(setLive); // something changed: sold out, a time filled up
+      } else if ((res.status === 400 || res.status === 429) && body.error) {
+        setMsg({ kind: "err", body: body.error, cause: /pickup time/i.test(body.error) ? "time" : undefined });
+        // Something changed (a dish sold out, a time filled up or passed): catch up
+        loadLive(true).then((l) => { setLive(l); setNow(new Date()); });
       } else throw new Error("send failed");
     } catch {
       setMsg({ kind: "err", body: <>Sorry, we couldn't place your order right now. Please call us at <a href={D.info.phoneHref}>{D.info.phone}</a>.</> });
@@ -198,7 +208,7 @@ export default function PickupOrder() {
                     <select
                       id="pickup-time"
                       value={time}
-                      onChange={(e) => setTime(e.target.value)}
+                      onChange={(e) => { setTime(e.target.value); setTimeNote(""); }}
                       className={cn(inputClass, "w-full cursor-pointer appearance-none border pr-11 font-medium")}
                     >
                       <option value={ASAP}>As soon as possible (about {slots.asap.label})</option>
@@ -213,6 +223,9 @@ export default function PickupOrder() {
                     <IconChevronDown size={18} stroke={1.75} className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
                   </div>
                 </Field>
+                {timeNote && (
+                  <p role="status" className="mt-3 mb-0 rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3 text-[0.95rem] text-ink">{timeNote}</p>
+                )}
                 <p className="mt-3 mb-0 text-[0.95rem] text-ink-soft" aria-live="polite">
                   {time === ASAP
                     ? <>It'll be ready around <strong className="font-semibold text-ink">{slots.asap.label}</strong> at {D.info.address}.</>

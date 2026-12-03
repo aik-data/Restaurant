@@ -34,12 +34,15 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import * as EST from "../../site/src/lib/estimate.js";
 import { quotePdfBase64 } from "./quote-pdf.js";
-import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, detailsTableHtml, layout, sendEmail, allowedOrigin, respond, nowFor } from "./shared.js";
+import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, detailsTableHtml, layout, sendEmail, allowedOrigin, respond, nowFor, isDate, clientKey } from "./shared.js";
 import { liveStatus } from "./live.js";
+import { recentSends, recordSend } from "./store.js";
 import { handlePickup } from "./pickup-orders.js";
 import { handleKitchen } from "./kitchen.js";
 
 const MAX_BODY = 20000;
+// Catering and event requests from one connection in an hour (each sends two emails)
+export const REQUESTS_PER_HOUR = 6;
 const LIMITS = { eventType: 80, date: 10, time: 5, name: 100, phone: 40, email: 200, address: 300, notes: 2000 };
 
 /* ---------- helpers ---------- */
@@ -97,7 +100,7 @@ function findProblem(order, est) {
   if (!order.phone || order.phone.replace(/\D/g, "").length < 7) return "Please enter a phone number we can reach you at.";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(order.email)) return "Please enter a valid email address.";
   if (!order.eventType) return "Please choose an event type.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(order.date) || isNaN(Date.parse(order.date))) return "Please choose an event date.";
+  if (!isDate(order.date)) return "Please choose an event date.";
   if (order.date < todayInTehachapi()) return "Please choose an event date in the future.";
   if (est.guests < 1) return "Please enter the number of guests.";
   if (order.fulfillment === "delivery" && !order.address) return "Please enter a delivery address.";
@@ -217,9 +220,9 @@ function findEventProblem(ev) {
   if (!ev.phone || ev.phone.replace(/\D/g, "").length < 7) return "Please enter a phone number we can reach you at.";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ev.email)) return "Please enter a valid email address.";
   if (!ev.eventType) return "Please choose the type of event.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(ev.date) || isNaN(Date.parse(ev.date))) return "Please choose a preferred date.";
+  if (!isDate(ev.date)) return "Please choose a preferred date.";
   if (ev.date < todayInTehachapi()) return "Please choose a date in the future.";
-  if (ev.altDate && (!/^\d{4}-\d{2}-\d{2}$/.test(ev.altDate) || ev.altDate < todayInTehachapi())) ev.altDate = "";
+  if (ev.altDate && (!isDate(ev.altDate) || ev.altDate < todayInTehachapi())) ev.altDate = "";
   if (ev.guests < 1) return "Please enter the number of guests.";
   return "";
 }
@@ -312,7 +315,21 @@ async function deliver(env, origin, customerAddress, ownerMsg, customerMsg, atta
   return respond(200, { ok: true, confirmationSent }, origin);
 }
 
+/** Too many requests from this connection in the last hour? (Needs the database; without it there's no limit.) */
+async function overLimit(env, who) {
+  return !!who && (await recentSends(env, "request", who, 60)) >= REQUESTS_PER_HOUR;
+}
+const tooMany = (origin) => respond(429, { error: `You've sent several requests in the last hour. Please call us at ${DATA.info.phone} and we'll help you directly.` }, origin);
+
+/** Sends, and counts the request toward the hourly limit once it went through */
+async function deliverCounted(env, who, origin, ...args) {
+  const res = await deliver(env, origin, ...args);
+  if (who && res.status === 200) await recordSend(env, "request", who);
+  return res;
+}
+
 async function handleRequest(request, env, origin) {
+  const who = clientKey(request);
   const rawBody = await request.text();
   if (rawBody.length > MAX_BODY) return respond(413, { error: "Request too large." }, origin);
 
@@ -325,7 +342,8 @@ async function handleRequest(request, env, origin) {
     if (ev.website) return respond(200, { ok: true }, origin); // spam trap
     const problem = findEventProblem(ev);
     if (problem) return respond(400, { error: problem }, origin);
-    return deliver(env, origin, ev.email, restaurantEventEmail(ev), customerEventEmail(ev));
+    if (await overLimit(env, who)) return tooMany(origin);
+    return deliverCounted(env, who, origin, ev.email, restaurantEventEmail(ev), customerEventEmail(ev));
   }
 
   // Catering order (order.html)
@@ -339,6 +357,7 @@ async function handleRequest(request, env, origin) {
   if (live.blackout.includes(order.date)) {
     return respond(400, { error: `We're fully booked for catering on ${formatDate(order.date)}. Please choose another date, or call us at ${DATA.info.phone}.` }, origin);
   }
+  if (await overLimit(env, who)) return tooMany(origin);
 
   // The quote PDF goes with both emails; if it can't be made, they go without it
   const quote = { number: quoteNumber() };
@@ -351,7 +370,7 @@ async function handleRequest(request, env, origin) {
   } catch (err) {
     console.error("Quote PDF failed:", err.message);
   }
-  return deliver(env, origin, order.email, restaurantEmail(order, est, quote), customerEmail(order, est, quote), attachments);
+  return deliverCounted(env, who, origin, order.email, restaurantEmail(order, est, quote), customerEmail(order, est, quote), attachments);
 }
 
 /*

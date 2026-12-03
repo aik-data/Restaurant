@@ -5,6 +5,7 @@
  *   orders          online pickup orders
  *   log             who changed what in the kitchen app, and when
  *   login_attempts  wrong PINs, to slow down guessing
+ *   sends           orders and requests sent from each connection, for the hourly limits
  * Tables are created on first use, so a new database needs no setup.
  * Without env.DB (local tests of catering emails), reads return defaults.
  */
@@ -15,6 +16,8 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS orders_by_pickup ON orders (pickup_date, pickup_time)",
   "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT NOT NULL, at TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS sends (kind TEXT NOT NULL, who TEXT NOT NULL, at TEXT NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS sends_by_who ON sends (kind, who, at)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there
@@ -135,4 +138,30 @@ export async function recordFailedLogin(env, ip) {
 export async function clearFailedLogins(env, ip) {
   const d = await db(env);
   await d.prepare("DELETE FROM login_attempts WHERE ip = ?1").bind(ip).run();
+}
+
+/* ---------- orders and requests per connection ---------- */
+
+/** How many orders (kind "pickup") or catering/event requests (kind "request") this connection sent lately */
+export async function recentSends(env, kind, who, minutes) {
+  const d = await db(env);
+  if (!d) return 0;
+  const since = new Date(Date.now() - minutes * 60000).toISOString();
+  const r = await d.prepare("SELECT COUNT(*) AS n FROM sends WHERE kind = ?1 AND who = ?2 AND at > ?3").bind(kind, who, since).first();
+  return Number(r?.n || 0);
+}
+
+/** Counts one order or request. Never fails: by now the order is saved or the emails are sent. */
+export async function recordSend(env, kind, who) {
+  try {
+    const d = await db(env);
+    if (!d) return;
+    const dayAgo = new Date(Date.now() - 864e5).toISOString();
+    await d.batch([
+      d.prepare("INSERT INTO sends (kind, who, at) VALUES (?1, ?2, ?3)").bind(kind, who, nowIso()),
+      d.prepare("DELETE FROM sends WHERE at < ?1").bind(dayAgo),
+    ]);
+  } catch (err) {
+    console.error("Couldn't count a send:", err.message);
+  }
 }

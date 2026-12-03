@@ -224,6 +224,54 @@ test("as soon as possible: the time is worked out when the order arrives", async
   assert.equal(st.orders[0].pickup_time, "17:40");
 });
 
+test("a name with accents stays as typed in the app and the change log", async () => {
+  const token = (await call("POST", "/kitchen/login", { pin: "246810", name: "Papà" }))[1].token;
+  const [, st] = await act(token, { action: "pause", value: true });
+  assert.equal(st.who, "Papà");
+  assert.equal(st.log[0].who, "Papà");
+});
+
+test("holidays: one entry per day, real dates only", async () => {
+  const token = await login();
+  assert.equal((await act(token, { action: "closure.add", type: "closed", start: "2026-12-24", end: "2026-12-26", note: "Christmas" }))[0], 200);
+  const [code, body] = await act(token, { action: "closure.add", type: "hours", start: "2026-12-25", open: "12:00", close: "15:00" });
+  assert.equal(code, 400, "special hours inside a closed stretch would never count");
+  assert.match(body.error, /Thu, Dec 24 to Sat, Dec 26 is already on the list as closed\. Remove it first/);
+  assert.equal((await act(token, { action: "closure.add", type: "closed", start: "2026-12-20", end: "2026-12-24" }))[0], 400, "overlapping the first day");
+  assert.equal((await act(token, { action: "closure.add", type: "closed", start: "2026-12-27" }))[0], 200, "the day after is fine");
+  assert.equal((await act(token, { action: "closure.add", type: "closed", start: "2027-02-30" }))[0], 400, "no February 30");
+  assert.equal((await act(token, { action: "closure.add", type: "closed", start: "2026-13-45" }))[0], 400);
+  assert.equal((await act(token, { action: "blackout.add", date: "2027-02-30" }))[0], 400);
+  assert.equal((await act(token, { action: "notice", text: "Hi", href: "", until: "2027-02-30" }))[0], 400);
+  assert.equal((await act(token, { action: "blackout.remove", date: "2027-01-05" }))[0], 400, "not on the list");
+  assert.equal((await status()).closures.length, 2);
+});
+
+test("one connection can place 10 pickup orders an hour; then it's asked to call", async () => {
+  for (let i = 0; i < 10; i++) assert.equal((await call("POST", "/pickup", order(), null, "5.5.5.5"))[0], 200, `order ${i + 1}`);
+  const [code, body] = await call("POST", "/pickup", order(), null, "5.5.5.5");
+  assert.equal(code, 429);
+  assert.match(body.error, /call us at \(661\) 822-1711/);
+  assert.equal(sent.length, 20, "no emails for the refused order");
+  assert.equal((await call("POST", "/pickup", order(), null, "6.6.6.6"))[0], 200, "others can still order");
+  // an IPv6 phone counts by its network, whichever address it uses
+  for (let i = 0; i < 10; i++) await call("POST", "/pickup", order(), null, `2600:1700:abcd:12::${i + 1}`);
+  assert.equal((await call("POST", "/pickup", order(), null, "2600:1700:abcd:0012:ffff::9"))[0], 429);
+  // refused orders (bad details) don't count
+  for (let i = 0; i < 12; i++) await call("POST", "/pickup", order({ email: "nope" }), null, "7.7.7.7");
+  assert.equal((await call("POST", "/pickup", order(), null, "7.7.7.7"))[0], 200);
+});
+
+test("one connection can send 6 catering or event requests an hour", async () => {
+  const future = new Date(Date.now() + 9 * 864e5).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  const ev = { kind: "event", eventType: "Birthday", date: future, guests: 30, name: "Lee", phone: "6615550102", email: "lee@example.com", website: "" };
+  for (let i = 0; i < 6; i++) assert.equal((await call("POST", "/", ev, null, "4.4.4.4"))[0], 200, `request ${i + 1}`);
+  const [code, body] = await call("POST", "/", ev, null, "4.4.4.4");
+  assert.equal(code, 429);
+  assert.match(body.error, /call us at \(661\) 822-1711/);
+  assert.equal((await call("POST", "/", ev, null, "3.3.3.3"))[0], 200);
+});
+
 test("without a PIN the kitchen app reports it isn't set up", async () => {
   delete env.KITCHEN_PIN;
   const [code, body] = await call("POST", "/kitchen/login", { pin: "1", name: "x" });

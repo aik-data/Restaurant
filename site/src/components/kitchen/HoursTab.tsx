@@ -50,7 +50,7 @@ export default function HoursTab({ state, run, busy }: { state: State; run: Run;
         ) : (
           <p className="mt-0 mb-5 text-ink-soft">No holidays or special hours coming up.</p>
         )}
-        <AddClosure today={today} run={run} busy={busy} />
+        <AddClosure today={today} closures={live.closures} run={run} busy={busy} />
         <p className="mt-5 mb-0 flex gap-2.5 rounded-lg bg-paper px-3.5 py-3 text-[0.88rem] leading-snug text-ink">
           <IconBrandGoogle size={18} stroke={1.6} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>Also add holiday hours on your Google Business Profile, so Google Maps and Search show the same thing.</span>
@@ -62,7 +62,7 @@ export default function HoursTab({ state, run, busy }: { state: State; run: Run;
   );
 }
 
-function AddClosure({ today, run, busy }: { today: string; run: Run; busy: boolean }) {
+function AddClosure({ today, closures, run, busy }: { today: string; closures: State["live"]["closures"]; run: Run; busy: boolean }) {
   const blank = { type: "closed" as "closed" | "hours", start: "", end: "", open: "16:30", close: "20:00", note: "" };
   const [f, setF] = useState(blank);
   const [err, setErr] = useState("");
@@ -72,6 +72,10 @@ function AddClosure({ today, run, busy }: { today: string; run: Run; busy: boole
     if (!f.start) return setErr("Choose the date.");
     if (f.type === "closed" && f.end && f.end < f.start) return setErr("The last day comes before the first.");
     if (f.type === "hours" && f.open >= f.close) return setErr("Opening time has to be before closing time.");
+    // One entry per day (the server checks too), so it's always clear which one counts
+    const end = (f.type === "closed" && f.end) || f.start;
+    const clash = closures.find((c) => c.start <= end && f.start <= (c.end || c.start));
+    if (clash) return setErr(`${clash.end ? `${shortDate(clash.start)} to ${shortDate(clash.end)} is` : `${shortDate(clash.start)} is`} already on the list${clash.type === "hours" ? " with special hours" : " as closed"}. Remove it first, then add the new one.`);
     const ok = await run({ action: "closure.add", type: f.type, start: f.start, end: f.type === "closed" ? f.end : "", open: f.open, close: f.close, note: f.note });
     if (ok) setF(blank);
   }

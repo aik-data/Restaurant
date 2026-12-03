@@ -118,6 +118,16 @@ test("bad orders are refused with a reason", async () => {
   assert.equal(sent.length, 0);
 });
 
+test("dates that don't exist are refused (Feb 30 isn't quietly turned into March 2)", async () => {
+  const y = new Date().getFullYear() + 1;
+  const [code, body] = await json(await post({ ...good, date: `${y}-02-30` }));
+  assert.equal(code, 400);
+  assert.match(body.error, /event date/);
+  const [c2] = await json(await post({ kind: "event", eventType: "Birthday", date: `${y}-02-31`, guests: 20, name: "Lee", phone: "6615550102", email: "lee@example.com" }));
+  assert.equal(c2, 400);
+  assert.equal(sent.length, 0);
+});
+
 test("spam trap: pretends to succeed, sends nothing", async () => {
   const [status, body] = await json(await post({ ...good, website: "http://spam.example" }));
   assert.equal(status, 200);

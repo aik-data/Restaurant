@@ -96,6 +96,32 @@ test("as soon as possible is the default pickup time, and the confirmation and e
   expect(mail[1].html).not.toMatch(/email you when/i);
 });
 
+test("a chosen time that passes before sending goes back to as soon as possible, and the page says so", async ({ page }) => {
+  await resetEmails();
+  await setNow(page, "2026-12-02T00:00:00Z"); // Tuesday 4:00 PM
+  await page.goto("pickup");
+  await page.getByRole("tab", { name: "Entrées" }).click();
+  await page.locator("#pm-entrees").getByRole("button", { name: /^Add / }).first().click();
+  const when = page.getByLabel("When would you like it?");
+  await when.selectOption("16:45");
+  await page.locator("#p-name").fill("Maria Lopez");
+  await page.locator("#p-phone").fill("(661) 555-0100");
+  await page.locator("#p-email").fill("maria@example.com");
+
+  await setNow(page, "2026-12-02T00:20:00Z"); // 20 minutes later, 4:45 is too soon
+  await place(page);
+  const note = "4:45 PM isn't available anymore, so your order is set for as soon as possible (about 4:50 PM). You can choose another time.";
+  await expect(status(page)).toHaveText(note); // by the order button
+  await expect(page.getByRole("status").filter({ hasText: note }).first()).toBeAttached(); // and under the time
+  await expect(when).toHaveValue("asap");
+  expect(await sentEmails()).toHaveLength(0);
+
+  await when.selectOption("17:15");
+  await expect(page.getByText(note)).toHaveCount(1); // the one by the button stays until the next try
+  await place(page);
+  await expect(page.getByRole("heading", { name: "Order P-1001 is in." })).toBeInViewport();
+});
+
 /** Where the menu rests: 1.0 = exactly on the second section, 1.4 = stuck between two */
 const menuPosition = (page: Page) =>
   page.evaluate(() => {

@@ -144,7 +144,7 @@ export default function EventForm({ endpoint }: { endpoint: string }) {
         setF(blank);
         setRestored(false);
         clearDraft(DRAFT_KEY);
-      } else if (res.status === 400 && body.error) {
+      } else if ((res.status === 400 || res.status === 429) && body.error) {
         setMsg({ kind: "err", body: body.error });
       } else throw new Error("send failed");
     } catch {

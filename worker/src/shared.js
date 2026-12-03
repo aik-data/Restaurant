@@ -85,6 +85,28 @@ export const nowFor = (env) => (env.TEST_NOW ? new Date(env.TEST_NOW) : new Date
 export const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 export const isPhone = (s) => String(s).replace(/\D/g, "").length >= 7;
 
+/** "2026-12-24", and a day that exists (not "2027-02-30", which Date.parse quietly turns into March 2) */
+export function isDate(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + "T12:00:00Z");
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/**
+ * Who is sending, for the limits on orders and requests: the visitor's IP
+ * address as Cloudflare reports it. An IPv6 address counts by its first half
+ * (the network one home or phone gets). "" where there's no such header (local tests).
+ */
+export function clientKey(request) {
+  const ip = (request.headers.get("CF-Connecting-IP") || "").trim().toLowerCase();
+  if (!ip.includes(":") || ip.includes(".")) return ip; // IPv4 (also written inside IPv6, "::ffff:1.2.3.4"): the whole address
+  const [head, tail] = ip.split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t];
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
+
 /** Reads a JSON request body of at most maxBytes; returns null if it isn't JSON */
 export async function readJson(request, maxBytes = 20000) {
   const raw = await request.text();

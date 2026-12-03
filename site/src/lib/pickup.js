@@ -175,12 +175,21 @@ export function pickupTotals(data, live, items, tip) {
   const cfg = data.pickup;
   const menu = new Map(pickupMenu(data, live).flatMap((s) => s.items).map((it) => [it.id, it]));
   const problems = [];
-  const lines = [];
-  for (const raw of Array.isArray(items) ? items.slice(0, 40) : []) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length > 100) return { lines: [], subtotal: 0, tax: 0, tip: 0, tipLabel: "No tip", total: 0, problems: ["That order is too big to place online. Please call us."] };
+  // The same dish listed twice counts as one line, so the per-dish limit holds
+  const wanted = new Map();
+  for (const raw of list) {
     const it = menu.get(String(raw?.id ?? ""));
     const qty = Number(raw?.qty);
     if (!it) { problems.push("One of the dishes in your order isn't on tonight's menu."); continue; }
-    if (!Number.isInteger(qty) || qty < 1 || qty > cfg.maxQty) { problems.push(`Please choose between 1 and ${cfg.maxQty} of ${it.name}.`); continue; }
+    if (!Number.isInteger(qty) || qty < 1) { problems.push(`Please choose between 1 and ${cfg.maxQty} of ${it.name}.`); continue; }
+    wanted.set(it.id, (wanted.get(it.id) || 0) + qty);
+  }
+  const lines = [];
+  for (const [id, qty] of wanted) {
+    const it = menu.get(id);
+    if (qty > cfg.maxQty) { problems.push(`Please choose between 1 and ${cfg.maxQty} of ${it.name}.`); continue; }
     if (it.soldOut) { problems.push(`Sorry, ${it.name} is sold out right now. Please remove it.`); continue; }
     lines.push({ id: it.id, name: it.name, price: it.price, qty, amount: dollars(cents(it.price) * qty) });
   }
@@ -192,7 +201,8 @@ export function pickupTotals(data, live, items, tip) {
     tipLabel = `Tip (${Number(tip.value)}%)`;
   } else if (tip?.kind === "amount") {
     const v = Number(tip.value);
-    if (Number.isFinite(v) && v > 0) { tipC = Math.min(cents(v), 50000); tipLabel = "Tip"; }
+    if (Number.isFinite(v) && v > 0) tipC = Math.min(cents(v), 50000);
+    if (tipC > 0) tipLabel = "Tip";
   }
   return { lines, subtotal: dollars(sub), tax: dollars(tax), tip: dollars(tipC), tipLabel, total: dollars(sub + tax + tipC), problems };
 }

@@ -38,6 +38,8 @@ export default function KitchenApp() {
   const [printing, setPrinting] = useState<string[] | null>(null);
   const known = useRef<Set<number> | null>(null);
   const toastTimer = useRef(0);
+  // Goes up each time a change is saved, so a refresh that started before it can't show the old state
+  const saves = useRef(0);
 
   const say = useCallback((kind: "ok" | "err" | "new", text: string) => {
     setToast((t) => ({ kind, text, n: (t?.n ?? 0) + 1 }));
@@ -68,8 +70,10 @@ export default function KitchenApp() {
   }, [say]);
 
   const refresh = useCallback(async (token: string) => {
+    const before = saves.current;
     try {
       const s = await fetchState(token);
+      if (saves.current !== before) return;
       setState(s);
       setOffline("");
       noticeNewOrders(s);
@@ -114,6 +118,7 @@ export default function KitchenApp() {
       else say("err", err instanceof Error ? err.message : "That didn't save. Try again.");
       return false;
     } finally {
+      saves.current++;
       setBusy(false);
     }
   }, [pass, noticeNewOrders, say, signOut]);

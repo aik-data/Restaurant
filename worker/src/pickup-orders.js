@@ -14,8 +14,8 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { pickupSlots, pickupTotals, toMinutes, timeLabel } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
-import { insertOrder, hasDatabase } from "./store.js";
-import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, respond, nowFor, isEmail, isPhone, readJson } from "./shared.js";
+import { insertOrder, hasDatabase, recentSends, recordSend } from "./store.js";
+import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
 
 const WIDTH = 32; // characters across a receipt printer
 const pad = (left, right) => left + " ".repeat(Math.max(1, WIDTH - left.length - right.length)) + right;
@@ -101,6 +101,10 @@ const fromFor = (env) => env.PICKUP_FROM_EMAIL || env.CATERING_FROM_EMAIL;
 
 const inbox = (env) => String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "").split(",").map((s) => s.trim()).filter(Boolean);
 
+// More orders than this from one connection in an hour are refused, so a script can't fill
+// the kitchen app with fake orders or send confirmation emails to strangers
+export const ORDERS_PER_HOUR = 10;
+
 export async function handlePickup(request, env, origin) {
   const body = await readJson(request);
   if (!body || typeof body !== "object") return respond(400, { error: "Invalid request." }, origin);
@@ -130,11 +134,17 @@ export async function handlePickup(request, env, origin) {
   if (totals.problems.length) return respond(400, { error: totals.problems[0] }, origin);
   if (!totals.lines.length) return respond(400, { error: "Please add at least one dish." }, origin);
 
+  const who = clientKey(request);
+  if (who && (await recentSends(env, "pickup", who, 60)) >= ORDERS_PER_HOUR) {
+    return respond(429, { error: `You've placed several orders in the last hour. To order more, please call us at ${DATA.info.phone}.` }, origin);
+  }
+
   const order = await insertOrder(env, {
     pickup_date: live.date, pickup_time: slot.time, asap, name, phone, email, notes,
     items: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, total: totals.total, test: true,
   });
   order.tipLabel = totals.tipLabel;
+  if (who) await recordSend(env, "pickup", who);
 
   // Emails: the order is already saved (and in the kitchen app) if these fail
   let emailed = false, confirmationSent = false;

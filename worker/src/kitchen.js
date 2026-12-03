@@ -15,7 +15,7 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { pickupMenu, pickupSlots, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, currentSoldOut } from "./live.js";
 import { getSettings, setSetting, addLog, recentLog, ordersOn, getOrder, setOrderStatus, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase } from "./store.js";
-import { clean, oneLine, respond, nowFor, readJson } from "./shared.js";
+import { clean, oneLine, respond, nowFor, readJson, isDate } from "./shared.js";
 import { ticketLines } from "./pickup-orders.js";
 
 const PASS_DAYS = 180;
@@ -25,7 +25,8 @@ const LOCKOUT_MINUTES = 15;
 /* ---------- signed passes ---------- */
 
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const fromB64url = (s) => atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+// Back to text as UTF-8, so a name like "Papà" comes back as it was typed
+const fromB64url = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
 
 async function sign(env, payload) {
   // Keyed with two secrets: the PIN (so changing it signs phones out) and the long random email key
@@ -77,7 +78,6 @@ async function state(env, who) {
 
 /* ---------- changes ---------- */
 
-const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const NOTICE_LINKS = ["", "order", "events", "pickup", "#menu", "#catering", "#visit"];
 const shortDate = (ymd) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
@@ -143,7 +143,7 @@ async function apply(env, who, a, today) {
       const until = String(a.until || "");
       if (!text) refuse("Write the notice, or remove it.");
       if (!NOTICE_LINKS.includes(href)) refuse("Choose where the notice links to.");
-      if (until && (!YMD.test(until) || until < today)) refuse("The last day can't be in the past.");
+      if (until && (!isDate(until) || until < today)) refuse("The last day can't be in the past.");
       await setSetting(env, "notice", { text, href, until });
       return log(`Set the home page notice: "${text}"`);
     }
@@ -152,7 +152,7 @@ async function apply(env, who, a, today) {
       const end = String(a.end || "") || start;
       const type = a.type === "hours" ? "hours" : "closed";
       const note = oneLine(clean(a.note, 60));
-      if (!YMD.test(start) || !YMD.test(end)) refuse("Choose a date.");
+      if (!isDate(start) || !isDate(end)) refuse("Choose a date.");
       if (start < today) refuse("The date can't be in the past.");
       if (end < start) refuse("The last day comes before the first.");
       if ((Date.parse(end) - Date.parse(start)) / 864e5 > 60) refuse("Add closures of up to 60 days at a time.");
@@ -163,6 +163,9 @@ async function apply(env, who, a, today) {
         c.open = a.open; c.close = a.close;
       }
       const list = (s.closures || []).filter((x) => (x.end || x.start) >= today);
+      // One entry per day, so it's always clear which one counts (special hours inside a closed week, say)
+      const clash = list.find((x) => x.start <= end && start <= (x.end || x.start));
+      if (clash) refuse(`${clash.end ? `${shortDate(clash.start)} to ${shortDate(clash.end)} is` : `${shortDate(clash.start)} is`} already on the list${clash.type === "hours" ? " with special hours" : " as closed"}. Remove it first, then add the new one.`);
       await setSetting(env, "closures", [...list, c]);
       const when = c.end ? `${shortDate(start)} to ${shortDate(end)}` : shortDate(start);
       return log(type === "hours" ? `Set special hours on ${when}: ${hoursText(c.open, c.close)}` : `Closed ${when}${note ? ` (${note})` : ""}`);
@@ -176,13 +179,16 @@ async function apply(env, who, a, today) {
     }
     case "blackout.add": {
       const date = String(a.date || "");
-      if (!YMD.test(date) || date < today) refuse("Choose a date that hasn't passed.");
+      if (!isDate(date) || date < today) refuse("Choose a date that hasn't passed.");
       await setSetting(env, "blackout", [...new Set([...(s.blackout || []).filter((d) => d >= today), date])].sort());
       return log(`Marked catering fully booked on ${shortDate(date)}`);
     }
-    case "blackout.remove":
-      await setSetting(env, "blackout", (s.blackout || []).filter((d) => d !== a.date));
-      return log(`Opened ${shortDate(String(a.date))} for catering again`);
+    case "blackout.remove": {
+      const list = s.blackout || [];
+      if (!list.includes(a.date)) refuse("That date is already open for catering.");
+      await setSetting(env, "blackout", list.filter((d) => d !== a.date));
+      return log(`Opened ${shortDate(a.date)} for catering again`);
+    }
     case "slotLimit": {
       const v = Number(a.value);
       if (![0, 2, 3, 4, 6].includes(v)) refuse("Choose a limit from the list.");

@@ -89,3 +89,20 @@ test("totals: subtotal, 8.25% tax in whole cents, tip, sold-out dishes refused",
   assert.match(pickupTotals(D, {}, [{ id: "house-wine", qty: 1 }], null).problems[0], /isn't on tonight's menu/);
   assert.match(pickupTotals(D, {}, [{ id: "caesar-salad", qty: 0 }], null).problems[0], /between 1 and 20/);
 });
+
+test("totals: the same dish listed twice counts as one line, so the 20-per-dish limit holds", () => {
+  const twice = pickupTotals(D, {}, [{ id: "caesar-salad", qty: 2 }, { id: "caesar-salad", qty: 3 }], null);
+  assert.deepEqual(twice.problems, []);
+  assert.deepEqual(twice.lines.map((l) => [l.id, l.qty]), [["caesar-salad", 5]]);
+  assert.match(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 20 }, { id: "bolognese-lasagna", qty: 20 }], null).problems[0], /between 1 and 20 of Bolognese Lasagna/);
+  const many = Array.from({ length: 60 }, () => ({ id: "caesar-salad", qty: 1 }));
+  assert.match(pickupTotals(D, {}, many, null).problems[0], /between 1 and 20/);
+  assert.match(pickupTotals(D, {}, Array.from({ length: 101 }, () => ({ id: "caesar-salad", qty: 1 })), null).problems[0], /too big/);
+});
+
+test("totals: a tip that rounds to nothing says No tip", () => {
+  const r = pickupTotals(D, {}, [{ id: "caesar-salad", qty: 1 }], { kind: "amount", value: 0.001 });
+  assert.equal(r.tip, 0);
+  assert.equal(r.tipLabel, "No tip");
+  assert.equal(pickupTotals(D, {}, [{ id: "caesar-salad", qty: 1 }], { kind: "amount", value: 1e9 }).tip, 500, "capped at $500");
+});

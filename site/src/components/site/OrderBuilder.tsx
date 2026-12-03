@@ -163,7 +163,7 @@ export default function OrderBuilder({ endpoint }: { endpoint: string }) {
         setIncomplete(new Set());
         setMsg(null);
         setSent(done);
-      } else if (res.status === 400 && data.error) {
+      } else if ((res.status === 400 || res.status === 429) && data.error) {
         setMsg({ kind: "err", body: data.error });
       } else throw new Error("send failed");
     } catch {

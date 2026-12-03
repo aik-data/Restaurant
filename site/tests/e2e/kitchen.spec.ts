@@ -122,6 +122,23 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await expect(page.getByRole("button", { name: /Place test order/ })).toBeDisabled();
 });
 
+test("hours: a day that's already on the list can't be added twice", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await tab(page, "Hours").click();
+  await page.getByLabel("First day").fill("2026-12-24");
+  await page.getByLabel("Last day").fill("2026-12-26");
+  await page.getByRole("button", { name: "Add closed day" }).click();
+  await saved(page, /Closed Thu, Dec 24 to Sat, Dec 26/);
+
+  await page.getByRole("radio", { name: "Different hours" }).click();
+  await page.getByLabel("Date", { exact: true }).fill("2026-12-25");
+  await page.getByRole("button", { name: "Add special hours" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Thu, Dec 24 to Sat, Dec 26 is already on the list as closed. Remove it first, then add the new one.");
+  await expect(page.getByRole("listitem").filter({ hasText: "Dec 24" })).toHaveCount(1);
+});
+
 test("removing the home page notice hides it on the home page", async ({ page }) => {
   await resetEmails();
   await setNow(page);
