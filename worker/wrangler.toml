@@ -11,8 +11,8 @@ compatibility_date = "2025-11-01"
 
 [vars]
 # Websites allowed to send orders, comma-separated, no trailing slash:
-# the restaurant's domain (with and without www) and the GitHub Pages preview.
-ALLOWED_ORIGINS = "https://perfettotehachapi.com,https://www.perfettotehachapi.com,https://aik-data.github.io"
+# the restaurant's domain, with and without www.
+ALLOWED_ORIGINS = "https://perfettotehachapi.com,https://www.perfettotehachapi.com"
 # Online pickup orders: "test" takes no payment and marks orders TEST.
 # Switch to "live" only once Clover payment is connected.
 PICKUP_MODE = "test"
@@ -20,6 +20,11 @@ PICKUP_MODE = "test"
 # in the inbox. Any address at the verified domain works; replies go to the
 # restaurant's inbox.
 PICKUP_FROM_EMAIL = "Perfetto Pickup Orders <pickup@perfettotehachapi.com>"
+
+# Workers Logs: errors (a failed email, a failed notification) and each request
+# are kept for a few days in the Cloudflare dashboard → this Worker → Logs.
+[observability]
+enabled = true
 
 # The kitchen database (pickup orders and the kitchen app's settings),
 # in the restaurant's Cloudflare account. Tables are created on first use.

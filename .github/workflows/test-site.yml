@@ -1,11 +1,11 @@
-# Rebuilds the website from site/, runs the automated tests, and
-# publishes it to GitHub Pages whenever a change to site/ (or the email
-# Worker) lands on main, or when you press "Run workflow" on the Actions
-# tab. If any test fails, nothing is published and the live site stays
-# as it was; the test report is attached to the run.
+# Builds the website from site/ and runs the automated tests whenever a
+# change to site/ (or the order system in worker/) lands on main, or when
+# you press "Run workflow" on the Actions tab. If a test fails, the test
+# report is attached to the run.
 #
-# Needs Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
-name: Deploy site
+# Publishing is Cloudflare's job: it builds and publishes the site
+# (site/wrangler.toml) and the order system (worker/wrangler.toml) itself.
+name: Test site
 
 on:
   push:
@@ -13,22 +13,20 @@ on:
     paths:
       - "site/**"
       - "worker/**"
-      - ".github/workflows/deploy-site.yml"
+      - ".github/workflows/test-site.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
-# One publish at a time; a newer change waits for the current one
+# A newer change replaces a test run that's still going
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: test-site-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
-    name: Build
+    name: Build and test
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -75,21 +73,3 @@ jobs:
           name: test-report
           path: site/playwright-report
           retention-days: 14
-
-      - name: Upload the built site
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: site/dist
-
-  deploy:
-    name: Publish
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Publish to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5

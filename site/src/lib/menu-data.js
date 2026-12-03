@@ -31,9 +31,11 @@ export const PERFETTO = {
     // Where catering orders and private event requests are emailed, and where a
     // customer's reply to their confirmation goes. Several: separate with commas.
     orderEmail: "eatperfetto@gmail.com",
-    // The email backend that the catering and event forms send to (the Cloudflare
-    // Worker in worker/). Empty = the forms show a preview instead of sending.
-    cateringEndpoint: "https://perfetto-catering.eatperfetto.workers.dev",
+    // The order system that the forms, pickup page and kitchen app talk to (the
+    // Cloudflare Worker in worker/), at the site's own /api (site/edge/index.js).
+    // Its direct address also works: "https://perfetto-catering.eatperfetto.workers.dev".
+    // Empty = the forms show a preview instead of sending.
+    cateringEndpoint: "/api",
     mapsQuery: "Perfetto Italian Restaurant, 209 S Green St, Tehachapi, CA 93561",
     hours: [
       { days: "Tuesday – Saturday", time: "4:30 – 8:00 PM" },
@@ -77,6 +79,18 @@ export const PERFETTO = {
     taxRate: 0.0825,
     tipPercents: [15, 18, 20],
     maxQty: 20,
+    // The home page leads with "Order pickup" while online ordering is taking
+    // orders, starting this many minutes before opening (so people can order
+    // ahead); the rest of the time it leads with catering and private parties.
+    focusLeadMinutes: 60,
+    // Entrées and pasta come with a house salad or soup (the customer picks one
+    // when they add the dish) and can add chicken or shrimp. A single dish can
+    // have its own extras too: pickupAddOns on the dish (Eggplant Parmesan's pasta).
+    servedWith: {
+      sections: ["entrees", "pasta"],
+      sides: ["House salad", "Soup"],
+      addOns: [{ name: "Chicken", price: 6 }, { name: "Shrimp", price: 8 }],
+    },
   },
 
   /* ---------------- RESTAURANT MENU ----------------
@@ -113,7 +127,7 @@ export const PERFETTO = {
       title: "Entrées",
       subtitle: "Served with a house salad or soup · Add chicken $6 or shrimp $8",
       items: [
-        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella. Add pasta +$5.", price: 25, favorite: true, veg: true },
+        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella. Add pasta +$5.", price: 25, favorite: true, veg: true, pickupAddOns: [{ name: "Pasta", price: 5 }] },
         { name: "Lamb Marsala", desc: "Chunks of lamb with fresh mushrooms, onion and Marsala wine.", price: 28 },
         { name: "Lamb Piccata", desc: "Chunks of lamb in a lemony garlic white wine sauce over pasta.", price: 28 },
         { name: "Ravioli", desc: "Homemade meat or four-cheese ravioli with marinara or meat sauce.", price: 24 },

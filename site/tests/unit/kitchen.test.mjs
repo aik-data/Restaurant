@@ -44,7 +44,7 @@ const status = async () => (await call("GET", "/status"))[1];
 const login = async () => (await call("POST", "/kitchen/login", { pin: "246810", name: "Mom" }))[1].token;
 const act = async (token, body) => call("POST", "/kitchen/action", body, token);
 const order = (extra = {}) => ({
-  items: [{ id: "bolognese-lasagna", qty: 2 }, { id: "caesar-salad", qty: 1 }],
+  items: [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }],
   pickupTime: "17:15", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com",
   notes: "No croutons", tip: { kind: "percent", value: 18 }, website: "", ...extra,
 });

@@ -15,9 +15,12 @@ type Page = "home" | "order" | "events" | "pickup" | "notfound" | "legal";
 export default function Header({ page, schedule, phone, phoneHref, pickup }: { page: Page; schedule: Schedule; phone: string; phoneHref: string; pickup?: string }) {
   const home = page === "home";
   const onHome = (hash: string) => (home ? hash : asset("") + hash);
+  // While online ordering is open tonight the gold button is "Order pickup", the rest of the time
+  // "Order catering" (data-focus on <html>, set in Layout.astro). Not on the order and pickup pages.
+  const swap = !!pickup && page !== "order" && page !== "pickup";
   const links = [
     { label: "Menu", href: onHome("#menu") },
-    ...(pickup ? [{ label: "Order pickup", href: pickup, current: page === "pickup" }] : []),
+    ...(pickup ? [{ label: "Order pickup", href: pickup, current: page === "pickup", focus: swap ? "catering" : undefined }] : []),
     { label: page === "order" ? "Catering info" : "Catering", href: onHome("#catering") },
     { label: "Private events", href: asset("events"), current: page === "events" },
     { label: "Visit", href: onHome("#visit") },
@@ -85,7 +88,7 @@ export default function Header({ page, schedule, phone, phoneHref, pickup }: { p
 
         <ul className="m-0 hidden list-none items-center gap-9 p-0 lg:flex">
           {links.map((l) => (
-            <li key={l.label}>
+            <li key={l.label} data-focus-show={"focus" in l ? l.focus : undefined}>
               <a
                 href={l.href}
                 aria-current={l.current ? "page" : undefined}
@@ -95,7 +98,14 @@ export default function Header({ page, schedule, phone, phoneHref, pickup }: { p
               </a>
             </li>
           ))}
-          <li>
+          {swap && (
+            <li data-focus-show="pickup">
+              <a href={pickup} className={buttonVariants({ variant: "gold", size: "sm" })}>
+                Order pickup
+              </a>
+            </li>
+          )}
+          <li data-focus-show={swap ? "catering" : undefined}>
             <a href={cta.href} className={buttonVariants({ variant: "gold", size: "sm" })}>
               {cta.label}
             </a>
@@ -145,7 +155,12 @@ export default function Header({ page, schedule, phone, phoneHref, pickup }: { p
                 className="mt-8 flex animate-in flex-col gap-3 fill-mode-both duration-700 ease-out-expo fade-in slide-in-from-bottom-3"
                 style={{ animationDelay: "420ms" }}
               >
-                <a href={asset("order")} className={buttonVariants({ variant: "gold", className: "w-full" })}>
+                {swap && (
+                  <a href={pickup} data-focus-show="pickup" className={buttonVariants({ variant: "gold", className: "w-full" })}>
+                    Order pickup <IconArrowRight size={18} stroke={1.5} />
+                  </a>
+                )}
+                <a href={asset("order")} data-focus-show={swap ? "catering" : undefined} className={buttonVariants({ variant: "gold", className: "w-full" })}>
                   Order catering <IconArrowRight size={18} stroke={1.5} />
                 </a>
                 <a href={phoneHref} className={buttonVariants({ variant: "light", className: "w-full" })}>

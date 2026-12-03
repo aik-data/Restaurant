@@ -12,7 +12,7 @@
 import { scroll } from "motion";
 import { openStatus } from "@/lib/status";
 import { loadLive, type Live } from "@/lib/live";
-import { liveSchedule, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { liveSchedule, pickupFocus, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { BACKEND } from "@/lib/endpoint";
 import { money } from "@/lib/format";
 import { asset } from "@/lib/utils";
@@ -152,6 +152,22 @@ if (statusLines.length) {
   window.setInterval(tickStatus, 60_000);
 }
 
+/* ---------- Pickup first or catering first ---------- */
+// Layout.astro's inline script decides from the regular hours before the page shows; this keeps it
+// right as the evening goes on, and counts the kitchen app's holidays, special hours and pause
+const focusCfg = root.dataset.focusCfg;
+const tickFocus = () => {
+  if (!focusCfg) return;
+  try {
+    const { schedule, pickup } = JSON.parse(focusCfg);
+    root.toggleAttribute("data-focus", false);
+    if (pickupFocus({ pickup, info: { schedule } }, live)) root.setAttribute("data-focus", "pickup");
+  } catch {
+    /* keep what the inline script chose */
+  }
+};
+if (focusCfg) window.setInterval(tickFocus, 60_000);
+
 /* ---------- What the kitchen app sets ---------- */
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
 const noticeEl = document.querySelector<HTMLElement>("[data-live-notice]");
@@ -203,7 +219,7 @@ function showHolidayHours(closures: Live["closures"]) {
 // Without the backend (or if it's slow), the notice from menu-data.js shows as built
 if (noticeEl) window.setTimeout(() => noticeEl.classList.add("is-ready"), BACKEND ? 2500 : 0);
 if (noticeEl && noticeEl.dataset.noticeUntil && today() > noticeEl.dataset.noticeUntil) noticeEl.hidden = true;
-if (BACKEND && (noticeEl || specialEl || hoursEl || statusLines.length)) {
+if (BACKEND && (noticeEl || specialEl || hoursEl || statusLines.length || focusCfg)) {
   loadLive().then((l) => {
     if (!l) { noticeEl?.classList.add("is-ready"); return; }
     live = l;
@@ -211,8 +227,17 @@ if (BACKEND && (noticeEl || specialEl || hoursEl || statusLines.length)) {
     showSpecial(l.special);
     showHolidayHours(l.closures);
     tickStatus();
+    tickFocus();
   });
 }
+
+/* ---------- Catering packages: "What's included" on phones ---------- */
+document.querySelectorAll<HTMLButtonElement>("[data-pkg-toggle]").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    const open = !!btn.closest(".pkg")?.classList.toggle("is-open");
+    btn.setAttribute("aria-expanded", String(open));
+  })
+);
 
 /* ---------- Footer year ---------- */
 document.querySelectorAll("[data-year]").forEach((el) => (el.textContent = String(new Date().getFullYear())));

@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERFETTO as D } from "../../src/lib/menu-data.js";
-import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug } from "../../src/lib/pickup.js";
+import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus } from "../../src/lib/pickup.js";
 
 const at = (local) => new Date(local + "-08:00");
 const times = (r) => r.slots.map((s) => s.time);
@@ -76,15 +76,15 @@ test("closures fold into the schedule for the open/closed line", () => {
 });
 
 test("totals: subtotal, 8.25% tax in whole cents, tip, sold-out dishes refused", () => {
-  const r = pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 2 }, { id: "caesar-salad", qty: 1 }], { kind: "percent", value: 18 });
+  const r = pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }], { kind: "percent", value: 18 });
   assert.deepEqual(r.problems, []);
   assert.equal(r.subtotal, 66);
   assert.equal(r.tax, 5.45);
   assert.equal(r.tip, 11.88);
   assert.equal(r.total, 83.33);
-  assert.equal(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 1 }], { kind: "amount", value: 5 }).total, 33.15);
-  assert.equal(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 1 }], { kind: "percent", value: 99 }).tip, 0, "only the offered tip percents");
-  const sold = pickupTotals(D, { soldOut: ["bolognese-lasagna"] }, [{ id: "bolognese-lasagna", qty: 1 }], null);
+  assert.equal(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 1, side: "Soup" }], { kind: "amount", value: 5 }).total, 33.15);
+  assert.equal(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 1, side: "Soup" }], { kind: "percent", value: 99 }).tip, 0, "only the offered tip percents");
+  const sold = pickupTotals(D, { soldOut: ["bolognese-lasagna"] }, [{ id: "bolognese-lasagna", qty: 1, side: "Soup" }], null);
   assert.match(sold.problems[0], /sold out/);
   assert.match(pickupTotals(D, {}, [{ id: "house-wine", qty: 1 }], null).problems[0], /isn't on tonight's menu/);
   assert.match(pickupTotals(D, {}, [{ id: "caesar-salad", qty: 0 }], null).problems[0], /between 1 and 20/);
@@ -94,7 +94,7 @@ test("totals: the same dish listed twice counts as one line, so the 20-per-dish 
   const twice = pickupTotals(D, {}, [{ id: "caesar-salad", qty: 2 }, { id: "caesar-salad", qty: 3 }], null);
   assert.deepEqual(twice.problems, []);
   assert.deepEqual(twice.lines.map((l) => [l.id, l.qty]), [["caesar-salad", 5]]);
-  assert.match(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 20 }, { id: "bolognese-lasagna", qty: 20 }], null).problems[0], /between 1 and 20 of Bolognese Lasagna/);
+  assert.match(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 20, side: "Soup" }, { id: "bolognese-lasagna", qty: 20, side: "Soup" }], null).problems[0], /between 1 and 20 of Bolognese Lasagna/);
   const many = Array.from({ length: 60 }, () => ({ id: "caesar-salad", qty: 1 }));
   assert.match(pickupTotals(D, {}, many, null).problems[0], /between 1 and 20/);
   assert.match(pickupTotals(D, {}, Array.from({ length: 101 }, () => ({ id: "caesar-salad", qty: 1 })), null).problems[0], /too big/);
@@ -105,4 +105,66 @@ test("totals: a tip that rounds to nothing says No tip", () => {
   assert.equal(r.tip, 0);
   assert.equal(r.tipLabel, "No tip");
   assert.equal(pickupTotals(D, {}, [{ id: "caesar-salad", qty: 1 }], { kind: "amount", value: 1e9 }).tip, 500, "capped at $500");
+});
+
+test("entrées and pasta: salad or soup is required, chicken and shrimp add to the price", () => {
+  const dish = pickupMenu(D, {}).flatMap((s) => s.items).find((i) => i.id === "chicken-marsala");
+  assert.deepEqual(dish.sides, ["House salad", "Soup"]);
+  assert.deepEqual(dish.addOns.map((a) => [a.id, a.price]), [["chicken", 6], ["shrimp", 8]]);
+  assert.equal(pickupMenu(D, {}).flatMap((s) => s.items).find((i) => i.id === "caesar-salad").sides, undefined, "salads don't come with a side");
+  assert.deepEqual(pickupMenu(D, {}).flatMap((s) => s.items).find((i) => i.id === "eggplant-parmesan").addOns.map((a) => a.id), ["chicken", "shrimp", "pasta"], "a dish's own extras come after the section's");
+
+  assert.match(pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 1 }], null).problems[0], /Please choose house salad or soup with Chicken Marsala/);
+  assert.match(pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 1, side: "Fries" }], null).problems[0], /house salad or soup/);
+  assert.match(pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["lobster"] }], null).problems[0], /extras you chose for Chicken Marsala/);
+  assert.match(pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: "chicken" }], null).problems[0], /extras/);
+  assert.match(pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["pasta"] }], null).problems[0], /extras/, "pasta is only for the eggplant");
+
+  const r = pickupTotals(D, {}, [
+    { id: "chicken-marsala", qty: 2, side: "Soup", addOns: ["shrimp", "chicken", "shrimp"] },
+    { id: "chicken-marsala", qty: 1, side: "House salad" },
+    { id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["chicken", "shrimp"] },
+    { id: "caesar-salad", qty: 1, side: "Soup", addOns: [] },
+  ], { kind: "none" });
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.lines.map((l) => [l.key, l.qty, l.price, l.amount]), [
+    ["chicken-marsala~Soup~chicken,shrimp", 3, 41, 123],
+    ["chicken-marsala~House salad~", 1, 27, 27],
+    ["caesar-salad", 1, 14, 14],
+  ]);
+  assert.equal(r.lines[0].side, "Soup");
+  assert.deepEqual(r.lines[0].addOns.map((a) => a.name), ["Chicken", "Shrimp"], "in menu order, each once");
+  assert.equal(r.lines[2].side, undefined, "a side sent with a salad is ignored");
+  assert.equal(r.subtotal, 164);
+  assert.equal(optionsText(r.lines[0]), "Soup · add chicken, shrimp");
+  assert.equal(optionsText(r.lines[2]), "");
+  assert.equal(optionsText({ name: "Old order line" }), "", "orders from before options still read fine");
+
+  const over = pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 15, side: "Soup" }, { id: "chicken-marsala", qty: 6, side: "House salad" }], null);
+  assert.deepEqual(over.problems, ["Please choose between 1 and 20 of Chicken Marsala."], "the 20 limit counts every way of ordering a dish, said once");
+  const sold = pickupTotals(D, { soldOut: ["chicken-marsala"] }, [{ id: "chicken-marsala", qty: 1, side: "Soup" }, { id: "chicken-marsala", qty: 1, side: "House salad" }], null);
+  assert.equal(sold.problems.length, 1);
+});
+
+test("cart keys: one line per way of ordering a dish", () => {
+  assert.equal(lineKey("caesar-salad"), "caesar-salad");
+  assert.equal(lineKey("chicken-marsala", "Soup", ["shrimp", "chicken"]), "chicken-marsala~Soup~chicken,shrimp");
+  assert.deepEqual(parseLineKey("chicken-marsala~Soup~chicken,shrimp"), { id: "chicken-marsala", side: "Soup", addOns: ["chicken", "shrimp"] });
+  assert.deepEqual(parseLineKey("chicken-marsala~House salad~"), { id: "chicken-marsala", side: "House salad", addOns: [] });
+  assert.deepEqual(parseLineKey("caesar-salad"), { id: "caesar-salad", side: "", addOns: [] });
+});
+
+test("the home page leads with pickup while online ordering is open, from an hour before opening", () => {
+  const focus = (local, live = {}) => pickupFocus(D, live, at(local));
+  assert.equal(focus("2026-12-01T10:00"), false, "Tuesday morning: catering and private parties");
+  assert.equal(focus("2026-12-01T15:29"), false);
+  assert.equal(focus("2026-12-01T15:30"), true, "an hour before opening");
+  assert.equal(focus("2026-12-01T18:30"), true);
+  assert.equal(focus("2026-12-01T19:00"), true, "7:30 is still possible");
+  assert.equal(focus("2026-12-01T19:01"), false, "too late for the last pickup");
+  assert.equal(focus("2026-12-07T17:00"), false, "Monday: closed");
+  assert.equal(focus("2026-12-01T17:00", { paused: true }), false, "paused in the kitchen app");
+  assert.equal(focus("2026-12-24T17:00", { closures: [{ start: "2026-12-24", type: "closed" }] }), false, "a holiday");
+  assert.equal(focus("2026-12-24T11:30", { closures: [{ start: "2026-12-24", type: "hours", open: "12:00", close: "15:00" }] }), true, "special hours count");
+  assert.equal(pickupFocus({ pickup: D.pickup, info: { schedule: D.info.schedule } }, null, at("2026-12-01T17:00")), true, "works with just the schedule and pickup settings");
 });

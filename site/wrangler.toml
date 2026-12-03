@@ -1,16 +1,26 @@
 # The website on Cloudflare (Workers & Pages → perfetto-site), at
 # perfettotehachapi.com. Cloudflare builds it from this folder on every change
-# to main with `npm run build:cloudflare` (unit tests, then the site built for
-# the restaurant's domain) and publishes the dist folder. No code runs on the
-# server: Cloudflare serves the built files.
+# to main with `npm run build:cloudflare` (unit tests, then the site) and
+# publishes the dist folder. Pages are plain files; the only code that runs is
+# edge/index.js, for addresses under /api/, which it hands to the order system
+# (the perfetto-catering Worker in ../worker) through the API binding below.
 
 name = "perfetto-site"
+main = "edge/index.js"
 compatibility_date = "2026-11-01"
 
 [assets]
 directory = "./dist"
+binding = "ASSETS"
 # Unknown addresses get the site's own "page not found" page
 not_found_handling = "404-page"
 # Pages are served without ".html": /order shows order.html, and an old link to
 # /order.html is redirected there
 html_handling = "auto-trailing-slash"
+# Only /api/... runs the script; everything else is served straight from dist
+run_worker_first = ["/api", "/api/*"]
+
+# The order system (catering and event requests, pickup orders, the kitchen app)
+[[services]]
+binding = "API"
+service = "perfetto-catering"

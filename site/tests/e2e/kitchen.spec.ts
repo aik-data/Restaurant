@@ -1,9 +1,10 @@
 /*
  * The Perfetto Kitchen app (/kitchen): sign in, tonight's orders, sold out,
  * tonight's special, holiday hours, the home page notice and pausing orders,
- * and that the public pages follow each change.
+ * and that the public pages follow each change. Order history, catering
+ * requests, and notifications on the phone.
  */
-import { test, expect, placePickupOrder, resetEmails, sentEmails, setNow } from "./helpers";
+import { test, expect, placePickupOrder, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const PIN = "246810";
@@ -23,7 +24,7 @@ test("signing in: a wrong PIN is refused, the right one keeps the phone signed i
   await setNow(page);
   await page.goto("kitchen");
   await expect(page).toHaveTitle("Perfetto Kitchen");
-  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/Restaurant/kitchen.webmanifest");
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/kitchen.webmanifest");
   await page.getByLabel("Your name").fill("Mom");
   await page.getByLabel("Staff PIN").fill("111111");
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -36,7 +37,7 @@ test("signing in: a wrong PIN is refused, the right one keeps the phone signed i
   await expect(page.getByText("Taking online orders")).toBeVisible();
 
   const manifest = await (await page.request.get("kitchen.webmanifest")).json();
-  expect(manifest.start_url).toBe("/Restaurant/kitchen");
+  expect(manifest.start_url).toBe("/kitchen");
   expect(manifest.display).toBe("standalone");
 });
 
@@ -120,6 +121,12 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await page.goto("pickup");
   await expect(page.getByText("Online ordering is paused tonight.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Place test order/ })).toBeDisabled();
+
+  // ...and the home page leads with catering, even at 5 PM on a Tuesday
+  await setNow(page, "2026-12-02T01:00:00Z");
+  await page.goto("./");
+  await expect(page.locator("html")).not.toHaveAttribute("data-focus", /.*/);
+  await expect(page.locator("#hero").getByRole("link", { name: "Start a catering order" })).toBeVisible();
 });
 
 test("hours: a day that's already on the list can't be added twice", async ({ page }) => {
@@ -150,4 +157,122 @@ test("removing the home page notice hides it on the home page", async ({ page })
   await saved(page, "Removed the home page notice");
   await page.goto("./");
   await expect(page.locator("[data-live-notice]")).toBeHidden();
+});
+
+test("history: past orders with daily totals, search, and a spreadsheet file", async ({ page }) => {
+  await resetEmails();
+  // Two orders last Saturday (one cancelled later), one today
+  await setNow(page, "2026-11-28T23:00:00Z");
+  await placePickupOrder({ name: "Tom Baker", phone: "661-555-0177", items: [{ id: "chicken-marsala", qty: 2, side: "House salad", addOns: ["shrimp"] }] });
+  await placePickupOrder({ name: "Ann Lee" });
+  await setNow(page);
+  await placePickupOrder();
+  await signIn(page);
+  await page.getByRole("listitem").filter({ hasText: "P-1003" }).waitFor();
+
+  await tab(page, "History").click();
+  await expect(page.getByRole("radio", { name: "Last 7 days" })).toHaveAttribute("aria-checked", "true");
+  const totals = page.getByRole("region", { name: "Totals" });
+  await expect(totals).toContainText("Orders3");
+  await expect(page.getByText("Includes only 3 test orders")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Tue, Dec 1/ })).toContainText("1 order");
+  const sat = page.getByRole("button", { name: /Sat, Nov 28/ });
+  await expect(sat).toContainText("2 orders");
+  await sat.click();
+  await expect(page.getByText("2 × Chicken Marsala (House salad · add shrimp)")).toBeVisible();
+
+  await page.getByRole("searchbox", { name: "Search orders" }).fill("5550177");
+  await expect(totals).toContainText("Orders1");
+  await expect(page.getByRole("button", { name: /Tue, Dec 1/ })).toHaveCount(0);
+
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Spreadsheet" }).click()]);
+  expect(file.suggestedFilename()).toBe("perfetto-pickup-orders-2026-11-25-to-2026-12-01.csv");
+  const csv = await (await import("node:fs/promises")).readFile(await file.path(), "utf8");
+  expect(csv.split("\r\n")[0]).toContain("Order,Pickup date,Pickup time");
+  expect(csv).toContain("Tom Baker");
+  expect(csv).toContain("2 x Chicken Marsala (House salad · add shrimp)");
+});
+
+test("catering: requests from the website show up, move through their steps, and fully booked days live here", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  const post = (body: Record<string, unknown>) => fetch(WORKER + "/", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" }, body: JSON.stringify(body) });
+  await post({ eventType: "Holiday party", date: "2026-12-19", guests: "24", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 2 }], extras: [], notes: "Office party", website: "" });
+  await post({ kind: "event", eventType: "Rehearsal dinner", date: "2027-01-16", guests: 40, name: "Ana Cruz", phone: "661-555-0102", email: "ana@example.com", website: "" });
+  await signIn(page);
+  await expect(tab(page, "Catering")).toContainText("2");
+
+  await tab(page, "Catering").click();
+  const sam = page.getByRole("listitem").filter({ hasText: "Sam Reyes" });
+  await expect(sam).toContainText("Sat, Dec 19");
+  await expect(sam).toContainText("in 18 days · 24 guests");
+  await expect(sam).toContainText(/Quote Q-\d{8}-/);
+  await sam.getByRole("button", { name: "Details" }).click();
+  await expect(sam).toContainText("Office party");
+  await sam.getByRole("button", { name: "Confirmed with them" }).click();
+  await saved(page, "Marked the catering request from Sam Reyes (Sat, Dec 19) confirmed");
+  await expect(sam).toContainText("Confirmed");
+  await sam.getByRole("button", { name: "Invoice sent" }).click();
+  await saved(page, /invoiced/);
+  await sam.getByRole("button", { name: "Paid", exact: true }).click();
+  await saved(page, /paid/);
+  await expect(page.getByRole("listitem").filter({ hasText: "Sam Reyes" })).toHaveCount(0); // done: under Done
+  await page.getByRole("radio", { name: /Done \(1\)/ }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Sam Reyes" })).toContainText("Paid");
+  expect(await sentEmails(), "status changes email nobody").toHaveLength(4);
+
+  // Fully booked days moved here from Hours
+  await page.getByLabel("Fully booked date").fill("2026-12-24");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await saved(page, "Marked catering fully booked on Thu, Dec 24");
+  await tab(page, "Hours").click();
+  await expect(page.getByText("Catering: fully booked days")).toHaveCount(0);
+});
+
+test("notifications: turning them on, a test, and one for a new order (with a stand-in push service)", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  // The browser's push service is replaced with one on the test server, which records what it's sent.
+  // (The test browser always reports notifications as blocked, so the permission is stood in for too.)
+  await page.addInitScript(() => {
+    let allowed = false;
+    Object.defineProperty(Notification, "permission", { get: () => (allowed ? "granted" : "default") });
+    Notification.requestPermission = async () => { allowed = true; return "granted"; };
+    const b64 = (u8: Uint8Array) => btoa(String.fromCharCode(...u8)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    let sub: unknown = null;
+    PushManager.prototype.subscribe = async function () {
+      const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+      const keys = { p256dh: b64(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))), auth: b64(crypto.getRandomValues(new Uint8Array(16))) };
+      const endpoint = "http://localhost:8787/fake-push/" + Math.random().toString(36).slice(2);
+      sub = { endpoint, toJSON: () => ({ endpoint, keys }), unsubscribe: async () => { sub = null; return true; } };
+      return sub as PushSubscription;
+    };
+    PushManager.prototype.getSubscription = async function () { return sub as PushSubscription | null; };
+  });
+  await signIn(page);
+  const toggle = page.getByRole("switch", { name: /Notifications/ });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "Send a test notification" }).click();
+  await expect.poll(async () => (await (await fetch(WORKER + "/__pushes")).json()).length).toBe(1);
+
+  await placePickupOrder();
+  const pushes = await (await fetch(WORKER + "/__pushes")).json();
+  expect(pushes).toHaveLength(2);
+  expect(pushes[1].url).toMatch(/^http:\/\/localhost:8787\/fake-push\//);
+  expect(pushes[1].bytes).toBeGreaterThan(100); // encrypted for the phone
+
+  // Turned off: no more
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await placePickupOrder({ name: "Second Order" });
+  expect(await (await fetch(WORKER + "/__pushes")).json()).toHaveLength(2);
+
+  // Keep the screen on is remembered on the phone
+  const awake = page.getByRole("switch", { name: /Keep the screen on/ });
+  await awake.click();
+  await expect(awake).toHaveAttribute("aria-checked", "true");
+  await page.reload();
+  await expect(page.getByRole("switch", { name: /Keep the screen on/ })).toHaveAttribute("aria-checked", "true");
 });

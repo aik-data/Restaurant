@@ -9,8 +9,9 @@ import { D } from "./data";
 const override = import.meta.env.PUBLIC_CATERING_ENDPOINT as string | undefined;
 export const BACKEND: string = override === "none" ? "" : override || D.info.cateringEndpoint;
 
-/** "status" -> "https://…workers.dev/status" ("" without a backend) */
+/** "status" -> "/api/status" (or "https://…/status" for a full address; "" without a backend) */
 export function backendUrl(path: string) {
   if (!BACKEND) return "";
-  return new URL(path, BACKEND.endsWith("/") ? BACKEND : BACKEND + "/").href;
+  const base = BACKEND.endsWith("/") ? BACKEND : BACKEND + "/";
+  return /^https?:\/\//.test(base) ? new URL(path, base).href : base + path.replace(/^\//, "");
 }

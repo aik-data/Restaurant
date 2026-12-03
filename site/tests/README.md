@@ -1,16 +1,24 @@
 # Automated tests
 
-GitHub runs these before every update goes live (see `.github/workflows/deploy-site.yml`).
-If one fails, nothing is published and the live site stays as it was; the run's
-page on the Actions tab has a `test-report` download showing what broke.
+GitHub runs these on every change to main (see `.github/workflows/test-site.yml`);
+if one fails, the run's page on the Actions tab has a `test-report` download
+showing what broke. Cloudflare runs the unit tests again before it publishes
+the site, and publishes nothing if one fails.
 
 | Folder | What it checks |
 | --- | --- |
 | `unit/worker.test.mjs` | The email Worker: who may send, every check on an order, server-side prices, what the emails say |
 | `unit/status.test.mjs` | The "Open now / Closed" line, including holiday closures |
+| `unit/pickup.test.mjs` | Pickup times, salad or soup and extras, totals, tax and tip, when the site leads with pickup |
+| `unit/kitchen.test.mjs` | Pickup orders and the kitchen app's backend: sign-in, statuses, sold out, hours, history |
+| `unit/inbox.test.mjs` | Catering and event requests saved for the kitchen app, email warnings |
+| `unit/push.test.mjs` | Kitchen notifications: encryption, sign-up, sending, cleanup |
+| `unit/edge.test.mjs` | The website's /api address handing requests to the order system |
+| `e2e/pickup.spec.ts` | Pickup ordering: menu, choices, times, remembered details, the confirmation and emails |
+| `e2e/kitchen.spec.ts` | The kitchen app: orders, history, catering requests, notifications, and changes showing on the website |
 | `e2e/order.spec.ts` | Catering order page: a full order from start to emailed, the saved draft, too-soon dates |
 | `e2e/events.spec.ts` | Private event inquiry: checks, emails, the saved draft |
-| `e2e/home.spec.ts` | Hero, dish band, menu tabs and prices, structured data, phone action bar and menu, magnetic buttons |
+| `e2e/home.spec.ts` | Hero, pickup-or-catering buttons by time of day, dish band, menu, structured data, phone action bar and menu, packages, magnetic buttons |
 | `e2e/preview.spec.ts` | Password screen, intro, preview mode, reduced motion, 404 page, sitemap |
 | `e2e/a11y.spec.ts` | Accessibility (WCAG 2.2 AA) on every page |
 
@@ -27,5 +35,6 @@ npm test                          # unit tests, the builds, browser tests
 ```
 
 `npm run test:unit` runs only the fast unit tests. The browser tests use
-`tests/server.mjs`, which serves the built site and runs the real email Worker
-with a fake email service, so no real emails are sent.
+`tests/server.mjs`, which serves the built site (with the same security headers
+as Cloudflare) and runs the real order system with a fake email service and an
+in-memory database, so no real emails are sent.

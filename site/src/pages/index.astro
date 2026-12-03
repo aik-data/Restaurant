@@ -11,7 +11,7 @@ import Magnet from "@/components/site/Magnet.astro";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
-import { IconLeaf } from "@tabler/icons-react";
+import { IconChevronDown, IconLeaf } from "@tabler/icons-react";
 import { D } from "@/lib/data";
 import { pic } from "@/lib/images";
 import { money, choiceTitle } from "@/lib/format";
@@ -68,7 +68,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   description="Family-owned Italian restaurant in Downtown Tehachapi. Fresh pasta, lasagna, chicken, lamb and seafood. Dinner Tuesday to Saturday, catering for offices, weddings and celebrations, and private events."
   lcp={slides[0]}
 >
-  <Hero slides={slides} phoneHref={info.phoneHref} notice={notice} />
+  <Hero slides={slides} phoneHref={info.phoneHref} notice={notice} pickupHref={pickupExternal ? "" : pickupHref} />
 
   <!-- OUR KITCHEN -->
   <section id="story" aria-labelledby="storyTitle" class="section-y bg-night">
@@ -182,7 +182,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
       </h3>
       <div class="mb-6 grid grid-cols-[repeat(auto-fit,minmax(255px,1fr))] items-stretch gap-[1.4rem]">
         {D.packages.map((p) => (
-          <div data-reveal class="h-full">
+          <div data-reveal class="pkg h-full">
             <Card
               className={[
                 "relative h-full gap-0 rounded-md px-[1.7rem] pt-8 pb-[1.7rem] shadow-none transition-[translate,border-color] duration-700 ease-out-expo hover:-translate-y-1.5 hover:border-gold/55",
@@ -200,7 +200,11 @@ const magnet = { padding: 40, strength: 4, max: 12 };
                 {money(p.perPerson)}
                 <small class="font-sans text-[0.82rem] tracking-[0.04em] text-faint">per person · min {p.min}</small>
               </p>
-              <ul class="m-0 mb-6 flex-1 list-none border-t border-border p-0 text-[0.93rem] leading-[1.45]">
+              {/* Phones: what's included folds away behind this button so the three packages fit on a few screens */}
+              <button type="button" class="pkg-toggle mb-5 w-full cursor-pointer items-center justify-between border-y border-border py-3 text-left text-[0.95rem] font-medium text-cream" aria-expanded="false" aria-controls={`pkg-${p.id}`} data-pkg-toggle>
+                What's included <IconChevronDown size={18} stroke={1.6} aria-hidden="true" className="transition-transform duration-300" />
+              </button>
+              <ul id={`pkg-${p.id}`} class="pkg-details m-0 mb-6 flex-1 list-none border-t border-border p-0 text-[0.93rem] leading-[1.45]">
                 {p.boxed && (
                   <li class="border-b border-border py-2.5"><strong class="block font-medium">Mix and match boxes</strong>{" "}<span class="mt-0.5 block text-[0.84rem] text-faint">{(p.boxOptions ?? []).join(" · ")}</span></li>
                 )}
@@ -329,3 +333,14 @@ const magnet = { padding: 40, strength: 4, max: 12 };
     </div>
   </section>
 </Layout>
+
+<style is:global>
+  /* Catering packages on phones: details open with "What's included" (src/scripts/site.ts) */
+  .pkg-toggle { display: none; }
+  @media (max-width: 760px) {
+    .js .pkg-toggle { display: flex; }
+    .js .pkg:not(.is-open) .pkg-details { display: none; }
+    .js .pkg.is-open .pkg-details { border-top: 0; }
+    .pkg.is-open .pkg-toggle svg { rotate: 180deg; }
+  }
+</style>

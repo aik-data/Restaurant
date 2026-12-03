@@ -37,8 +37,14 @@ test("a full Classic Dinner order is checked, priced and emailed", async ({ page
   await expect(chip(page, "entree2", /Chicken Marsala/)).toBeDisabled();
   await chip(page, "entree2", "Chicken Parmesan").click();
 
+  // Categories fold: the first is open, the others open with their heading
+  await expect(page.getByRole("button", { name: /Pasta & Lasagna/ })).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "More: Garlic Bread quantity" })).toBeHidden();
+  await page.getByRole("button", { name: /Starters, Bread & Desserts/ }).click();
+  await page.getByRole("button", { name: /^Drinks/ }).click();
   for (let i = 0; i < 2; i++) await page.getByRole("button", { name: "More: Garlic Bread quantity" }).click();
   for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "More: Fresh Cinnamon Iced Tea quantity" }).click();
+  await expect(page.getByRole("button", { name: /^Drinks/ })).toContainText("1 chosen");
   await page.locator("#ful-delivery").click();
   await page.locator("#f-address").fill("123 Main St, Tehachapi");
   await page.locator("#f-chafers").click();

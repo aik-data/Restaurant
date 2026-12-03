@@ -5,7 +5,7 @@ import Footer from "@/components/site/Footer.astro";
 import { D } from "@/lib/data";
 import { asset } from "@/lib/utils";
 import { pic, type Pic } from "@/lib/images";
-import { IconMapPin, IconPhone } from "@tabler/icons-react";
+import { IconConfetti, IconMapPin, IconPhone } from "@tabler/icons-react";
 import serifFont from "@/assets/fonts/newsreader-roman.woff2?url";
 import serifItalic from "@/assets/fonts/newsreader-italic.woff2?url";
 import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
@@ -24,8 +24,13 @@ const home = page === "home";
 // Online pickup ordering: "pickup" = the site's own page, a full URL = someone else's
 const pickup = D.info.orderOnline ? (/^https?:/.test(D.info.orderOnline) ? D.info.orderOnline : asset(D.info.orderOnline)) : "";
 const directions = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(D.info.mapsQuery);
-const share = await pic("img/hero-pasta.jpg", [1200], 78, "jpg");
+// Pickup or catering first (see pickupFocus in lib/pickup.js): what the inline script and site.ts need to decide
+const focusCfg = pickup ? JSON.stringify({ schedule: D.info.schedule, pickup: D.pickup }) : "";
+// The picture shown when a link to the site is shared (made by scripts/make-icons.mjs), and a dish photo for Google
+const share = await pic("img/share.jpg", [1200], 82, "jpg");
 const shareUrl = new URL(share.src, Astro.site).href;
+const photo = await pic("img/hero-pasta.jpg", [1200], 78, "jpg");
+const photoUrl = new URL(photo.src, Astro.site).href;
 // The address every link uses: "/index.html" -> "/", "/order.html" -> "/order"
 const pageUrl = new URL(Astro.url.pathname.replace(/index\.html$/, "").replace(/\.html$/, ""), Astro.site).href;
 
@@ -37,7 +42,7 @@ const ld = {
   servesCuisine: "Italian",
   priceRange: "$$",
   telephone: "+1-661-822-1711",
-  image: shareUrl,
+  image: photoUrl,
   address: { "@type": "PostalAddress", streetAddress: D.info.address, addressLocality: "Tehachapi", addressRegion: "CA", postalCode: "93561", addressCountry: "US" },
   openingHoursSpecification: [{ "@type": "OpeningHoursSpecification", dayOfWeek: ["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], opens: "16:30", closes: "20:00" }],
   hasMenu: {
@@ -64,7 +69,7 @@ const ld = {
 };
 ---
 <!doctype html>
-<html lang="en" data-page={page}>
+<html lang="en" data-page={page} data-focus-cfg={focusCfg || undefined}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -72,6 +77,25 @@ const ld = {
     <meta name="robots" content="noindex, nofollow" />
     <script is:inline src={asset("js/gate.js")}></script>
     <script is:inline>document.documentElement.classList.add("js");</script>
+    {/* Lead with pickup while online ordering is open tonight (from an hour before opening), else with
+        catering and private parties. Decided here from the regular hours so nothing flickers; site.ts
+        corrects it once the kitchen app's settings (holidays, paused) have loaded. Same rule as pickupFocus(). */}
+    <script is:inline>
+      (function () {
+        try {
+          var root = document.documentElement, c = JSON.parse(root.getAttribute("data-focus-cfg") || "null");
+          if (!c) return;
+          var p = {};
+          new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit", weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23" })
+            .formatToParts(new Date()).forEach(function (x) { p[x.type] = x.value; });
+          var m = function (t) { var a = t.split(":"); return +a[0] * 60 + +a[1]; };
+          var day = p.year + "-" + p.month + "-" + p.day, wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday), now = +p.hour * 60 + +p.minute;
+          var s = c.schedule, k = c.pickup, open = m(s.open);
+          var first = Math.max(open, Math.ceil((now + k.leadMinutes) / k.slotMinutes) * k.slotMinutes);
+          if (s.days.indexOf(wd) >= 0 && (s.closed || []).indexOf(day) < 0 && now >= open - (k.focusLeadMinutes || 60) && first <= m(s.close) - k.lastPickup) root.setAttribute("data-focus", "pickup");
+        } catch (e) {}
+      })();
+    </script>
     {home && (
       <script is:inline>
         try { if (!sessionStorage.getItem("pf-intro") && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("intro"); } catch (e) {}
@@ -81,12 +105,17 @@ const ld = {
     <meta name="description" content={description} />
     <meta name="theme-color" content="#0F0C0A" />
     <link rel="icon" href={asset("favicon.svg")} type="image/svg+xml" />
+    <link rel="apple-touch-icon" href={asset("apple-touch-icon.png")} />
     {canonical && <link rel="canonical" href={pageUrl} />}
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     {canonical && <meta property="og:url" content={pageUrl} />}
     <meta property="og:image" content={shareUrl} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Perfetto Italian Restaurant, Downtown Tehachapi" />
+    <meta property="og:site_name" content="Perfetto Italian Restaurant" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preload" as="font" type="font/woff2" href={serifFont} crossorigin />
     <link rel="preload" as="font" type="font/woff2" href={serifItalic} crossorigin />
@@ -131,10 +160,19 @@ const ld = {
         <a href={D.info.phoneHref} class="flex flex-1 items-center justify-center gap-1.5 rounded-full py-3 text-[0.92rem] font-medium text-cream no-underline active:bg-cream/10">
           <IconPhone size={18} stroke={1.6} aria-hidden="true" /> Call
         </a>
-        <a href={directions} target="_blank" rel="noopener" class="flex flex-1 items-center justify-center gap-1.5 rounded-full py-3 text-[0.92rem] font-medium text-cream no-underline active:bg-cream/10">
+        {/* While online ordering is open: directions and pickup; otherwise private events and catering */}
+        <a href={directions} target="_blank" rel="noopener" data-focus-show="pickup" class="flex flex-1 items-center justify-center gap-1.5 rounded-full py-3 text-[0.92rem] font-medium text-cream no-underline active:bg-cream/10">
           <IconMapPin size={18} stroke={1.6} aria-hidden="true" /> Directions
         </a>
-        <a href={asset("order")} class="flex flex-[1.25] items-center justify-center gap-1.5 rounded-full bg-gold py-3 text-[0.92rem] font-semibold text-[#1A120B] no-underline">
+        <a href={asset("events")} data-focus-show="catering" class="flex flex-1 items-center justify-center gap-1.5 rounded-full py-3 text-[0.92rem] font-medium text-cream no-underline active:bg-cream/10">
+          <IconConfetti size={18} stroke={1.6} aria-hidden="true" /> Events
+        </a>
+        {pickup && (
+          <a href={pickup} data-focus-show="pickup" class="flex flex-[1.35] items-center justify-center gap-1.5 rounded-full bg-gold py-3 text-[0.92rem] font-semibold whitespace-nowrap text-[#1A120B] no-underline">
+            Order pickup <span aria-hidden="true">→</span>
+          </a>
+        )}
+        <a href={asset("order")} data-focus-show="catering" class="flex flex-[1.25] items-center justify-center gap-1.5 rounded-full bg-gold py-3 text-[0.92rem] font-semibold text-[#1A120B] no-underline">
           Catering <span aria-hidden="true">→</span>
         </a>
       </nav>
@@ -154,6 +192,9 @@ const ld = {
       }
       @media (max-width: 1060px) { html.has-total-bar #proto-banner { bottom: 84px; } }
       #proto-banner.is-dismissed { display: none; }
+      /* Pickup first or catering first (data-focus on <html>, set above) */
+      html:not([data-focus="pickup"]) [data-focus-show="pickup"] { display: none !important; }
+      html[data-focus="pickup"] [data-focus-show="catering"] { display: none !important; }
     </style>
   </body>
 </html>

@@ -10,11 +10,17 @@
  *   POST /kitchen/login   { pin, name }     -> { token, name }
  *   GET  /kitchen/state                     -> everything the app shows
  *   POST /kitchen/action  { action, ... }   -> the new state
+ *   GET  /kitchen/history?from&to&q         -> past pickup orders with daily totals
+ *   GET  /kitchen/push/key                  -> the key a phone needs to turn notifications on
+ *   POST /kitchen/push/subscribe   { subscription }   this phone gets notifications
+ *   POST /kitchen/push/unsubscribe { endpoint }       ...and stops
+ *   POST /kitchen/push/test        { endpoint }       sends this phone a test notification
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { pickupMenu, pickupSlots, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
+import { addDays, pickupMenu, pickupSlots, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, currentSoldOut } from "./live.js";
-import { getSettings, setSetting, addLog, recentLog, ordersOn, getOrder, setOrderStatus, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase } from "./store.js";
+import { getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub } from "./store.js";
+import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate } from "./shared.js";
 import { ticketLines } from "./pickup-orders.js";
 
@@ -70,6 +76,7 @@ async function state(env, who) {
     menu: pickupMenu(DATA, live),
     slots: pickupSlots(DATA, live, now),
     orders: orders.map((o) => ({ ...o, ticket: ticketLines(o) })),
+    requests: await listRequests(env),
     log: await recentLog(env, 30),
     schedule: DATA.info.schedule,
     pickup: { leadMinutes: DATA.pickup.leadMinutes },
@@ -203,9 +210,72 @@ async function apply(env, who, a, today) {
       const words = { new: "back to new", ready: order.status === "new" ? "ready" : "back to ready", picked_up: "picked up", cancelled: "cancelled" };
       return log(`Marked ${order.number} ${words[a.status] || a.status}`);
     }
+    case "request.status": {
+      const r = await getRequest(env, Number(a.id));
+      if (!r) refuse("That request wasn't found.");
+      const words = { new: "back to new", confirmed: "confirmed", invoiced: "invoiced", paid: "paid", declined: "declined" };
+      if (!words[a.status]) refuse("Unknown request status.");
+      await setRequestStatus(env, r.id, a.status);
+      return log(`Marked ${r.kind === "event" ? "the event inquiry" : "the catering request"} from ${r.name} (${shortDate(r.event_date)}) ${words[a.status]}`);
+    }
     default:
       refuse("Unknown change.");
   }
+}
+
+/* ---------- order history ---------- */
+
+const cents = (n) => Math.round(Number(n || 0) * 100);
+
+/**
+ * Pickup orders between two dates (by pickup date), newest first, with totals
+ * for each day and the whole range. Cancelled orders are listed but not counted.
+ * q narrows it to a name, email, phone number or order number.
+ */
+async function history(env, url, today) {
+  let from = url.searchParams.get("from") || addDays(today, -6);
+  let to = url.searchParams.get("to") || today;
+  if (!isDate(from) || !isDate(to)) refuse("Choose the dates to look at.");
+  if (from > to) [from, to] = [to, from];
+  if ((Date.parse(to) - Date.parse(from)) / 864e5 > 400) refuse("Look at up to a year at a time.");
+  const q = oneLine(clean(url.searchParams.get("q"), 60)).toLowerCase();
+  const digits = q.replace(/\D/g, "");
+  const { orders, more } = await ordersBetween(env, from, to);
+  const matches = (o) => !q
+    || o.name.toLowerCase().includes(q)
+    || o.email.toLowerCase().includes(q)
+    || o.number.toLowerCase() === q || o.number.slice(2) === q
+    || (digits.length >= 4 && o.phone.replace(/\D/g, "").includes(digits));
+  const list = orders.filter(matches);
+
+  const blank = () => ({ orders: 0, subtotal: 0, tax: 0, tip: 0, total: 0 });
+  const add = (t, o) => { t.orders++; t.subtotal += cents(o.subtotal); t.tax += cents(o.tax); t.tip += cents(o.tip); t.total += cents(o.total); };
+  const asDollars = (t) => ({ ...t, subtotal: t.subtotal / 100, tax: t.tax / 100, tip: t.tip / 100, total: t.total / 100 });
+  const all = blank();
+  const byDay = new Map();
+  const dishes = new Map();
+  let cancelled = 0, test = 0;
+  for (const o of list) {
+    if (o.status === "cancelled") { cancelled++; continue; }
+    if (o.test) test++;
+    add(all, o);
+    if (!byDay.has(o.pickup_date)) byDay.set(o.pickup_date, { date: o.pickup_date, ...blank() });
+    add(byDay.get(o.pickup_date), o);
+    for (const l of o.items || []) {
+      const d = dishes.get(l.name) || { name: l.name, qty: 0, amount: 0 };
+      d.qty += Number(l.qty) || 0;
+      d.amount += cents(l.amount);
+      dishes.set(l.name, d);
+    }
+  }
+  return {
+    from, to, q,
+    orders: list.map((o) => ({ ...o, ticket: ticketLines(o) })),
+    more,
+    days: [...byDay.values()].map(asDollars),
+    totals: { ...asDollars(all), cancelled, test },
+    dishes: [...dishes.values()].sort((a, b) => b.qty - a.qty || b.amount - a.amount).slice(0, 10).map((d) => ({ ...d, amount: d.amount / 100 })),
+  };
 }
 
 /* ---------- routes ---------- */
@@ -235,6 +305,38 @@ export async function handleKitchen(request, env, origin, path) {
   if (!who) return respond(401, { error: "Please sign in again." }, origin);
 
   if (path === "/kitchen/state" && request.method === "GET") return respond(200, await state(env, who), origin);
+
+  if (path === "/kitchen/history" && request.method === "GET") {
+    try {
+      return respond(200, await history(env, new URL(request.url), tehachapiNow(nowFor(env)).date), origin);
+    } catch (err) {
+      if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+      throw err;
+    }
+  }
+
+  // Notifications on this phone
+  if (path === "/kitchen/push/key" && request.method === "GET") return respond(200, { key: (await vapidKeys(env)).publicKey }, origin);
+  if (path.startsWith("/kitchen/push/") && request.method === "POST") {
+    const body = (await readJson(request, 4000)) || {};
+    if (path === "/kitchen/push/subscribe") {
+      const sub = readSubscription(body.subscription, env);
+      if (!sub) return respond(400, { error: "This phone's browser can't get notifications from the kitchen app." }, origin);
+      await addPushSub(env, sub, who);
+      return respond(200, { ok: true }, origin);
+    }
+    const endpoint = String(body.endpoint || "");
+    if (path === "/kitchen/push/unsubscribe") {
+      if (endpoint) await removePushSub(env, endpoint);
+      return respond(200, { ok: true }, origin);
+    }
+    if (path === "/kitchen/push/test") {
+      const [status] = await notify(env, { title: "Notifications are on", body: `New orders and catering requests will show up here, ${who}.`, tag: "test" }, endpoint);
+      if (!status) return respond(400, { error: "Turn notifications on first." }, origin);
+      if (status >= 300) return respond(502, { error: "The phone's notification service didn't take it. Try turning notifications off and on again." }, origin);
+      return respond(200, { ok: true }, origin);
+    }
+  }
 
   if (path === "/kitchen/action" && request.method === "POST") {
     const body = await readJson(request, 4000);

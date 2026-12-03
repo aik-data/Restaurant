@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 import { MotionConfig, motion, useInView, useReducedMotion } from "motion/react";
-import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLeaf, IconLoader2, IconStarFilled } from "@tabler/icons-react";
+import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLeaf, IconLoader2, IconPlus, IconStarFilled, IconX } from "@tabler/icons-react";
 import { D } from "@/lib/data";
-import { pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { lineKey, optionsText, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { loadLive, type Live } from "@/lib/live";
 import { backendUrl } from "@/lib/endpoint";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { cash, money } from "@/lib/format";
 import { asset, cn } from "@/lib/utils";
 import { Field, FormMessage, Section, Stepper, SummaryCard, fieldInvalid, headerHeight, inputClass, scrollUnderHeader } from "./form-kit";
@@ -20,13 +21,36 @@ type Tip = { kind: "percent" | "amount" | "none"; value: number };
 type Msg = { kind: "ok" | "err"; body: ReactNode; cause?: string } | null;
 type Slot = { time: string; label: string; full: boolean };
 type Slots = { open: boolean; reason: string; message: string; asap: { time: string; label: string } | null; slots: Slot[]; busy: boolean };
-type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean };
+type AddOn = { id: string; name: string; price: number };
+type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean; sides?: string[]; addOns?: AddOn[] };
+type Line = { key: string; id: string; name: string; qty: number; price: number; amount: number; side?: string; addOns?: AddOn[] };
+/** Entrées and pasta: the customer picks salad or soup, and any extras, when they add the dish */
+const hasOptions = (it: MenuItem) => !!(it.sides?.length || it.addOns?.length);
 type MenuSection = { id: string; title: string; items: MenuItem[] };
 type Done = {
   number: string; asap: boolean; pickupLabel: string; test: boolean; confirmationSent: boolean; email: string;
-  lines: { name: string; qty: number; amount: number }[]; subtotal: number; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
+  lines: Line[]; subtotal: number; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
 };
 const blank = { name: "", phone: "", email: "", notes: "", website: "" };
+
+// "Remember my details": name, phone and email kept on this device (only when the box is ticked)
+const ME_KEY = "perfetto-pickup-me";
+type Me = { name: string; phone: string; email: string };
+function loadMe(): Me | null {
+  try {
+    const m = JSON.parse(localStorage.getItem(ME_KEY) || "null");
+    return m && typeof m.name === "string" && typeof m.phone === "string" && typeof m.email === "string" ? { name: m.name, phone: m.phone, email: m.email } : null;
+  } catch {
+    return null;
+  }
+}
+function saveMe(m: Me | null) {
+  try {
+    if (m) localStorage.setItem(ME_KEY, JSON.stringify(m)); else localStorage.removeItem(ME_KEY);
+  } catch {
+    /* private mode: nothing remembered */
+  }
+}
 const CLOSED_TITLE: Record<string, string> = {
   paused: "Online ordering is paused tonight.",
   full: "Tonight's pickup times are all taken.",
@@ -46,11 +70,15 @@ export default function PickupOrder() {
   const [live, setLive] = useState<Live | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  // Quantities by cart line: a dish's id, or for entrées and pasta its id with the side and extras (lineKey)
   const [cart, setCart] = useState<Record<string, number>>({});
+  // The dish whose salad-or-soup and extras are being chosen
+  const [picking, setPicking] = useState<MenuItem | null>(null);
   const [time, setTime] = useState(ASAP);
   // Set when a time the customer chose stops being available and goes back to "as soon as possible"
   const [timeNote, setTimeNote] = useState("");
   const [f, setF] = useState(blank);
+  const [remember, setRemember] = useState(false);
   const [tip, setTip] = useState<Tip>({ kind: "percent", value: 15 });
   const [customTip, setCustomTip] = useState("");
   const [invalid, setInvalid] = useState<Set<string>>(new Set());
@@ -73,8 +101,25 @@ export default function PickupOrder() {
 
   // A cart and details from earlier on this device
   useEffect(() => {
+    const me = loadMe();
+    if (me) {
+      setRemember(true);
+      setF((x) => ({ ...x, ...me }));
+    }
     const d = loadDraft<{ cart: Record<string, number>; f: typeof blank }>(DRAFT_KEY);
-    if (d) { setCart(d.cart || {}); setF({ ...blank, ...d.f, website: "" }); }
+    if (d) {
+      // Lines that need salad or soup but don't have one (saved before we asked) are left out
+      const dishes = new Map<string, MenuItem>((pickupMenu(D, null) as MenuSection[]).flatMap((s) => s.items).map((it) => [it.id, it]));
+      const kept = Object.fromEntries(Object.entries(d.cart || {}).filter(([k, q]) => {
+        const { id, side } = parseLineKey(k);
+        const it = dishes.get(id);
+        return typeof q === "number" && q > 0 && !(it?.sides && !it.sides.includes(side));
+      }));
+      setCart(kept);
+      // What was typed in the draft wins over remembered details, but blanks don't wipe them
+      const typed = Object.fromEntries(Object.entries(d.f || {}).filter(([, v]) => typeof v === "string" && v.trim()));
+      setF({ ...blank, ...me, ...typed, website: "" });
+    }
     draftReady.current = true;
   }, []);
   useEffect(() => {
@@ -88,7 +133,10 @@ export default function PickupOrder() {
 
   const menu = useMemo(() => pickupMenu(D, live) as MenuSection[], [live]);
   const slots = useMemo(() => pickupSlots(D, live, now) as Slots, [live, now]);
-  const items = Object.entries(cart).filter(([, q]) => q > 0).map(([id, qty]) => ({ id, qty }));
+  const items = Object.entries(cart).filter(([, q]) => q > 0).map(([key, qty]) => {
+    const { id, side, addOns } = parseLineKey(key);
+    return { id, qty, ...(side ? { side } : {}), ...(addOns.length ? { addOns } : {}) };
+  });
   const totals = pickupTotals(D, live, items, tip);
   const itemCount = items.reduce((n, i) => n + i.qty, 0);
   const testMode = !live || live.pickupMode !== "live";
@@ -99,10 +147,11 @@ export default function PickupOrder() {
   // A dish the kitchen just marked sold out comes out of the cart, with a note
   useEffect(() => {
     const byId = new Map<string, MenuItem>(menu.flatMap((s) => s.items).map((it) => [it.id, it]));
-    const gone = Object.keys(cart).filter((id) => cart[id] > 0 && (!byId.get(id) || byId.get(id)!.soldOut));
+    const idOf = (key: string) => parseLineKey(key).id;
+    const gone = Object.keys(cart).filter((k) => cart[k] > 0 && (!byId.get(idOf(k)) || byId.get(idOf(k))!.soldOut));
     if (!gone.length || !loaded) return;
-    setCart((c) => { const n = { ...c }; gone.forEach((id) => delete n[id]); return n; });
-    const names = gone.map((id) => byId.get(id)?.name).filter(Boolean);
+    setCart((c) => { const n = { ...c }; gone.forEach((k) => delete n[k]); return n; });
+    const names = [...new Set(gone.map((k) => byId.get(idOf(k))?.name).filter(Boolean))];
     setMsg({ kind: "err", body: names.length ? `Sorry, ${names.join(" and ")} ${names.length > 1 ? "are" : "is"} sold out, so we took ${names.length > 1 ? "them" : "it"} out of your order.` : "A dish in your order is no longer available tonight, so we took it out." });
   }, [menu, cart, loaded]);
 
@@ -121,8 +170,17 @@ export default function PickupOrder() {
     setF((s) => ({ ...s, [k]: v }));
     if (invalid.has(k)) setInvalid((s) => { const n = new Set(s); n.delete(k); return n; });
   };
-  const setQty = (id: string, qty: number) => {
-    setCart((c) => ({ ...c, [id]: qty }));
+  const setQty = (key: string, qty: number) => {
+    setCart((c) => {
+      const n = { ...c, [key]: qty };
+      if (qty <= 0 && key.includes("~")) delete n[key]; // a dish with its options goes away at zero
+      return n;
+    });
+    if (msg?.cause === "items") setMsg(null);
+  };
+  /** From the options sheet: add qty more of the dish made this way */
+  const addLine = (key: string, qty: number) => {
+    setCart((c) => ({ ...c, [key]: Math.min(D.pickup.maxQty, (c[key] || 0) + qty) }));
     if (msg?.cause === "items") setMsg(null);
   };
 
@@ -158,6 +216,7 @@ export default function PickupOrder() {
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.number) {
+        saveMe(remember ? { name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() } : null);
         setDone({ ...body, email: f.email.trim() });
         setCart({});
         setTime(ASAP);
@@ -197,7 +256,8 @@ export default function PickupOrder() {
             {msg?.cause === "items" && (
               <p className="mb-3 rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3 text-[0.95rem] text-ink">Add at least one dish to your order first.</p>
             )}
-            <MenuPager menu={menu} cart={cart} onQty={setQty} />
+            <MenuPager menu={menu} cart={cart} onQty={setQty} onPick={setPicking} />
+            <OptionsSheet it={picking} cart={cart} onClose={() => setPicking(null)} onAdd={addLine} />
           </Section>
 
           <Section n={2} title="Pickup time">
@@ -249,6 +309,15 @@ export default function PickupOrder() {
               <Field id="p-email" label="Email" invalid={invalid.has("email")} className="col-span-full">
                 <Input id="p-email" type="email" autoComplete="email" value={f.email} onChange={(e) => set("email")(e.target.value)} aria-invalid={invalid.has("email") || undefined} className={inputClass} />
               </Field>
+              <label className="col-span-full -mt-1 flex cursor-pointer items-start gap-3 text-[0.92rem] leading-snug text-ink-soft">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(e) => { setRemember(e.target.checked); if (!e.target.checked) saveMe(null); }}
+                  className="mt-0.5 size-[18px] shrink-0 accent-[var(--ink)]"
+                />
+                <span>Remember my name, phone and email on this device for next time</span>
+              </label>
               <Field id="p-notes" label="Notes for the kitchen" optional className="col-span-full">
                 <Textarea id="p-notes" rows={2} value={f.notes} onChange={(e) => set("notes")(e.target.value)} placeholder="e.g. dressing on the side, no onions" className={cn(inputClass, "min-h-20 py-3")} />
               </Field>
@@ -260,9 +329,12 @@ export default function PickupOrder() {
           {whenText && <p className="mt-[-6px] mb-4 text-[0.9rem] text-muted-foreground">Pickup: <span className="text-cream">{whenText}</span></p>}
           <ul className="m-0 mb-3 max-h-[300px] list-none overflow-auto p-0 text-[0.92rem]" aria-live="polite">
             {totals.lines.length ? (
-              totals.lines.map((l: { id: string; name: string; qty: number; amount: number }) => (
-                <li key={l.id} className="flex justify-between gap-4 border-b border-border py-2">
-                  <span><span className="tabular-nums text-faint">{l.qty} ×</span> {l.name}</span>
+              (totals.lines as Line[]).map((l) => (
+                <li key={l.key} className="flex justify-between gap-4 border-b border-border py-2">
+                  <span>
+                    <span className="tabular-nums text-faint">{l.qty} ×</span> {l.name}
+                    {optionsText(l) && <span className="block text-[0.84rem] text-muted-foreground">{optionsText(l)}</span>}
+                  </span>
                   <span className="whitespace-nowrap text-gold-2 tabular-nums">{cash(l.amount)}</span>
                 </li>
               ))
@@ -336,7 +408,7 @@ export default function PickupOrder() {
  * The sliding is done here rather than with the browser's scroll snapping,
  * which on iPhones can stop half-way between two sections.
  */
-function MenuPager({ menu, cart, onQty }: { menu: MenuSection[]; cart: Record<string, number>; onQty: (id: string, q: number) => void }) {
+function MenuPager({ menu, cart, onQty, onPick }: { menu: MenuSection[]; cart: Record<string, number>; onQty: (key: string, q: number) => void; onPick: (it: MenuItem) => void }) {
   const [active, setActive] = useState(0);
   const [height, setHeight] = useState<number>();
   const wrap = useRef<HTMLDivElement>(null);
@@ -512,7 +584,10 @@ function MenuPager({ menu, cart, onQty }: { menu: MenuSection[]; cart: Record<st
     go(to);
     focusTab(to);
   };
-  const inCart = (s: MenuSection) => s.items.reduce((n, it) => n + (cart[it.id] || 0), 0);
+  const inCart = (s: MenuSection) => {
+    const ids = new Set(s.items.map((it) => it.id));
+    return Object.entries(cart).reduce((n, [k, q]) => n + (ids.has(parseLineKey(k).id) ? q || 0 : 0), 0);
+  };
 
   return (
     <div id="pickup-menu" ref={wrap}>
@@ -582,7 +657,7 @@ function MenuPager({ menu, cart, onQty }: { menu: MenuSection[]; cart: Record<st
                 <span className="text-[0.8rem] text-faint [@media(hover:hover)]:hidden" aria-hidden="true">Swipe for more ‹ ›</span>
               </div>
               {s.items.map((it) => (
-                <DishRow key={it.id} it={it} qty={cart[it.id] ?? 0} onQty={(q) => onQty(it.id, q)} />
+                <DishRow key={it.id} it={it} cart={cart} onQty={onQty} onPick={() => onPick(it)} />
               ))}
               {i < count - 1 && (
                 <button type="button" onClick={() => { go(i + 1); focusTab(i + 1); }} className="mt-5 mb-1 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-ink/20 bg-white px-5 text-[0.92rem] font-medium text-ink transition-colors hover:border-ink">
@@ -597,28 +672,168 @@ function MenuPager({ menu, cart, onQty }: { menu: MenuSection[]; cart: Record<st
   );
 }
 
-function DishRow({ it, qty, onQty }: { it: MenuItem; qty: number; onQty: (q: number) => void }) {
+function DishRow({ it, cart, onQty, onPick }: { it: MenuItem; cart: Record<string, number>; onQty: (key: string, q: number) => void; onPick: () => void }) {
+  const options = hasOptions(it);
+  const qty = cart[it.id] ?? 0;
+  // Entrées and pasta: each way it's been added (salad or soup, extras) is its own line under the dish
+  const ways = options ? Object.entries(cart).filter(([k, q]) => q > 0 && parseLineKey(k).id === it.id) : [];
+  const ordered = ways.reduce((n, [, q]) => n + q, 0);
+  const wayText = (key: string) => {
+    const { side, addOns } = parseLineKey(key);
+    return optionsText({ side, addOns: addOns.map((id) => it.addOns?.find((a) => a.id === id)?.name || id) });
+  };
+  const wayPrice = (key: string) => it.price + parseLineKey(key).addOns.reduce((n, id) => n + (it.addOns?.find((a) => a.id === id)?.price || 0), 0);
   return (
-    <div className={cn("grid grid-cols-[1fr_auto] items-center gap-4 border-b border-border py-3", it.soldOut && "opacity-55")}>
-      <div>
-        <p className="m-0 text-[1.02rem] font-medium text-ink">
-          {it.special && <IconStarFilled size={13} className="mr-1.5 inline align-[-1px] text-gold-ink" aria-hidden="true" />}
-          {it.name}
-          {it.veg && <IconLeaf size={15} stroke={1.6} className="ml-1.5 inline align-[-2px] text-veg" aria-label="vegetarian" />}
-          <span className="ml-2 font-normal text-ink-soft tabular-nums">{money(it.price)}</span>
-        </p>
-        {it.desc && <p className="mt-0.5 mb-0 max-w-[48ch] text-[0.88rem] leading-snug text-ink-soft">{it.desc}</p>}
+    <div className={cn("border-b border-border py-3", it.soldOut && "opacity-55")}>
+      <div className="grid grid-cols-[1fr_auto] items-center gap-4">
+        <div>
+          <p className="m-0 text-[1.02rem] font-medium text-ink">
+            {it.special && <IconStarFilled size={13} className="mr-1.5 inline align-[-1px] text-gold-ink" aria-hidden="true" />}
+            {it.name}
+            {it.veg && <IconLeaf size={15} stroke={1.6} className="ml-1.5 inline align-[-2px] text-veg" aria-label="vegetarian" />}
+            <span className="ml-2 font-normal text-ink-soft tabular-nums">{money(it.price)}</span>
+          </p>
+          {it.desc && <p className="mt-0.5 mb-0 max-w-[48ch] text-[0.88rem] leading-snug text-ink-soft">{it.desc}</p>}
+        </div>
+        {it.soldOut ? (
+          <span className="rounded-full bg-paper-2 px-3 py-1.5 text-[0.78rem] font-semibold tracking-[0.06em] text-ink-soft uppercase">Sold out</span>
+        ) : options ? (
+          <button
+            type="button"
+            onClick={onPick}
+            disabled={ordered >= D.pickup.maxQty}
+            className="inline-flex min-h-10 items-center gap-1 rounded-full border border-ink/25 bg-white px-4 text-[0.9rem] font-medium whitespace-nowrap text-ink transition-colors hover:border-ink disabled:opacity-40"
+            aria-label={ordered ? `Add another ${it.name}` : `Add ${it.name}`}
+            aria-haspopup="dialog"
+          >
+            {ordered ? <><IconPlus size={15} stroke={2} aria-hidden="true" /> Another</> : "Add"}
+          </button>
+        ) : qty > 0 ? (
+          <Stepper label={`${it.name} quantity`} value={qty} max={D.pickup.maxQty} onChange={(q) => onQty(it.id, q)} />
+        ) : (
+          <button type="button" onClick={() => onQty(it.id, 1)} className="min-h-10 rounded-full border border-ink/25 bg-white px-4 text-[0.9rem] font-medium text-ink transition-colors hover:border-ink" aria-label={`Add ${it.name}`}>
+            Add
+          </button>
+        )}
       </div>
-      {it.soldOut ? (
-        <span className="rounded-full bg-paper-2 px-3 py-1.5 text-[0.78rem] font-semibold tracking-[0.06em] text-ink-soft uppercase">Sold out</span>
-      ) : qty > 0 ? (
-        <Stepper label={`${it.name} quantity`} value={qty} max={D.pickup.maxQty} onChange={onQty} />
-      ) : (
-        <button type="button" onClick={() => onQty(1)} className="min-h-10 rounded-full border border-ink/25 bg-white px-4 text-[0.9rem] font-medium text-ink transition-colors hover:border-ink" aria-label={`Add ${it.name}`}>
-          Add
-        </button>
+      {!it.soldOut && ways.length > 0 && (
+        <ul className="m-0 mt-2.5 grid list-none gap-2 p-0">
+          {ways.map(([key, q]) => (
+            <li key={key} className="flex items-center justify-between gap-3 rounded-lg bg-white/70 py-1.5 pr-1.5 pl-3.5 ring-1 ring-ink/10">
+              <span className="text-[0.9rem] text-ink">
+                {wayText(key) || "As is"}
+                <span className="ml-1.5 text-ink-soft tabular-nums">{money(wayPrice(key))} each</span>
+              </span>
+              <Stepper label={`${it.name}, ${wayText(key)}, quantity`} value={q} max={Math.max(q, D.pickup.maxQty - ordered + q)} onChange={(v) => onQty(key, v)} />
+            </li>
+          ))}
+        </ul>
       )}
     </div>
+  );
+}
+
+/**
+ * Adding an entrée or pasta: choose the house salad or soup it comes with,
+ * any extras (chicken, shrimp), and how many. Slides up from the bottom.
+ */
+function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart: Record<string, number>; onClose: () => void; onAdd: (key: string, qty: number) => void }) {
+  const [shown, setShown] = useState<MenuItem | null>(it); // stays while the sheet slides away
+  const [side, setSide] = useState("");
+  const [extras, setExtras] = useState<string[]>([]);
+  const [qty, setQty] = useState(1);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    if (!it) return;
+    setShown(it);
+    setSide("");
+    setExtras([]);
+    setQty(1);
+    setMissing(false);
+  }, [it]);
+  const dish = it || shown;
+  if (!dish) return null;
+  const already = Object.entries(cart).reduce((n, [k, q]) => n + (parseLineKey(k).id === dish.id ? q : 0), 0);
+  const room = Math.max(1, D.pickup.maxQty - already);
+  const each = dish.price + extras.reduce((n, id) => n + (dish.addOns?.find((a) => a.id === id)?.price || 0), 0);
+  const sides = dish.sides || [];
+  const add = () => {
+    if (sides.length && !sides.includes(side)) {
+      setMissing(true);
+      document.getElementById("opt-side-0")?.focus();
+      return;
+    }
+    onAdd(lineKey(dish.id, side, extras), Math.min(qty, room));
+    onClose();
+  };
+  const choice = "flex min-h-13 cursor-pointer items-center gap-3 rounded-lg border border-ink/20 bg-white px-4 text-[1rem] text-ink transition-colors hover:border-ink has-[:checked]:border-ink has-[:checked]:ring-1 has-[:checked]:ring-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-gold-ink";
+  return (
+    <Sheet open={!!it} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <SheetContent
+        side="bottom"
+        showCloseButton={false}
+        aria-describedby="opt-desc"
+        className="mx-auto max-h-[92dvh] w-full max-w-lg gap-0 overflow-y-auto overscroll-contain rounded-t-2xl border-0 bg-paper p-0 text-ink"
+      >
+        <div className="flex items-start justify-between gap-4 px-6 pt-6 pb-4">
+          <div>
+            <SheetTitle className="m-0 font-display text-[1.7rem] leading-tight font-normal text-ink">{dish.name}</SheetTitle>
+            <SheetDescription id="opt-desc" className="mt-1 mb-0 text-[0.92rem] text-ink-soft">
+              {money(dish.price)}{dish.desc ? ` · ${dish.desc}` : ""}
+            </SheetDescription>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="-mt-1 -mr-2 grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper-2 hover:text-ink">
+            <IconX size={22} stroke={1.75} />
+          </button>
+        </div>
+
+        {sides.length > 0 && (
+          <fieldset className="m-0 border-0 px-6 pt-1 pb-4" aria-describedby={missing ? "opt-side-err" : undefined}>
+            <legend className="mb-2 flex w-full items-baseline justify-between p-0 text-[0.8rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">
+              Comes with <span className="text-[0.75rem] font-medium tracking-normal normal-case">Choose one</span>
+            </legend>
+            <div className="grid grid-cols-2 gap-2.5">
+              {sides.map((x, i) => (
+                <label key={x} className={cn(choice, missing && "border-tomato")}>
+                  <input id={`opt-side-${i}`} type="radio" name="opt-side" value={x} checked={side === x} onChange={() => { setSide(x); setMissing(false); }} className="size-5 accent-[var(--ink)]" />
+                  {x}
+                </label>
+              ))}
+            </div>
+            {missing && <p id="opt-side-err" role="alert" className="mt-2 mb-0 text-[0.9rem] text-tomato">Please choose {sides.map((x) => x.toLowerCase()).join(" or ")}.</p>}
+          </fieldset>
+        )}
+
+        {(dish.addOns?.length ?? 0) > 0 && (
+          <fieldset className="m-0 border-0 px-6 pt-1 pb-4">
+            <legend className="mb-2 flex w-full items-baseline justify-between p-0 text-[0.8rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">
+              Add to it <span className="text-[0.75rem] font-medium tracking-normal normal-case">Optional</span>
+            </legend>
+            <div className="grid gap-2.5">
+              {dish.addOns!.map((a) => (
+                <label key={a.id} className={choice}>
+                  <input
+                    type="checkbox"
+                    checked={extras.includes(a.id)}
+                    onChange={(e) => setExtras((xs) => (e.target.checked ? [...xs, a.id] : xs.filter((x) => x !== a.id)))}
+                    className="size-5 accent-[var(--ink)]"
+                  />
+                  <span className="flex-1">Add {a.name.toLowerCase()}</span>
+                  <span className="text-ink-soft tabular-nums">+{money(a.price)}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
+        <div className="sticky bottom-0 flex items-center gap-3 border-t border-ink/10 bg-paper px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <Stepper label={`How many ${dish.name}`} value={qty} min={1} max={room} onChange={setQty} />
+          <Button type="button" onClick={add} className="min-h-12 flex-1">
+            Add to order · {cash(each * Math.min(qty, room))}
+          </Button>
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -649,7 +864,10 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
         {done.test && <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft"><strong className="text-ink">Test order:</strong> no card was charged. The restaurant got it marked TEST.</p>}
         <ul className="m-0 mb-4 list-none border-t border-border p-0">
           {done.lines.map((l, i) => (
-            <li key={i} className="flex justify-between gap-4 border-b border-border py-2.5"><span>{l.qty} × {l.name}</span><span className="tabular-nums">{cash(l.amount)}</span></li>
+            <li key={i} className="flex justify-between gap-4 border-b border-border py-2.5">
+              <span>{l.qty} × {l.name}{optionsText(l) && <span className="block text-[0.92rem] text-ink-soft">{optionsText(l)}</span>}</span>
+              <span className="tabular-nums">{cash(l.amount)}</span>
+            </li>
           ))}
         </ul>
         <dl className="m-0 mb-8 grid grid-cols-[1fr_auto] gap-y-1 text-ink-soft">

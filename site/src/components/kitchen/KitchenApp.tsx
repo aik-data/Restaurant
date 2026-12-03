@@ -1,22 +1,28 @@
 /*
  * Perfetto Kitchen: the owners' app at /kitchen, added to their phones' home
- * screens. Tonight's orders, sold-out dishes, pausing online orders, holiday
- * hours, tonight's special and the home page notice, all in one place.
+ * screens. Tonight's orders, order history, catering requests, sold-out
+ * dishes, pausing online orders, holiday hours, tonight's special and the
+ * home page notice, all in one place.
  * The backend (worker/src/kitchen.js) checks the PIN and every change.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { IconBell, IconCalendarEvent, IconChefHat, IconLoader2, IconToolsKitchen2, IconWorld } from "@tabler/icons-react";
+import { IconBell, IconCalendarEvent, IconChefHat, IconConfetti, IconHistory, IconLoader2, IconToolsKitchen2, IconWorld } from "@tabler/icons-react";
 import { act, fetchState, getPass, login, Offline, setPass, SignedOut, type State } from "./api";
 import { Btn, fieldClass, Label, longDate } from "./ui";
 import Tonight from "./Tonight";
 import MenuTab from "./MenuTab";
 import HoursTab from "./HoursTab";
 import WebsiteTab from "./WebsiteTab";
+import HistoryTab from "./HistoryTab";
+import CateringTab from "./CateringTab";
+import { registerWorker, stopPush } from "./device";
 import { cn } from "@/lib/utils";
 import { timeLabel, toMinutes } from "@/lib/pickup.js";
 
 const TABS = [
   { id: "tonight", label: "Tonight", Icon: IconBell },
+  { id: "history", label: "History", Icon: IconHistory },
+  { id: "catering", label: "Catering", Icon: IconConfetti },
   { id: "menu", label: "Menu", Icon: IconToolsKitchen2 },
   { id: "hours", label: "Hours", Icon: IconCalendarEvent },
   { id: "website", label: "Website", Icon: IconWorld },
@@ -37,6 +43,7 @@ export default function KitchenApp() {
   const [toast, setToast] = useState<Toast>(null);
   const [printing, setPrinting] = useState<string[] | null>(null);
   const known = useRef<Set<number> | null>(null);
+  const knownRequests = useRef<Set<number> | null>(null);
   const toastTimer = useRef(0);
   // Goes up each time a change is saved, so a refresh that started before it can't show the old state
   const saves = useRef(0);
@@ -48,10 +55,13 @@ export default function KitchenApp() {
   }, []);
 
   const signOut = useCallback((why = "") => {
+    const old = getPass();
+    if (old && !why) stopPush(old.token); // signing out on purpose: this phone stops getting notifications
     setPass(null);
     setPassState(null);
     setState(null);
     known.current = null;
+    knownRequests.current = null;
     if (why) say("err", why);
   }, [say]);
 
@@ -67,6 +77,16 @@ export default function KitchenApp() {
       }
     }
     known.current = ids;
+    // ...and new catering requests and event inquiries
+    const reqIds = new Set(s.requests.map((r) => r.id));
+    if (knownRequests.current) {
+      const fresh = s.requests.filter((r) => !knownRequests.current!.has(r.id));
+      if (fresh.length) {
+        say("new", fresh.length === 1 ? `New ${fresh[0].kind === "event" ? "event inquiry" : "catering request"} from ${fresh[0].name}` : `${fresh.length} new catering requests`);
+        chime();
+      }
+    }
+    knownRequests.current = reqIds;
   }, [say]);
 
   const refresh = useCallback(async (token: string) => {
@@ -100,7 +120,23 @@ export default function KitchenApp() {
     const onShow = () => { if (document.visibilityState === "visible") refresh(pass.token); };
     document.addEventListener("visibilitychange", onShow);
     window.addEventListener("online", onShow);
-    return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", onShow); window.removeEventListener("online", onShow); };
+    // A notification just came in (kitchen-sw.js), or one was tapped: catch up now
+    const onWorker = (e: MessageEvent) => {
+      if (e.data?.type === "refresh") refresh(pass.token);
+      if (e.data?.type === "open") {
+        const h = String(e.data.url || "").split("#")[1];
+        if (h && TABS.some((t) => t.id === h)) setTab(h as Tab);
+        refresh(pass.token);
+      }
+    };
+    navigator.serviceWorker?.addEventListener("message", onWorker);
+    registerWorker(); // keeps the notification helper up to date on phones that turned notifications on
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("online", onShow);
+      navigator.serviceWorker?.removeEventListener("message", onWorker);
+    };
   }, [pass, refresh]);
 
   const run: Run = useCallback(async (action) => {
@@ -141,7 +177,10 @@ export default function KitchenApp() {
   if (!ready) return null;
   if (!pass) return <SignIn onIn={(p) => { setPass(p); setPassState(p); }} toast={toast} />;
 
-  const active = state ? state.orders.filter((o) => o.status === "new").length : 0;
+  const badges: Partial<Record<Tab, number>> = {
+    tonight: state ? state.orders.filter((o) => o.status === "new").length : 0,
+    catering: state ? state.requests.filter((r) => r.status === "new").length : 0,
+  };
 
   return (
     <div className="kitchen-screen mx-auto min-h-svh max-w-[720px] pb-[calc(84px+env(safe-area-inset-bottom))]">
@@ -162,7 +201,11 @@ export default function KitchenApp() {
         {!state ? (
           <p className="mt-16 text-center text-ink-soft">{offline ? "Waiting for the connection…" : "Loading tonight…"}</p>
         ) : tab === "tonight" ? (
-          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} />
+          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} />
+        ) : tab === "history" ? (
+          <HistoryTab token={pass.token} today={state.today} onSignedOut={signOut} />
+        ) : tab === "catering" ? (
+          <CateringTab state={state} run={run} busy={busy} />
         ) : tab === "menu" ? (
           <MenuTab state={state} run={run} busy={busy} />
         ) : tab === "hours" ? (
@@ -180,12 +223,12 @@ export default function KitchenApp() {
                 type="button"
                 onClick={() => go(id)}
                 aria-current={tab === id ? "page" : undefined}
-                className="relative flex h-[68px] w-full cursor-pointer flex-col items-center justify-center gap-1 text-[0.78rem] font-medium text-ink-soft aria-[current=page]:text-ink"
+                className="relative flex h-[68px] w-full cursor-pointer flex-col items-center justify-center gap-1 text-[0.72rem] font-medium tracking-[-0.01em] text-ink-soft aria-[current=page]:text-ink"
               >
-                <Icon size={24} stroke={tab === id ? 2 : 1.5} aria-hidden="true" />
+                <Icon size={23} stroke={tab === id ? 2 : 1.5} aria-hidden="true" />
                 {label}
-                {id === "tonight" && active > 0 && (
-                  <span className="absolute top-2 left-1/2 ml-2 grid min-w-5 place-items-center rounded-full bg-tomato px-1.5 text-[0.7rem] leading-5 font-bold text-white" aria-label={`${active} new`}>{active}</span>
+                {(badges[id] ?? 0) > 0 && (
+                  <span className="absolute top-2 left-1/2 ml-1.5 grid min-w-5 place-items-center rounded-full bg-tomato px-1.5 text-[0.7rem] leading-5 font-bold text-white" aria-label={`${badges[id]} new`}>{badges[id]}</span>
                 )}
               </button>
             </li>

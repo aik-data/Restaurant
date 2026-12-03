@@ -9,6 +9,7 @@ import type { Pic } from "@/lib/images";
 import { buttonVariants } from "@/components/ui/button";
 import Magnet from "./Magnet.astro";
 import StatusLine from "./StatusLine.astro";
+import { asset } from "@/lib/utils";
 
 type Slide = Pic & { alt: string };
 interface Props {
@@ -16,8 +17,10 @@ interface Props {
   phoneHref: string;
   /** Short notice shown above the headline, e.g. holiday catering */
   notice?: { text: string; href?: string; until?: string } | null;
+  /** The pickup ordering page, for the buttons while online ordering is open ("" = no online ordering) */
+  pickupHref?: string;
 }
-const { slides, phoneHref, notice } = Astro.props;
+const { slides, phoneHref, notice, pickupHref = "" } = Astro.props;
 
 // Where each photo starts its slow zoom from, so no two drift the same way
 const PANS = [["-2%", "-1.5%"], ["2%", "-1%"], ["-1.5%", "1.5%"], ["1.5%", "1%"]];
@@ -57,13 +60,26 @@ const magnet = { padding: 50, strength: 4, max: 14, class: "max-[560px]:flex-aut
       <p class="hero-rise max-w-[33rem] text-[1.15rem] text-cream/85" style="--d:.75s">
         Fresh pasta, lamb, seafood and the lasagna everyone talks about. Dinner Tuesday through Saturday.
       </p>
+      {/* While online ordering is open tonight: pickup and a table; the rest of the time: catering and private parties (Layout.astro) */}
       <div class="hero-rise mt-8 flex flex-wrap gap-3.5 max-[560px]:mt-6" style="--d:.9s">
-        <Magnet {...magnet}>
-          <a class={buttonVariants({ variant: "gold" })} href={phoneHref}>Reserve a table</a>
-        </Magnet>
-        <Magnet {...magnet}>
-          <a class={buttonVariants({ variant: "light" })} href="#menu">View the menu</a>
-        </Magnet>
+        {pickupHref && (
+          <div class="contents" data-focus-show="pickup">
+            <Magnet {...magnet}>
+              <a class={buttonVariants({ variant: "gold" })} href={pickupHref}>Order pickup</a>
+            </Magnet>
+            <Magnet {...magnet}>
+              <a class={buttonVariants({ variant: "light" })} href={phoneHref}>Reserve a table</a>
+            </Magnet>
+          </div>
+        )}
+        <div class="contents" data-focus-show="catering">
+          <Magnet {...magnet}>
+            <a class={buttonVariants({ variant: "gold" })} href={asset("order")}>Start a catering order</a>
+          </Magnet>
+          <Magnet {...magnet}>
+            <a class={buttonVariants({ variant: "light" })} href={asset("events")}>Plan a private party</a>
+          </Magnet>
+        </div>
       </div>
     </div>
   </div>

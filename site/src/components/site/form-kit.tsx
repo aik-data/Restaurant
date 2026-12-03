@@ -78,21 +78,21 @@ export function Field({ id, label, invalid, optional, className, children }: { i
 }
 
 /** − [ 2 ] +  quantity control */
-export function Stepper({ label, value, max, onChange }: { label: string; value: number; max: number; onChange: (v: number) => void }) {
+export function Stepper({ label, value, max, min = 0, onChange }: { label: string; value: number; max: number; min?: number; onChange: (v: number) => void }) {
   const id = useId();
-  const clamp = (v: number) => Math.max(0, Math.min(max, Number.isFinite(v) ? Math.floor(v) : 0));
+  const clamp = (v: number) => Math.max(min, Math.min(max, Number.isFinite(v) ? Math.floor(v) : min));
   const btn =
     "grid size-9 cursor-pointer place-items-center rounded-full text-ink transition-colors hover:bg-paper-2 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
   return (
     <div className={cn("inline-flex items-center rounded-full border border-ink/20 bg-white p-0.5 transition-colors", value > 0 && "border-ink")}>
-      <button type="button" className={btn} onClick={() => onChange(clamp(value - 1))} disabled={value <= 0} aria-label={`Fewer: ${label}`} aria-controls={id}>
+      <button type="button" className={btn} onClick={() => onChange(clamp(value - 1))} disabled={value <= min} aria-label={`Fewer: ${label}`} aria-controls={id}>
         <IconMinus size={15} stroke={1.75} />
       </button>
       <input
         id={id}
         type="number"
         inputMode="numeric"
-        min={0}
+        min={min}
         max={max}
         value={value}
         aria-label={label}

@@ -22,9 +22,9 @@ const env = {
   RESEND_API_KEY: "re_test",
   CATERING_TO_EMAIL: "owners@example.com",
   CATERING_FROM_EMAIL: "Perfetto Catering <catering@example.com>",
-  ALLOWED_ORIGINS: "https://aik-data.github.io, http://localhost:8788",
+  ALLOWED_ORIGINS: "https://perfettotehachapi.com, http://localhost:8788",
 };
-const ORIGIN = "https://aik-data.github.io";
+const ORIGIN = "https://perfettotehachapi.com";
 const future = new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10);
 const post = (body, origin = ORIGIN, e = env) =>
   worker.fetch(new Request("https://w.example/", { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) }), e);

@@ -4,6 +4,17 @@ import { test, expect, resetEmails, sentEmails, setNow, status } from "./helpers
 
 const place = (page: Page) => page.getByRole("button", { name: /Place test order/ }).click();
 
+/** An entrée or pasta: Add opens a panel to choose the house salad or soup, any extras, and how many */
+async function addDish(page: Page, name: string, { side = "House salad", extras = [] as string[], qty = 1 } = {}) {
+  await page.getByRole("button", { name: `Add ${name}` }).click();
+  const sheet = page.getByRole("dialog", { name });
+  await sheet.getByRole("radio", { name: side }).check();
+  for (const x of extras) await sheet.getByRole("checkbox", { name: new RegExp(`Add ${x}`, "i") }).check();
+  for (let i = 1; i < qty; i++) await sheet.getByRole("button", { name: `More: How many ${name}` }).click();
+  await sheet.getByRole("button", { name: /Add to order/ }).click();
+  await expect(sheet).toBeHidden();
+}
+
 test("a pickup order is checked, totaled and sent, and shows its kitchen ticket", async ({ page }) => {
   await resetEmails();
   await setNow(page);
@@ -28,8 +39,7 @@ test("a pickup order is checked, totaled and sent, and shows its kitchen ticket"
   // One menu section at a time
   await expect(page.getByRole("tab", { name: "Appetizers" })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Pasta" }).click();
-  await page.getByRole("button", { name: "Add Bolognese Lasagna" }).click();
-  await page.getByRole("button", { name: "More: Bolognese Lasagna quantity" }).click();
+  await addDish(page, "Bolognese Lasagna", { side: "Soup", qty: 2 });
   await expect(page.getByRole("tab", { name: /^Pasta/ })).toContainText("2");
   await page.getByRole("tab", { name: "Salads" }).click();
   await page.getByRole("button", { name: "Add Caesar Salad" }).click();
@@ -60,6 +70,7 @@ test("a pickup order is checked, totaled and sent, and shows its kitchen ticket"
   await expect(page.getByRole("status").first()).not.toContainText("minutes");
   await expect(page.getByLabel("Kitchen ticket")).toContainText("** TEST **");
   await expect(page.getByLabel("Kitchen ticket")).toContainText("No croutons");
+  await expect(page.getByLabel("Kitchen ticket")).toContainText("Side: Soup");
 
   const mail = await sentEmails();
   expect(mail).toHaveLength(2);
@@ -82,7 +93,7 @@ test("as soon as possible is the default pickup time, and the confirmation and e
   await expect(page.getByText("It'll be ready around 5:40 PM")).toBeVisible();
 
   await page.getByRole("tab", { name: "Entrées" }).click();
-  await page.locator("#pm-entrees").getByRole("button", { name: /^Add / }).first().click();
+  await addDish(page, "Eggplant Parmesan");
   await page.locator("#p-name").fill("Maria Lopez");
   await page.locator("#p-phone").fill("(661) 555-0100");
   await page.locator("#p-email").fill("maria@example.com");
@@ -96,12 +107,51 @@ test("as soon as possible is the default pickup time, and the confirmation and e
   expect(mail[1].html).not.toMatch(/email you when/i);
 });
 
+test("remember my details: only when ticked, filled in next time, forgotten when unticked", async ({ page }) => {
+  await resetEmails();
+  await setNow(page, "2026-12-02T01:07:00Z");
+  await page.goto("pickup");
+  const remember = page.getByRole("checkbox", { name: /Remember my name, phone and email/ });
+  await expect(remember).not.toBeChecked();
+
+  // Not ticked: nothing is kept after ordering
+  await page.getByRole("tab", { name: "Entrées" }).click();
+  await addDish(page, "Eggplant Parmesan");
+  await page.locator("#p-name").fill("Maria Lopez");
+  await page.locator("#p-phone").fill("(661) 555-0100");
+  await page.locator("#p-email").fill("maria@example.com");
+  await place(page);
+  await expect(page.getByRole("heading", { name: /Order P-1001 is in/ })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("perfetto-pickup-me"))).toBeNull();
+  await page.goto("pickup");
+  await expect(page.locator("#p-name")).toHaveValue("");
+
+  // Ticked: the next visit starts with them filled in
+  await page.getByRole("tab", { name: "Entrées" }).click();
+  await addDish(page, "Eggplant Parmesan");
+  await page.locator("#p-name").fill("Maria Lopez");
+  await page.locator("#p-phone").fill("(661) 555-0100");
+  await page.locator("#p-email").fill("maria@example.com");
+  await remember.check();
+  await place(page);
+  await expect(page.getByRole("heading", { name: /Order P-1002 is in/ })).toBeVisible();
+  await page.goto("pickup");
+  await expect(page.locator("#p-name")).toHaveValue("Maria Lopez");
+  await expect(page.locator("#p-phone")).toHaveValue("(661) 555-0100");
+  await expect(page.locator("#p-email")).toHaveValue("maria@example.com");
+  await expect(remember).toBeChecked();
+
+  // Unticking forgets them right away
+  await remember.uncheck();
+  expect(await page.evaluate(() => localStorage.getItem("perfetto-pickup-me"))).toBeNull();
+});
+
 test("a chosen time that passes before sending goes back to as soon as possible, and the page says so", async ({ page }) => {
   await resetEmails();
   await setNow(page, "2026-12-02T00:00:00Z"); // Tuesday 4:00 PM
   await page.goto("pickup");
   await page.getByRole("tab", { name: "Entrées" }).click();
-  await page.locator("#pm-entrees").getByRole("button", { name: /^Add / }).first().click();
+  await addDish(page, "Eggplant Parmesan");
   const when = page.getByLabel("When would you like it?");
   await when.selectOption("16:45");
   await page.locator("#p-name").fill("Maria Lopez");
@@ -221,6 +271,58 @@ test("after the last pickup time, online ordering says when it opens again", asy
 
 test("the home page links to online pickup", async ({ page }) => {
   await page.goto("./");
-  await expect(page.locator("#menu").getByRole("link", { name: /Order pickup online/ })).toHaveAttribute("href", "/Restaurant/pickup");
-  await expect(page.locator("#visit").getByRole("link", { name: "Order pickup online" })).toHaveAttribute("href", "/Restaurant/pickup");
+  await expect(page.locator("#menu").getByRole("link", { name: /Order pickup online/ })).toHaveAttribute("href", "/pickup");
+  await expect(page.locator("#visit").getByRole("link", { name: "Order pickup online" })).toHaveAttribute("href", "/pickup");
+});
+
+test("entrées and pasta: salad or soup is chosen, chicken or shrimp adds to the price, each way is its own line", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await page.goto("pickup");
+  await page.getByRole("tab", { name: "Entrées" }).click();
+  await page.getByRole("button", { name: "Add Chicken Marsala" }).click();
+  const sheet = page.getByRole("dialog", { name: "Chicken Marsala" });
+  await expect(sheet).toContainText("Comes with");
+  // Escape closes it without adding anything
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole("tab", { name: /^Entrées/ })).not.toContainText("1");
+
+  await page.getByRole("button", { name: "Add Chicken Marsala" }).click();
+  await sheet.getByRole("button", { name: "Add to order · $27.00" }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("Please choose house salad or soup.");
+  await sheet.getByRole("radio", { name: "Soup" }).check();
+  await expect(sheet.getByRole("alert")).toHaveCount(0);
+  await sheet.getByRole("checkbox", { name: /Add shrimp/ }).check();
+  await sheet.getByRole("button", { name: "More: How many Chicken Marsala" }).click();
+  await sheet.getByRole("button", { name: "Add to order · $70.00" }).click(); // ($27 + $8) x 2
+  await expect(sheet).toBeHidden();
+
+  // The same dish another way is its own line
+  await page.getByRole("button", { name: "Add another Chicken Marsala" }).click();
+  await sheet.getByRole("radio", { name: "House salad" }).check();
+  await sheet.getByRole("button", { name: "Add to order · $27.00" }).click();
+  await expect(page.getByRole("tab", { name: /^Entrées/ })).toContainText("3");
+  const summary = page.locator("aside").filter({ hasText: "Your order" });
+  await expect(summary).toContainText("Soup · add shrimp");
+  await expect(summary).toContainText("House salad");
+  await expect(summary).toContainText("$97");
+
+  // Each way has its own quantity under the dish; down to zero takes it out
+  await page.getByRole("button", { name: "Fewer: Chicken Marsala, House salad, quantity" }).click();
+  await expect(summary).not.toContainText("House salad");
+  await expect(page.getByRole("tab", { name: /^Entrées/ })).toContainText("2");
+
+  await page.getByRole("button", { name: "No tip", exact: true }).click();
+  await page.locator("#p-name").fill("Maria Lopez");
+  await page.locator("#p-phone").fill("(661) 555-0100");
+  await page.locator("#p-email").fill("maria@example.com");
+  await place(page);
+  await expect(page.getByRole("heading", { name: "Order P-1001 is in." })).toBeVisible();
+  await expect(page.getByLabel("Kitchen ticket")).toContainText("Side: Soup");
+  await expect(page.getByLabel("Kitchen ticket")).toContainText("+ Shrimp");
+  const mail = await sentEmails();
+  expect(mail[0].subject).toBe("TEST Pickup order P-1001: ASAP, about 4:30 PM today, $75.78");
+  expect(mail[0].html).toContain("Soup · add shrimp");
+  expect(mail[1].text).toContain("2 x Chicken Marsala (Soup · add shrimp): $70");
 });

@@ -1,5 +1,8 @@
 /* Home page: hero, live status, dish band, menu, reviews, phone action bar, phone menu. */
-import { test, expect } from "./helpers";
+import { test, expect, resetEmails, setNow } from "./helpers";
+
+const MONDAY_NOON = "2026-11-30T20:00:00Z"; // closed: catering and private parties first
+const TUESDAY_5PM = "2026-12-02T01:00:00Z"; // taking pickup orders: pickup first
 
 test("hero: first photo, notice, live status, and the slideshow", async ({ page }, info) => {
   await page.goto("");
@@ -52,17 +55,62 @@ test("search engines get the menu as structured data", async ({ page }) => {
   expect(lasagna.offers[0]).toMatchObject({ price: 26, priceCurrency: "USD" });
 });
 
+test("leads with pickup while online ordering is open, catering and parties the rest of the time", async ({ page }, info) => {
+  const hero = page.locator("#hero");
+  const main = page.getByRole("navigation", { name: "Main" });
+
+  await resetEmails(); // and the kitchen app's settings: nothing paused
+  await setNow(page, TUESDAY_5PM);
+  await page.goto("");
+  await expect(page.locator("html")).toHaveAttribute("data-focus", "pickup");
+  await expect(hero.getByRole("link", { name: "Order pickup" })).toHaveAttribute("href", /\/pickup$/);
+  await expect(hero.getByRole("link", { name: "Reserve a table" })).toHaveAttribute("href", "tel:+16618221711");
+  await expect(hero.getByRole("link", { name: "Start a catering order", exact: true })).toBeHidden();
+  if (info.project.name === "desktop") {
+    await expect(main.getByRole("link", { name: "Order pickup" })).toHaveCount(1); // the gold button, not the link too
+    await expect(main.getByRole("link", { name: "Order catering" })).toBeHidden();
+  }
+
+  await setNow(page, MONDAY_NOON);
+  await page.reload();
+  await expect(page.locator("html")).not.toHaveAttribute("data-focus", /.*/);
+  await expect(hero.getByRole("link", { name: "Start a catering order", exact: true })).toHaveAttribute("href", /\/order$/);
+  await expect(hero.getByRole("link", { name: "Plan a private party" })).toHaveAttribute("href", /\/events$/);
+  await expect(hero.getByRole("link", { name: "Order pickup" })).toBeHidden();
+  if (info.project.name === "desktop") {
+    await expect(main.getByRole("link", { name: "Order catering" })).toHaveAttribute("href", /\/order$/);
+    await expect(main.getByRole("link", { name: "Order pickup" })).toHaveAttribute("href", /\/pickup$/);
+  }
+
+  // The pickup page itself keeps "Order catering" whatever the time
+  await setNow(page, TUESDAY_5PM);
+  await page.goto("pickup");
+  if (info.project.name === "desktop") await expect(main.getByRole("link", { name: "Order catering" })).toBeVisible();
+});
+
 test("phones: the action bar slides up after the hero", async ({ page }, info) => {
   test.skip(info.project.name !== "phone", "phones only");
+  await resetEmails();
+  await setNow(page, MONDAY_NOON);
   await page.goto("");
   const bar = page.locator("#mobile-cta");
   await expect(bar).toHaveAttribute("inert", "");
   await page.evaluate(() => window.scrollTo(0, window.innerHeight * 1.5));
   await expect(bar).not.toHaveAttribute("inert", "");
   await expect(bar.getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:+16618221711");
-  await expect(bar.getByRole("link", { name: "Directions" })).toHaveAttribute("href", /google\.com\/maps\/dir/);
+  await expect(bar.getByRole("link", { name: "Events" })).toHaveAttribute("href", /\/events$/);
   await expect(bar.getByRole("link", { name: /Catering/ })).toHaveAttribute("href", /\/order$/);
+  await expect(bar.getByRole("link", { name: /Order pickup/ })).toBeHidden();
   await expect.poll(() => bar.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight)).toBe(true);
+
+  // While pickup orders are being taken: directions and pickup instead
+  await setNow(page, TUESDAY_5PM);
+  await page.reload();
+  await page.evaluate(() => window.scrollTo(0, window.innerHeight * 1.5));
+  await expect(bar.getByRole("link", { name: "Directions" })).toHaveAttribute("href", /google\.com\/maps\/dir/);
+  await expect(bar.getByRole("link", { name: /Order pickup/ })).toHaveAttribute("href", /\/pickup$/);
+  await expect(bar.getByRole("link", { name: /Catering/ })).toBeHidden();
+  await expect.poll(() => bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true); // fits on one line
 });
 
 test("phones: the menu sheet opens and jumps to a section", async ({ page }, info) => {
@@ -78,11 +126,31 @@ test("phones: the menu sheet opens and jumps to a section", async ({ page }, inf
 
 test("computers: buttons lean toward the pointer", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "mouse only");
+  await setNow(page, MONDAY_NOON);
   await page.goto("");
-  const btn = page.getByRole("link", { name: "Reserve a table" });
+  const btn = page.locator("#hero").getByRole("link", { name: "Start a catering order" });
   const box = (await btn.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y - 20); // just above it
   await expect.poll(() => btn.evaluate((el) => (el.parentElement as HTMLElement).style.transform)).toMatch(/translate3d\(-?[\d.]+px, -[1-9]/);
   await page.mouse.move(5, 5);
   await expect.poll(() => btn.evaluate((el) => (el.parentElement as HTMLElement).style.transform)).toBe("");
+});
+
+test("phones: a catering package shows what's included with a tap; computers show it all", async ({ page }, info) => {
+  await page.goto("");
+  const toggle = page.getByRole("button", { name: "What's included" }).first();
+  const details = page.locator(".pkg-details").first();
+  if (info.project.name === "desktop") {
+    await details.scrollIntoViewIfNeeded();
+    await expect(toggle).toBeHidden();
+    await expect(details).toBeVisible();
+    return;
+  }
+  await toggle.scrollIntoViewIfNeeded();
+  await expect(details).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(details).toBeVisible();
+  await toggle.click();
+  await expect(details).toBeHidden();
 });

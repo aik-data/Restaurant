@@ -12,9 +12,10 @@
  * waiting for payment, and do the rest (print, emails) when Clover confirms.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { pickupSlots, pickupTotals, toMinutes, timeLabel } from "../../site/src/lib/pickup.js";
+import { pickupSlots, pickupTotals, toMinutes, timeLabel, optionsText } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
-import { insertOrder, hasDatabase, recentSends, recordSend } from "./store.js";
+import { insertOrder, hasDatabase, recentSends, recordSend, setOrderEmails } from "./store.js";
+import { notify, inBackground } from "./push.js";
 import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
 
 const WIDTH = 32; // characters across a receipt printer
@@ -30,7 +31,12 @@ export function ticketLines(order) {
     order.phone,
     rule,
   ];
-  for (const l of order.items) out.push(pad(`${l.qty}  ${l.name}`.slice(0, WIDTH - 9), money(l.amount)));
+  for (const l of order.items) {
+    out.push(pad(`${l.qty}  ${l.name}`.slice(0, WIDTH - 9), money(l.amount)));
+    // The side and extras, indented under the dish
+    if (l.side) out.push(`   Side: ${l.side}`.slice(0, WIDTH));
+    for (const a of l.addOns || []) out.push(`   + ${a.name}`.slice(0, WIDTH));
+  }
   out.push(rule);
   if (order.notes) {
     const words = ("Notes: " + order.notes).split(/\s+/);
@@ -49,7 +55,7 @@ export function ticketLines(order) {
 function itemsTableHtml(order) {
   const row = (a, b, style = "") => `<tr><td style="padding:6px 0;border-top:1px solid #eee3d1;${style}">${a}</td><td style="padding:6px 0;border-top:1px solid #eee3d1;text-align:right;white-space:nowrap;${style}">${b}</td></tr>`;
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:15px;">` +
-    order.items.map((l) => row(`${l.qty} × ${escapeHtml(l.name)}`, money(l.amount))).join("") +
+    order.items.map((l) => row(`${l.qty} × ${escapeHtml(l.name)}${optionsText(l) ? `<br><span style="color:#6b5e57;font-size:14px;">${escapeHtml(optionsText(l))}</span>` : ""}`, money(l.amount))).join("") +
     row("Subtotal", money(order.subtotal), "color:#6b5e57;") + row("Tax", money(order.tax), "color:#6b5e57;") + row(escapeHtml(order.tipLabel || "Tip"), money(order.tip), "color:#6b5e57;") +
     row("<strong>Total</strong>", `<strong>${money(order.total)}</strong>`, "border-top:2px solid #2b211c;") +
     `</table>`;
@@ -91,7 +97,7 @@ function customerPickupEmail(order) {
     <p style="margin:16px 0 0;">Thank you,<br>The Perfetto family</p>
   `);
   const text = `Thanks, ${first}! Your Perfetto pickup order ${order.number} is in.\n${ready}, ${DATA.info.address}, ${DATA.info.city}.\n\n` +
-    order.items.map((l) => `${l.qty} x ${l.name}: ${money(l.amount)}`).join("\n") +
+    order.items.map((l) => `${l.qty} x ${l.name}${optionsText(l) ? ` (${optionsText(l)})` : ""}: ${money(l.amount)}`).join("\n") +
     `\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
   return { subject, html, text };
 }
@@ -105,7 +111,7 @@ const inbox = (env) => String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "
 // the kitchen app with fake orders or send confirmation emails to strangers
 export const ORDERS_PER_HOUR = 10;
 
-export async function handlePickup(request, env, origin) {
+export async function handlePickup(request, env, origin, ctx) {
   const body = await readJson(request);
   if (!body || typeof body !== "object") return respond(400, { error: "Invalid request." }, origin);
   if (clean(body.website, 200)) return respond(200, { ok: true }, origin); // spam trap
@@ -145,6 +151,12 @@ export async function handlePickup(request, env, origin) {
   });
   order.tipLabel = totals.tipLabel;
   if (who) await recordSend(env, "pickup", who);
+  // A notification on the owners' phones, sent while the emails go out
+  const pushed = notify(env, {
+    title: `New pickup order ${order.number}${order.test ? " (test)" : ""}`,
+    body: `${whenText(order)} · ${name} · ${money(order.total)}`,
+    tag: order.number,
+  });
 
   // Emails: the order is already saved (and in the kitchen app) if these fail
   let emailed = false, confirmationSent = false;
@@ -161,6 +173,9 @@ export async function handlePickup(request, env, origin) {
       confirmationSent = true;
     } catch (err) { console.error("Pickup confirmation failed:", err.message); }
   }
+  // The kitchen app flags an order whose emails didn't go out
+  await setOrderEmails(env, order.id, emailed, confirmationSent);
+  await inBackground(ctx, pushed);
 
   return respond(200, {
     ok: true, test: true, number: order.number, asap, pickupTime: slot.time, pickupLabel: slot.label,

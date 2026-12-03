@@ -14,7 +14,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
-    baseURL: "http://localhost:8788/Restaurant/",
+    baseURL: "http://localhost:8788/",
     trace: "off",
     screenshot: "only-on-failure",
   },
@@ -24,7 +24,7 @@ export default defineConfig({
   ],
   webServer: {
     command: "node tests/server.mjs",
-    url: "http://localhost:8788/Restaurant/",
+    url: "http://localhost:8788/",
     reuseExistingServer: !process.env.CI,
     stdout: "ignore",
   },

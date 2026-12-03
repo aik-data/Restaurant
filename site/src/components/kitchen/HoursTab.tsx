@@ -1,7 +1,7 @@
 /*
  * Hours: holiday closures, vacations and special hours (the website's open /
- * closed line, holiday hours list and pickup times follow them), and days
- * catering is fully booked.
+ * closed line, holiday hours list and pickup times follow them). Days catering
+ * is fully booked are on the Catering tab.
  */
 import { useState, type FormEvent } from "react";
 import { IconBrandGoogle, IconTrash } from "@tabler/icons-react";
@@ -57,7 +57,6 @@ export default function HoursTab({ state, run, busy }: { state: State; run: Run;
         </p>
       </Card>
 
-      <Blackout state={state} run={run} busy={busy} />
     </div>
   );
 }
@@ -115,34 +114,5 @@ function AddClosure({ today, closures, run, busy }: { today: string; closures: S
       {err && <p role="alert" className="m-0 text-[0.92rem] text-tomato">{err}</p>}
       <Btn type="submit" kind="dark" disabled={busy}>{f.type === "closed" ? "Add closed day" : "Add special hours"}</Btn>
     </form>
-  );
-}
-
-function Blackout({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
-  const [date, setDate] = useState("");
-  const list = state.live.blackout;
-  return (
-    <Card title="Catering: fully booked days" hint="The catering order form won't take orders for these dates. They drop off by themselves once they pass.">
-      {list.length > 0 && (
-        <ul className="m-0 mb-4 flex list-none flex-wrap gap-2 p-0">
-          {list.map((d) => (
-            <li key={d} className="inline-flex items-center gap-1 rounded-full bg-paper py-1 pr-1 pl-3.5 text-[0.95rem] text-ink">
-              {shortDate(d)}
-              <button type="button" disabled={busy} onClick={() => run({ action: "blackout.remove", date: d })} className="grid size-9 cursor-pointer place-items-center rounded-full text-ink-soft hover:text-tomato" aria-label={`Open ${shortDate(d)} for catering again`}>
-                <IconTrash size={17} stroke={1.6} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <form
-        className="flex gap-2"
-        onSubmit={async (e) => { e.preventDefault(); if (date && (await run({ action: "blackout.add", date }))) setDate(""); }}
-      >
-        <label htmlFor="b-date" className="sr-only">Fully booked date</label>
-        <input id="b-date" type="date" min={state.today} className={cn(fieldClass, "flex-1")} value={date} onChange={(e) => setDate(e.target.value)} />
-        <Btn type="submit" kind="dark" disabled={busy || !date}>Add</Btn>
-      </form>
-    </Card>
   );
 }

@@ -36,7 +36,8 @@ import * as EST from "../../site/src/lib/estimate.js";
 import { quotePdfBase64 } from "./quote-pdf.js";
 import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, detailsTableHtml, layout, sendEmail, allowedOrigin, respond, nowFor, isDate, clientKey } from "./shared.js";
 import { liveStatus } from "./live.js";
-import { recentSends, recordSend } from "./store.js";
+import { recentSends, recordSend, insertRequest } from "./store.js";
+import { notify, inBackground } from "./push.js";
 import { handlePickup } from "./pickup-orders.js";
 import { handleKitchen } from "./kitchen.js";
 
@@ -277,13 +278,14 @@ function customerEventEmail(ev) {
 
 /* ---------- sending: restaurant copy first, then the customer's confirmation ---------- */
 
-async function deliver(env, origin, customerAddress, ownerMsg, customerMsg, attachments = []) {
+/** Returns { setUp, emailed (the restaurant's copy went), confirmationSent } */
+async function deliver(env, customerAddress, ownerMsg, customerMsg, attachments = []) {
   const { RESEND_API_KEY, CATERING_FROM_EMAIL } = env;
   // The order inbox: the dashboard setting if there is one, else the menu file's
   const CATERING_TO_EMAIL = String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "");
   if (!RESEND_API_KEY || !CATERING_TO_EMAIL || !CATERING_FROM_EMAIL) {
     console.error("Missing RESEND_API_KEY, CATERING_FROM_EMAIL or an order inbox");
-    return respond(500, { error: "Email is not set up yet." }, origin);
+    return { setUp: false, emailed: false, confirmationSent: false };
   }
   const restaurantInbox = CATERING_TO_EMAIL.split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -296,7 +298,7 @@ async function deliver(env, origin, customerAddress, ownerMsg, customerMsg, atta
     });
   } catch (err) {
     console.error("Restaurant email failed:", err.message);
-    return respond(502, { error: "Could not send your request." }, origin);
+    return { setUp: true, emailed: false, confirmationSent: false };
   }
 
   // 2. The customer's confirmation: nice to have, the request is already in
@@ -312,7 +314,7 @@ async function deliver(env, origin, customerAddress, ownerMsg, customerMsg, atta
     console.error("Customer confirmation failed:", err.message);
   }
 
-  return respond(200, { ok: true, confirmationSent }, origin);
+  return { setUp: true, emailed: true, confirmationSent };
 }
 
 /** Too many requests from this connection in the last hour? (Needs the database; without it there's no limit.) */
@@ -321,14 +323,29 @@ async function overLimit(env, who) {
 }
 const tooMany = (origin) => respond(429, { error: `You've sent several requests in the last hour. Please call us at ${DATA.info.phone} and we'll help you directly.` }, origin);
 
-/** Sends, and counts the request toward the hourly limit once it went through */
-async function deliverCounted(env, who, origin, ...args) {
-  const res = await deliver(env, origin, ...args);
-  if (who && res.status === 200) await recordSend(env, "request", who);
-  return res;
+/**
+ * Sends the two emails, then saves the request for the kitchen app's Catering
+ * tab (flagged if the restaurant's copy didn't go out: the customer was asked
+ * to call), notifies the owners' phones, and counts it toward the hourly limit.
+ */
+async function sendAndSave(env, ctx, who, origin, record, emails) {
+  const sent = await deliver(env, record.email, ...emails);
+  if (!sent.setUp) return respond(500, { error: "Email is not set up yet." }, origin);
+  await insertRequest(env, { ...record, emailed: sent.emailed, confirmation_sent: sent.confirmationSent });
+  const shortDate = new Date(record.event_date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  const pushed = notify(env, {
+    title: record.kind === "event" ? "New private event inquiry" : "New catering request",
+    body: `${record.title} · ${shortDate} · ${record.guests} guests · ${record.name}${sent.emailed ? "" : " (email didn't go out: call them)"}`,
+    tag: `request-${record.kind}-${record.email}-${record.event_date}`,
+    url: "#catering",
+  });
+  await inBackground(ctx, pushed);
+  if (!sent.emailed) return respond(502, { error: "Could not send your request." }, origin);
+  if (who) await recordSend(env, "request", who);
+  return respond(200, { ok: true, confirmationSent: sent.confirmationSent }, origin);
 }
 
-async function handleRequest(request, env, origin) {
+async function handleRequest(request, env, origin, ctx) {
   const who = clientKey(request);
   const rawBody = await request.text();
   if (rawBody.length > MAX_BODY) return respond(413, { error: "Request too large." }, origin);
@@ -343,7 +360,11 @@ async function handleRequest(request, env, origin) {
     const problem = findEventProblem(ev);
     if (problem) return respond(400, { error: problem }, origin);
     if (await overLimit(env, who)) return tooMany(origin);
-    return deliverCounted(env, who, origin, ev.email, restaurantEventEmail(ev), customerEventEmail(ev));
+    const record = {
+      kind: "event", event_date: ev.date, name: ev.name, phone: ev.phone, email: ev.email, guests: ev.guests,
+      title: ev.eventType, details: { rows: eventRows(ev) }, notes: ev.notes,
+    };
+    return sendAndSave(env, ctx, who, origin, record, [restaurantEventEmail(ev), customerEventEmail(ev)]);
   }
 
   // Catering order (order.html)
@@ -370,7 +391,12 @@ async function handleRequest(request, env, origin) {
   } catch (err) {
     console.error("Quote PDF failed:", err.message);
   }
-  return deliverCounted(env, who, origin, order.email, restaurantEmail(order, est, quote), customerEmail(order, est, quote), attachments);
+  const record = {
+    kind: "catering", event_date: order.date, name: order.name, phone: order.phone, email: order.email, guests: est.guests,
+    title: order.eventType, notes: order.notes, total: est.hasFood ? est.total : null, quote: quote.number,
+    details: { rows: detailRows(order, est), lines: est.lines, chafers: order.chafers },
+  };
+  return sendAndSave(env, ctx, who, origin, record, [restaurantEmail(order, est, quote), customerEmail(order, est, quote), attachments]);
 }
 
 /*
@@ -381,7 +407,7 @@ async function handleRequest(request, env, origin) {
  *   /kitchen/...     the Perfetto Kitchen app (kitchen.js)
  */
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const origin = allowedOrigin(request, env);
     const path = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
 
@@ -406,12 +432,12 @@ export default {
     if (!origin) return respond(403, { error: "Not allowed." }, "");
     if (path === "/pickup") {
       if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
-      return handlePickup(request, env, origin);
+      return handlePickup(request, env, origin, ctx);
     }
     if (path.startsWith("/kitchen/")) return handleKitchen(request, env, origin, path);
     if (path !== "/") return respond(404, { error: "Not found" }, origin);
     if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
-    return handleRequest(request, env, origin);
+    return handleRequest(request, env, origin, ctx);
   },
 };
 

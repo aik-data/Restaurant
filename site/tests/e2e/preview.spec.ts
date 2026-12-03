@@ -52,7 +52,7 @@ test("unknown pages show the 404 page", async ({ page }) => {
 
 test("sitemap and robots.txt", async ({ request }) => {
   const sitemap = await (await request.get(PREVIEW + "sitemap.xml")).text();
-  expect(sitemap).toContain("<loc>https://aik-data.github.io/Restaurant/order</loc>");
+  expect(sitemap).toContain("<loc>https://perfettotehachapi.com/order</loc>");
   const robots = await (await request.get(PREVIEW + "robots.txt")).text();
-  expect(robots).toContain("Sitemap: https://aik-data.github.io/Restaurant/sitemap.xml");
+  expect(robots).toContain("Sitemap: https://perfettotehachapi.com/sitemap.xml");
 });

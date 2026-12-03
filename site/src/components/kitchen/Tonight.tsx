@@ -4,13 +4,14 @@
  * and Picked up are just for the kitchen; customers aren't emailed.
  */
 import { useState } from "react";
-import { IconPhone, IconPrinter, IconReceipt } from "@tabler/icons-react";
-import { timeLabel, toMinutes } from "@/lib/pickup.js";
+import { IconAlertTriangle, IconPhone, IconPrinter, IconReceipt } from "@tabler/icons-react";
+import { optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Order, State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, Toggle } from "./ui";
+import { usePush, useWakeLock } from "./device";
 
 const STATUS: Record<Order["status"], { label: string; cls: string }> = {
   new: { label: "New", cls: "bg-tomato text-white" },
@@ -19,7 +20,7 @@ const STATUS: Record<Order["status"], { label: string; cls: string }> = {
   cancelled: { label: "Cancelled", cls: "bg-ink/10 text-ink-soft line-through" },
 };
 
-export default function Tonight({ state, run, busy, onPrint }: { state: State; run: Run; busy: boolean; onPrint: (lines: string[]) => void }) {
+export default function Tonight({ state, run, busy, onPrint, token }: { state: State; run: Run; busy: boolean; onPrint: (lines: string[]) => void; token: string }) {
   const { live, slots } = state;
   const [view, setView] = useState<"todo" | "done">("todo");
   const todo = state.orders.filter((o) => o.status === "new" || o.status === "ready");
@@ -69,7 +70,6 @@ export default function Tonight({ state, run, busy, onPrint }: { state: State; r
         </div>
       </Card>
 
-
       <section aria-labelledby="orders-title">
         <div className="mt-2 mb-3 flex items-end justify-between gap-3 px-1">
           <h2 id="orders-title" className="m-0 font-display text-[1.8rem] text-ink">Tonight's orders</h2>
@@ -105,7 +105,73 @@ export default function Tonight({ state, run, busy, onPrint }: { state: State; r
           options={[{ value: 0, label: "No limit" }, { value: 2, label: "2" }, { value: 3, label: "3" }, { value: 4, label: "4" }, { value: 6, label: "6" }]}
         />
       </Card>
+      <ThisPhone token={token} />
     </div>
+  );
+}
+
+/** Keep the screen on, and notifications: set on each phone */
+function ThisPhone({ token }: { token: string }) {
+  const awake = useWakeLock();
+  const push = usePush(token);
+  const pushText: Record<string, string> = {
+    checking: "Checking this phone…",
+    unsupported: "This phone's browser can't show notifications from the kitchen app.",
+    install: "On iPhone, add the kitchen app to your home screen first (Share, then Add to Home Screen), and open it from there.",
+    blocked: "Notifications are blocked for the kitchen app. Turn them on in the phone's Settings, under Notifications.",
+    off: "A notification for each new order and catering request, even when the app is closed.",
+    on: "On. A notification comes for each new order and catering request, even when the app is closed.",
+  };
+  return (
+    <Card title="On this phone" hint="These are set on each phone separately.">
+      <div className="grid gap-1">
+        {awake.supported ? (
+          <Toggle
+            label="Keep the screen on"
+            detail={awake.on ? (awake.held ? "The screen stays on while the app is open." : "On. The screen stays on whenever the app is open (not in low power mode).") : "Handy during service, so new orders are always in view."}
+            on={awake.on}
+            onChange={awake.set}
+          />
+        ) : (
+          <p className="m-0 py-2 text-[0.9rem] text-ink-soft">Keeping the screen on needs a newer phone update.</p>
+        )}
+        <div className="border-t border-ink/10 pt-2">
+          {push.state === "on" || push.state === "off" ? (
+            <Toggle
+              label="Notifications"
+              detail={pushText[push.state]}
+              on={push.state === "on"}
+              disabled={push.working}
+              onChange={(v) => (v ? push.turnOn() : push.turnOff())}
+            />
+          ) : (
+            <div className="py-2">
+              <p className="m-0 text-[1rem] font-medium text-ink">Notifications</p>
+              <p className="m-0 text-[0.86rem] leading-snug text-ink-soft">{pushText[push.state]}</p>
+            </div>
+          )}
+          {push.state === "on" && (
+            <Btn kind="light" disabled={push.working} onClick={push.test} className="mt-2">Send a test notification</Btn>
+          )}
+          {push.error && <p role="alert" className="mt-2 mb-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.9rem] text-tomato">{push.error}</p>}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+/** Emails about an order that didn't go out */
+export function EmailFlags({ emailed, confirmation }: { emailed: boolean | null; confirmation: boolean | null }) {
+  if (emailed !== false && confirmation !== false) return null;
+  return (
+    <p className="mt-2 mb-0 flex gap-2 rounded-lg bg-tomato/10 px-3 py-2 text-[0.9rem] leading-snug text-ink">
+      <IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-tomato" aria-hidden="true" />
+      <span>
+        {confirmation === false && "The customer's confirmation email didn't go out. Call them if they might be wondering."}
+        {confirmation === false && emailed === false && " "}
+        {emailed === false && "The order email to the restaurant's inbox didn't go out (it's here in the app)."}
+      </span>
+    </p>
   );
 }
 
@@ -132,12 +198,16 @@ function OrderCard({ o, run, busy, onPrint }: { o: Order; run: Run; busy: boolea
       <ul className="m-0 mt-3 list-none border-t border-ink/10 p-0 pt-2">
         {o.items.map((l, i) => (
           <li key={i} className="flex justify-between gap-3 py-1 text-[1rem]">
-            <span><strong className="tabular-nums">{l.qty} ×</strong> {l.name}</span>
+            <span>
+              <strong className="tabular-nums">{l.qty} ×</strong> {l.name}
+              {optionsText(l) && <span className="block pl-[1.9em] text-[0.92rem] font-medium text-tomato">{optionsText(l)}</span>}
+            </span>
             <span className="text-ink-soft tabular-nums">{cash(l.amount)}</span>
           </li>
         ))}
       </ul>
       {o.notes && <p className="mt-2 mb-0 rounded-lg bg-gold/18 px-3 py-2 text-[0.95rem] text-ink"><strong>Note:</strong> {o.notes}</p>}
+      <EmailFlags emailed={o.emailed} confirmation={o.confirmation_sent} />
       <p className="mt-3 mb-0 flex justify-between border-t border-ink/10 pt-2 text-[0.95rem] text-ink-soft">
         <span>{o.test ? "Test: not charged" : "Paid online"}{o.tip > 0 ? ` · tip ${cash(o.tip)}` : ""}</span>
         <strong className="text-ink tabular-nums">{cash(o.total)}</strong>

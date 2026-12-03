@@ -95,23 +95,62 @@ export function nextOpenDay(today, schedule, live) {
  * The dishes that can be ordered for pickup, by menu section: everything with
  * a price except alcohol (sold-out dishes stay listed, marked).
  * Tonight's special from the kitchen app comes first when there is one.
+ * A dish served with a side has `sides` (pick one: house salad or soup), and
+ * `addOns` lists the extras it can have ({ id: "chicken", name, price }).
  */
 export function pickupMenu(data, live) {
   const soldOut = new Set(live?.soldOut || []);
+  const served = data.pickup?.servedWith;
   const sections = data.menu
-    .map((s) => ({
-      id: s.id,
-      title: s.title,
-      items: s.items
-        .filter((it) => typeof it.price === "number" && !it.alcohol)
-        .map((it) => ({ id: slug(it.name), name: it.name, desc: it.desc || "", price: it.price, veg: !!it.veg, soldOut: soldOut.has(slug(it.name)) })),
-    }))
+    .map((s) => {
+      const withSides = !!served && (served.sections || []).includes(s.id);
+      return {
+        id: s.id,
+        title: s.title,
+        items: s.items
+          .filter((it) => typeof it.price === "number" && !it.alcohol)
+          .map((it) => {
+            const extras = [...(withSides ? served.addOns || [] : []), ...(it.pickupAddOns || [])];
+            const item = { id: slug(it.name), name: it.name, desc: it.desc || "", price: it.price, veg: !!it.veg, soldOut: soldOut.has(slug(it.name)) };
+            if (withSides && served.sides?.length) item.sides = [...served.sides];
+            if (extras.length) item.addOns = extras.map((a) => ({ id: slug(a.name), name: a.name, price: a.price }));
+            return item;
+          }),
+      };
+    })
     .filter((s) => s.items.length);
   const sp = live?.special;
   if (sp && sp.name && typeof sp.price === "number") {
     sections.unshift({ id: "special", title: "Tonight's special", items: [{ id: "special", name: sp.name, desc: sp.desc || "", price: sp.price, veg: false, soldOut: soldOut.has("special"), special: true }] });
   }
   return sections;
+}
+
+/** "house salad or soup", "a, b or c" */
+const orList = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1] : xs[0] || "");
+
+/**
+ * One way of ordering a dish, as a cart key: "chicken-marsala", or with a
+ * side and extras "chicken-marsala~Soup~chicken,shrimp". Two of the same dish
+ * the same way are one line; the same dish another way is its own line.
+ */
+export function lineKey(id, side, addOns) {
+  const extras = [...new Set(addOns || [])].sort();
+  return side || extras.length ? `${id}~${side || ""}~${extras.join(",")}` : id;
+}
+/** A cart key back to { id, side, addOns } */
+export function parseLineKey(key) {
+  const [id, side = "", extras = ""] = String(key).split("~");
+  return { id, side, addOns: extras ? extras.split(",") : [] };
+}
+
+/** What comes with a line, for the order summary, emails and the kitchen: "Soup · add chicken, shrimp" ("" for a plain dish) */
+export function optionsText(line) {
+  const parts = [];
+  if (line?.side) parts.push(line.side);
+  const extras = (line?.addOns || []).map((a) => String(a.name || a).toLowerCase());
+  if (extras.length) parts.push("add " + extras.join(", "));
+  return parts.join(" · ");
 }
 
 /**
@@ -163,13 +202,29 @@ export function pickupSlots(data, live, now = new Date()) {
   return { ...base, open: true, reason: "", message: "", asap, slots: all.filter((s) => toMinutes(s.time) > asapMin), readyText, busy };
 }
 
+/**
+ * Should the website lead with pickup right now? Yes while online ordering is
+ * taking orders for tonight, from focusLeadMinutes before opening (so people
+ * can order ahead) until the last pickup time can't be met. Otherwise (closed,
+ * paused, too late, or earlier in the day) it leads with catering and private
+ * parties. Needs only data.pickup and data.info.schedule.
+ */
+export function pickupFocus(data, live, now = new Date()) {
+  if (!pickupSlots(data, live, now).open) return false;
+  const t = tehachapiNow(now);
+  const hours = hoursOn(t.date, data.info.schedule, live);
+  return !!hours && t.minutes >= toMinutes(hours.open) - (data.pickup.focusLeadMinutes ?? 60);
+}
+
 // Money is added up in whole cents, so tax rounds the way a register does ($5.445 -> $5.45)
 const cents = (n) => Math.round(n * 100);
 const dollars = (c) => c / 100;
 
 /**
- * Totals for a cart. items: [{ id, qty }]; tip: { kind: "percent" | "amount" | "none", value }.
- * Returns { lines: [{ id, name, price, qty, amount }], subtotal, tax, tip, tipLabel, total, problems: [text] }
+ * Totals for a cart. items: [{ id, qty, side?, addOns?: [ids] }];
+ * tip: { kind: "percent" | "amount" | "none", value }.
+ * Returns { lines: [{ key, id, name, price, qty, amount, side?, addOns? }], subtotal, tax, tip, tipLabel, total, problems: [text] }
+ * A line's price is the dish's price plus its extras, each.
  */
 export function pickupTotals(data, live, items, tip) {
   const cfg = data.pickup;
@@ -177,21 +232,46 @@ export function pickupTotals(data, live, items, tip) {
   const problems = [];
   const list = Array.isArray(items) ? items : [];
   if (list.length > 100) return { lines: [], subtotal: 0, tax: 0, tip: 0, tipLabel: "No tip", total: 0, problems: ["That order is too big to place online. Please call us."] };
-  // The same dish listed twice counts as one line, so the per-dish limit holds
+  // The same dish ordered the same way twice counts as one line; the per-dish limit counts every way of ordering it
   const wanted = new Map();
+  const perDish = new Map();
   for (const raw of list) {
     const it = menu.get(String(raw?.id ?? ""));
     const qty = Number(raw?.qty);
     if (!it) { problems.push("One of the dishes in your order isn't on tonight's menu."); continue; }
     if (!Number.isInteger(qty) || qty < 1) { problems.push(`Please choose between 1 and ${cfg.maxQty} of ${it.name}.`); continue; }
-    wanted.set(it.id, (wanted.get(it.id) || 0) + qty);
+    let side = "";
+    if (it.sides) {
+      side = String(raw?.side ?? "");
+      if (!it.sides.includes(side)) { problems.push(`Please choose ${orList(it.sides.map((x) => x.toLowerCase()))} with ${it.name}.`); continue; }
+    }
+    const ids = raw?.addOns == null ? [] : raw.addOns;
+    const extras = Array.isArray(ids) && ids.length <= 10 ? [...new Set(ids.map(String))].map((id) => (it.addOns || []).find((a) => a.id === id)) : [undefined];
+    if (extras.some((a) => !a)) { problems.push(`One of the extras you chose for ${it.name} isn't available. Please add it again.`); continue; }
+    extras.sort((a, b) => (it.addOns.indexOf(a) - it.addOns.indexOf(b)));
+    const key = lineKey(it.id, side, extras.map((a) => a.id));
+    const had = wanted.get(key);
+    wanted.set(key, { it, side, extras, qty: (had?.qty || 0) + qty });
+    perDish.set(it.id, (perDish.get(it.id) || 0) + qty);
   }
   const lines = [];
-  for (const [id, qty] of wanted) {
-    const it = menu.get(id);
-    if (qty > cfg.maxQty) { problems.push(`Please choose between 1 and ${cfg.maxQty} of ${it.name}.`); continue; }
-    if (it.soldOut) { problems.push(`Sorry, ${it.name} is sold out right now. Please remove it.`); continue; }
-    lines.push({ id: it.id, name: it.name, price: it.price, qty, amount: dollars(cents(it.price) * qty) });
+  const told = new Set();
+  for (const [key, { it, side, extras, qty }] of wanted) {
+    if (perDish.get(it.id) > cfg.maxQty) {
+      if (!told.has(it.id)) problems.push(`Please choose between 1 and ${cfg.maxQty} of ${it.name}.`);
+      told.add(it.id);
+      continue;
+    }
+    if (it.soldOut) {
+      if (!told.has(it.id)) problems.push(`Sorry, ${it.name} is sold out right now. Please remove it.`);
+      told.add(it.id);
+      continue;
+    }
+    const each = cents(it.price) + extras.reduce((n, a) => n + cents(a.price), 0);
+    const line = { key, id: it.id, name: it.name, price: dollars(each), qty, amount: dollars(each * qty) };
+    if (side) line.side = side;
+    if (extras.length) line.addOns = extras.map((a) => ({ id: a.id, name: a.name, price: a.price }));
+    lines.push(line);
   }
   const sub = lines.reduce((n, l) => n + cents(l.amount), 0);
   const tax = Math.round((sub * Math.round(cfg.taxRate * 10000)) / 10000);

@@ -2,7 +2,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 
 /** The preview password's fingerprint (public/js/gate.js) */
 export const GATE_HASH = "0e19043089483fb7c44938112a6d9dc8ce9cb8264bb3d794fe2eb225c573a61a";
-export const PREVIEW = "http://localhost:8789/Restaurant/"; // build with no email backend: forms in preview mode
+export const PREVIEW = "http://localhost:8789/"; // build with no email backend: forms in preview mode
 export const WORKER = "http://localhost:8787";
 
 /** Every test starts past the password screen, with the intro and prototype notice already seen */
@@ -68,7 +68,7 @@ export async function placePickupOrder(extra: Record<string, unknown> = {}) {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" },
     body: JSON.stringify({
-      items: [{ id: "bolognese-lasagna", qty: 2 }, { id: "caesar-salad", qty: 1 }],
+      items: [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }],
       pickupTime: "17:15", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com",
       notes: "No croutons", tip: { kind: "percent", value: 18 }, website: "", ...extra,
     }),

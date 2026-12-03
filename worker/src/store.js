@@ -6,7 +6,12 @@
  *   log             who changed what in the kitchen app, and when
  *   login_attempts  wrong PINs, to slow down guessing
  *   sends           orders and requests sent from each connection, for the hourly limits
+ *   requests        catering orders and private event inquiries, for the kitchen app's Catering tab
+ *   push_subs       phones that get a notification for each new order or request
+ *   vault           keys the Worker makes for itself (the push notification key); never sent out
  * Tables are created on first use, so a new database needs no setup.
+ * Orders and requests are kept (the kitchen app's History and Catering tabs
+ * read them); nothing deletes them automatically.
  * Without env.DB (local tests of catering emails), reads return defaults.
  */
 
@@ -18,10 +23,19 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT NOT NULL, at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS sends (kind TEXT NOT NULL, who TEXT NOT NULL, at TEXT NOT NULL)",
   "CREATE INDEX IF NOT EXISTS sends_by_who ON sends (kind, who, at)",
+  "CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, kind TEXT NOT NULL, event_date TEXT NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL, guests INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '{}', notes TEXT NOT NULL DEFAULT '', total REAL, quote TEXT, status TEXT NOT NULL DEFAULT 'new', status_at TEXT, emailed INTEGER NOT NULL DEFAULT 1, confirmation_sent INTEGER NOT NULL DEFAULT 1)",
+  "CREATE INDEX IF NOT EXISTS requests_by_date ON requests (event_date)",
+  "CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, who TEXT NOT NULL, created_at TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS vault (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there
-const ADDED_COLUMNS = ["ALTER TABLE orders ADD COLUMN asap INTEGER NOT NULL DEFAULT 0"];
+const ADDED_COLUMNS = [
+  "ALTER TABLE orders ADD COLUMN asap INTEGER NOT NULL DEFAULT 0",
+  // Did the order email reach the restaurant's inbox, and the confirmation the customer? (empty for orders from before)
+  "ALTER TABLE orders ADD COLUMN emailed INTEGER",
+  "ALTER TABLE orders ADD COLUMN confirmation_sent INTEGER",
+];
 
 const ready = new WeakMap(); // one schema check per database per Worker instance
 
@@ -77,7 +91,8 @@ const orderNumber = (id) => "P-" + (1000 + id);
 function readOrderRow(r) {
   let items = [];
   try { items = JSON.parse(r.items); } catch { /* keep empty */ }
-  return { ...r, number: orderNumber(r.id), items, test: !!r.test, asap: !!r.asap };
+  const flag = (v) => (v == null ? null : !!v);
+  return { ...r, number: orderNumber(r.id), items, test: !!r.test, asap: !!r.asap, emailed: flag(r.emailed), confirmation_sent: flag(r.confirmation_sent) };
 }
 
 /** Saves a pickup order; returns it with its id and number ("P-1047") */
@@ -102,6 +117,27 @@ export async function getOrder(env, id) {
   const d = await db(env);
   const r = await d.prepare("SELECT * FROM orders WHERE id = ?1").bind(id).first();
   return r ? readOrderRow(r) : null;
+}
+
+/** Notes whether the order's two emails went out. Never fails: the order is saved either way. */
+export async function setOrderEmails(env, id, emailed, confirmationSent) {
+  try {
+    const d = await db(env);
+    await d.prepare("UPDATE orders SET emailed = ?1, confirmation_sent = ?2 WHERE id = ?3").bind(emailed ? 1 : 0, confirmationSent ? 1 : 0, id).run();
+  } catch (err) {
+    console.error("Couldn't note the order's emails:", err.message);
+  }
+}
+
+/**
+ * Pickup orders with pickup dates from..to (YYYY-MM-DD, both included), newest first,
+ * for the History tab. At most `limit`; `more` says there were more.
+ */
+export async function ordersBetween(env, from, to, limit = 3000) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT * FROM orders WHERE pickup_date >= ?1 AND pickup_date <= ?2 ORDER BY pickup_date DESC, pickup_time DESC, id DESC LIMIT ?3")
+    .bind(from, to, limit + 1).all();
+  return { orders: results.slice(0, limit).map(readOrderRow), more: results.length > limit };
 }
 
 export async function setOrderStatus(env, id, status) {
@@ -164,4 +200,85 @@ export async function recordSend(env, kind, who) {
   } catch (err) {
     console.error("Couldn't count a send:", err.message);
   }
+}
+
+/* ---------- catering orders and event inquiries ---------- */
+
+function readRequestRow(r) {
+  let details = {};
+  try { details = JSON.parse(r.details); } catch { /* keep empty */ }
+  return { ...r, details, emailed: !!r.emailed, confirmation_sent: !!r.confirmation_sent };
+}
+
+/** Saves a catering order (kind "catering") or event inquiry (kind "event"). Never fails: the emails are what count. */
+export async function insertRequest(env, r) {
+  try {
+    const d = await db(env);
+    if (!d) return null;
+    const res = await d.prepare(
+      "INSERT INTO requests (created_at, kind, event_date, name, phone, email, guests, title, details, notes, total, quote, status, emailed, confirmation_sent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14)"
+    ).bind(nowIso(), r.kind, r.event_date, r.name, r.phone, r.email, r.guests || 0, r.title || "", JSON.stringify(r.details || {}), r.notes || "", r.total ?? null, r.quote || null, r.emailed ? 1 : 0, r.confirmation_sent ? 1 : 0).run();
+    return Number(res.meta.last_row_id);
+  } catch (err) {
+    console.error("Couldn't save the request for the kitchen app:", err.message);
+    return null;
+  }
+}
+
+/**
+ * Requests for the Catering tab: every one still open (new, confirmed, invoiced),
+ * and finished ones (paid, declined) changed or sent in the last `days` days.
+ */
+export async function listRequests(env, days = 45, limit = 200) {
+  const d = await db(env);
+  if (!d) return [];
+  const since = new Date(Date.now() - days * 864e5).toISOString();
+  const { results } = await d.prepare(
+    "SELECT * FROM requests WHERE status IN ('new', 'confirmed', 'invoiced') OR COALESCE(status_at, created_at) > ?1 ORDER BY event_date, id LIMIT ?2"
+  ).bind(since, limit).all();
+  return results.map(readRequestRow);
+}
+
+export async function getRequest(env, id) {
+  const d = await db(env);
+  const r = await d.prepare("SELECT * FROM requests WHERE id = ?1").bind(id).first();
+  return r ? readRequestRow(r) : null;
+}
+
+export async function setRequestStatus(env, id, status) {
+  const d = await db(env);
+  await d.prepare("UPDATE requests SET status = ?1, status_at = ?2 WHERE id = ?3").bind(status, nowIso(), id).run();
+}
+
+/* ---------- notifications ---------- */
+
+export async function vaultGet(env, key) {
+  const d = await db(env);
+  const r = await d.prepare("SELECT value FROM vault WHERE key = ?1").bind(key).first();
+  return r ? JSON.parse(r.value) : null;
+}
+
+/** Stores a value unless one is already there, and returns whichever is stored (so two at once agree) */
+export async function vaultPutOnce(env, key, value) {
+  const d = await db(env);
+  await d.prepare("INSERT INTO vault (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO NOTHING").bind(key, JSON.stringify(value)).run();
+  return vaultGet(env, key);
+}
+
+export async function pushSubs(env) {
+  const d = await db(env);
+  if (!d) return [];
+  const { results } = await d.prepare("SELECT endpoint, p256dh, auth, who FROM push_subs").all();
+  return results;
+}
+
+export async function addPushSub(env, sub, who) {
+  const d = await db(env);
+  await d.prepare("INSERT INTO push_subs (endpoint, p256dh, auth, who, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, who = excluded.who")
+    .bind(sub.endpoint, sub.p256dh, sub.auth, who, nowIso()).run();
+}
+
+export async function removePushSub(env, endpoint) {
+  const d = await db(env);
+  await d.prepare("DELETE FROM push_subs WHERE endpoint = ?1").bind(endpoint).run();
 }
