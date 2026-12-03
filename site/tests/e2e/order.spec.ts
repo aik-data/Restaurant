@@ -57,6 +57,7 @@ test("a full Classic Dinner order is checked, priced and emailed", async ({ page
   expect(owners.subject).toMatch(/New catering request: Team dinner \/ banquet/);
   expect(owners.text).toContain("Estimated total: $1,345");
   expect(owners.reply_to).toBe("test@example.com");
+  expect((owners as unknown as { attachments: { filename: string }[] }).attachments[0].filename).toMatch(/^Perfetto-quote-Q-\d{8}-[A-Z2-9]{4}\.pdf$/);
   expect(mail.find((m) => m.to[0] === "test@example.com")).toBeTruthy();
 
   // The form is cleared, and so is the saved draft

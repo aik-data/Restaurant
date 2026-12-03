@@ -76,6 +76,27 @@ test("a valid order emails the restaurant and the customer", async () => {
   assert.ok(owners.text.includes("Entrée: Chicken Marsala") && owners.text.includes("Pasta or lasagna: Bolognese Lasagna"));
 });
 
+test("both order emails carry the quote as a PDF", async () => {
+  await post(good);
+  const [owners, customer] = sent;
+  const number = owners.subject.match(/\((Q-\d{8}-[A-Z2-9]{4})\)$/)?.[1];
+  assert.ok(number, "the subject ends with the quote number");
+  for (const m of [owners, customer]) {
+    assert.equal(m.attachments.length, 1);
+    assert.equal(m.attachments[0].filename, `Perfetto-quote-${number}.pdf`);
+    const pdf = Buffer.from(m.attachments[0].content, "base64").toString("latin1");
+    assert.ok(pdf.startsWith("%PDF-1.4") && pdf.trimEnd().endsWith("%%EOF"), "a whole PDF file");
+    // every object starts where the cross-reference table says it does
+    const xrefAt = Number(pdf.match(/startxref\n(\d+)/)[1]);
+    assert.ok(pdf.startsWith("xref", xrefAt));
+    const offsets = [...pdf.slice(xrefAt).matchAll(/^(\d{10}) 00000 n $/gm)].map((x) => Number(x[1]));
+    offsets.forEach((o, i) => assert.ok(pdf.startsWith(`${i + 1} 0 obj`, o), `object ${i + 1}`));
+    assert.ok(pdf.includes("($937)"), "the total is printed");
+    assert.ok(pdf.includes(`(${number})`), "the quote number is printed");
+  }
+  assert.ok(customer.html.includes(number) && customer.text.includes(number));
+});
+
 test("bad orders are refused with a reason", async () => {
   const cases = [
     [{ ...good, picks: { pasta: ["Bolognese Lasagna"], entree: [], salad: ["Caesar Salad"] } }, /choose 1 entrée/],
@@ -174,6 +195,7 @@ test("private event inquiries", async () => {
   assert.equal(sent[0].reply_to, "ana@example.com");
   assert.match(sent[0].subject, /New private event inquiry: Rehearsal dinner, \w{3}, \w{3} \d+, 35 guests/);
   assert.equal(sent[1].to[0], "ana@example.com");
+  assert.equal(sent[0].attachments, undefined, "event inquiries have no quote PDF");
   assert.ok(sent[0].html.includes("Family-style platters") && !sent[0].html.includes("<b>Ruiz"));
   assert.match((await json(await post({ ...ev, date: "2020-02-02" })))[1].error, /future/);
   assert.match((await json(await post({ ...ev, guests: "0" })))[1].error, /guests/);

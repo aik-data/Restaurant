@@ -30,6 +30,8 @@ test("dish band drifts while on screen and pauses off screen", async ({ page }) 
 test("menu tabs, prices and vegetarian marks", async ({ page }) => {
   await page.goto("");
   await page.locator("#menu").scrollIntoViewIfNeeded();
+  // the menu loads when it scrolls into view: wait until it's ready for taps
+  await expect(page.locator('astro-island[component-url*="MenuBoard"]')).not.toHaveAttribute("ssr", /.*/);
   await page.getByRole("tab", { name: "Pasta" }).click();
   const panel = page.getByRole("tabpanel");
   await expect(panel).toContainText("Bolognese Lasagna");

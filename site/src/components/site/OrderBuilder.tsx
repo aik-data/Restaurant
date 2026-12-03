@@ -147,7 +147,7 @@ export default function OrderBuilder({ endpoint }: { endpoint: string }) {
               <strong>Thank you! Your request was sent.</strong>{" "}
               {data.confirmationSent === false
                 ? "We'll contact you within one business day to confirm, then email you a secure invoice."
-                : `A confirmation is on its way to ${email}. We'll contact you within one business day to confirm, then email you a secure invoice.`}
+                : `A confirmation with your quote (as a PDF) is on its way to ${email}. We'll contact you within one business day to confirm, then email you a secure invoice.`}
             </>
           ),
         });

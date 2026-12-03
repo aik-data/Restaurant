@@ -8,6 +8,8 @@
  *      site's own menu data, so prices in the emails can't be tampered with)
  *   2. emails the restaurant through Resend (Reply goes to the customer)
  *   3. emails the customer a confirmation with what happens next
+ * Catering orders get a quote number, and both emails carry the quote as a
+ * PDF (src/quote-pdf.js). Event inquiries have no prices, so no PDF.
  *
  * One-time setup:
  *   1. Buy the domain and verify it in Resend (add the DNS records Resend shows).
@@ -31,6 +33,7 @@
 
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import * as EST from "../../site/src/lib/estimate.js";
+import { quotePdfBase64 } from "./quote-pdf.js";
 
 const RESEND_URL = "https://api.resend.com/emails";
 const TIME_ZONE = "America/Los_Angeles";
@@ -65,6 +68,13 @@ function formatDate(ymd) {
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
     weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC",
   });
+}
+
+/** "Q-20261203-K7MQ": the date in Tehachapi and four random letters/digits */
+function quoteNumber() {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O or 1/I to mix up on the phone
+  const rand = crypto.getRandomValues(new Uint8Array(4));
+  return "Q-" + todayInTehachapi().replace(/-/g, "") + "-" + Array.from(rand, (b) => letters[b % letters.length]).join("");
 }
 
 function formatTime(hhmm) {
@@ -162,8 +172,8 @@ function layout(title, inner) {
 </td></tr></table></body></html>`;
 }
 
-function orderText(order, est) {
-  const out = detailRows(order, est).map(([k, v]) => k + ": " + v);
+function orderText(order, est, quote) {
+  const out = ["Quote: " + quote.number + (quote.attached ? " (PDF attached)" : "")].concat(detailRows(order, est).map(([k, v]) => k + ": " + v));
   out.push("", "ORDER");
   est.lines.forEach((l) => out.push(l.sub ? "    · " + l.label : "  - " + l.label + ": " + money(l.amount)));
   if (est.hasFood) out.push("Estimated total: " + money(est.total));
@@ -171,14 +181,15 @@ function orderText(order, est) {
   return out.join("\n");
 }
 
-function restaurantEmail(order, est) {
+function restaurantEmail(order, est, quote) {
   const shortDate = new Date(order.date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-  const subject = `New catering request: ${order.eventType}, ${shortDate}, ${est.guests} guests`;
+  const subject = `New catering request: ${order.eventType}, ${shortDate}, ${est.guests} guests (${quote.number})`;
   const contact = [["Name", order.name], ["Phone", order.phone], ["Email", order.email]];
   const html = layout("New catering request", `
     <p style="margin:0 0 16px;background:#fff4cc;border-radius:8px;padding:10px 14px;font-size:14px;">
       Reply to this email to reach ${escapeHtml(order.name)} directly. Once confirmed, send the invoice from the Clover dashboard (Virtual Terminal → Send Invoice).
     </p>
+    <p style="margin:0 0 16px;font-size:14px;">Quote <strong>${escapeHtml(quote.number)}</strong>${quote.attached ? " is attached as a PDF. The customer got the same quote with their confirmation." : "."}</p>
     <h2 style="font-size:16px;margin:0 0 6px;">Customer</h2>
     ${detailsTableHtml(contact)}
     <h2 style="font-size:16px;margin:0 0 6px;">Event</h2>
@@ -188,16 +199,16 @@ function restaurantEmail(order, est) {
     ${order.chafers ? '<p style="margin:16px 0 0;font-size:14px;">✔ Chafing dishes requested</p>' : ""}
     ${order.notes ? `<h2 style="font-size:16px;margin:20px 0 6px;">Notes</h2><p style="margin:0;white-space:pre-wrap;">${escapeHtml(order.notes)}</p>` : ""}
   `);
-  const text = "NEW CATERING REQUEST\n\n" + contact.map(([k, v]) => k + ": " + v).join("\n") + "\n\n" + orderText(order, est) +
+  const text = "NEW CATERING REQUEST\n\n" + contact.map(([k, v]) => k + ": " + v).join("\n") + "\n\n" + orderText(order, est, quote) +
     "\n\nReply to this email to reach the customer. Send the invoice from Clover: Virtual Terminal → Send Invoice.";
   return { subject, html, text };
 }
 
-function customerEmail(order, est) {
+function customerEmail(order, est, quote) {
   const firstName = order.name.split(" ")[0];
   const subject = "We received your catering request: Perfetto Italian Restaurant";
   const html = layout(`Thanks, ${firstName}! We got your request.`, `
-    <p style="margin:0 0 20px;">Here's a copy of your catering request. Nothing has been charged.</p>
+    <p style="margin:0 0 20px;">Here's a copy of your catering request. Nothing has been charged. Your quote number is <strong>${escapeHtml(quote.number)}</strong>${quote.attached ? ", and the quote is attached as a PDF to keep or share" : ""}.</p>
     <h2 style="font-size:16px;margin:0 0 8px;">What happens next</h2>
     <ol style="margin:0 0 24px;padding-left:20px;">
       <li style="margin-bottom:4px;">We'll call or email you within one business day to confirm the date, headcount and menu.</li>
@@ -213,9 +224,9 @@ function customerEmail(order, est) {
     <p style="margin:24px 0 0;">Questions or changes? Just reply to this email or call us at <a href="${DATA.info.phoneHref}" style="color:#b8402f;">${escapeHtml(DATA.info.phone)}</a>.</p>
     <p style="margin:16px 0 0;">Thank you,<br>The Perfetto family</p>
   `);
-  const text = `Thanks, ${firstName}! We got your catering request. Nothing has been charged.\n\n` +
+  const text = `Thanks, ${firstName}! We got your catering request. Nothing has been charged. Your quote number is ${quote.number}${quote.attached ? " (PDF attached)" : ""}.\n\n` +
     "WHAT HAPPENS NEXT\n1. We'll call or email you within one business day to confirm.\n2. Once confirmed, we'll email you a secure invoice to pay by card.\n3. Events of 50+ guests: a 25% deposit holds your date.\n\n" +
-    orderText(order, est) + `\n\nQuestions? Reply to this email or call ${DATA.info.phone}.\n\nThe Perfetto family`;
+    orderText(order, est, quote) + `\n\nQuestions? Reply to this email or call ${DATA.info.phone}.\n\nThe Perfetto family`;
   return { subject, html, text };
 }
 
@@ -325,7 +336,7 @@ function customerEventEmail(ev) {
 
 /* ---------- sending: restaurant copy first, then the customer's confirmation ---------- */
 
-async function deliver(env, origin, customerAddress, ownerMsg, customerMsg) {
+async function deliver(env, origin, customerAddress, ownerMsg, customerMsg, attachments = []) {
   const { RESEND_API_KEY, CATERING_FROM_EMAIL } = env;
   // The order inbox: the dashboard setting if there is one, else the menu file's
   const CATERING_TO_EMAIL = String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "");
@@ -340,6 +351,7 @@ async function deliver(env, origin, customerAddress, ownerMsg, customerMsg) {
     await sendEmail(RESEND_API_KEY, {
       from: CATERING_FROM_EMAIL, to: restaurantInbox, reply_to: customerAddress,
       subject: ownerMsg.subject, html: ownerMsg.html, text: ownerMsg.text,
+      ...(attachments.length ? { attachments } : {}),
     });
   } catch (err) {
     console.error("Restaurant email failed:", err.message);
@@ -352,6 +364,7 @@ async function deliver(env, origin, customerAddress, ownerMsg, customerMsg) {
     await sendEmail(RESEND_API_KEY, {
       from: CATERING_FROM_EMAIL, to: [customerAddress], reply_to: restaurantInbox,
       subject: customerMsg.subject, html: customerMsg.html, text: customerMsg.text,
+      ...(attachments.length ? { attachments } : {}),
     });
   } catch (err) {
     confirmationSent = false;
@@ -383,7 +396,19 @@ async function handleRequest(request, env, origin) {
   const est = EST.estimate(order, DATA);
   const problem = findProblem(order, est);
   if (problem) return respond(400, { error: problem }, origin);
-  return deliver(env, origin, order.email, restaurantEmail(order, est), customerEmail(order, est));
+
+  // The quote PDF goes with both emails; if it can't be made, they go without it
+  const quote = { number: quoteNumber() };
+  let attachments = [];
+  try {
+    const issued = new Date(todayInTehachapi() + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+    const content = quotePdfBase64({ number: quote.number, issued, order, est, data: DATA, details: detailRows(order, est), money });
+    attachments = [{ filename: `Perfetto-quote-${quote.number}.pdf`, content }];
+    quote.attached = true;
+  } catch (err) {
+    console.error("Quote PDF failed:", err.message);
+  }
+  return deliver(env, origin, order.email, restaurantEmail(order, est, quote), customerEmail(order, est, quote), attachments);
 }
 
 export default {
