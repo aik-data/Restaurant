@@ -59,7 +59,7 @@ export default function KitchenApp() {
     if (known.current) {
       const fresh = s.orders.filter((o) => !known.current!.has(o.id));
       if (fresh.length) {
-        say("new", fresh.length === 1 ? `New order ${fresh[0].number} for ${timeLabel(toMinutes(fresh[0].pickup_time))}` : `${fresh.length} new orders`);
+        say("new", fresh.length === 1 ? `New order ${fresh[0].number}: ${fresh[0].asap ? "ASAP, about " : ""}${timeLabel(toMinutes(fresh[0].pickup_time))}` : `${fresh.length} new orders`);
         chime();
         navigator.vibrate?.([200, 100, 200]);
       }

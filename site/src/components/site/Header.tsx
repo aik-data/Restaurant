@@ -50,6 +50,11 @@ export default function Header({ page, schedule, phone, phoneHref, pickup }: { p
     };
   }, [home]);
 
+  // Lets sticky bars below the header (the pickup menu's tabs) move up when it tucks away
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-header-tucked", tucked);
+  }, [tucked]);
+
   // In the phone menu, close the sheet first, then jump to the section
   const go = (e: MouseEvent<HTMLAnchorElement>, href: string) => {
     if (!href.startsWith("#")) return;

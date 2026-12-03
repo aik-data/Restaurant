@@ -12,10 +12,13 @@ export type Order = {
   id: number; number: string; created_at: string; pickup_date: string; pickup_time: string;
   name: string; phone: string; email: string; items: Line[]; notes: string;
   subtotal: number; tax: number; tip: number; total: number;
-  status: "new" | "ready" | "picked_up" | "cancelled"; test: boolean; ticket: string[];
+  status: "new" | "ready" | "picked_up" | "cancelled"; test: boolean; asap: boolean; ticket: string[];
 };
 export type Dish = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean };
-export type Slots = { date: string; open: boolean; reason: string; message: string; slots: { time: string; label: string; full: boolean }[]; readyText: string };
+export type Slots = {
+  date: string; open: boolean; reason: string; message: string; busy: boolean; readyText: string;
+  asap: { time: string; label: string } | null; slots: { time: string; label: string; full: boolean }[];
+};
 export type State = {
   who: string;
   today: string;

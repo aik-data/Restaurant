@@ -8,17 +8,17 @@ import { asset } from "@/lib/utils";
 
 // Sits under a dark overlay, so it can be lighter than the other photos
 const photo = await pic(D.media.hero[0].src, [480, 768, 1280, 1920], 60);
-const steps = ["Choose your dishes", "Pick a time tonight", "Pick it up at the restaurant"];
+const steps = ["Choose your dishes", "As soon as possible, or later tonight", "Pick it up at the restaurant"];
 ---
 <Layout
   page="pickup"
   title="Order Pickup | Perfetto Italian Restaurant, Tehachapi"
-  description="Order dinner for pickup from Perfetto Italian Restaurant in Downtown Tehachapi. Choose your dishes and a pickup time tonight."
+  description="Order dinner for pickup from Perfetto Italian Restaurant in Downtown Tehachapi. Choose your dishes and pick up as soon as it's ready or later tonight."
 >
   <PageHero
     photo={photo}
     back={{ href: asset("") + "#menu", label: "Dinner menu" }}
-    lede={`Order dinner for pickup tonight at ${D.info.address}. Most orders are ready in ${D.pickup.readyText}.`}
+    lede={`Order dinner for pickup tonight at ${D.info.address}. Get it as soon as it's ready, usually ${D.pickup.readyText}, or choose a time later tonight.`}
   >
     <Fragment slot="title">Order <em>pickup</em></Fragment>
     <ol class="m-0 flex list-none flex-wrap gap-x-6 gap-y-2 p-0">

@@ -16,7 +16,7 @@ import { pickupMenu, pickupSlots, tehachapiNow, timeLabel, toMinutes } from "../
 import { liveStatus, currentSoldOut } from "./live.js";
 import { getSettings, setSetting, addLog, recentLog, ordersOn, getOrder, setOrderStatus, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase } from "./store.js";
 import { clean, oneLine, respond, nowFor, readJson } from "./shared.js";
-import { sendReadyEmail, ticketLines } from "./pickup-orders.js";
+import { ticketLines } from "./pickup-orders.js";
 
 const PASS_DAYS = 180;
 const MAX_WRONG_PINS = 8;
@@ -194,12 +194,7 @@ async function apply(env, who, a, today) {
       if (!order) refuse("That order wasn't found.");
       if (!["new", "ready", "picked_up", "cancelled"].includes(a.status)) refuse("Unknown order status.");
       await setOrderStatus(env, order.id, a.status);
-      // The "ready" email goes out once: from new to ready, not when undoing "picked up"
-      if (a.status === "ready" && order.status === "new") {
-        const sent = await sendReadyEmail(env, order);
-        return log(`Marked ${order.number} ready${sent ? " (customer emailed)" : ""}`);
-      }
-      const words = { new: "back to new", ready: "back to ready", picked_up: "picked up", cancelled: "cancelled" };
+      const words = { new: "back to new", ready: order.status === "new" ? "ready" : "back to ready", picked_up: "picked up", cancelled: "cancelled" };
       return log(`Marked ${order.number} ${words[a.status] || a.status}`);
     }
     default:

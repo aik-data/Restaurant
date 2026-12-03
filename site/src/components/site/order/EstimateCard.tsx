@@ -69,7 +69,7 @@ export default function EstimateCard({ r, sending, msg, ref }: { r: CateringOrde
 }
 
 /** Phones: the running total stays in reach while you scroll the form */
-export function MobileTotal({ total, show, onReview }: { total: number; show: boolean; onReview: () => void }) {
+export function MobileTotal({ total, show, onReview, label = "Estimate", action = "Review & send" }: { total: number; show: boolean; onReview: () => void; label?: string; action?: string }) {
   // lets the page move the prototype notice up out of the bar's way
   useEffect(() => {
     document.documentElement.classList.toggle("has-total-bar", show);
@@ -86,10 +86,10 @@ export function MobileTotal({ total, show, onReview }: { total: number; show: bo
           className="fixed inset-x-3 bottom-3 z-30 hidden items-center justify-between gap-4 rounded-full bg-night py-2 pr-2 pl-5 text-cream shadow-[0_16px_34px_-12px_rgb(0_0_0/0.6)] max-[1060px]:flex"
         >
           <span className="text-[0.78rem] tracking-[0.14em] text-muted-foreground uppercase">
-            Estimate <strong className="ml-1.5 font-display text-[1.4rem] font-light tracking-normal text-cream normal-case">{money(total)}</strong>
+            {label} <strong className="ml-1.5 font-display text-[1.4rem] font-light tracking-normal text-cream normal-case">{money(total)}</strong>
           </span>
           <Button type="button" size="sm" onClick={onReview}>
-            Review &amp; send
+            {action}
           </Button>
         </motion.div>
       )}

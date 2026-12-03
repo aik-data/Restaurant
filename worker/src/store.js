@@ -11,18 +11,28 @@
 
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, pickup_date TEXT NOT NULL, pickup_time TEXT NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL, items TEXT NOT NULL, subtotal REAL NOT NULL, tax REAL NOT NULL, tip REAL NOT NULL, total REAL NOT NULL, notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new', test INTEGER NOT NULL DEFAULT 0, checkout_id TEXT)",
+  "CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, pickup_date TEXT NOT NULL, pickup_time TEXT NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL, items TEXT NOT NULL, subtotal REAL NOT NULL, tax REAL NOT NULL, tip REAL NOT NULL, total REAL NOT NULL, notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new', test INTEGER NOT NULL DEFAULT 0, checkout_id TEXT, asap INTEGER NOT NULL DEFAULT 0)",
   "CREATE INDEX IF NOT EXISTS orders_by_pickup ON orders (pickup_date, pickup_time)",
   "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT NOT NULL, at TEXT NOT NULL)",
 ];
 
+// Columns added after the first version: each runs once and fails harmlessly once it's there
+const ADDED_COLUMNS = ["ALTER TABLE orders ADD COLUMN asap INTEGER NOT NULL DEFAULT 0"];
+
 const ready = new WeakMap(); // one schema check per database per Worker instance
+
+async function setUp(DB) {
+  await DB.batch(SCHEMA.map((q) => DB.prepare(q)));
+  for (const q of ADDED_COLUMNS) {
+    try { await DB.prepare(q).run(); } catch { /* already added */ }
+  }
+}
 
 async function db(env) {
   if (!env.DB) return null;
   if (!ready.has(env.DB)) {
-    ready.set(env.DB, env.DB.batch(SCHEMA.map((q) => env.DB.prepare(q))).catch((err) => { ready.delete(env.DB); throw err; }));
+    ready.set(env.DB, setUp(env.DB).catch((err) => { ready.delete(env.DB); throw err; }));
   }
   await ready.get(env.DB);
   return env.DB;
@@ -64,15 +74,15 @@ const orderNumber = (id) => "P-" + (1000 + id);
 function readOrderRow(r) {
   let items = [];
   try { items = JSON.parse(r.items); } catch { /* keep empty */ }
-  return { ...r, number: orderNumber(r.id), items, test: !!r.test };
+  return { ...r, number: orderNumber(r.id), items, test: !!r.test, asap: !!r.asap };
 }
 
 /** Saves a pickup order; returns it with its id and number ("P-1047") */
 export async function insertOrder(env, o) {
   const d = await db(env);
   const res = await d.prepare(
-    "INSERT INTO orders (created_at, pickup_date, pickup_time, name, phone, email, items, subtotal, tax, tip, total, notes, status, test) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13)"
-  ).bind(nowIso(), o.pickup_date, o.pickup_time, o.name, o.phone, o.email, JSON.stringify(o.items), o.subtotal, o.tax, o.tip, o.total, o.notes || "", o.test ? 1 : 0).run();
+    "INSERT INTO orders (created_at, pickup_date, pickup_time, name, phone, email, items, subtotal, tax, tip, total, notes, status, test, asap) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14)"
+  ).bind(nowIso(), o.pickup_date, o.pickup_time, o.name, o.phone, o.email, JSON.stringify(o.items), o.subtotal, o.tax, o.tip, o.total, o.notes || "", o.test ? 1 : 0, o.asap ? 1 : 0).run();
   const id = Number(res.meta.last_row_id);
   return { ...o, id, number: orderNumber(id), status: "new" };
 }

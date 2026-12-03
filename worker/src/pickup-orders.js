@@ -25,7 +25,7 @@ const rule = "-".repeat(WIDTH);
 export function ticketLines(order) {
   const out = [
     order.test ? "ONLINE PICKUP          ** TEST **" : "ONLINE PICKUP",
-    pad(order.number, "Pickup " + timeLabel(toMinutes(order.pickup_time))),
+    pad(order.number, (order.asap ? "ASAP ~" : "Pickup ") + timeLabel(toMinutes(order.pickup_time))),
     order.name,
     order.phone,
     rule,
@@ -57,18 +57,20 @@ function itemsTableHtml(order) {
 
 const testBanner = (who) => `<p style="margin:0 0 16px;background:#fff4cc;border-radius:8px;padding:10px 14px;font-size:14px;"><strong>Test order:</strong> no card was charged. ${who}</p>`;
 
+/** "ASAP, about 5:40 PM" or "5:45 PM" */
+const whenText = (order) => (order.asap ? "ASAP, about " : "") + timeLabel(toMinutes(order.pickup_time));
+
 function restaurantPickupEmail(order) {
-  const when = timeLabel(toMinutes(order.pickup_time));
-  const subject = `${order.test ? "TEST " : ""}Pickup order ${order.number}: ${when} today, ${money(order.total)}`;
+  const subject = `${order.test ? "TEST " : ""}Pickup order ${order.number}: ${whenText(order)} today, ${money(order.total)}`;
   const html = layout(`Pickup order ${order.number}`, `
     ${order.test ? testBanner("Online ordering is in test mode.") : ""}
-    <p style="margin:0 0 16px;font-size:18px;"><strong>Pickup at ${when} today</strong></p>
+    <p style="margin:0 0 16px;font-size:18px;"><strong>${order.asap ? `As soon as possible: ready by about ${timeLabel(toMinutes(order.pickup_time))}` : `Pickup at ${timeLabel(toMinutes(order.pickup_time))} today`}</strong></p>
     ${detailsTableHtml([["Name", order.name], ["Phone", order.phone], ["Email", order.email]])}
     ${itemsTableHtml(order)}
     ${order.notes ? `<h2 style="font-size:16px;margin:20px 0 6px;">Notes</h2><p style="margin:0;white-space:pre-wrap;">${escapeHtml(order.notes)}</p>` : ""}
     <h2 style="font-size:16px;margin:20px 0 6px;">Kitchen ticket</h2>
     <pre style="margin:0;padding:12px;background:#fcf9f3;border-radius:8px;font-size:13px;line-height:1.4;">${escapeHtml(ticketLines(order).join("\n"))}</pre>
-    <p style="margin:16px 0 0;font-size:14px;">Mark it ready in the Perfetto Kitchen app and the customer gets an email. Reply to this email to reach ${escapeHtml(order.name)}.</p>
+    <p style="margin:16px 0 0;font-size:14px;">It's also in the Perfetto Kitchen app. Reply to this email to reach ${escapeHtml(order.name)}.</p>
   `);
   const text = ticketLines(order).join("\n") + `\n\nEmail: ${order.email}\nReply to this email to reach the customer.`;
   return { subject, html, text };
@@ -76,42 +78,26 @@ function restaurantPickupEmail(order) {
 
 function customerPickupEmail(order) {
   const when = timeLabel(toMinutes(order.pickup_time));
+  const ready = order.asap ? `Ready around ${when} today` : `Ready for pickup at ${when} today`;
   const first = order.name.split(" ")[0];
-  const subject = `${order.test ? "TEST: " : ""}Your Perfetto pickup order ${order.number} for ${when}`;
-  const html = layout(`Thanks, ${first}! Your order is in.`, `
+  const subject = `${order.test ? "TEST: " : ""}Your Perfetto pickup order ${order.number}: ready ${order.asap ? "around" : "at"} ${when}`;
+  const html = layout(`Thanks, ${first}! Your pickup order is in.`, `
     ${order.test ? testBanner("This was a test of our online ordering.") : ""}
-    <p style="margin:0 0 16px;font-size:18px;"><strong>Pickup at ${when} today</strong><br><span style="font-size:15px;">${escapeHtml(DATA.info.name)}, ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)}</span></p>
-    <p style="margin:0 0 16px;">Order number <strong>${order.number}</strong>. We'll email you when it's ready.</p>
+    <p style="margin:0 0 16px;font-size:18px;"><strong>${ready}</strong><br><span style="font-size:15px;">${escapeHtml(DATA.info.name)}, ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)}</span></p>
+    <p style="margin:0 0 16px;">Order number <strong>${order.number}</strong>. Give us your name at the counter.</p>
     ${itemsTableHtml(order)}
     ${order.notes ? `<p style="margin:16px 0 0;"><strong>Your notes:</strong> ${escapeHtml(order.notes)}</p>` : ""}
     <p style="margin:24px 0 0;">Need to change something? Call us at <a href="${DATA.info.phoneHref}" style="color:#b8402f;">${escapeHtml(DATA.info.phone)}</a>.</p>
     <p style="margin:16px 0 0;">Thank you,<br>The Perfetto family</p>
   `);
-  const text = `Thanks, ${first}! Your Perfetto pickup order ${order.number} is in.\nPickup at ${when} today, ${DATA.info.address}, ${DATA.info.city}.\n\n` +
+  const text = `Thanks, ${first}! Your Perfetto pickup order ${order.number} is in.\n${ready}, ${DATA.info.address}, ${DATA.info.city}.\n\n` +
     order.items.map((l) => `${l.qty} x ${l.name}: ${money(l.amount)}`).join("\n") +
     `\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
   return { subject, html, text };
 }
 
-/** "Your order is ready", sent when the kitchen app marks an order ready */
-export async function sendReadyEmail(env, order) {
-  const from = env.CATERING_FROM_EMAIL;
-  if (!env.RESEND_API_KEY || !from) return false;
-  const first = order.name.split(" ")[0];
-  const subject = `${order.test ? "TEST: " : ""}Your Perfetto order ${order.number} is ready`;
-  const html = layout(`${first}, your order is ready!`, `
-    <p style="margin:0 0 16px;font-size:18px;">Order <strong>${order.number}</strong> is ready for pickup.</p>
-    <p style="margin:0 0 16px;">${escapeHtml(DATA.info.name)}<br>${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)}</p>
-    <p style="margin:0;">See you soon,<br>The Perfetto family</p>
-  `);
-  try {
-    await sendEmail(env.RESEND_API_KEY, { from, to: [order.email], reply_to: inbox(env), subject, html, text: `Order ${order.number} is ready for pickup at ${DATA.info.address}. See you soon!` });
-    return true;
-  } catch (err) {
-    console.error("Ready email failed:", err.message);
-    return false;
-  }
-}
+/** Pickup emails come from their own sender, so they stand out from catering in the inbox */
+const fromFor = (env) => env.PICKUP_FROM_EMAIL || env.CATERING_FROM_EMAIL;
 
 const inbox = (env) => String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "").split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -127,7 +113,9 @@ export async function handlePickup(request, env, origin) {
   const live = await liveStatus(env, now);
   const slots = pickupSlots(DATA, live, now);
   if (!slots.open) return respond(400, { error: slots.message }, origin);
-  const slot = slots.slots.find((s) => s.time === body.pickupTime && !s.full);
+  // "asap" = as soon as possible, worked out now on the server's clock
+  const asap = body.pickupTime === "asap";
+  const slot = asap ? slots.asap : slots.slots.find((s) => s.time === body.pickupTime && !s.full);
   if (!slot) return respond(400, { error: "That pickup time isn't available anymore. Please choose another one." }, origin);
 
   const name = oneLine(clean(body.name, 100));
@@ -143,14 +131,14 @@ export async function handlePickup(request, env, origin) {
   if (!totals.lines.length) return respond(400, { error: "Please add at least one dish." }, origin);
 
   const order = await insertOrder(env, {
-    pickup_date: live.date, pickup_time: slot.time, name, phone, email, notes,
+    pickup_date: live.date, pickup_time: slot.time, asap, name, phone, email, notes,
     items: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, total: totals.total, test: true,
   });
   order.tipLabel = totals.tipLabel;
 
   // Emails: the order is already saved (and in the kitchen app) if these fail
   let emailed = false, confirmationSent = false;
-  const from = env.CATERING_FROM_EMAIL;
+  const from = fromFor(env);
   if (env.RESEND_API_KEY && from) {
     try {
       const m = restaurantPickupEmail(order);
@@ -165,7 +153,7 @@ export async function handlePickup(request, env, origin) {
   }
 
   return respond(200, {
-    ok: true, test: true, number: order.number, pickupTime: slot.time, pickupLabel: slot.label, readyText: slots.readyText,
+    ok: true, test: true, number: order.number, asap, pickupTime: slot.time, pickupLabel: slot.label,
     lines: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, tipLabel: totals.tipLabel, total: totals.total,
     ticket: ticketLines(order), emailed, confirmationSent,
   }, origin);

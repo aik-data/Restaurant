@@ -40,7 +40,7 @@ test("signing in: a wrong PIN is refused, the right one keeps the phone signed i
   expect(manifest.display).toBe("standalone");
 });
 
-test("tonight's orders: a new order shows up, Ready emails the customer, then Picked up", async ({ page }) => {
+test("tonight's orders: a new order shows up, then Ready and Picked up (no email to the customer)", async ({ page }) => {
   await resetEmails();
   await setNow(page);
   await signIn(page);
@@ -56,10 +56,9 @@ test("tonight's orders: a new order shows up, Ready emails the customer, then Pi
   await card.getByRole("button", { name: "Ticket" }).click();
   await expect(card.locator("pre")).toContainText("ONLINE PICKUP");
 
-  await card.getByRole("button", { name: "Ready · email customer" }).click();
-  await saved(page, "Marked P-1001 ready (customer emailed)");
-  const mail = await sentEmails();
-  expect(mail.at(-1)!.subject).toMatch(/order P-1001 is ready/);
+  await card.getByRole("button", { name: "Ready", exact: true }).click();
+  await saved(page, "Marked P-1001 ready");
+  expect(await sentEmails(), "only the two order emails, nothing for Ready").toHaveLength(2);
   await card.getByRole("button", { name: "Picked up" }).click();
   await saved(page, "Marked P-1001 picked up");
   await page.getByRole("radio", { name: /Done \(1\)/ }).click();
@@ -110,8 +109,9 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   // The pickup page follows
   await page.goto("pickup");
   await expect(page.locator("#pm-special")).toContainText("Osso Buco");
+  await page.getByRole("tab", { name: /^Pasta/ }).click();
   await expect(page.getByRole("button", { name: "Add Bolognese Lasagna" })).toHaveCount(0);
-  await expect(page.getByText("Sold out", { exact: true }).first()).toBeVisible();
+  await expect(page.locator("#pm-pasta").getByText("Sold out", { exact: true })).toBeVisible();
 
   // Pause online orders: the pickup page says to call
   await page.goto("kitchen");

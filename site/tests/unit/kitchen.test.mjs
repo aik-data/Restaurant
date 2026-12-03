@@ -27,6 +27,7 @@ beforeEach(() => {
     KITCHEN_PIN: "246810",
     RESEND_API_KEY: "re_test",
     CATERING_FROM_EMAIL: "Perfetto Catering <catering@example.com>",
+    PICKUP_FROM_EMAIL: "Perfetto Pickup Orders <pickup@example.com>",
     ALLOWED_ORIGINS: ORIGIN,
     PICKUP_MODE: "test",
     TEST_NOW: "2026-12-01T23:00:00Z", // 3 PM in Tehachapi
@@ -66,8 +67,11 @@ test("a pickup order is checked, saved, emailed, and shows in the kitchen app", 
   assert.ok(body.ticket.some((l) => l.includes("P-1001")) && body.ticket.some((l) => l.includes("TEST")));
   assert.equal(sent.length, 2);
   assert.match(sent[0].subject, /^TEST Pickup order P-1001: 5:15 PM today, \$83\.33$/);
+  assert.equal(sent[0].from, "Perfetto Pickup Orders <pickup@example.com>", "pickup emails have their own sender");
   assert.equal(sent[0].reply_to, "maria@example.com");
   assert.equal(sent[1].to[0], "maria@example.com");
+  assert.match(sent[1].subject, /pickup order P-1001: ready at 5:15 PM/);
+  assert.doesNotMatch(sent[1].html, /email you when/, "no promise of a ready email");
 
   const token = await login();
   const [, st] = await call("GET", "/kitchen/state", null, token);
@@ -110,7 +114,7 @@ test("sold out, pause and busy mode change what can be ordered; pause and busy r
   assert.match((await call("POST", "/pickup", order()))[1].error, /sold out/);
 
   [, st] = await act(token, { action: "busy", minutes: 60 });
-  assert.equal(st.slots.slots[0].time, "16:30", "3 PM + 60 minutes is still before opening");
+  assert.equal(st.slots.asap.time, "16:30", "3 PM + 60 minutes is still before opening");
   [, st] = await act(token, { action: "pause", value: true });
   assert.equal(st.slots.reason, "paused");
   assert.match((await call("POST", "/pickup", order()))[1].error, /paused/);
@@ -191,23 +195,33 @@ test("tonight's special, the home page notice, holiday hours, catering blackout 
   assert.match((await call("POST", "/pickup", order({ pickupTime: "18:00" })))[1].error, /isn't available/, "the third order in a full slot");
 });
 
-test("marking an order ready emails the customer once", async () => {
+test("Ready and Picked up are statuses for the kitchen; no email goes out", async () => {
   await call("POST", "/pickup", order());
   const token = await login();
   let [, st] = await call("GET", "/kitchen/state", null, token);
   sent = [];
   [, st] = await act(token, { action: "order.status", id: st.orders[0].id, status: "ready" });
   assert.equal(st.orders[0].status, "ready");
-  assert.equal(sent.length, 1);
-  assert.match(sent[0].subject, /order P-1001 is ready/);
-  assert.match(st.log[0].action, /Marked P-1001 ready \(customer emailed\)/);
-  await act(token, { action: "order.status", id: st.orders[0].id, status: "ready" });
-  assert.equal(sent.length, 1, "not emailed twice");
+  assert.match(st.log[0].action, /^Marked P-1001 ready$/);
   [, st] = await act(token, { action: "order.status", id: st.orders[0].id, status: "picked_up" });
   assert.equal(st.orders[0].status, "picked_up");
   [, st] = await act(token, { action: "order.status", id: st.orders[0].id, status: "ready" });
-  assert.equal(sent.length, 1, "undoing picked up doesn't email again");
   assert.match(st.log[0].action, /Marked P-1001 back to ready/);
+  assert.equal(sent.length, 0);
+});
+
+test("as soon as possible: the time is worked out when the order arrives", async () => {
+  env.TEST_NOW = "2026-12-02T01:07:00Z"; // Tuesday 5:07 PM
+  const [code, body] = await call("POST", "/pickup", order({ pickupTime: "asap" }));
+  assert.equal(code, 200, JSON.stringify(body));
+  assert.equal(body.asap, true);
+  assert.equal(body.pickupLabel, "5:40 PM");
+  assert.ok(body.ticket[1].includes("ASAP ~5:40 PM"));
+  assert.match(sent[0].subject, /Pickup order P-1001: ASAP, about 5:40 PM today/);
+  assert.match(sent[1].subject, /ready around 5:40 PM/);
+  const [, st] = await call("GET", "/kitchen/state", null, await login());
+  assert.equal(st.orders[0].asap, true);
+  assert.equal(st.orders[0].pickup_time, "17:40");
 });
 
 test("without a PIN the kitchen app reports it isn't set up", async () => {

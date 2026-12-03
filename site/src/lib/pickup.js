@@ -116,7 +116,10 @@ export function pickupMenu(data, live) {
 
 /**
  * Which pickup times can be chosen right now.
- * Returns { date, open, reason, message, slots: [{ time: "17:15", label, full }], readyText }
+ * Returns { date, open, reason, message, asap, slots: [{ time: "17:15", label, full }], readyText, busy }
+ *   asap: "as soon as possible", { time: "17:40", label }: now plus the prep time,
+ *         rounded up to 5 minutes (or opening time, or the first time with room)
+ *   slots: the later times, every 15 minutes until 30 minutes before closing
  * reason: "" | "paused" | "closed" | "done" | "full"
  */
 export function pickupSlots(data, live, now = new Date()) {
@@ -124,7 +127,7 @@ export function pickupSlots(data, live, now = new Date()) {
   const cfg = data.pickup;
   const schedule = data.info.schedule;
   const t = tehachapiNow(now);
-  const base = { date: t.date, open: false, slots: [], readyText: cfg.readyText };
+  const base = { date: t.date, open: false, asap: null, slots: [], readyText: cfg.readyText, busy: false };
   const next = () => {
     const n = nextOpenDay(t.date, schedule, live);
     if (!n) return "";
@@ -142,15 +145,22 @@ export function pickupSlots(data, live, now = new Date()) {
   const last = toMinutes(hours.close) - cfg.lastPickup;
   if (first > last) return { ...base, reason: "done", message: "Online ordering is closed for tonight." + next() };
 
+  // Orders count toward the 15 minutes they fall in (an "as soon as possible" order at 5:40 counts for 5:45)
   const limit = live.slotLimit || 0;
-  const slots = [];
-  for (let m = first; m <= last; m += step) {
-    const time = toHHMM(m);
-    slots.push({ time, label: timeLabel(m), full: limit > 0 && (live.counts?.[time] || 0) >= limit });
-  }
-  if (slots.every((s) => s.full)) return { ...base, slots, reason: "full", message: "Tonight's pickup times are all taken. Please call us." };
-  const readyText = lead > cfg.leadMinutes ? `about ${lead} minutes (we're busy tonight)` : cfg.readyText;
-  return { ...base, open: true, reason: "", message: "", slots, readyText };
+  const counts = live.counts || {};
+  const booked = (m) => Object.keys(counts).reduce((n, k) => { const x = toMinutes(k); return x > m - step && x <= m ? n + counts[k] : n; }, 0);
+  const all = [];
+  for (let m = first; m <= last; m += step) all.push({ time: toHHMM(m), label: timeLabel(m), full: limit > 0 && booked(m) >= limit });
+  const free = all.find((s) => !s.full);
+  if (!free) return { ...base, slots: all, reason: "full", message: "Tonight's pickup times are all taken. Please call us." };
+
+  // As soon as possible: ready this many minutes from now, or at opening time
+  const soonest = Math.max(toMinutes(hours.open), Math.ceil((t.minutes + lead) / 5) * 5);
+  const asapMin = free === all[0] ? Math.min(soonest, toMinutes(free.time)) : toMinutes(free.time);
+  const asap = { time: toHHMM(asapMin), label: timeLabel(asapMin) };
+  const busy = lead > cfg.leadMinutes;
+  const readyText = busy ? `about ${lead} minutes (we're busy tonight)` : cfg.readyText;
+  return { ...base, open: true, reason: "", message: "", asap, slots: all.filter((s) => toMinutes(s.time) > asapMin), readyText, busy };
 }
 
 // Money is added up in whole cents, so tax rounds the way a register does ($5.445 -> $5.45)

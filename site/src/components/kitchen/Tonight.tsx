@@ -1,7 +1,7 @@
 /*
  * Tonight: is online ordering on, how busy is the kitchen, and the orders,
- * in pickup-time order, with Ready (emails the customer), Picked up and the
- * kitchen ticket.
+ * in pickup-time order, with Ready, Picked up and the kitchen ticket. Ready
+ * and Picked up are just for the kitchen; customers aren't emailed.
  */
 import { useState } from "react";
 import { IconPhone, IconPrinter, IconReceipt } from "@tabler/icons-react";
@@ -44,7 +44,7 @@ export default function Tonight({ state, run, busy, onPrint }: { state: State; r
         </p>
         <p className="mt-1 mb-0 text-[0.92rem] text-ink-soft">
           {slots.open
-            ? `Next pickup time customers can choose: ${slots.slots.find((s) => !s.full)?.label}. Last: ${slots.slots[slots.slots.length - 1]?.label}.`
+            ? `"As soon as possible" orders are ready around ${slots.asap?.label}. Last pickup: ${(slots.slots[slots.slots.length - 1] ?? slots.asap)?.label}.`
             : slots.message}
         </p>
         {live.pickupMode === "test" && (
@@ -88,7 +88,7 @@ export default function Tonight({ state, run, busy, onPrint }: { state: State; r
           </p>
         )}
       </section>
-      <Card title="How soon can orders be ready?" hint="Pickup times start this far from now. Goes back to normal tomorrow.">
+      <Card title="How soon can orders be ready?" hint={`"As soon as possible" orders and the first pickup time are this far from now. Goes back to normal tomorrow.`}>
         <Choice
           label="Ready in"
           value={live.busyMinutes || 0}
@@ -117,7 +117,10 @@ function OrderCard({ o, run, busy, onPrint }: { o: Order; run: Run; busy: boolea
     <li className={cn("rounded-xl bg-white p-5 shadow-[0_14px_30px_-24px_rgb(28_22_18/.5)]", o.status === "new" && "ring-2 ring-tomato/40")}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="m-0 font-display text-[2rem] leading-none text-ink tabular-nums">{timeLabel(toMinutes(o.pickup_time))}</p>
+          <p className="m-0 font-display text-[2rem] leading-none text-ink tabular-nums">
+            {o.asap && <span className="mr-2 inline-block rounded-md bg-tomato px-2 py-1 align-[0.3em] font-sans text-[0.72rem] font-semibold tracking-[0.08em] text-white">ASAP</span>}
+            {o.asap ? "~" : ""}{timeLabel(toMinutes(o.pickup_time))}
+          </p>
           <p className="m-0 mt-1 text-[0.86rem] text-ink-soft">{o.number}{o.test && <span className="ml-2 font-semibold text-gold-ink">TEST</span>}</p>
         </div>
         <span className={cn("rounded-full px-3 py-1 text-[0.8rem] font-semibold", st.cls)}>{st.label}</span>
@@ -141,7 +144,7 @@ function OrderCard({ o, run, busy, onPrint }: { o: Order; run: Run; busy: boolea
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2">
-        {o.status === "new" && <Btn kind="gold" disabled={busy} onClick={() => set("ready")} className="flex-1">Ready · email customer</Btn>}
+        {o.status === "new" && <Btn kind="gold" disabled={busy} onClick={() => set("ready")} className="flex-1">Ready</Btn>}
         {o.status === "ready" && <Btn kind="dark" disabled={busy} onClick={() => set("picked_up")} className="flex-1">Picked up</Btn>}
         {(o.status === "picked_up" || o.status === "cancelled") && <Btn kind="light" disabled={busy} onClick={() => set(o.status === "cancelled" ? "new" : "ready")}>Undo</Btn>}
         <Btn kind="light" aria-expanded={ticket} onClick={() => setTicket((t) => !t)}><IconReceipt size={18} stroke={1.6} /> Ticket</Btn>

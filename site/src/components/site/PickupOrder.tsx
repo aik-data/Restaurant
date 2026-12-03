@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
-import { AnimatePresence, MotionConfig, motion, useInView } from "motion/react";
-import { IconArrowRight, IconCheck, IconLeaf, IconLoader2, IconStarFilled } from "@tabler/icons-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
+import { MotionConfig, motion, useInView, useReducedMotion } from "motion/react";
+import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLeaf, IconLoader2, IconStarFilled } from "@tabler/icons-react";
 import { D } from "@/lib/data";
 import { pickupMenu, pickupSlots, pickupTotals } from "@/lib/pickup.js";
 import { loadLive, type Live } from "@/lib/live";
@@ -15,10 +15,15 @@ import { Field, FormMessage, Section, Stepper, SummaryCard, fieldInvalid, inputC
 import { MobileTotal } from "./order/EstimateCard";
 
 const DRAFT_KEY = "perfetto-pickup-draft";
+const ASAP = "asap";
 type Tip = { kind: "percent" | "amount" | "none"; value: number };
 type Msg = { kind: "ok" | "err"; body: ReactNode; cause?: string } | null;
+type Slot = { time: string; label: string; full: boolean };
+type Slots = { open: boolean; reason: string; message: string; asap: { time: string; label: string } | null; slots: Slot[]; busy: boolean };
+type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean };
+type MenuSection = { id: string; title: string; items: MenuItem[] };
 type Done = {
-  number: string; pickupLabel: string; readyText: string; test: boolean; confirmationSent: boolean;
+  number: string; asap: boolean; pickupLabel: string; test: boolean; confirmationSent: boolean; email: string;
   lines: { name: string; qty: number; amount: number }[]; subtotal: number; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
 };
 const blank = { name: "", phone: "", email: "", notes: "", website: "" };
@@ -30,18 +35,19 @@ const CLOSED_TITLE: Record<string, string> = {
 };
 
 /**
- * Online pickup ordering: pick dishes, a pickup time and a tip, and send.
- * Sold-out dishes, paused nights, busy mode and tonight's special come from
- * the kitchen app (lib/live.ts). The backend checks every order again.
- * In test mode no card is charged; with Clover connected, "Pay" will go to
- * Clover's payment page.
+ * Online pickup ordering: pick dishes (one menu section at a time, swipe or
+ * tap the tabs), a pickup time (as soon as possible, or later tonight) and a
+ * tip, and send. Sold-out dishes, paused nights, busy mode and tonight's
+ * special come from the kitchen app (lib/live.ts). The backend checks every
+ * order again. In test mode no card is charged; with Clover connected, "Pay"
+ * will go to Clover's payment page.
  */
 export default function PickupOrder() {
   const [live, setLive] = useState<Live | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [cart, setCart] = useState<Record<string, number>>({});
-  const [time, setTime] = useState("");
+  const [time, setTime] = useState(ASAP);
   const [f, setF] = useState(blank);
   const [tip, setTip] = useState<Tip>({ kind: "percent", value: 15 });
   const [customTip, setCustomTip] = useState("");
@@ -78,16 +84,19 @@ export default function PickupOrder() {
     return () => window.clearTimeout(id);
   }, [cart, f, done]);
 
-  const menu = useMemo(() => pickupMenu(D, live), [live]);
-  const slots = useMemo(() => pickupSlots(D, live, now), [live, now]);
+  const menu = useMemo(() => pickupMenu(D, live) as MenuSection[], [live]);
+  const slots = useMemo(() => pickupSlots(D, live, now) as Slots, [live, now]);
   const items = Object.entries(cart).filter(([, q]) => q > 0).map(([id, qty]) => ({ id, qty }));
   const totals = pickupTotals(D, live, items, tip);
   const itemCount = items.reduce((n, i) => n + i.qty, 0);
   const testMode = !live || live.pickupMode !== "live";
+  const chosen = time === ASAP ? slots.asap : slots.slots.find((s) => s.time === time);
+  // Only once tonight's times have loaded, so the page built ahead of time matches
+  const whenText = !loaded || !slots.open || !chosen ? "" : time === ASAP ? `As soon as possible, about ${chosen.label}` : `Today at ${chosen.label}`;
 
   // A dish the kitchen just marked sold out comes out of the cart, with a note
   useEffect(() => {
-    const byId = new Map<string, MenuItem>((menu as { items: MenuItem[] }[]).flatMap((s) => s.items).map((it) => [it.id, it]));
+    const byId = new Map<string, MenuItem>(menu.flatMap((s) => s.items).map((it) => [it.id, it]));
     const gone = Object.keys(cart).filter((id) => cart[id] > 0 && (!byId.get(id) || byId.get(id)!.soldOut));
     if (!gone.length || !loaded) return;
     setCart((c) => { const n = { ...c }; gone.forEach((id) => delete n[id]); return n; });
@@ -95,9 +104,9 @@ export default function PickupOrder() {
     setMsg({ kind: "err", body: names.length ? `Sorry, ${names.join(" and ")} ${names.length > 1 ? "are" : "is"} sold out, so we took ${names.length > 1 ? "them" : "it"} out of your order.` : "A dish in your order is no longer available tonight, so we took it out." });
   }, [menu, cart, loaded]);
 
-  // A chosen time that has passed or filled up is cleared
+  // A later time that has passed or filled up goes back to "as soon as possible"
   useEffect(() => {
-    if (time && !slots.slots.some((s: { time: string; full: boolean }) => s.time === time && !s.full)) setTime("");
+    if (time !== ASAP && !slots.slots.some((s) => s.time === time && !s.full)) setTime(ASAP);
   }, [slots, time]);
 
   const set = (k: keyof typeof blank) => (v: string) => {
@@ -114,7 +123,6 @@ export default function PickupOrder() {
     setMsg(null);
     const bad = new Set<string>();
     (["name", "phone", "email"] as const).forEach((k) => { if (fieldInvalid(k, f[k])) bad.add(k); });
-    if (!time) bad.add("time");
     setInvalid(bad);
     if (!items.length) {
       setMsg({ kind: "err", body: "Add at least one dish to your order.", cause: "items" });
@@ -123,9 +131,8 @@ export default function PickupOrder() {
     }
     if (totals.problems.length) { setMsg({ kind: "err", body: totals.problems[0] }); return; }
     if (bad.size) {
-      setMsg({ kind: "err", body: bad.has("time") && bad.size === 1 ? "Choose a pickup time." : "Please fill in the highlighted fields." });
-      const first = ["time", "name", "phone", "email"].find((k) => bad.has(k));
-      document.getElementById(first === "time" ? "pickup-times" : "p-" + first)?.focus();
+      setMsg({ kind: "err", body: "Please fill in the highlighted fields." });
+      document.getElementById("p-" + ["name", "phone", "email"].find((k) => bad.has(k)))?.focus();
       return;
     }
     if (!hasBackend) {
@@ -142,11 +149,10 @@ export default function PickupOrder() {
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.number) {
-        setDone(body);
+        setDone({ ...body, email: f.email.trim() });
         setCart({});
-        setTime("");
+        setTime(ASAP);
         clearDraft(DRAFT_KEY);
-        window.scrollTo({ top: 0, behavior: "smooth" });
         loadLive(true).then(setLive);
       } else if (res.status === 400 && body.error) {
         setMsg({ kind: "err", body: body.error });
@@ -166,7 +172,7 @@ export default function PickupOrder() {
   return (
     <MotionConfig reducedMotion="user">
       <form onSubmit={submit} noValidate className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-[clamp(2.5rem,5vw,4.5rem)] max-[1060px]:grid-cols-1">
-        <div>
+        <div className="min-w-0">
           {closedNotice && (
             <div role="status" className="mb-8 rounded-md border border-tomato/35 bg-[#FFF4F1] px-5 py-4 text-ink">
               <strong className="font-semibold">{CLOSED_TITLE[slots.reason] || CLOSED_TITLE.closed}</strong>{" "}
@@ -176,48 +182,39 @@ export default function PickupOrder() {
           )}
 
           <Section n={1} title="Choose your dishes">
-            <div id="pickup-menu" className="scroll-mt-[calc(var(--header-h)+20px)]">
-              <nav aria-label="Menu sections" className="mb-6 flex flex-wrap gap-2">
-                {menu.map((s: { id: string; title: string }) => (
-                  <a key={s.id} href={`#pm-${s.id}`} className="rounded-full border border-ink/15 bg-white px-3.5 py-1.5 text-[0.86rem] text-ink no-underline transition-colors hover:border-ink">{s.title}</a>
-                ))}
-              </nav>
-              {menu.map((s: { id: string; title: string; items: MenuItem[] }) => (
-                <div key={s.id} id={`pm-${s.id}`} className="mt-8 scroll-mt-[calc(var(--header-h)+20px)] first:mt-0">
-                  <h3 className={cn("kicker mb-1", s.id === "special" && "text-tomato")}>{s.title}</h3>
-                  {s.items.map((it) => (
-                    <DishRow key={it.id} it={it} qty={cart[it.id] ?? 0} onQty={(q) => setQty(it.id, q)} />
-                  ))}
-                </div>
-              ))}
-            </div>
+            <MenuPager menu={menu} cart={cart} onQty={setQty} />
           </Section>
 
           <Section n={2} title="Pickup time">
-            {loaded && slots.open ? (
-              <>
-                <p className="mt-0 mb-4 text-[0.95rem] text-ink-soft">
-                  Today at {D.info.address}. Orders are ready in {slots.readyText}.
-                </p>
-                <div id="pickup-times" tabIndex={-1} role="radiogroup" aria-label="Pickup time" className={cn("grid grid-cols-[repeat(auto-fill,minmax(98px,1fr))] gap-2 rounded-lg outline-none", invalid.has("time") && "ring-2 ring-tomato/50 ring-offset-4 ring-offset-paper")}>
-                  {slots.slots.map((s: { time: string; label: string; full: boolean }) => (
-                    <button
-                      key={s.time}
-                      type="button"
-                      role="radio"
-                      aria-checked={time === s.time}
-                      disabled={s.full}
-                      onClick={() => { setTime(s.time); setInvalid((v) => { const n = new Set(v); n.delete("time"); return n; }); }}
-                      className={cn(
-                        "min-h-11 rounded-full border border-ink/20 bg-white px-3 text-[0.93rem] font-medium tabular-nums text-ink transition-colors hover:border-ink disabled:cursor-not-allowed disabled:opacity-40",
-                        time === s.time && "border-ink bg-ink text-cream hover:border-ink"
-                      )}
+            {loaded && slots.open && slots.asap ? (
+              <div className="max-w-[440px]">
+                <Field id="pickup-time" label="When would you like it?">
+                  <div className="relative">
+                    <select
+                      id="pickup-time"
+                      value={time}
+                      onChange={(e) => setTime(e.target.value)}
+                      className={cn(inputClass, "w-full cursor-pointer appearance-none border pr-11 font-medium")}
                     >
-                      {s.full ? `${s.label} · full` : s.label}
-                    </button>
-                  ))}
-                </div>
-              </>
+                      <option value={ASAP}>As soon as possible (about {slots.asap.label})</option>
+                      {slots.slots.length > 0 && (
+                        <optgroup label="Later tonight">
+                          {slots.slots.map((s) => (
+                            <option key={s.time} value={s.time} disabled={s.full}>{s.label}{s.full ? " (full)" : ""}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                    <IconChevronDown size={18} stroke={1.75} className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
+                  </div>
+                </Field>
+                <p className="mt-3 mb-0 text-[0.95rem] text-ink-soft" aria-live="polite">
+                  {time === ASAP
+                    ? <>It'll be ready around <strong className="font-semibold text-ink">{slots.asap.label}</strong> at {D.info.address}.</>
+                    : <>It'll be ready for pickup at <strong className="font-semibold text-ink">{chosen?.label}</strong> at {D.info.address}.</>}
+                  {slots.busy && " We're busy tonight, so orders are taking a little longer."}
+                </p>
+              </div>
             ) : (
               <p className="m-0 text-[0.95rem] text-ink-soft">{loaded ? slots.message : "Checking tonight's pickup times…"}</p>
             )}
@@ -242,6 +239,7 @@ export default function PickupOrder() {
         </div>
 
         <SummaryCard ref={summaryRef} title="Your order">
+          {whenText && <p className="mt-[-6px] mb-4 text-[0.9rem] text-muted-foreground">Pickup: <span className="text-cream">{whenText}</span></p>}
           <ul className="m-0 mb-3 max-h-[300px] list-none overflow-auto p-0 text-[0.92rem]" aria-live="polite">
             {totals.lines.length ? (
               totals.lines.map((l: { id: string; name: string; qty: number; amount: number }) => (
@@ -304,13 +302,151 @@ export default function PickupOrder() {
           <label>Leave this empty <input type="text" name="website" tabIndex={-1} autoComplete="off" value={f.website} onChange={(e) => set("website")(e.target.value)} /></label>
         </div>
 
-        <MobileTotal total={totals.total} show={itemCount > 0 && !summaryInView} onReview={() => summaryRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
+        <MobileTotal label="Total" action="Review order" total={totals.total} show={itemCount > 0 && !summaryInView} onReview={() => summaryRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
       </form>
     </MotionConfig>
   );
 }
 
-type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean };
+/**
+ * The pickup menu, one section at a time: swipe left and right (or use the
+ * tabs, the arrows, or "Next") to move between Appetizers, Salads, Entrées...
+ * The tabs stay in view while you scroll down a long section.
+ */
+function MenuPager({ menu, cart, onQty }: { menu: MenuSection[]; cart: Record<string, number>; onQty: (id: string, q: number) => void }) {
+  const [active, setActive] = useState(0);
+  const [height, setHeight] = useState<number>();
+  const wrap = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  const panels = useRef<(HTMLDivElement | null)[]>([]);
+  const reduce = useReducedMotion();
+  const first = useRef(true);
+
+  // Tonight's special can come and go; keep the current tab in range
+  useEffect(() => { if (active > menu.length - 1) setActive(Math.max(0, menu.length - 1)); }, [menu.length, active]);
+
+  // The track is as tall as the section showing, so short sections don't leave a gap
+  useLayoutEffect(() => {
+    const p = panels.current[active];
+    if (!p) return;
+    setHeight(p.offsetHeight);
+    const ro = new ResizeObserver(() => setHeight(p.offsetHeight));
+    ro.observe(p);
+    return () => ro.disconnect();
+  }, [active, menu]);
+
+  // A new section: its tab slides into view, and the page goes back to the section's top if you'd scrolled past it
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    const row = tabs.current;
+    const tab = row?.querySelector<HTMLElement>(`[data-tab="${active}"]`);
+    if (row && tab) row.scrollTo({ left: tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2, behavior: reduce ? "auto" : "smooth" });
+    if (wrap.current && wrap.current.getBoundingClientRect().top < 0) wrap.current.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, [active, reduce]);
+
+  const go = (i: number) => {
+    const el = track.current;
+    if (!el || i < 0 || i >= menu.length) return;
+    setActive(i);
+    el.scrollTo({ left: i * el.clientWidth, behavior: reduce ? "auto" : "smooth" });
+  };
+  // Swiping: whichever section is mostly in view is the current one
+  const onScroll = () => {
+    const el = track.current;
+    if (!el) return;
+    const i = Math.round(el.scrollLeft / el.clientWidth);
+    if (i !== active && i >= 0 && i < menu.length) setActive(i);
+  };
+  const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const i = Math.min(menu.length - 1, Math.max(0, active + step));
+    go(i);
+    tabs.current?.querySelector<HTMLElement>(`[data-tab="${i}"]`)?.focus();
+  };
+  const inCart = (s: MenuSection) => s.items.reduce((n, it) => n + (cart[it.id] || 0), 0);
+
+  return (
+    <div id="pickup-menu" ref={wrap} className="scroll-mt-[calc(var(--header-h)+8px)]">
+      <div className="below-header sticky z-10 -mx-1 mb-2 flex items-center gap-2 border-b border-border bg-paper/95 px-1 py-3 backdrop-blur-sm">
+        <div ref={tabs} role="tablist" aria-label="Menu sections" onKeyDown={onTabKey} className="relative flex min-w-0 flex-1 gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {menu.map((s, i) => {
+            const n = inCart(s);
+            return (
+              <button
+                key={s.id}
+                type="button"
+                role="tab"
+                id={`pt-${s.id}`}
+                data-tab={i}
+                aria-selected={i === active}
+                aria-controls={`pm-${s.id}`}
+                tabIndex={i === active ? 0 : -1}
+                onClick={() => go(i)}
+                className={cn(
+                  "inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-ink/15 bg-white px-4 text-[0.9rem] font-medium whitespace-nowrap text-ink transition-colors hover:border-ink",
+                  i === active && "border-ink bg-ink text-cream hover:border-ink",
+                  s.id === "special" && i !== active && "border-gold-ink/40"
+                )}
+              >
+                {s.id === "special" && <IconStarFilled size={12} className={i === active ? "text-gold" : "text-gold-ink"} aria-hidden="true" />}
+                {s.title}
+                {n > 0 && (
+                  <>
+                    <span className={cn("grid min-w-5 place-items-center rounded-full px-1 text-[0.72rem] leading-5 font-semibold tabular-nums", i === active ? "bg-gold text-[#1A120B]" : "bg-ink text-cream")} aria-hidden="true">{n}</span>
+                    <span className="sr-only">, {n} in your order</span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex shrink-0 gap-1 [@media(hover:none)]:hidden">
+          <button type="button" onClick={() => go(active - 1)} disabled={active === 0} aria-label="Previous section" className="grid size-10 cursor-pointer place-items-center rounded-full border border-ink/15 bg-white text-ink hover:border-ink disabled:cursor-default disabled:opacity-35 disabled:hover:border-ink/15">
+            <IconChevronLeft size={18} stroke={1.75} />
+          </button>
+          <button type="button" onClick={() => go(active + 1)} disabled={active === menu.length - 1} aria-label="Next section" className="grid size-10 cursor-pointer place-items-center rounded-full border border-ink/15 bg-white text-ink hover:border-ink disabled:cursor-default disabled:opacity-35 disabled:hover:border-ink/15">
+            <IconChevronRight size={18} stroke={1.75} />
+          </button>
+        </div>
+      </div>
+
+      <div
+        ref={track}
+        onScroll={onScroll}
+        style={height ? { height } : undefined}
+        className="flex snap-x snap-mandatory items-start overflow-x-auto overflow-y-hidden overscroll-x-contain transition-[height] duration-300 ease-out [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {menu.map((s, i) => (
+          <div
+            key={s.id}
+            id={`pm-${s.id}`}
+            ref={(el) => { panels.current[i] = el; }}
+            role="tabpanel"
+            aria-labelledby={`pt-${s.id}`}
+            inert={i !== active}
+            className="w-full shrink-0 snap-start snap-always px-0.5"
+          >
+            <div className="flex items-baseline justify-between gap-4 pt-3">
+              <h3 className={cn("kicker m-0", s.id === "special" && "text-tomato")}>{s.title}</h3>
+              <span className="text-[0.8rem] text-faint [@media(hover:hover)]:hidden" aria-hidden="true">Swipe for more ‹ ›</span>
+            </div>
+            {s.items.map((it) => (
+              <DishRow key={it.id} it={it} qty={cart[it.id] ?? 0} onQty={(q) => onQty(it.id, q)} />
+            ))}
+            {i < menu.length - 1 && (
+              <button type="button" onClick={() => go(i + 1)} className="mt-5 mb-1 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-ink/20 bg-white px-5 text-[0.92rem] font-medium text-ink transition-colors hover:border-ink">
+                Next: {menu[i + 1].title} <IconArrowRight size={16} stroke={1.75} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function DishRow({ it, qty, onQty }: { it: MenuItem; qty: number; onQty: (q: number) => void }) {
   return (
@@ -338,38 +474,50 @@ function DishRow({ it, qty, onQty }: { it: MenuItem; qty: number; onQty: (q: num
 }
 
 function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
+  const top = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Start at the top of the confirmation, wherever the page was scrolled
+  useLayoutEffect(() => {
+    top.current?.scrollIntoView({ block: "start" });
+    heading.current?.focus({ preventScroll: true });
+  }, []);
   return (
-    <AnimatePresence>
-      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="mx-auto grid max-w-[900px] grid-cols-[minmax(0,1fr)_320px] gap-10 max-[860px]:grid-cols-1">
-        <div role="status">
-          <p className="mb-2 flex items-center gap-2 text-[0.85rem] font-semibold tracking-[0.14em] text-gold-ink uppercase"><IconCheck size={18} stroke={2.5} /> Order placed{done.test ? " (test)" : ""}</p>
-          <h2 className="mb-3 text-[clamp(2.2rem,4vw,3rem)]">Order {done.number} is in.</h2>
-          <p className="mt-0 mb-6 text-[1.1rem] text-ink-soft">
-            Pick it up at <strong className="font-semibold text-ink">{done.pickupLabel}</strong> today at {D.info.address}. It'll be ready in {done.readyText}.
-            {done.confirmationSent ? " A confirmation is on its way to your email, and we'll email you again when it's ready." : ""}
-          </p>
-          {done.test && <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft"><strong className="text-ink">Test order:</strong> no card was charged. The restaurant got it marked TEST.</p>}
-          <ul className="m-0 mb-4 list-none border-t border-border p-0">
-            {done.lines.map((l, i) => (
-              <li key={i} className="flex justify-between gap-4 border-b border-border py-2.5"><span>{l.qty} × {l.name}</span><span className="tabular-nums">{cash(l.amount)}</span></li>
-            ))}
-          </ul>
-          <dl className="m-0 mb-8 grid grid-cols-[1fr_auto] gap-y-1 text-ink-soft">
-            <dt>Subtotal</dt><dd className="m-0 text-right tabular-nums">{cash(done.subtotal)}</dd>
-            <dt>Tax</dt><dd className="m-0 text-right tabular-nums">{cash(done.tax)}</dd>
-            <dt>{done.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(done.tip)}</dd>
-            <dt className="font-semibold text-ink">Total</dt><dd className="m-0 text-right font-semibold text-ink tabular-nums">{cash(done.total)}</dd>
-          </dl>
-          <div className="flex flex-wrap gap-3">
-            <Button type="button" onClick={onAgain}>Start another order</Button>
-            <a href={D.info.phoneHref} className="inline-flex min-h-11 items-center rounded-full border border-ink/25 px-5 text-ink no-underline hover:border-ink">Call {D.info.phone}</a>
-          </div>
+    <motion.div
+      ref={top}
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="mx-auto grid max-w-[900px] scroll-mt-[calc(var(--header-h)+24px)] grid-cols-[minmax(0,1fr)_320px] gap-10 max-[860px]:grid-cols-1"
+    >
+      <div role="status">
+        <p className="mb-2 flex items-center gap-2 text-[0.85rem] font-semibold tracking-[0.14em] text-gold-ink uppercase"><IconCheck size={18} stroke={2.5} /> Pickup order placed{done.test ? " (test)" : ""}</p>
+        <h2 ref={heading} tabIndex={-1} className="mb-3 text-[clamp(2.2rem,4vw,3rem)] outline-none">Order {done.number} is in.</h2>
+        <p className="mt-0 mb-6 text-[1.1rem] text-ink-soft">
+          {done.asap
+            ? <>It'll be ready around <strong className="font-semibold text-ink">{done.pickupLabel}</strong> today at {D.info.address}.</>
+            : <>It'll be ready for pickup at <strong className="font-semibold text-ink">{done.pickupLabel}</strong> today at {D.info.address}.</>}
+          {done.confirmationSent && done.email ? <> We emailed your confirmation to {done.email}.</> : null}
+        </p>
+        {done.test && <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft"><strong className="text-ink">Test order:</strong> no card was charged. The restaurant got it marked TEST.</p>}
+        <ul className="m-0 mb-4 list-none border-t border-border p-0">
+          {done.lines.map((l, i) => (
+            <li key={i} className="flex justify-between gap-4 border-b border-border py-2.5"><span>{l.qty} × {l.name}</span><span className="tabular-nums">{cash(l.amount)}</span></li>
+          ))}
+        </ul>
+        <dl className="m-0 mb-8 grid grid-cols-[1fr_auto] gap-y-1 text-ink-soft">
+          <dt>Subtotal</dt><dd className="m-0 text-right tabular-nums">{cash(done.subtotal)}</dd>
+          <dt>Tax</dt><dd className="m-0 text-right tabular-nums">{cash(done.tax)}</dd>
+          <dt>{done.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(done.tip)}</dd>
+          <dt className="font-semibold text-ink">Total</dt><dd className="m-0 text-right font-semibold text-ink tabular-nums">{cash(done.total)}</dd>
+        </dl>
+        <div className="flex flex-wrap gap-3">
+          <Button type="button" onClick={onAgain}>Start another order</Button>
+          <a href={D.info.phoneHref} className="inline-flex min-h-11 items-center rounded-full border border-ink/25 px-5 text-ink no-underline hover:border-ink">Call {D.info.phone}</a>
         </div>
-        <aside aria-label="Kitchen ticket">
-          <p className="mb-2 text-[0.78rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">What prints in the kitchen</p>
-          <pre className="m-0 overflow-x-auto rounded-md bg-white p-4 font-mono text-[0.78rem] leading-relaxed text-ink shadow-[0_20px_40px_-30px_rgb(28_22_18/.45)]">{done.ticket.join("\n")}</pre>
-        </aside>
-      </motion.div>
-    </AnimatePresence>
+      </div>
+      <aside aria-label="Kitchen ticket">
+        <p className="mb-2 text-[0.78rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">What prints in the kitchen</p>
+        <pre className="m-0 overflow-x-auto rounded-md bg-white p-4 font-mono text-[0.78rem] leading-relaxed text-ink shadow-[0_20px_40px_-30px_rgb(28_22_18/.45)]">{done.ticket.join("\n")}</pre>
+      </aside>
+    </motion.div>
   );
 }

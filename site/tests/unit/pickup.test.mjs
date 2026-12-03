@@ -23,14 +23,18 @@ test("pickup menu: priced dishes only, no alcohol, tonight's special first", () 
   assert.equal(slug("Chicken a la Cacciatore"), "chicken-a-la-cacciatore");
 });
 
-test("pickup times: 4:30 to 7:30 every 15 minutes, at least 30 minutes out", () => {
-  let r = pickupSlots(D, {}, at("2026-12-01T15:00")); // Tuesday afternoon
+test("pickup times: as soon as possible, then 4:30 to 7:30 every 15 minutes, at least 30 minutes out", () => {
+  let r = pickupSlots(D, {}, at("2026-12-01T15:00")); // Tuesday afternoon, before opening
   assert.equal(r.open, true);
-  assert.equal(times(r)[0], "16:30");
+  assert.deepEqual(r.asap, { time: "16:30", label: "4:30 PM" }, "as soon as possible = opening time");
+  assert.equal(times(r)[0], "16:45", "later times start after the as-soon-as-possible time");
   assert.equal(times(r).at(-1), "19:30");
-  assert.equal(r.slots.length, 13);
-  assert.equal(r.slots[0].label, "4:30 PM");
+  assert.equal(r.slots.length, 12);
+  r = pickupSlots(D, {}, at("2026-12-01T17:07"));
+  assert.equal(r.asap.time, "17:40", "now + 30 minutes, rounded up to 5");
+  assert.equal(times(r)[0], "17:45");
   r = pickupSlots(D, {}, at("2026-12-01T18:01"));
+  assert.equal(r.asap.time, "18:35");
   assert.equal(times(r)[0], "18:45");
   r = pickupSlots(D, {}, at("2026-12-01T19:10"));
   assert.equal(r.reason, "done");
@@ -44,7 +48,9 @@ test("closed days, pause, busy mode, special hours and full slots", () => {
   r = pickupSlots(D, { paused: true }, at("2026-12-01T15:00"));
   assert.equal(r.reason, "paused");
   r = pickupSlots(D, { busyMinutes: 60 }, at("2026-12-01T17:00"));
-  assert.equal(times(r)[0], "18:00");
+  assert.equal(r.asap.time, "18:00");
+  assert.equal(times(r)[0], "18:15");
+  assert.equal(r.busy, true);
   assert.match(r.readyText, /60 minutes/);
   const xmas = { closures: [{ id: "a", start: "2026-12-24", type: "hours", open: "16:30", close: "18:00" }, { id: "b", start: "2026-12-25", end: "2026-12-26", type: "closed" }] };
   r = pickupSlots(D, xmas, at("2026-12-24T15:00"));
@@ -52,8 +58,14 @@ test("closed days, pause, busy mode, special hours and full slots", () => {
   r = pickupSlots(D, xmas, at("2026-12-26T15:00"));
   assert.equal(r.reason, "closed");
   assert.match(r.message, /Tuesday/);
+  // 4:30 is full, so "as soon as possible" moves to 4:45, the first time with room
   r = pickupSlots(D, { slotLimit: 2, counts: { "16:30": 2, "16:45": 1 } }, at("2026-12-01T15:00"));
-  assert.deepEqual(r.slots.slice(0, 2).map((s) => s.full), [true, false]);
+  assert.equal(r.asap.time, "16:45");
+  assert.equal(times(r)[0], "17:00");
+  // an as-soon-as-possible order at 5:40 counts toward 5:45
+  r = pickupSlots(D, { slotLimit: 2, counts: { "17:40": 1, "17:45": 1 } }, at("2026-12-01T15:00"));
+  assert.equal(r.slots.find((s) => s.time === "17:45").full, true);
+  assert.equal(r.slots.find((s) => s.time === "18:00").full, false);
 });
 
 test("closures fold into the schedule for the open/closed line", () => {

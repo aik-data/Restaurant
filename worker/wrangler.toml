@@ -16,6 +16,10 @@ ALLOWED_ORIGINS = "https://perfettotehachapi.com,https://www.perfettotehachapi.c
 # Online pickup orders: "test" takes no payment and marks orders TEST.
 # Switch to "live" only once Clover payment is connected.
 PICKUP_MODE = "test"
+# Who pickup order emails come from, so they stand out from "Perfetto Catering"
+# in the inbox. Any address at the verified domain works; replies go to the
+# restaurant's inbox.
+PICKUP_FROM_EMAIL = "Perfetto Pickup Orders <pickup@perfettotehachapi.com>"
 
 # The kitchen database (pickup orders and the kitchen app's settings),
 # in the restaurant's Cloudflare account. Tables are created on first use.
