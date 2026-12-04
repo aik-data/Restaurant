@@ -371,7 +371,7 @@ test("out of stock: off the pickup page and the menu page until it's back; the k
   assert.deepEqual(st.live.soldOut, []);
   assert.ok(!st.menu.flatMap((s) => s.items).some((i) => i.id === "bolognese-lasagna"), "not on the pickup menu");
   const row = st.stock.flatMap((s) => s.items).find((i) => i.id === "bolognese-lasagna");
-  assert.deepEqual([row.stock, row.menu, row.pickup], ["out", true, true], "still listed on the Sold out card, to put back");
+  assert.deepEqual([row.stock, row.menu, row.pickup], ["out", true, true], "still listed in the Menu tab, to put back");
   assert.match((await call("POST", "/pickup", order()))[1].error, /isn't on tonight's menu/);
   // The kitchen can't mark it or put it back
   [code, st] = await act(k.token, { action: "soldOut.tonight", id: "bolognese-lasagna", value: false });

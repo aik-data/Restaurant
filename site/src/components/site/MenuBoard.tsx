@@ -18,7 +18,7 @@ export type Photo = { src: string; srcset: string };
  * Every section is in the page HTML, so search engines see the whole menu.
  * Once the live settings load, Clover's prices and the owners' changes from the
  * kitchen app's Menu tab are laid over it (lib/menu-live.js): dishes kept off
- * the menu page or out of stock come off, and those sold out tonight say so.
+ * the menu page or out of stock come off.
  */
 export default function MenuBoard({ sections: built, photos }: { sections: Section[]; photos: Record<string, Photo> }) {
   const [sections, setSections] = useState(built);
@@ -122,10 +122,6 @@ function MenuItem({ item, index, photo }: { item: Item; index: number; photo?: P
           {item.favorite && (
             <span className="ml-1.5 inline-block align-[0.25em] font-sans text-[0.62rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">House favorite</span>
           )}
-          {item.soldOut && " "}
-          {item.soldOut && (
-            <span className="ml-1.5 inline-block rounded-full bg-paper-2 px-2 py-0.5 align-[0.25em] font-sans text-[0.62rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">Sold out tonight</span>
-          )}
           {photo && " "}
           {photo && (
             <span className="ml-1 hidden align-[0.25em] font-sans text-[0.62rem] tracking-[0.16em] text-gold-ink uppercase opacity-0 transition-opacity duration-300 group-hover/item:opacity-100 pointer-fine:inline">
@@ -135,11 +131,11 @@ function MenuItem({ item, index, photo }: { item: Item; index: number; photo?: P
         </span>
         <span className="min-w-4 flex-1 -translate-y-[0.3em] border-b border-dotted border-ink/35" aria-hidden="true" />
         {item.prices?.length ? (
-          <span className={cn("font-medium whitespace-nowrap tabular-nums", item.soldOut && "text-ink-soft line-through")}>
+          <span className="font-medium whitespace-nowrap tabular-nums">
             {item.prices.map((p) => `${p.label} ${money(p.price)}`).join(" · ")}
           </span>
         ) : item.price != null ? (
-          <span className={cn("font-medium whitespace-nowrap tabular-nums", item.soldOut && "text-ink-soft line-through")}>{money(item.price)}</span>
+          <span className="font-medium whitespace-nowrap tabular-nums">{money(item.price)}</span>
         ) : (
           <span className="text-faint" title="Price to be confirmed">
             —

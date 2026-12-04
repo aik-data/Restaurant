@@ -157,7 +157,7 @@ function SoldOutTonight({ state, run, busy }: { state: State; run: Run; busy: bo
     </li>
   );
   return (
-    <Card title="Sold out tonight" hint="Ran out of something? Mark it sold out for the rest of tonight, on the website menu and online orders. It's back by itself tomorrow morning.">
+    <Card title="Sold out tonight" hint="Ran out of something? Mark it sold out on online orders for the rest of tonight. It's back by itself tomorrow morning.">
       {soldOut.length > 0 ? (
         <ul className="m-0 mb-3 list-none divide-y divide-ink/10 rounded-lg bg-tomato/8 px-3.5 py-0">{soldOut.map(row)}</ul>
       ) : (

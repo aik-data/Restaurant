@@ -131,7 +131,7 @@ export function pickupMenu(data, live) {
 
 /**
  * Every dish on the menu page or the pickup page (or both), by section, for
- * the kitchen app's Sold out card: where it shows, and whether it's in stock.
+ * the kitchen app's Menu tab: where it shows, and whether it's in stock.
  *   { id, name, price (null: none online), veg, menu: on the menu page,
  *     pickup: on the pickup page, stock: "in" | "tonight" (sold out tonight) | "out" (out of stock) }
  * Out-of-stock dishes are listed with where they'd show, so they can be put back.

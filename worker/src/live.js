@@ -2,10 +2,10 @@
  * What the kitchen app controls, as the website sees it (GET /status).
  * Day-only settings (pause, busy mode, tonight's special) count only on the
  * day they were set, so they reset themselves the next morning.
- * What's in stock (the Sold out card in the kitchen app):
+ * What's in stock (set in the kitchen app's Menu tab):
  *   soldOutTonight  dishes sold out for the rest of tonight, marked by the
- *                   kitchen or the owners: still on the menu and pickup pages,
- *                   marked sold out, and back by themselves the next morning
+ *                   kitchen or the owners: marked sold out on the pickup page (the
+ *                   menu page shows them as usual), back by themselves the next morning
  *   outOfStock      dishes the owners marked out of stock: off the menu and
  *                   pickup pages until they set them back to available
  * Past closures and catering blackout dates drop off on their own.

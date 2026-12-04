@@ -176,7 +176,7 @@ async function state(env, { who, role }) {
     today: live.date,
     live,
     menu: pickupMenu(DATA, live),
-    // Every dish on the menu or pickup page, with whether it's in stock (the Sold out card)
+    // Every dish on the menu or pickup page, with whether it's in stock (the Menu tab's stock picker)
     stock: stockList(DATA, live),
     slots,
     rush: await rush(env, settings, now, live, slots, orders),

@@ -152,7 +152,7 @@ test("the pickup menu and the charge follow live.menu; a cart from before a rena
   assert.ok(!pickupMenu(DATA, live).flatMap((s) => s.items).some((x) => x.id === "tiramisu"));
 });
 
-test("each dish can be on the menu page, the pickup page, both or neither; out of stock is on neither, sold out tonight is marked", () => {
+test("each dish can be on the menu page, the pickup page, both or neither; out of stock is on neither, sold out tonight is marked on the pickup page only", () => {
   const overlay = {
     dishes: { "caesar-salad": { offPickup: true }, "lamb-piccata": { offMenu: true }, "pesto-pasta": { hidden: true }, tiramisu: { price: 10 } },
     added: [
@@ -166,7 +166,7 @@ test("each dish can be on the menu page, the pickup page, both or neither; out o
   const page = ids(menuPage(DATA, live));
   for (const id of ["caesar-salad", "tiramisu", "da-vinci-chianti"]) assert.ok(page.includes(id), id);
   for (const id of ["lamb-piccata", "pesto-pasta", "c-choc", "c-cheese"]) assert.ok(!page.includes(id), id);
-  assert.equal(menuPage(DATA, live).flatMap((s) => s.items).find((i) => i.id === "tiramisu").soldOut, true);
+  assert.equal(menuPage(DATA, live).flatMap((s) => s.items).find((i) => i.id === "tiramisu").soldOut, undefined, "sold out tonight isn't shown on the menu page");
   // The pickup page
   const pick = ids(pickupMenu(DATA, live));
   for (const id of ["lamb-piccata", "c-choc", "tiramisu"]) assert.ok(pick.includes(id), id);
@@ -176,7 +176,7 @@ test("each dish can be on the menu page, the pickup page, both or neither; out o
   assert.deepEqual(pickupTotals(DATA, live, [{ id: "c-choc", qty: 1 }], null).problems, []);
   assert.match(pickupTotals(DATA, live, [{ id: "c-cheese", qty: 1 }], null).problems[0], /isn't on tonight's menu/);
   assert.match(pickupTotals(DATA, live, [{ id: "caesar-salad", qty: 1 }], null).problems[0], /isn't on tonight's menu/);
-  // The Sold out card lists every dish on either page, out of stock too, with where it shows
+  // The Menu tab's stock list has every dish on either page, out of stock too, with where it shows
   const stock = new Map(stockList(DATA, live).flatMap((s) => s.items).map((i) => [i.id, i]));
   assert.ok(!stock.has("pesto-pasta"), "on neither page: not listed");
   assert.deepEqual([stock.get("caesar-salad").menu, stock.get("caesar-salad").pickup], [true, false]);

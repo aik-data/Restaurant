@@ -73,7 +73,7 @@ export type History = {
   dishes: { name: string; qty: number; amount: number }[];
 };
 export type Dish = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean };
-/** A dish on the Sold out card: which pages it's on and whether it's in stock (lib/pickup.js stockList) */
+/** A dish's stock in the Menu tab: which pages it's on and whether it's in stock (lib/pickup.js stockList) */
 export type Stock = "in" | "tonight" | "out";
 export type StockDish = { id: string; name: string; price: number | null; veg: boolean; menu: boolean; pickup: boolean; stock: Stock };
 export type Slots = {

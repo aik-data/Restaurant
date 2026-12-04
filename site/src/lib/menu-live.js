@@ -25,8 +25,8 @@
  * hidden: on neither page; offMenu: not on the menu page (pickup only);
  * offPickup: not on the pickup page (menu page only).
  *
- * What's in stock is separate (the Sold out card in the kitchen app, live.js):
- * live.soldOut dishes are marked sold out tonight on both pages, and
+ * What's in stock is separate (set in the kitchen app's Menu tab, live.js):
+ * live.soldOut dishes are marked sold out on the pickup page (the menu page shows them as usual), and
  * live.outOfStock dishes are on neither page until they're back.
  *
  * Plain JavaScript (no TypeScript) because the Worker imports it too.
@@ -108,14 +108,14 @@ export function withMenu(data, overlay, page) {
 
 /**
  * The menu page as it is right now: the dishes the owners show on it, without
- * the ones out of stock, and those sold out tonight marked `soldOut`. A section
- * with nothing left in it is left out.
+ * the ones out of stock. A section with nothing left in it is left out.
+ * Dishes sold out tonight stay on it as usual (only the pickup page marks
+ * them): someone browsing the menu should still come in.
  */
 export function menuPage(data, live) {
   const out = new Set(live?.outOfStock || []);
-  const tonight = new Set(live?.soldOut || []);
   return withMenu(data, live?.menu || null, "menu")
-    .menu.map((s) => ({ ...s, items: s.items.filter((it) => !out.has(it.id)).map((it) => (tonight.has(it.id) ? { ...it, soldOut: true } : it)) }))
+    .menu.map((s) => ({ ...s, items: s.items.filter((it) => !out.has(it.id)) }))
     .filter((s) => s.items.length);
 }
 

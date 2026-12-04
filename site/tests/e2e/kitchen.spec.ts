@@ -79,7 +79,7 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await saved(page, "Marked Bolognese Lasagna sold out for tonight");
   await page.getByLabel("Caesar Salad", { exact: true }).selectOption("out");
   await saved(page, /Marked Caesar Salad out of stock/);
-  const soldOutCard = page.locator("section").filter({ has: page.getByRole("heading", { name: "Sold out", exact: true }) });
+  const soldOutCard = page.locator("section").filter({ has: page.getByRole("heading", { name: "Menu", exact: true }) });
   await expect(soldOutCard).toContainText("Sold out tonight: Bolognese Lasagna");
   await expect(soldOutCard).toContainText("Out of stock: Caesar Salad");
   await page.getByRole("button", { name: "Add tonight's special" }).click();
@@ -113,13 +113,19 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await expect(page.locator("[data-live-special]")).toContainText("$32");
   await expect(page.locator("[data-live-hours]")).toContainText("Fri, Dec 25 · Christmas");
   await expect(page.locator("[data-live-hours]")).toContainText("Closed");
-  // The menu: sold out tonight is marked, out of stock is gone
+  // The menu: sold out tonight is still there as usual (come in for something else), out of stock is gone
   await page.locator("#menu").scrollIntoViewIfNeeded();
   await expect(page.locator('astro-island[component-url*="MenuBoard"]')).not.toHaveAttribute("ssr", /.*/);
   await page.getByRole("tab", { name: "Pasta" }).click();
-  await expect(page.getByRole("tabpanel").getByRole("listitem").filter({ hasText: "Bolognese Lasagna" })).toContainText("Sold out tonight");
+  await expect(page.getByRole("tabpanel").getByRole("listitem").filter({ hasText: "Bolognese Lasagna" })).toContainText("$26");
+  await expect(page.getByRole("tabpanel")).not.toContainText("Sold out");
   await page.getByRole("tab", { name: "Salads" }).click();
   await expect(page.getByRole("tabpanel")).not.toContainText("Caesar Salad");
+  // So does the printed menu
+  await page.goto("print-menu");
+  await expect(page.getByRole("button", { name: "Print or save as PDF" })).toBeEnabled();
+  await expect(page.getByLabel("The printed menu")).toContainText("Bolognese Lasagna");
+  await expect(page.getByLabel("The printed menu")).not.toContainText("Caesar Salad");
 
   // The pickup page follows
   await page.goto("pickup");

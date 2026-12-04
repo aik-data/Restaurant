@@ -30,6 +30,8 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
       .analyze();
     expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")})`)).toEqual([]);
   };
+  // The app draws itself after the page loads: check the sign-in screen once it's there
+  await expect(page.getByLabel("Your name")).toBeVisible();
   await check();
   const nav = (tab: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp("^" + tab) });
   // The kitchen view (staff PIN), and the owner PIN box on it

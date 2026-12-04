@@ -283,7 +283,7 @@ export default function KitchenApp() {
         ) : tab === "catering" ? (
           <CateringTab state={state} run={run} busy={busy} />
         ) : tab === "menu" ? (
-          <MenuTab state={state} run={run} busy={busy} token={token} onSignedOut={signedOutOwner} onMenuChanged={() => refresh(token)} />
+          <MenuTab state={state} run={run} busy={busy} token={token} onSignedOut={signedOutOwner} onMenuChanged={() => refresh(token)} say={say} />
         ) : tab === "hours" ? (
           <HoursTab state={state} run={run} busy={busy} />
         ) : tab === "promos" ? (
