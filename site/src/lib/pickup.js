@@ -7,20 +7,14 @@
  * "live" is what the kitchen app controls, as the Worker's /status returns it:
  *   { date, soldOut: [ids], paused, busyMinutes, closures: [...], special,
  *     slotLimit, counts: { "17:15": 2 }, blackout: [dates], notice }
+ *   menu: the owners' changes and Clover's prices (lib/menu-live.js)
  * Plain JavaScript (no TypeScript) because the Worker imports it too.
  */
+import { slug, withMenu } from "./menu-live.js";
+
+export { slug };
 
 const TIME_ZONE = "America/Los_Angeles";
-
-/** "Bolognese Lasagna" -> "bolognese-lasagna": a dish's id in carts and the sold-out list */
-export function slug(name) {
-  return String(name)
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-}
 
 export const toMinutes = (hhmm) => {
   const [h, m] = String(hhmm).split(":").map(Number);
@@ -97,8 +91,11 @@ export function nextOpenDay(today, schedule, live) {
  * Tonight's special from the kitchen app comes first when there is one.
  * A dish served with a side has `sides` (pick one: house salad or soup), and
  * `addOns` lists the extras it can have ({ id: "chicken", name, price }).
+ * Prices and wording come from live.menu when there is one (Clover's prices,
+ * the owners' changes), laid over menu-data.js by withMenu().
  */
 export function pickupMenu(data, live) {
+  data = withMenu(data, live?.menu || null);
   const soldOut = new Set(live?.soldOut || []);
   const served = data.pickup?.servedWith;
   const sections = data.menu
@@ -111,7 +108,8 @@ export function pickupMenu(data, live) {
           .filter((it) => typeof it.price === "number" && !it.alcohol)
           .map((it) => {
             const extras = [...(withSides ? served.addOns || [] : []), ...(it.pickupAddOns || [])];
-            const item = { id: slug(it.name), name: it.name, desc: it.desc || "", price: it.price, veg: !!it.veg, soldOut: soldOut.has(slug(it.name)) };
+            const id = it.id || slug(it.name);
+            const item = { id, name: it.name, desc: it.desc || "", price: it.price, veg: !!it.veg, soldOut: soldOut.has(id) };
             if (withSides && served.sides?.length) item.sides = [...served.sides];
             if (extras.length) item.addOns = extras.map((a) => ({ id: slug(a.name), name: a.name, price: a.price }));
             return item;

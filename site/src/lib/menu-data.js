@@ -96,6 +96,12 @@ export const PERFETTO = {
   /* ---------------- RESTAURANT MENU ----------------
    * From the printed menu. Wines list glass and bottle prices in `prices`
    * (shown as "Glass $9 · Bottle $34"); everything else uses `price`.
+   * Once a dish is linked to its Clover item in the kitchen app's Menu tab and
+   * "Prices from Clover" is on, Clover's price replaces the one here (see
+   * lib/menu-live.js); the Menu tab can also change names, descriptions and
+   * tags, hide a dish, or add one from Clover. The prices of the extras
+   * ("Add chicken $6 or shrimp $8", "Add pasta +$5") are written in by the
+   * code, so they always match what's charged.
    * favorite: true -> "Favorite" tag. veg: true -> vegetarian leaf (no meat
    * or fish, going by the menu descriptions; owners to confirm). */
   menu: [
@@ -125,9 +131,9 @@ export const PERFETTO = {
     {
       id: "entrees",
       title: "Entrées",
-      subtitle: "Served with a house salad or soup · Add chicken $6 or shrimp $8",
+      subtitle: "Served with a house salad or soup",
       items: [
-        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella. Add pasta +$5.", price: 25, favorite: true, veg: true, pickupAddOns: [{ name: "Pasta", price: 5 }] },
+        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella.", price: 25, favorite: true, veg: true, pickupAddOns: [{ name: "Pasta", price: 5 }] },
         { name: "Lamb Marsala", desc: "Chunks of lamb with fresh mushrooms, onion and Marsala wine.", price: 28 },
         { name: "Lamb Piccata", desc: "Chunks of lamb in a lemony garlic white wine sauce over pasta.", price: 28 },
         { name: "Ravioli", desc: "Homemade meat or four-cheese ravioli with marinara or meat sauce.", price: 24 },
@@ -143,7 +149,7 @@ export const PERFETTO = {
     {
       id: "pasta",
       title: "Pasta",
-      subtitle: "House-made pasta · Served with a house salad or soup · Add chicken $6 or shrimp $8",
+      subtitle: "House-made pasta · Served with a house salad or soup",
       items: [
         { name: "Tuscan Pasta", desc: "Creamy sun-dried tomato and spinach with pasta, topped with Parmesan.", price: 25, veg: true },
         { name: "Pasta Bolognese", desc: "Our meat sauce over fresh homemade pasta, with Parmesan.", price: 23 },
@@ -151,8 +157,8 @@ export const PERFETTO = {
         { name: "Italian Sausage", desc: "Italian sausage sautéed with bell pepper and onion.", price: 27 },
         { name: "Vodka Sausage", desc: "Creamy vodka sauce over pasta, topped with Parmesan.", price: 28 },
         { name: "Pesto Pasta", desc: "Homemade pesto, topped with fresh tomato, Parmesan and toasted almonds.", price: 22, veg: true },
-        { name: "Fresh Linguine", desc: "House-made linguine tossed in olive oil and a white wine garlic sauce, topped with shredded Parmesan.", price: 21, veg: true },
-        { name: "Fettuccine Alfredo", desc: "House-made fettuccine in our special creamy Alfredo sauce, topped with shredded Parmesan.", price: 24, veg: true },
+        { name: "Fresh Linguine", desc: "House-made linguine tossed in olive oil and a white wine garlic sauce, topped with shredded Parmesan.", price: 21, favorite: true, veg: true },
+        { name: "Fettuccine Alfredo", desc: "House-made fettuccine in our special creamy Alfredo sauce, topped with shredded Parmesan.", price: 24, favorite: true, veg: true },
         { name: "Veggie Lasagna", desc: "House-made pasta layered with ricotta, spinach, zucchini, marinara and béchamel.", price: 24, veg: true },
         { name: "Bolognese Lasagna", desc: "House-made pasta layered with seasoned Angus beef, tomato sauce and plenty of mozzarella, ricotta, Romano and Parmesan.", price: 26, favorite: true },
         { name: "Shrimp Scampi", desc: "Garlic butter lemon sauce over pasta.", price: 28, favorite: true },
@@ -207,7 +213,7 @@ export const PERFETTO = {
       { src: "img/hero-room.jpg", alt: "A warmly lit dining room in the evening", pexels: 776538 },
       { src: "img/hero-penne.jpg", alt: "Penne with tomatoes and basil", pexels: 19805084 },
     ],
-    // Dish photos, used by the signature dishes gallery and the menu hover preview
+    // Dish photos, used by the menu hover preview
     dishes: {
       "Bolognese Lasagna": { src: "img/lasagna.jpg", pexels: 4079522 },
       "Fresh Linguine": { src: "img/fresh-linguine.jpg", pexels: 17749744 },
@@ -215,7 +221,6 @@ export const PERFETTO = {
       "Fettuccine Alfredo": { src: "img/alfredo.jpg", pexels: 11220208 },
       "Tiramisu": { src: "img/tiramisu.jpg", pexels: 20586637 },
     },
-    signature: ["Bolognese Lasagna", "Fresh Linguine", "Shrimp Scampi", "Fettuccine Alfredo", "Tiramisu"],
     kitchen: { src: "img/kitchen-hands.jpg", pexels: 4377175 },
     catering: { src: "img/catering.jpg", pexels: 4007053 },
     cateringTrays: { src: "img/catering-trays.jpg", pexels: 5949889 },

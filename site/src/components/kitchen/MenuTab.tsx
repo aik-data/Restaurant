@@ -1,6 +1,7 @@
 /*
- * Menu: tonight's special, and marking dishes sold out for tonight.
- * Both clear themselves the next morning.
+ * Menu: tonight's special, marking dishes sold out for tonight (both clear
+ * themselves the next morning), and the website menu with Clover's prices
+ * (WebsiteMenu.tsx).
  */
 import { useState, type FormEvent } from "react";
 import { IconLeaf, IconSearch } from "@tabler/icons-react";
@@ -9,8 +10,9 @@ import { cn } from "@/lib/utils";
 import type { State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, fieldClass, Label, Toggle } from "./ui";
+import WebsiteMenu from "./WebsiteMenu";
 
-export default function MenuTab({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
+export default function MenuTab({ state, run, busy, token, onSignedOut }: { state: State; run: Run; busy: boolean; token: string; onSignedOut: (why: string) => void }) {
   const [q, setQ] = useState("");
   const dishes = state.menu.filter((s) => s.id !== "special");
   const soldOut = dishes.flatMap((s) => s.items).filter((i) => i.soldOut);
@@ -71,8 +73,10 @@ export default function MenuTab({ state, run, busy }: { state: State; run: Run; 
           );
         })}
         {q && !dishes.some((s) => s.items.some((i) => match(i.name))) && <p className="mt-4 mb-0 text-ink-soft">No dish matches “{q}”.</p>}
-        <p className="mt-5 mb-0 text-[0.84rem] text-ink-soft">Wine and beer aren't sold online, so they aren't listed. To change prices or dishes for good, ask for the menu file to be updated.</p>
+        <p className="mt-5 mb-0 text-[0.84rem] text-ink-soft">Wine and beer aren't sold online, so they aren't listed. Prices come from Clover once they're linked below; names, descriptions and tags are changed below too.</p>
       </Card>
+
+      <WebsiteMenu token={token} onSignedOut={onSignedOut} />
     </div>
   );
 }

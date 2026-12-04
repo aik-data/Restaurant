@@ -378,7 +378,8 @@ export default function PickupOrder() {
       const res = await fetch(backendUrl("pickup"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ items, pickupTime: time, tip, ...f, specials, promo: promo?.code || "" }),
+        // expectTotal: if a price changed since the page loaded, the server says so instead of charging a different total
+        body: JSON.stringify({ items, pickupTime: time, tip, ...f, specials, promo: promo?.code || "", expectTotal: totals.total }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.pay) {
@@ -403,7 +404,7 @@ export default function PickupOrder() {
         setTimeNote("");
         clearDraft(DRAFT_KEY);
         loadLive(true).then(setLive);
-      } else if ((res.status === 400 || res.status === 429) && body.error) {
+      } else if ((res.status === 400 || res.status === 409 || res.status === 429) && body.error) {
         setMsg({ kind: "err", body: body.error, cause: /pickup time/i.test(body.error) ? "time" : undefined });
         // The code stopped working (used, expired): take it off so the total is right again
         if (body.promo) { setPromo(null); setPromoMsg(body.error); setPromoOpen(true); }

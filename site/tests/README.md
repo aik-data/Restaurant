@@ -15,11 +15,13 @@ the site, and publishes nothing if one fails.
 | `unit/push.test.mjs` | Kitchen notifications: encryption, sign-up, sending, cleanup |
 | `unit/edge.test.mjs` | The website's /api address handing requests to the order system |
 | `unit/promos.test.mjs` | Customers, the email list and personal promo codes: the thank-you code, promo emails, sending limits, unsubscribing |
+| `unit/menu.test.mjs` | One menu with Clover: laying Clover's prices and the owners' changes over the menu, matching names, linking, adding and hiding dishes, the price-changed check at checkout |
 | `unit/clover.test.mjs` | Card payments through Clover (with a fake Clover): the payment page, Clover's signed payment notice, printing, refunds, unpaid checkouts running out, in-store sales |
 | `e2e/pickup.spec.ts` | Pickup ordering: menu, choices, times, remembered details, the confirmation and emails |
 | `e2e/kitchen.spec.ts` | The kitchen app: orders, history, catering requests, notifications, and changes showing on the website |
 | `e2e/promos.spec.ts` | Promo codes at checkout, joining and leaving the email list, and the owners' Promos tab |
 | `e2e/clover.spec.ts` | Live ordering: paying on (fake) Clover's page and coming back, leaving without paying, cancel and refund, in-store sales, the Clover check |
+| `e2e/menu.spec.ts` | The owners' Menu tab: reading the (fake) Clover menu, linking a dish, turning on prices from Clover, putting a Clover item on the website, and the pickup page and home menu following Clover's prices |
 | `e2e/order.spec.ts` | Catering order page: a full order from start to emailed, the saved draft, too-soon dates, boxed lunches capped at the guest count |
 | `e2e/events.spec.ts` | Private event inquiry: checks, emails, the saved draft |
 | `e2e/home.spec.ts` | Hero, pickup-or-catering buttons by time of day, dish band, menu, structured data, phone action bar and menu, packages, magnetic buttons |

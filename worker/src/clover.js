@@ -344,3 +344,44 @@ export async function checkClover(env, rate) {
   }
   return out;
 }
+
+/* ---------- the menu in Clover, for the website's prices (menu.js) ---------- */
+
+async function allPages(env, path) {
+  const out = [];
+  for (let page = 0; page < 10; page++) {
+    const list = (await rest(env, "GET", `${path}${path.includes("?") ? "&" : "?"}limit=${PAGE}&offset=${page * PAGE}`)).elements || [];
+    out.push(...list);
+    if (list.length < PAGE) return out;
+  }
+  throw new CloverError("Clover's menu is bigger than the website can read (over 10,000 items).", 0);
+}
+
+/**
+ * Every item and modifier on the Clover menu:
+ * [{ ref: "item:<id>" | "modifier:<id>", kind, name, altName, price (cents), priceType, hidden, category, group }]
+ * Needs the merchant API token's Inventory (read) permission.
+ */
+export async function cloverMenu(env) {
+  const [items, groups] = await Promise.all([
+    allPages(env, "/items?expand=categories"),
+    allPages(env, "/modifier_groups?expand=modifiers"),
+  ]);
+  const text = (v, max = 120) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+  const out = [];
+  for (const it of items) {
+    if (!it?.id || it.deleted) continue;
+    out.push({
+      ref: `item:${it.id}`, kind: "item", name: text(it.name), altName: text(it.alternateName),
+      price: Math.round(Number(it.price) || 0), priceType: text(it.priceType || "FIXED", 20).toUpperCase(), hidden: !!it.hidden,
+      category: (it.categories?.elements || []).map((c) => text(c?.name, 60)).filter(Boolean).join(", "), group: "",
+    });
+  }
+  for (const g of groups) {
+    for (const m of g?.modifiers?.elements || []) {
+      if (!m?.id) continue;
+      out.push({ ref: `modifier:${m.id}`, kind: "modifier", name: text(m.name), altName: text(m.alternateName), price: Math.round(Number(m.price) || 0), priceType: "FIXED", hidden: false, category: "", group: text(g.name, 60) });
+    }
+  }
+  return out;
+}

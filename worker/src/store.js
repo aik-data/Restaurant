@@ -19,6 +19,10 @@
  *                   order, campaigns), sent a few at a time by the Worker's schedule
  *   checkouts       online orders waiting for the customer to pay on Clover's payment page
  *                   (live mode): one becomes an order only once Clover confirms the payment
+ *   clover_items    the items and modifiers on the restaurant's Clover menu, copied every
+ *                   15 minutes (menu.js); gone_at is set once one isn't in Clover anymore
+ *   menu_links      which Clover item or modifier each website price comes from (menu.js)
+ *   menu_edits      the owners' changes to the website menu from the kitchen app's Menu tab
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -57,6 +61,12 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS checkouts (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, pickup_date TEXT NOT NULL, pickup_time TEXT NOT NULL, email TEXT NOT NULL, total REAL NOT NULL, promo_code TEXT, session_id TEXT, status TEXT NOT NULL DEFAULT 'open', order_json TEXT NOT NULL, order_id INTEGER, payment_id TEXT, note TEXT NOT NULL DEFAULT '')",
   "CREATE INDEX IF NOT EXISTS checkouts_by_session ON checkouts (session_id)",
   "CREATE INDEX IF NOT EXISTS checkouts_open ON checkouts (status, pickup_date)",
+  // ref: "item:<Clover id>" or "modifier:<Clover id>"; price in cents; price_type FIXED, VARIABLE or PER_UNIT
+  "CREATE TABLE IF NOT EXISTS clover_items (ref TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, alt_name TEXT NOT NULL DEFAULT '', price INTEGER NOT NULL DEFAULT 0, price_type TEXT NOT NULL DEFAULT 'FIXED', hidden INTEGER NOT NULL DEFAULT 0, category TEXT NOT NULL DEFAULT '', grp TEXT NOT NULL DEFAULT '', seen_at TEXT NOT NULL, gone_at TEXT)",
+  // slot: a website price (lib/menu-live.js menuSlots); ref "" = the owners unlinked it on purpose; auto: linked by name
+  "CREATE TABLE IF NOT EXISTS menu_links (slot TEXT PRIMARY KEY, ref TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)",
+  // key: a dish id, "new:<ref>" (a dish added from Clover) or "ignore:<ref>" (a Clover item that isn't for the website)
+  "CREATE TABLE IF NOT EXISTS menu_edits (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there
@@ -119,6 +129,83 @@ export async function setSetting(env, key, value) {
   const d = await db(env);
   await d.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
     .bind(key, JSON.stringify(value), nowIso()).run();
+}
+
+/* ---------- the menu in Clover, and the owners' links and changes (menu.js) ---------- */
+
+const itemRow = (r) => ({
+  ref: r.ref, kind: r.kind, name: r.name, altName: r.alt_name, price: r.price, priceType: r.price_type,
+  hidden: !!r.hidden, category: r.category, group: r.grp, gone: !!r.gone_at,
+});
+
+/** Every Clover item and modifier seen, gone ones included */
+export async function cloverItems(env) {
+  const d = await db(env);
+  if (!d) return [];
+  const { results } = await d.prepare("SELECT * FROM clover_items ORDER BY kind, name").all();
+  return results.map(itemRow);
+}
+
+/**
+ * Saves the list just read from Clover: writes only what changed, and marks
+ * what isn't there anymore as gone (an item that comes back is un-gone).
+ * Returns { added, changed, gone } counts.
+ */
+export async function saveCloverItems(env, list, now = new Date()) {
+  const d = await db(env);
+  const at = now.toISOString();
+  const old = new Map((await cloverItems(env)).map((r) => [r.ref, r]));
+  const seen = new Set();
+  const writes = [];
+  let added = 0, changed = 0, gone = 0;
+  for (const c of list) {
+    if (seen.has(c.ref)) continue;
+    seen.add(c.ref);
+    const o = old.get(c.ref);
+    const same = o && !o.gone && o.name === c.name && o.altName === c.altName && o.price === c.price && o.priceType === c.priceType && o.hidden === c.hidden && o.category === c.category && o.group === c.group && o.kind === c.kind;
+    if (same) continue;
+    if (o) changed++; else added++;
+    writes.push(d.prepare(
+      "INSERT INTO clover_items (ref, kind, name, alt_name, price, price_type, hidden, category, grp, seen_at, gone_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL) " +
+      "ON CONFLICT(ref) DO UPDATE SET kind = excluded.kind, name = excluded.name, alt_name = excluded.alt_name, price = excluded.price, price_type = excluded.price_type, hidden = excluded.hidden, category = excluded.category, grp = excluded.grp, seen_at = excluded.seen_at, gone_at = NULL",
+    ).bind(c.ref, c.kind, c.name, c.altName, c.price, c.priceType, c.hidden ? 1 : 0, c.category, c.group, at));
+  }
+  for (const o of old.values()) {
+    if (!o.gone && !seen.has(o.ref)) { gone++; writes.push(d.prepare("UPDATE clover_items SET gone_at = ?2 WHERE ref = ?1").bind(o.ref, at)); }
+  }
+  for (let i = 0; i < writes.length; i += 50) await d.batch(writes.slice(i, i + 50));
+  return { added, changed, gone };
+}
+
+/** slot -> { ref, auto } */
+export async function menuLinks(env) {
+  const d = await db(env);
+  if (!d) return new Map();
+  const { results } = await d.prepare("SELECT slot, ref, auto FROM menu_links").all();
+  return new Map(results.map((r) => [r.slot, { ref: r.ref, auto: !!r.auto }]));
+}
+
+export async function setMenuLink(env, slot, ref, auto = false) {
+  const d = await db(env);
+  await d.prepare("INSERT INTO menu_links (slot, ref, auto, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(slot) DO UPDATE SET ref = excluded.ref, auto = excluded.auto, updated_at = excluded.updated_at")
+    .bind(slot, ref, auto ? 1 : 0, nowIso()).run();
+}
+
+/** key -> the change, parsed */
+export async function menuEdits(env) {
+  const d = await db(env);
+  if (!d) return new Map();
+  const { results } = await d.prepare("SELECT key, data FROM menu_edits").all();
+  const out = new Map();
+  for (const r of results) { try { out.set(r.key, JSON.parse(r.data)); } catch { /* ignore a bad row */ } }
+  return out;
+}
+
+/** Saves a change, or removes it (data null) */
+export async function setMenuEdit(env, key, data) {
+  const d = await db(env);
+  if (data == null) await d.prepare("DELETE FROM menu_edits WHERE key = ?1").bind(key).run();
+  else await d.prepare("INSERT INTO menu_edits (key, data, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at").bind(key, JSON.stringify(data), nowIso()).run();
 }
 
 export async function addLog(env, who, action) {

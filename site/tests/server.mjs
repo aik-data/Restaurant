@@ -13,6 +13,7 @@
  *          GET /__clover/pay/<session>: "Pay" sends the Worker Clover's signed payment
  *          notice and returns to the website; "Cancel" returns without paying.
  *          GET /__clover lists what the Worker asked Clover for (checkouts, prints, refunds).
+ *          POST /__clover/menu {"price": {"Chicken Marsala": 2900}, "remove": ["Tiramisu"]} changes the fake Clover menu.
  */
 import http from "node:http";
 import crypto from "node:crypto";
@@ -29,7 +30,27 @@ const pushes = [];
 /* A fake Clover: payment pages, payments, the order printer, refunds and in-store sales */
 const CLOVER_SECRET = "test-webhook-secret";
 let clover;
-const freshClover = () => ({ sessions: {}, n: 0, payments: {}, calls: [] });
+/* The fake Clover menu: exact names (same and different prices), near names ("Chicken Cacciatore",
+   "Fett Alfredo"), a dessert the website has no price for, add-ons as modifiers, an item priced at
+   the register, and items that aren't on the website */
+const MENU = () => ({
+  items: [
+    { id: "I-MARSALA", name: "Chicken Marsala", price: 2800, priceType: "FIXED", categories: { elements: [{ name: "Entrees" }] } },
+    { id: "I-LASAGNA", name: "Bolognese Lasagna", price: 2600, priceType: "FIXED", categories: { elements: [{ name: "Pasta" }] } },
+    { id: "I-CACC", name: "Chicken Cacciatore", price: 2600, priceType: "FIXED", categories: { elements: [{ name: "Entrees" }] } },
+    { id: "I-FETT", name: "Fett Alfredo", price: 2400, priceType: "FIXED", categories: { elements: [{ name: "Pasta" }] } },
+    { id: "I-TIRA", name: "Tiramisu", price: 900, priceType: "FIXED", categories: { elements: [{ name: "Desserts" }] } },
+    { id: "I-CAESAR", name: "Caesar Salad", price: 1400, priceType: "FIXED", categories: { elements: [{ name: "Salads" }] } },
+    { id: "I-GARLIC", name: "Garlic Bread", price: 600, priceType: "FIXED", categories: { elements: [{ name: "Appetizers" }] } },
+    { id: "I-KIDS", name: "Kids Spaghetti", price: 1000, priceType: "FIXED", categories: { elements: [{ name: "Kids" }] } },
+    { id: "I-OPEN", name: "Open Item", price: 0, priceType: "VARIABLE", categories: { elements: [] } },
+  ],
+  groups: [
+    { id: "G-PROTEIN", name: "Add protein", modifiers: { elements: [{ id: "M-CHICKEN", name: "Chicken", price: 700 }, { id: "M-SHRIMP", name: "Shrimp", price: 800 }] } },
+    { id: "G-EGGPLANT", name: "Eggplant extras", modifiers: { elements: [{ id: "M-PASTA", name: "Pasta", price: 500 }] } },
+  ],
+});
+const freshClover = () => ({ sessions: {}, n: 0, payments: {}, calls: [], menu: MENU() });
 clover = freshClover();
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 function fakeClover(u, opts) {
@@ -51,6 +72,8 @@ function fakeClover(u, opts) {
     return json({ elements: Number(u.searchParams.get("offset")) ? [] : [{ id: "STORE1", amount: 5413, taxAmount: 413, tipAmount: 800, result: "SUCCESS" }, ...Object.values(clover.payments)] });
   }
   if (u.pathname === m + "/refunds") return json({ elements: [] });
+  if (u.pathname === m + "/items") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.items });
+  if (u.pathname === m + "/modifier_groups") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.groups });
   if (u.pathname.startsWith(m + "/orders/")) return json({ id: u.pathname.slice(m.length + 8), ...body });
   if (u.pathname === m + "/print_event") return json({ id: "PE1", state: "CREATED" });
   if (u.pathname === "/v1/refunds") return json({ id: "REF1", charge: body.charge, status: "succeeded" });
@@ -144,6 +167,13 @@ http
     }
     if (req.url === "/__mode") {
       env.PICKUP_MODE = JSON.parse(body || "{}").mode === "live" ? "live" : "test";
+      res.writeHead(204);
+      return res.end();
+    }
+    if (req.url === "/__clover/menu" && req.method === "POST") {
+      const change = JSON.parse(body || "{}");
+      for (const it of clover.menu.items) if (change.price && it.name in change.price) it.price = change.price[it.name];
+      clover.menu.items = clover.menu.items.filter((it) => !(change.remove || []).includes(it.name));
       res.writeHead(204);
       return res.end();
     }

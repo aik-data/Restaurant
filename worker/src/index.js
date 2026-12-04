@@ -47,6 +47,7 @@ import { notify, inBackground } from "./push.js";
 import { handlePickup, handleCheckout, handleCloverWebhook, expireCheckouts } from "./pickup-orders.js";
 import { handleKitchen } from "./kitchen.js";
 import { handlePromos, sendPromoEmails } from "./promos.js";
+import { syncMenu } from "./menu.js";
 
 const MAX_BODY = 20000;
 // Catering and event requests from one connection in an hour (each sends two emails)
@@ -416,12 +417,12 @@ async function handleRequest(request, env, origin, ctx) {
  *   POST /clover/webhook  Clover's notice that a customer paid (clover.js, pickup-orders.js)
  *   GET  /pickup/checkout, POST /pickup/checkout/cancel
  *                    the page back from Clover: has the payment come through?
- *   GET  /status     what the kitchen app controls, for the website (live.js)
+ *   GET  /status     what the kitchen app controls, for the website, the menu's Clover prices included (live.js, menu.js)
  *   POST /pickup/promo, /list/join, /list/confirm, /list/unsubscribe
  *                    promo codes at checkout and the email list (promos.js)
  *   /kitchen/...     the Perfetto Kitchen app (kitchen.js)
  * And every 15 minutes (wrangler.toml, [triggers]): promo emails that are due go out (promos.js),
- * and orders nobody paid for give back their pickup times.
+ * orders nobody paid for give back their pickup times, and the menu is read from Clover (menu.js).
  */
 export default {
   async fetch(request, env, ctx) {
@@ -470,6 +471,10 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(sendPromoEmails(env).catch((err) => console.error("Promo emails failed:", err.message)));
     ctx.waitUntil(expireCheckouts(env).catch((err) => console.error("Expiring unpaid checkouts failed:", err.message)));
+    // The Clover menu's prices, for the website (menu.js); skipped until the Clover keys are saved
+    if (env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN) {
+      ctx.waitUntil(syncMenu(env).then((r) => { if (!r.ok) console.error("Reading the Clover menu failed:", r.error); }).catch((err) => console.error("Reading the Clover menu failed:", err.message)));
+    }
   },
 };
 

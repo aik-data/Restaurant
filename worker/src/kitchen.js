@@ -28,6 +28,8 @@
  *   GET  /kitchen/customers?q&filter        -> customers and the email list (owner, promos.js)
  *   GET  /kitchen/customer?id               -> one customer's orders, codes and emails (owner)
  *   GET  /kitchen/promos?q                  -> the thank-you offer, promo emails and codes (owner)
+ *   GET  /kitchen/menu                      -> the website menu and its links to Clover (owner, menu.js)
+ *   POST /kitchen/menu    { action, ... }   -> refresh from Clover, link, edit, add, hide... (owner)
  *   GET  /kitchen/push/key                  -> the key a phone needs to turn notifications on
  *   POST /kitchen/push/subscribe   { subscription }   this phone gets notifications
  *   POST /kitchen/push/unsubscribe { endpoint }       ...and stops
@@ -42,6 +44,7 @@ import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shar
 import { refundPayment, storeSales, checkClover } from "./clover.js";
 import { ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
+import { menuScreen, menuChange } from "./menu.js";
 
 const PASS_DAYS = 180;
 const UNLOCK_MINUTES = 60;
@@ -469,6 +472,24 @@ export async function handleKitchen(request, env, origin, path, ctx) {
   if (path === "/kitchen/clover" && request.method === "GET") {
     if (user.role !== "owner") return respond(403, { error: "Only the owners can see the Clover settings." }, origin);
     return respond(200, { mode: env.PICKUP_MODE === "live" ? "live" : "test", ...(await checkClover(env, DATA.pickup.taxRate)) }, origin);
+  }
+
+  // The website menu and Clover's prices (menu.js): the owners only
+  if (path === "/kitchen/menu") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can change the website menu." }, origin);
+    if (request.method === "GET") return respond(200, await menuScreen(env), origin);
+    if (request.method === "POST") {
+      const body = await readJson(request, 4000);
+      if (!body || typeof body.action !== "string") return respond(400, { error: "Invalid request." }, origin);
+      let done;
+      try {
+        done = await menuChange(env, who, body, refuse);
+      } catch (err) {
+        if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+        throw err;
+      }
+      return respond(200, { ...(await menuScreen(env)), done }, origin);
+    }
   }
 
   if (path === "/kitchen/history" && request.method === "GET") {

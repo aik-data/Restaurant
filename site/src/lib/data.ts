@@ -3,8 +3,10 @@
  * stays plain JavaScript because the email Worker imports it too.
  */
 import { PERFETTO } from "./menu-data.js";
+import { withMenu } from "./menu-live.js";
 
 export type MenuItem = {
+  id?: string; // set once laid out by withMenu (lib/menu-live.js)
   name: string;
   desc: string;
   price: number | null; // null = not confirmed yet, shown as "—"
@@ -65,7 +67,6 @@ export type SiteData = {
   media: {
     hero: (Photo & { alt: string })[];
     dishes: Record<string, Photo>;
-    signature: string[];
     kitchen: Photo;
     catering: Photo;
     cateringTrays: Photo;
@@ -82,4 +83,6 @@ export type SiteData = {
   payment: { title: string; steps: { title: string; text: string }[]; note: string };
 };
 
-export const D = PERFETTO as unknown as SiteData;
+/** The menu as built into the pages: menu-data.js with the wording that carries prices filled in.
+ * The website lays the live menu (Clover's prices, the owners' changes) over it as it loads. */
+export const D = withMenu(PERFETTO, null) as unknown as SiteData;

@@ -2,7 +2,6 @@
 import Layout from "@/layouts/Layout.astro";
 import Hero from "@/components/site/Hero.astro";
 import DishBand from "@/components/site/DishBand.astro";
-import SignatureGallery from "@/components/site/SignatureGallery";
 import MenuBoard from "@/components/site/MenuBoard";
 import Reviews from "@/components/site/Reviews";
 import TraysAccordion from "@/components/site/TraysAccordion";
@@ -28,16 +27,6 @@ const room = await pic("img/hero-room.jpg", [1200], 60);
 const trays = await pic(media.cateringTrays.src, [960, 1600]);
 const events = await pic(media.events.src, [960, 1600, 2400]);
 
-const byName = new Map(D.menu.flatMap((s) => s.items).map((it) => [it.name, it] as const));
-const dishes = await Promise.all(
-  media.signature
-    .filter((name) => media.dishes[name])
-    .map(async (name) => {
-      const it = byName.get(name);
-      const p = await pic(media.dishes[name].src, [480, 800]);
-      return { name, desc: it?.desc ?? "", price: it?.price ?? null, src: p.src, srcset: p.srcset };
-    })
-);
 const photos = Object.fromEntries(
   await Promise.all(Object.entries(media.dishes).map(async ([name, m]) => [name, await pic(m.src, [520])] as const))
 );
@@ -96,8 +85,6 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   </section>
 
   <DishBand items={band} />
-
-  <SignatureGallery client:visible={{ rootMargin: "300px" }} dishes={dishes} menuHref="#menu" />
 
   <!-- THE MENU -->
   <section id="menu" aria-labelledby="menuTitle" class="surface-paper relative py-[clamp(110px,12vw,170px)]">

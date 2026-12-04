@@ -58,5 +58,7 @@ export async function liveStatus(env, now = new Date()) {
     slotLimit: s.slotLimit || 0,
     counts: await slotCounts(env, today, now),
     pickupMode: env.PICKUP_MODE === "live" ? "live" : "test",
+    // Clover's prices and the owners' menu changes, laid over menu-data.js by lib/menu-live.js (menu.js)
+    menu: s.menuOverlay || null,
   };
 }

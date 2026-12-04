@@ -171,6 +171,27 @@ export const fetchPromos = (token: string, q = "") => call<Promos>("GET", `kitch
 export const fetchCustomers = (token: string, q: string, filter: string) =>
   call<Customers>("GET", `kitchen/customers?${new URLSearchParams({ q, filter })}`, undefined, token);
 export const fetchCustomer = (token: string, id: number) => call<CustomerDetail>("GET", `kitchen/customer?id=${id}`, undefined, token);
+/* ---------- the website menu and Clover's prices (worker/src/menu.js) ---------- */
+export type CloverItem = { ref: string; kind: "item" | "modifier"; name: string; altName: string; price: number; priceType: string; hidden: boolean; category: string; group: string; gone: boolean };
+export type MenuSlot = { slot: string; kind: "dish" | "size" | "dishAddOn" | "addOn"; dish: string; label: string; names: string[]; price: number | null; link: { ref: string; auto: boolean } | null };
+export type MenuDishEdit = { name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean };
+export type MenuDish = { id: string; section: string; name: string; desc: string; veg: boolean; favorite: boolean; alcohol: boolean; edit: MenuDishEdit | null };
+export type AddedDish = { ref: string; id: string; section: string; name: string; desc: string; veg?: boolean; favorite?: boolean; hidden?: boolean };
+export type MenuScreen = {
+  ready: boolean;
+  on: boolean;
+  sync: { ok: boolean; error: string; at?: string; tried?: string; items?: number; modifiers?: number } | null;
+  sections: { id: string; title: string }[];
+  dishes: MenuDish[];
+  slots: MenuSlot[];
+  added: AddedDish[];
+  ignored: string[];
+  clover: CloverItem[];
+  done?: string;
+};
+export const fetchMenu = (token: string) => call<MenuScreen>("GET", "kitchen/menu", undefined, token);
+export const menuAct = (token: string, action: Record<string, unknown>) => call<MenuScreen>("POST", "kitchen/menu", action, token);
+
 /** Are the Clover keys saved in Cloudflare, and do they work? (Opens a $1 payment page nobody pays.) */
 export type CloverCheck = {
   mode: "test" | "live"; merchantId: boolean; ecommKey: boolean; apiToken: boolean; webhookSecret: boolean;

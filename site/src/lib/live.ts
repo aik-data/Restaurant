@@ -5,6 +5,11 @@
  */
 import { backendUrl } from "./endpoint";
 
+export type MenuOverlay = {
+  dishes?: Record<string, { price?: number; prices?: Record<string, number>; addOns?: Record<string, number>; name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean }>;
+  addOns?: Record<string, number>;
+  added?: { id: string; section: string; name: string; desc: string; price: number; veg?: boolean; favorite?: boolean }[];
+};
 export type Closure = { id: string; start: string; end?: string; type: "closed" | "hours"; open?: string; close?: string; note?: string };
 export type Live = {
   date: string;
@@ -19,6 +24,8 @@ export type Live = {
   slotLimit: number;
   counts: Record<string, number>;
   pickupMode: "test" | "live";
+  /** Clover's prices and the owners' menu changes, laid over the menu by lib/menu-live.js (null: none yet) */
+  menu?: MenuOverlay | null;
   /** The thank-you offer after a first online order (null when the owners turned it off) */
 };
 

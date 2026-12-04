@@ -233,7 +233,7 @@
    ============================================================ */
 @layer components {
   /* Headlines: words rise from behind a mask.
-     <h2 data-words> in Astro, <SplitWords> in React. */
+     <h2 data-words> in Astro markup. */
   .w { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: 0.1em; margin-bottom: -0.1em; }
   .wi { display: inline-block; transition: transform 1.2s var(--expo); }
   .js [data-words]:not(.is-in) .wi, .js .split-words:not(.is-in) .wi { transform: translateY(105%); }

@@ -4,6 +4,9 @@ import { IconLeaf } from "@tabler/icons-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { D } from "@/lib/data";
+import { loadLive, LIVE_EVENT, type Live } from "@/lib/live";
+import { withMenu } from "@/lib/menu-live.js";
 
 import type { MenuItem as Item, MenuSection as Section } from "@/lib/data";
 
@@ -13,9 +16,19 @@ export type Photo = { src: string; srcset: string };
  * The dinner menu: shadcn Tabs for the sections, a gold ink that slides to the
  * chosen tab, and (with a mouse) the dish photo floats next to the cursor.
  * Every section is in the page HTML, so search engines see the whole menu.
+ * Once the live settings load, Clover's prices and the owners' changes from the
+ * kitchen app's Menu tab are laid over it (lib/menu-live.js).
  */
-export default function MenuBoard({ sections, photos }: { sections: Section[]; photos: Record<string, Photo> }) {
-  const [tab, setTab] = useState(sections[0]?.id ?? "");
+export default function MenuBoard({ sections: built, photos }: { sections: Section[]; photos: Record<string, Photo> }) {
+  const [sections, setSections] = useState(built);
+  useEffect(() => {
+    const apply = (l: Live | null) => { if (l?.menu) setSections(withMenu(D, l.menu).menu as Section[]); };
+    loadLive().then(apply);
+    const onLive = (e: Event) => apply((e as CustomEvent<Live>).detail);
+    window.addEventListener(LIVE_EVENT, onLive);
+    return () => window.removeEventListener(LIVE_EVENT, onLive);
+  }, []);
+  const [tab, setTab] = useState(built[0]?.id ?? "");
   const listRef = useRef<HTMLDivElement>(null);
 
   // Phones: the tab row scrolls sideways; centre the chosen tab in it. Only the row
@@ -68,7 +81,7 @@ export default function MenuBoard({ sections, photos }: { sections: Section[]; p
             </div>
             <ul className="m-0 list-none columns-1 gap-x-[clamp(2.5rem,6vw,5rem)] p-0 min-[901px]:columns-2">
               {s.items.map((it, i) => (
-                <MenuItem key={it.name} item={it} index={i} photo={photos[it.name]} />
+                <MenuItem key={it.id ?? it.name} item={it} index={i} photo={photos[it.name]} />
               ))}
             </ul>
           </TabsContent>

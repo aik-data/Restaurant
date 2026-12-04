@@ -260,6 +260,10 @@ export async function handlePickup(request, env, origin, ctx) {
   if (promo && totals.promoShort > 0) {
     return respond(400, { error: `Your promo code is for orders of ${money(promo.min)} or more. Add ${money(totals.promoShort)} more, or remove the code.`, promo: true }, origin);
   }
+  // A price changed (in Clover, or the owners' menu) since the page worked out the total: show the new one first
+  if (typeof body.expectTotal === "number" && Math.round(body.expectTotal * 100) !== Math.round(totals.total * 100)) {
+    return respond(409, { error: `A price on our menu just changed, so your total is now ${money(totals.total)}. Please check your order and place it again.`, menuChanged: true }, origin);
+  }
 
   const who = clientKey(request);
   if (who && (await recentSends(env, "pickup", who, 60)) >= ORDERS_PER_HOUR) {
