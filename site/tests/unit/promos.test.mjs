@@ -247,7 +247,7 @@ test("joining the list takes a confirmed email; the checkout box puts a customer
   const link = new URL(/https:\/\/\S+\/email\?a=confirm[^\s"]+/.exec(sent[0].text)[0]);
   const c = link.searchParams.get("c"), t = link.searchParams.get("t");
 
-  const [badc] = await call("POST", "/list/confirm", { c, t: t.slice(0, -1) + "x" });
+  const [badc] = await call("POST", "/list/confirm", { c, t: t.slice(0, -1) + (t.endsWith("x") ? "y" : "x") }); // one character off
   assert.equal(badc, 400);
   const [okc, ok] = await call("POST", "/list/confirm", { c, t });
   assert.equal(okc, 200);
