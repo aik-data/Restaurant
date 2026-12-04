@@ -8,12 +8,9 @@
  * (for example, edited and committed on github.com), the site
  * rebuilds and republishes itself in about two minutes.
  *
- *   price: number  -> shown as $12
- *   price: null    -> price not confirmed yet (shown as "—")
- *
- * Menu items and prices come from the restaurant's printed menu
- * (December 2026). Desserts aren't on that menu, so their prices
- * show as "—" until the owners confirm them. All catering prices
+ * The restaurant menu here has no prices: every menu price comes
+ * from Clover (see RESTAURANT MENU below). Menu items come from the
+ * restaurant's printed menu (December 2026). All catering prices
  * are SUGGESTED starting points, worked out from the menu prices
  * (see the notes above packages and trays), for the owners to adjust.
  */
@@ -65,7 +62,7 @@ export const PERFETTO = {
   },
 
   /* ---------------- ONLINE PICKUP ORDERS ----------------
-   * The pickup page offers every dish on the menu that has a price, except
+   * The pickup page offers every dish on the menu that has a price in Clover, except
    * alcohol (alcohol: true). Pickup times run from opening until lastPickup
    * minutes before closing, every slotMinutes, starting leadMinutes from now
    * (the kitchen app's busy mode can make that longer for a night).
@@ -86,22 +83,23 @@ export const PERFETTO = {
     // Entrées and pasta come with a house salad or soup (the customer picks one
     // when they add the dish) and can add chicken or shrimp. A single dish can
     // have its own extras too: pickupAddOns on the dish (Eggplant Parmesan's pasta).
+    // An extra is only offered once it has a price in Clover.
     servedWith: {
       sections: ["entrees", "pasta"],
       sides: ["House salad", "Soup"],
-      addOns: [{ name: "Chicken", price: 6 }, { name: "Shrimp", price: 8 }],
+      addOns: [{ name: "Chicken" }, { name: "Shrimp" }],
     },
   },
 
   /* ---------------- RESTAURANT MENU ----------------
-   * From the printed menu. Wines list glass and bottle prices in `prices`
-   * (shown as "Glass $9 · Bottle $34"); everything else uses `price`.
-   * Once a dish is linked to its Clover item in the kitchen app's Menu tab and
-   * "Prices from Clover" is on, Clover's price replaces the one here (see
-   * lib/menu-live.js); the Menu tab can also change names, descriptions and
-   * tags, hide a dish, or add one from Clover. The prices of the extras
-   * ("Add chicken $6 or shrimp $8", "Add pasta +$5") are written in by the
-   * code, so they always match what's charged.
+   * From the printed menu, without prices: each price comes from the item
+   * it's linked to in Clover (the kitchen app's Menu tab links them; see
+   * lib/menu-live.js). A dish with no Clover price shows without one and
+   * can't be ordered online. Wines list their sizes in `sizes` (each size is
+   * its own Clover item: "Glass $9 · Bottle $34"). The Menu tab also changes
+   * names, descriptions, sections and tags, which page a dish is on, and adds
+   * dishes from Clover. The prices of the extras ("Add chicken $6 or shrimp
+   * $8", "Add pasta +$5") are written in by the code from Clover's prices.
    * favorite: true -> "Favorite" tag. veg: true -> vegetarian leaf (no meat
    * or fish, going by the menu descriptions; owners to confirm). */
   menu: [
@@ -110,10 +108,10 @@ export const PERFETTO = {
       title: "Appetizers",
       subtitle: "Great for sharing",
       items: [
-        { name: "Zucchini Sticks", desc: "Fresh zucchini, hand breaded and fried, with marinara sauce.", price: 13, veg: true },
-        { name: "Breaded Cheese Ravioli", desc: "Served with marinara sauce. Six pieces.", price: 12, favorite: true, veg: true },
-        { name: "Mozzarella Sticks", desc: "Served with marinara sauce. Six pieces.", price: 12, veg: true },
-        { name: "Shrimp Cocktail", desc: "Large shrimp with fresh lemon and cocktail sauce. Six pieces.", price: 16 },
+        { name: "Zucchini Sticks", desc: "Fresh zucchini, hand breaded and fried, with marinara sauce.", veg: true },
+        { name: "Breaded Cheese Ravioli", desc: "Served with marinara sauce. Six pieces.", favorite: true, veg: true },
+        { name: "Mozzarella Sticks", desc: "Served with marinara sauce. Six pieces.", veg: true },
+        { name: "Shrimp Cocktail", desc: "Large shrimp with fresh lemon and cocktail sauce. Six pieces." },
       ],
     },
     {
@@ -121,11 +119,11 @@ export const PERFETTO = {
       title: "Salads",
       subtitle: "Dressings: sweet Italian, ranch, balsamic vinegar, Caesar or blue cheese",
       items: [
-        { name: "Caesar Salad", desc: "Chopped romaine tossed with our homemade Caesar dressing, garlic croutons and grated Parmesan.", price: 14 },
-        { name: "Spinach Salad", desc: "Baby spinach topped with dried cranberries, toasted pecans and Parmesan.", price: 16, veg: true },
-        { name: "Salad Caprese", desc: "Sliced tomato and fresh mozzarella on a bed of mixed greens.", price: 16, veg: true },
-        { name: "Fig and Gorgonzola Salad", desc: "Mixed greens and figs topped with Gorgonzola.", price: 17, veg: true },
-        { name: "House Salad", desc: "Mixed greens topped with tomato and cucumber.", price: 14, veg: true },
+        { name: "Caesar Salad", desc: "Chopped romaine tossed with our homemade Caesar dressing, garlic croutons and grated Parmesan." },
+        { name: "Spinach Salad", desc: "Baby spinach topped with dried cranberries, toasted pecans and Parmesan.", veg: true },
+        { name: "Salad Caprese", desc: "Sliced tomato and fresh mozzarella on a bed of mixed greens.", veg: true },
+        { name: "Fig and Gorgonzola Salad", desc: "Mixed greens and figs topped with Gorgonzola.", veg: true },
+        { name: "House Salad", desc: "Mixed greens topped with tomato and cucumber.", veg: true },
       ],
     },
     {
@@ -133,17 +131,17 @@ export const PERFETTO = {
       title: "Entrées",
       subtitle: "Served with a house salad or soup",
       items: [
-        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella.", price: 25, favorite: true, veg: true, pickupAddOns: [{ name: "Pasta", price: 5 }] },
-        { name: "Lamb Marsala", desc: "Chunks of lamb with fresh mushrooms, onion and Marsala wine.", price: 28 },
-        { name: "Lamb Piccata", desc: "Chunks of lamb in a lemony garlic white wine sauce over pasta.", price: 28 },
-        { name: "Ravioli", desc: "Homemade meat or four-cheese ravioli with marinara or meat sauce.", price: 24 },
-        { name: "Lobster Ravioli", desc: "Homemade, with garlic butter lemon sauce.", price: 28 },
-        { name: "Spinach Ravioli", desc: "With creamy pesto sauce and Parmesan.", price: 27, veg: true },
-        { name: "Chicken Marsala", desc: "Lightly breaded chicken breast sautéed with fresh mushrooms, onion and Marsala wine.", price: 27, favorite: true },
-        { name: "Chicken a la Cacciatore", desc: "Chicken breast with tomato, bell pepper and herbs.", price: 26 },
-        { name: "Chicken Parmesan", desc: "Lightly breaded chicken cutlet baked with mozzarella, Parmesan and marinara sauce.", price: 25, favorite: true },
-        { name: "Chicken Piccata", desc: "Simmered chicken breast with garlic lemon sauce and capers.", price: 26 },
-        { name: "Creamy Spinach Artichoke Chicken", desc: "Baked with our homemade rigatoni, topped with mozzarella and Parmesan.", price: 29 },
+        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella.", favorite: true, veg: true, pickupAddOns: [{ name: "Pasta" }] },
+        { name: "Lamb Marsala", desc: "Chunks of lamb with fresh mushrooms, onion and Marsala wine." },
+        { name: "Lamb Piccata", desc: "Chunks of lamb in a lemony garlic white wine sauce over pasta." },
+        { name: "Ravioli", desc: "Homemade meat or four-cheese ravioli with marinara or meat sauce." },
+        { name: "Lobster Ravioli", desc: "Homemade, with garlic butter lemon sauce." },
+        { name: "Spinach Ravioli", desc: "With creamy pesto sauce and Parmesan.", veg: true },
+        { name: "Chicken Marsala", desc: "Lightly breaded chicken breast sautéed with fresh mushrooms, onion and Marsala wine.", favorite: true },
+        { name: "Chicken a la Cacciatore", desc: "Chicken breast with tomato, bell pepper and herbs." },
+        { name: "Chicken Parmesan", desc: "Lightly breaded chicken cutlet baked with mozzarella, Parmesan and marinara sauce.", favorite: true },
+        { name: "Chicken Piccata", desc: "Simmered chicken breast with garlic lemon sauce and capers." },
+        { name: "Creamy Spinach Artichoke Chicken", desc: "Baked with our homemade rigatoni, topped with mozzarella and Parmesan." },
       ],
     },
     {
@@ -151,17 +149,17 @@ export const PERFETTO = {
       title: "Pasta",
       subtitle: "House-made pasta · Served with a house salad or soup",
       items: [
-        { name: "Tuscan Pasta", desc: "Creamy sun-dried tomato and spinach with pasta, topped with Parmesan.", price: 25, veg: true },
-        { name: "Pasta Bolognese", desc: "Our meat sauce over fresh homemade pasta, with Parmesan.", price: 23 },
-        { name: "Spaghetti Meatball", desc: "Homemade spaghetti with a freshly made Angus beef meatball.", price: 27 },
-        { name: "Italian Sausage", desc: "Italian sausage sautéed with bell pepper and onion.", price: 27 },
-        { name: "Vodka Sausage", desc: "Creamy vodka sauce over pasta, topped with Parmesan.", price: 28 },
-        { name: "Pesto Pasta", desc: "Homemade pesto, topped with fresh tomato, Parmesan and toasted almonds.", price: 22, veg: true },
-        { name: "Fresh Linguine", desc: "House-made linguine tossed in olive oil and a white wine garlic sauce, topped with shredded Parmesan.", price: 21, favorite: true, veg: true },
-        { name: "Fettuccine Alfredo", desc: "House-made fettuccine in our special creamy Alfredo sauce, topped with shredded Parmesan.", price: 24, favorite: true, veg: true },
-        { name: "Veggie Lasagna", desc: "House-made pasta layered with ricotta, spinach, zucchini, marinara and béchamel.", price: 24, veg: true },
-        { name: "Bolognese Lasagna", desc: "House-made pasta layered with seasoned Angus beef, tomato sauce and plenty of mozzarella, ricotta, Romano and Parmesan.", price: 26, favorite: true },
-        { name: "Shrimp Scampi", desc: "Garlic butter lemon sauce over pasta.", price: 28, favorite: true },
+        { name: "Tuscan Pasta", desc: "Creamy sun-dried tomato and spinach with pasta, topped with Parmesan.", veg: true },
+        { name: "Pasta Bolognese", desc: "Our meat sauce over fresh homemade pasta, with Parmesan." },
+        { name: "Spaghetti Meatball", desc: "Homemade spaghetti with a freshly made Angus beef meatball." },
+        { name: "Italian Sausage", desc: "Italian sausage sautéed with bell pepper and onion." },
+        { name: "Vodka Sausage", desc: "Creamy vodka sauce over pasta, topped with Parmesan." },
+        { name: "Pesto Pasta", desc: "Homemade pesto, topped with fresh tomato, Parmesan and toasted almonds.", veg: true },
+        { name: "Fresh Linguine", desc: "House-made linguine tossed in olive oil and a white wine garlic sauce, topped with shredded Parmesan.", favorite: true, veg: true },
+        { name: "Fettuccine Alfredo", desc: "House-made fettuccine in our special creamy Alfredo sauce, topped with shredded Parmesan.", favorite: true, veg: true },
+        { name: "Veggie Lasagna", desc: "House-made pasta layered with ricotta, spinach, zucchini, marinara and béchamel.", veg: true },
+        { name: "Bolognese Lasagna", desc: "House-made pasta layered with seasoned Angus beef, tomato sauce and plenty of mozzarella, ricotta, Romano and Parmesan.", favorite: true },
+        { name: "Shrimp Scampi", desc: "Garlic butter lemon sauce over pasta.", favorite: true },
       ],
     },
     {
@@ -169,8 +167,8 @@ export const PERFETTO = {
       title: "Desserts",
       subtitle: "Ask your server what's on tonight",
       items: [
-        { name: "Tiramisu", desc: "Espresso-soaked ladyfingers and mascarpone cream.", price: null, favorite: true },
-        { name: "Homemade Cannoli", desc: "Crisp shells, sweet ricotta filling.", price: null },
+        { name: "Tiramisu", desc: "Espresso-soaked ladyfingers and mascarpone cream.", favorite: true },
+        { name: "Homemade Cannoli", desc: "Crisp shells, sweet ricotta filling." },
       ],
     },
     {
@@ -178,24 +176,24 @@ export const PERFETTO = {
       title: "Drinks",
       subtitle: "Bottled wines from France and Italy",
       items: [
-        { name: "Mia Dolcea Moscato d'Asti", desc: "Moscato", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }], alcohol: true },
-        { name: "Campagnola Pinot Grigio", desc: "Pinot Grigio", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 32 }], alcohol: true },
-        { name: "Campuget Rosé", desc: "Rosé", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 32 }], alcohol: true },
-        { name: "Poggio Basso Primitivo", desc: "Zinfandel", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }], alcohol: true },
-        { name: "Da Vinci Chianti", desc: "Chianti", price: null, prices: [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }], alcohol: true },
-        { name: "Pinot Noir", desc: "", price: null, prices: [{ label: "Bottle", price: 35 }], alcohol: true },
-        { name: "Château Reynier", desc: "Bordeaux", price: null, prices: [{ label: "Bottle", price: 35 }], alcohol: true },
-        { name: "Red Blend", desc: "", price: null, prices: [{ label: "Bottle", price: 34 }], alcohol: true },
-        { name: "Prosecco", desc: "", price: null, alcohol: true },
-        { name: "House Wine", desc: "Merlot, Cabernet, Chardonnay or White Zinfandel", price: null, prices: [{ label: "Glass", price: 8 }], alcohol: true },
-        { name: "Imported Beer", desc: "Ambrata Amber, Peroni, Blonda Lager or Hefeweizen", price: 8, alcohol: true },
-        { name: "Fresh Cinnamon Iced Tea", desc: "Our house specialty.", price: 5, favorite: true },
-        { name: "Fresh Iced Tea", desc: "", price: 4 },
-        { name: "Fresh Squeezed Lemonade", desc: "", price: 5 },
-        { name: "Soda", desc: "Coke, Diet Coke, Sprite, Root Beer or Orange Soda, by the can.", price: 2 },
-        { name: "Sparkling Water", desc: "", price: 5 },
-        { name: "Bottled Water", desc: "", price: 2 },
-        { name: "Coffee", desc: "", price: 4 },
+        { name: "Mia Dolcea Moscato d'Asti", desc: "Moscato", sizes: ["Glass", "Bottle"], alcohol: true },
+        { name: "Campagnola Pinot Grigio", desc: "Pinot Grigio", sizes: ["Glass", "Bottle"], alcohol: true },
+        { name: "Campuget Rosé", desc: "Rosé", sizes: ["Glass", "Bottle"], alcohol: true },
+        { name: "Poggio Basso Primitivo", desc: "Zinfandel", sizes: ["Glass", "Bottle"], alcohol: true },
+        { name: "Da Vinci Chianti", desc: "Chianti", sizes: ["Glass", "Bottle"], alcohol: true },
+        { name: "Pinot Noir", desc: "", sizes: ["Bottle"], alcohol: true },
+        { name: "Château Reynier", desc: "Bordeaux", sizes: ["Bottle"], alcohol: true },
+        { name: "Red Blend", desc: "", sizes: ["Bottle"], alcohol: true },
+        { name: "Prosecco", desc: "", alcohol: true },
+        { name: "House Wine", desc: "Merlot, Cabernet, Chardonnay or White Zinfandel", sizes: ["Glass"], alcohol: true },
+        { name: "Imported Beer", desc: "Ambrata Amber, Peroni, Blonda Lager or Hefeweizen", alcohol: true },
+        { name: "Fresh Cinnamon Iced Tea", desc: "Our house specialty.", favorite: true },
+        { name: "Fresh Iced Tea", desc: "" },
+        { name: "Fresh Squeezed Lemonade", desc: "" },
+        { name: "Soda", desc: "Coke, Diet Coke, Sprite, Root Beer or Orange Soda, by the can." },
+        { name: "Sparkling Water", desc: "" },
+        { name: "Bottled Water", desc: "" },
+        { name: "Coffee", desc: "" },
       ],
     },
   ],

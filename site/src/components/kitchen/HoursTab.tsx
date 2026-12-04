@@ -23,7 +23,7 @@ function daysText(days: number[]) {
 export default function HoursTab({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
   const { schedule, live, today } = state;
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-4 xl:grid-cols-[minmax(300px,1fr)_minmax(0,2fr)] xl:items-start">
       <Card title="Regular hours">
         <p className="m-0 text-[1rem] text-ink">{daysText(schedule.days)}, {hours(schedule.open, schedule.close)}</p>
         <p className="mt-1 mb-0 text-[0.88rem] text-ink-soft">Online pickup times run until 30 minutes before closing.</p>

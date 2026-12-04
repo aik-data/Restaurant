@@ -203,13 +203,12 @@ export const fetchCustomers = (token: string, q: string, filter: string) =>
 export const fetchCustomer = (token: string, id: number) => call<CustomerDetail>("GET", `kitchen/customer?id=${id}`, undefined, token);
 /* ---------- the website menu and Clover's prices (worker/src/menu.js) ---------- */
 export type CloverItem = { ref: string; kind: "item" | "modifier"; name: string; altName: string; price: number; priceType: string; hidden: boolean; category: string; group: string; gone: boolean };
-export type MenuSlot = { slot: string; kind: "dish" | "size" | "dishAddOn" | "addOn"; dish: string; label: string; names: string[]; price: number | null; link: { ref: string; auto: boolean } | null };
+export type MenuSlot = { slot: string; kind: "dish" | "size" | "dishAddOn" | "addOn"; dish: string; label: string; names: string[]; link: { ref: string; auto: boolean } | null };
 export type MenuDishEdit = { name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean };
 export type MenuDish = { id: string; section: string; name: string; desc: string; veg: boolean; favorite: boolean; alcohol: boolean; edit: MenuDishEdit | null };
 export type AddedDish = { ref: string; id: string; section: string; name: string; desc: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean };
 export type MenuScreen = {
   ready: boolean;
-  on: boolean;
   sync: { ok: boolean; error: string; at?: string; tried?: string; items?: number; modifiers?: number } | null;
   sections: { id: string; title: string }[];
   dishes: MenuDish[];

@@ -1,15 +1,21 @@
 /*
  * The owners' menu, in the Menu tab: every dish as customers see it, by
- * section. Each row shows the price, where the dish shows (the menu page, the
- * pickup page) and what's in stock (available, sold out tonight, out of
- * stock), which can be changed right there. Tapping a dish opens its editor:
- * name, description, section, its price's link to Clover, tags, which pages,
- * and stock. "Print menu" opens the menu as an 11 × 17 page (print-menu.astro).
- * Below the menu: Clover's prices (refresh, the switch, the add-ons) and the
- * Clover items that aren't on the website yet, which open the same editor.
+ * section. Each row shows the price (always Clover's), where the dish shows
+ * (the menu page, the pickup page) and what's in stock (available, sold out
+ * tonight, out of stock), which can be changed right there. Choosing a dish
+ * opens its editor: name, description, section, which Clover item its price
+ * comes from, tags, which pages, and stock. "Print menu" opens the menu as an
+ * 11 × 17 page (print-menu.astro). Also: tonight's special (from MenuTab),
+ * Clover (refresh, how many prices are linked, the add-ons) and the Clover
+ * items that aren't on the website yet, which open the same editor.
+ *
+ * Phones and tablets: one column (the special, the menu, Clover, Clover items
+ * to add), and the editor slides up over it. A computer (1280 px and up): the
+ * menu on the left and the rest on the right, where the editor opens in place
+ * of them, beside the list, so going from dish to dish is one click each.
  * Menu changes go to /kitchen/menu (worker/src/menu.js); stock to /kitchen/action (kitchen.js).
  */
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { IconAlertTriangle, IconCheck, IconChevronDown, IconLeaf, IconLoader2, IconPrinter, IconRefresh, IconSearch, IconStarFilled, IconX } from "@tabler/icons-react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { money } from "@/lib/format";
@@ -17,7 +23,7 @@ import { asset, cn } from "@/lib/utils";
 import { nameScore, suggest } from "@/lib/menu-live.js";
 import { fetchMenu, menuAct, SignedOut, type AddedDish, type CloverItem, type MenuDish, type MenuScreen, type MenuSlot, type State, type Stock, type StockDish } from "./api";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, Choice, fieldClass, Label, Toggle } from "./ui";
+import { Btn, Card, Choice, fieldClass, Label, Toggle, useWide } from "./ui";
 
 export type Say = (kind: "ok" | "err", text: string) => void;
 /** Sends a menu change: "" when it worked, else what went wrong (quiet: no toast for that, the caller shows it) */
@@ -25,34 +31,25 @@ type Act = (action: Record<string, unknown>, quiet?: boolean) => Promise<string>
 
 /* ---------- prices and Clover ---------- */
 
+/** Where a price stands: linked to a Clover item with a price (ok), or why there's no price */
 type Status =
   | { kind: "none" }
   | { kind: "gone" | "noprice"; c: CloverItem }
-  | { kind: "same" | "differs" | "new"; c: CloverItem; cp: number };
+  | { kind: "ok"; c: CloverItem; cp: number };
 
 function statusOf(slot: MenuSlot, byRef: Map<string, CloverItem>): Status {
   const c = slot.link?.ref ? byRef.get(slot.link.ref) : undefined;
   if (!c) return { kind: "none" };
   if (c.gone) return { kind: "gone", c };
   if (c.priceType !== "FIXED" || !(c.price > 0)) return { kind: "noprice", c };
-  const cp = c.price / 100;
-  if (slot.price == null) return { kind: "new", c, cp };
-  return { kind: Math.round(cp * 100) === Math.round(slot.price * 100) ? "same" : "differs", c, cp };
+  return { kind: "ok", c, cp: c.price / 100 };
 }
 const usable = (c?: CloverItem) => !!c && !c.gone && c.priceType === "FIXED" && c.price > 0;
 
-/** The price the website shows for a slot right now */
-function shownPrice(slot: MenuSlot, st: Status, on: boolean) {
-  if (on && (st.kind === "same" || st.kind === "differs" || st.kind === "new")) return st.cp;
-  return slot.price ?? null;
-}
-
 /** What needs the owners' attention about a dish's prices, in a few words ("" for nothing) */
-function problemOf(sts: Status[], on: boolean) {
+function problemOf(sts: Status[]) {
   if (sts.some((s) => s.kind === "gone")) return "Not in Clover anymore";
   if (sts.some((s) => s.kind === "noprice")) return "No set price in Clover";
-  if (!on && sts.some((s) => s.kind === "differs")) return "Clover's price is different";
-  if (!on && sts.some((s) => s.kind === "new")) return "Price only in Clover";
   if (sts.some((s) => s.kind === "none")) return "Not linked to Clover";
   return "";
 }
@@ -104,8 +101,9 @@ const STOCK: { value: Stock; label: string }[] = [
 type Editing = { kind: "dish"; id: string } | { kind: "added"; ref: string } | { kind: "new"; ref: string };
 const keyOf = (e: Editing) => e.kind + ":" + (e.kind === "dish" ? e.id : e.ref);
 
-export default function MenuManager({ state, run, busy, token, onSignedOut, onChanged, say }: {
-  state: State; run: Run; busy: boolean; token: string; onSignedOut: (why: string) => void; onChanged?: () => void; say: Say;
+/** special: the Tonight's special card, placed with the rest */
+export default function MenuManager({ state, run, busy, token, onSignedOut, onChanged, say, special }: {
+  state: State; run: Run; busy: boolean; token: string; onSignedOut: (why: string) => void; onChanged?: () => void; say: Say; special: ReactNode;
 }) {
   const [data, setData] = useState<MenuScreen | null>(null);
   const [loadErr, setLoadErr] = useState("");
@@ -116,6 +114,9 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   // What the editor shows: stays put while it slides away after closing
   const [shown, setShown] = useState<Editing | null>(null);
   useEffect(() => { if (editing) setShown(editing); }, [editing]);
+  // A computer: the editor opens beside the list instead of over it
+  const wide = useWide(1280);
+  const inline = wide && !!editing;
 
   useEffect(() => {
     let alive = true;
@@ -148,9 +149,12 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const byRef = useMemo(() => new Map((data?.clover ?? []).map((c) => [c.ref, c])), [data]);
   if (!data) {
     return (
-      <Card title="Menu">
-        {loadErr ? <p role="alert" className="m-0 text-tomato">{loadErr}</p> : <IconLoader2 className="animate-spin text-ink-soft" size={20} aria-label="Loading" />}
-      </Card>
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,420px)]">
+        <div className="xl:col-start-2">{special}</div>
+        <Card title="Menu" className="xl:col-start-1 xl:row-start-1">
+          {loadErr ? <p role="alert" className="m-0 text-tomato">{loadErr}</p> : <IconLoader2 className="animate-spin text-ink-soft" size={20} aria-label="Loading" />}
+        </Card>
+      </div>
     );
   }
 
@@ -162,13 +166,13 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
       const e = d.edit || {};
       const slots = slotsOf(d.id);
       const price = slots.filter((s) => s.kind === "dish" || s.kind === "size").map((s) => {
-        const p = shownPrice(s, status.get(s.slot)!, data.on);
-        return p == null ? "" : (s.kind === "size" ? s.slot.split("|")[1] + " " : "") + money(p);
+        const st = status.get(s.slot)!;
+        return st.kind !== "ok" ? "" : (s.kind === "size" ? s.slot.split("|")[1] + " " : "") + money(st.cp);
       }).filter(Boolean).join(" · ");
       return {
         key: d.id, kind: "dish", id: d.id, section: e.section || d.section, name: e.name || d.name, desc: e.desc ?? d.desc,
         veg: e.veg ?? d.veg, favorite: e.favorite ?? d.favorite, alcohol: d.alcohol, pages: pagesOf(e),
-        price: price || "No price", problem: problemOf(slots.map((s) => status.get(s.slot)!), data.on), stock: stockById.get(d.id), dish: d,
+        price: price || "No price", problem: problemOf(slots.map((s) => status.get(s.slot)!)), stock: stockById.get(d.id), dish: d,
       };
     }),
     ...data.added.map((a): Row => {
@@ -193,20 +197,30 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const notOnSite = data.clover.filter((c) => c.kind === "item" && !c.gone && !c.hidden && !linkedRefs.has(c.ref) && !addedRefs.has(c.ref) && !ignored.has(c.ref));
 
   const setStock = (r: Row, stock: Stock) => run({ action: "stock", id: r.id, stock });
-  const open = (r: Row) => setEditing(r.kind === "dish" ? { kind: "dish", id: r.id } : { kind: "added", ref: r.key });
+  const targetOf = (r: Row): Editing => (r.kind === "dish" ? { kind: "dish", id: r.id } : { kind: "added", ref: r.key });
+  const open = (r: Row) => setEditing(targetOf(r));
+  const openKey = editing ? keyOf(editing) : "";
+  // The cards beside the menu on a computer (under it on a phone), out of the way while the editor is open there
+  const side = (more = "") => cn("xl:col-start-2", inline && "hidden", more);
+  const editor = (t: Editing, here: boolean) => (
+    <Editor key={keyOf(t)} target={t} rows={rows} data={data} byRef={byRef} status={status} act={act} run={run} working={working || busy} inline={here} onClose={() => setEditing(null)} />
+  );
 
   return (
-    <>
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] xl:grid-rows-[auto_auto_auto_1fr] xl:items-start">
+      <div className={side("xl:row-start-1")}>{special}</div>
+
       <Card
         title="Menu"
-        hint="Everything on your menu, the way customers see it. Tap a dish to change its name, description, section, price, tags and where it shows. Set what's sold out right from the list."
+        hint="Everything on your menu, the way customers see it. Choose a dish to change its name, description, section, price, tags and where it shows. Set what's sold out right from the list."
+        className="xl:col-start-1 xl:row-span-4 xl:row-start-1"
       >
         <div className="mb-4 flex flex-wrap gap-2">
           <a href={asset("print-menu")} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-ink px-5 text-[0.95rem] font-semibold text-cream no-underline hover:bg-ink/90">
             <IconPrinter size={18} stroke={1.7} aria-hidden="true" /> Print menu
           </a>
           {notOnSite.length > 0 && (
-            <a href="#from-clover" className="inline-flex min-h-11 items-center justify-center rounded-full border border-ink/20 bg-white px-5 text-[0.95rem] font-semibold text-ink no-underline hover:border-ink">
+            <a href="#from-clover" onClick={(e) => { if (!inline) return; e.preventDefault(); setEditing(null); requestAnimationFrame(() => document.getElementById("from-clover")?.scrollIntoView()); }} className="inline-flex min-h-11 items-center justify-center rounded-full border border-ink/20 bg-white px-5 text-[0.95rem] font-semibold text-ink no-underline hover:border-ink">
               Add from Clover ({notOnSite.length})
             </a>
           )}
@@ -230,16 +244,18 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
           <div><dt className="inline font-semibold text-ink">Out of stock: </dt><dd className="m-0 inline">off the menu page and the pickup page until you set it back to available.</dd></div>
         </dl>
 
-        <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" aria-label="Show">
-          {([["all", "Every dish", rows.length], ["off", "Sold out", rows.filter(isOff).length], ["look", "Needs a look", rows.filter(needsLook).length]] as const).map(([id, label, n]) => (
-            <button key={id} type="button" role="radio" aria-checked={filter === id} onClick={() => setFilter(id)} className={cn("min-h-10 cursor-pointer rounded-full border border-ink/20 bg-white px-4 text-[0.9rem] font-medium text-ink", filter === id && "border-ink bg-ink text-cream")}>
-              {label} <span className={cn("tabular-nums", filter === id ? "text-cream/70" : "text-ink-soft")}>{n}</span>
-            </button>
-          ))}
-        </div>
-        <div className="relative mb-2">
-          <IconSearch size={18} stroke={1.6} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a dish" aria-label="Find a dish" className={cn(fieldClass, "pl-10")} />
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-3">
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Show">
+            {([["all", "Every dish", rows.length], ["off", "Sold out", rows.filter(isOff).length], ["look", "Needs a look", rows.filter(needsLook).length]] as const).map(([id, label, n]) => (
+              <button key={id} type="button" role="radio" aria-checked={filter === id} onClick={() => setFilter(id)} className={cn("min-h-10 cursor-pointer rounded-full border border-ink/20 bg-white px-4 text-[0.9rem] font-medium text-ink", filter === id && "border-ink bg-ink text-cream")}>
+                {label} <span className={cn("tabular-nums", filter === id ? "text-cream/70" : "text-ink-soft")}>{n}</span>
+              </button>
+            ))}
+          </div>
+          <div className="relative w-full md:w-auto md:min-w-[220px] md:flex-1">
+            <IconSearch size={18} stroke={1.6} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
+            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a dish" aria-label="Find a dish" className={cn(fieldClass, "pl-10")} />
+          </div>
         </div>
 
         {data.sections.map((sec) => {
@@ -249,19 +265,19 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
             <div key={sec.id} className="mt-5">
               <h3 className="m-0 mb-1 font-sans text-[0.76rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">{sec.title}</h3>
               <ul className="m-0 list-none divide-y divide-ink/10 p-0">
-                {list.map((r) => <DishRow key={r.key} r={r} busy={busy} onOpen={() => open(r)} onStock={(s) => setStock(r, s)} />)}
+                {list.map((r) => <DishRow key={r.key} r={r} busy={busy} selected={inline && openKey === keyOf(targetOf(r))} onOpen={() => open(r)} onStock={(s) => setStock(r, s)} />)}
               </ul>
             </div>
           );
         })}
         {!rows.some(visible) && (
-          <p className="mt-4 mb-0 text-ink-soft">{q ? `No dish matches “${q}”.` : filter === "off" ? "Everything is available." : "Nothing needs a look: every price matches Clover."}</p>
+          <p className="mt-4 mb-0 text-ink-soft">{q ? `No dish matches “${q}”.` : filter === "off" ? "Everything is available." : "Nothing needs a look: every price is linked to Clover."}</p>
         )}
       </Card>
 
-      <CloverCard data={data} status={status} byRef={byRef} act={act} working={working} />
+      <CloverCard data={data} status={status} byRef={byRef} act={act} working={working} className={side()} />
 
-      <Card title="In Clover, not on the website" hint="Clover items that aren't on the website. Put the ones customers should see on the menu; mark the rest (open items, extras for servers) as not for the website." className="scroll-mt-28">
+      <Card title="In Clover, not on the website" hint="Clover items that aren't on the website. Put the ones customers should see on the menu; mark the rest (open items, extras for servers) as not for the website." className={side("scroll-mt-28")}>
         <span id="from-clover" className="block scroll-mt-28" />
         {notOnSite.length ? (
           <ul className="m-0 list-none divide-y divide-ink/10 p-0">
@@ -299,30 +315,28 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
         )}
       </Card>
 
-      <Sheet open={!!editing} onOpenChange={(o) => { if (!o) setEditing(null); }}>
-        <SheetContent
-          side="bottom"
-          showCloseButton={false}
-          aria-describedby={undefined}
-          className="max-h-[92dvh] gap-0 overflow-hidden rounded-t-2xl border-0 bg-white p-0 text-ink sm:inset-x-0 sm:bottom-4 sm:mx-auto sm:max-w-[620px] sm:rounded-2xl"
+      {inline && editing && (
+        <div
+          className="sticky top-24 col-start-2 row-span-4 row-start-1 flex max-h-[calc(100dvh-7.5rem)] min-h-0 flex-col self-start overflow-hidden rounded-xl bg-white shadow-[0_1px_0_rgb(28_22_18/.06),0_14px_30px_-24px_rgb(28_22_18/.5)]"
+          onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); }}
         >
-          {shown && (
-            <Editor
-              key={keyOf(shown)}
-              target={shown}
-              rows={rows}
-              data={data}
-              byRef={byRef}
-              status={status}
-              act={act}
-              run={run}
-              working={working || busy}
-              onClose={() => setEditing(null)}
-            />
-          )}
-        </SheetContent>
-      </Sheet>
-    </>
+          {editor(editing, true)}
+        </div>
+      )}
+
+      {!wide && (
+        <Sheet open={!!editing} onOpenChange={(o) => { if (!o) setEditing(null); }}>
+          <SheetContent
+            side="bottom"
+            showCloseButton={false}
+            aria-describedby={undefined}
+            className="max-h-[92dvh] gap-0 overflow-hidden rounded-t-2xl border-0 bg-white p-0 text-ink sm:inset-x-0 sm:bottom-4 sm:mx-auto sm:max-w-[620px] sm:rounded-2xl"
+          >
+            {shown && editor(shown, false)}
+          </SheetContent>
+        </Sheet>
+      )}
+    </div>
   );
 }
 
@@ -336,12 +350,13 @@ function Tags({ veg, favorite, fromClover }: { veg?: boolean; favorite?: boolean
   );
 }
 
-function DishRow({ r, busy, onOpen, onStock }: { r: Row; busy: boolean; onOpen: () => void; onStock: (s: Stock) => void }) {
+/** selected: its editor is open beside the list (a computer) */
+function DishRow({ r, busy, selected, onOpen, onStock }: { r: Row; busy: boolean; selected: boolean; onOpen: () => void; onStock: (s: Stock) => void }) {
   const where = whereOf(r);
   const out = r.stock?.stock === "out";
   return (
-    <li className="flex items-start gap-3 py-3">
-      <button type="button" onClick={onOpen} className="min-w-0 flex-1 cursor-pointer rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold-ink">
+    <li className={cn("flex items-start gap-3 py-3", selected && "-mx-3 rounded-lg bg-gold/15 px-3")}>
+      <button type="button" onClick={onOpen} aria-current={selected || undefined} className="min-w-0 flex-1 cursor-pointer rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold-ink">
         <span className={cn("block text-[1rem] leading-snug font-semibold", out || where === "Hidden" ? "text-ink-soft" : "text-ink")}>
           {r.name}
           <Tags veg={r.veg} favorite={r.favorite} fromClover={r.kind === "added"} />
@@ -385,9 +400,10 @@ function StockSelect({ d, name, busy, onChange }: { d: StockDish; name: string; 
 
 type Words = { name: string; desc: string; section: string; veg: boolean; favorite: boolean; menu: boolean; pickup: boolean };
 
-function Editor({ target, rows, data, byRef, status, act, run, working, onClose }: {
+/** inline: beside the list on a computer, rather than in the sheet that slides up */
+function Editor({ target, rows, data, byRef, status, act, run, working, inline, onClose }: {
   target: Editing; rows: Row[]; data: MenuScreen; byRef: Map<string, CloverItem>; status: Map<string, Status>;
-  act: Act; run: Run; working: boolean; onClose: () => void;
+  act: Act; run: Run; working: boolean; inline: boolean; onClose: () => void;
 }) {
   const row = target.kind === "new" ? undefined : rows.find((r) => (target.kind === "dish" ? r.kind === "dish" && r.id === target.id : r.kind === "added" && r.key === target.ref));
   const clover = target.kind === "new" ? byRef.get(target.ref) : target.kind === "added" ? byRef.get(target.ref) : undefined;
@@ -397,14 +413,17 @@ function Editor({ target, rows, data, byRef, status, act, run, working, onClose 
   const [w, setW] = useState<Words>(init);
   const [stock, setStock] = useState<Stock | undefined>(row?.stock?.stock);
   const [err, setErr] = useState("");
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Beside the list, the dish just chosen gets the focus, so a keyboard or screen reader follows along
+  useEffect(() => { if (inline) heading.current?.focus({ preventScroll: true }); }, [inline]);
   // The toasts sit under the sheet, so what goes wrong in here is said in here
   const actHere: Act = async (action) => { setErr(""); const m = await act(action, true); if (m) setErr(m); return m; };
   const slots = row?.kind === "dish" ? data.slots.filter((s) => s.dish === row.id) : [];
   const alcohol = !!row?.alcohol;
   const one = slots.length === 1 ? slots[0] : undefined;
   const oneSt = one ? status.get(one.slot) : undefined;
-  // One price, none on the website and none coming from Clover: it can't be ordered online yet
-  const noPrice = (!!one && one.kind === "dish" && one.price == null && !(data.on && oneSt && (oneSt.kind === "new" || oneSt.kind === "same" || oneSt.kind === "differs"))) || (!!clover && !usable(clover));
+  // No price from Clover: it can't be ordered online yet
+  const noPrice = (!!one && one.kind === "dish" && oneSt?.kind !== "ok") || (!!clover && !usable(clover));
   const id = "ed-" + keyOf(target).replace(/[^a-z0-9]/gi, "-");
   const title = target.kind === "new" ? `Put ${clover?.name ?? "it"} on the website` : row?.name ?? "Dish";
 
@@ -422,10 +441,14 @@ function Editor({ target, rows, data, byRef, status, act, run, working, onClose 
   }
 
   return (
-    <form onSubmit={save} noValidate className="flex max-h-[92dvh] min-h-0 flex-col">
+    <form onSubmit={save} noValidate data-dish-editor="" aria-labelledby={id + "-title"} className={cn("flex min-h-0 flex-col", inline ? "flex-1" : "max-h-[92dvh]")}>
       <div className="flex items-start justify-between gap-3 border-b border-ink/10 px-5 pt-4 pb-3">
         <div className="min-w-0">
-          <SheetTitle className="m-0 font-sans text-[1.12rem] leading-snug font-semibold text-ink">{title}</SheetTitle>
+          {inline ? (
+            <h2 ref={heading} id={id + "-title"} tabIndex={-1} className="m-0 font-sans text-[1.12rem] leading-snug font-semibold text-ink outline-none">{title}</h2>
+          ) : (
+            <SheetTitle id={id + "-title"} className="m-0 font-sans text-[1.12rem] leading-snug font-semibold text-ink">{title}</SheetTitle>
+          )}
           {row?.kind === "added" && <p className="m-0 text-[0.86rem] text-ink-soft">Added from Clover</p>}
         </div>
         <button type="button" onClick={onClose} className="-mt-1 -mr-2 grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper" aria-label="Close">
@@ -462,14 +485,14 @@ function Editor({ target, rows, data, byRef, status, act, run, working, onClose 
                 <div className="grid gap-2">
                   {slots.map((s) => (
                     <div key={s.slot}>
-                      <SlotLine slot={s} st={status.get(s.slot)!} on={data.on} label={slots.length === 1 ? "" : s.kind === "size" ? s.slot.split("|")[1] : s.label.replace(`${row?.dish?.name ?? ""}: `, "")} />
+                      <SlotLine slot={s} st={status.get(s.slot)!} label={slots.length === 1 ? "" : s.kind === "size" ? s.slot.split("|")[1] : s.label.replace(`${row?.dish?.name ?? ""}: `, "")} />
                       <SlotPicker slot={s} clover={data.clover} byRef={byRef} act={actHere} busy={working} />
                     </div>
                   ))}
                 </div>
               )}
               <p className="m-0 mt-2 text-[0.84rem] leading-snug text-ink-soft">
-                Prices come from Clover: change a price in Clover, then tap Refresh from Clover below the menu.{!data.on && !clover ? " Prices from Clover is off right now, so the website uses its own prices." : ""}
+                Every price comes from Clover. To change one, change it in Clover: the website follows within the hour, or right away with Refresh from Clover.
               </p>
             </Group>
 
@@ -488,7 +511,7 @@ function Editor({ target, rows, data, byRef, status, act, run, working, onClose 
                 ) : (
                   <Toggle
                     label="On the pickup page"
-                    detail={!w.pickup ? "Can't be ordered online." : noPrice ? "Can't be ordered until it has a price: link it to its Clover item and turn on Prices from Clover." : "Can be ordered online for pickup."}
+                    detail={!w.pickup ? "Can't be ordered online." : noPrice ? "Can't be ordered until it has a price: link it to its Clover item under Price." : "Can be ordered online for pickup."}
                     on={w.pickup}
                     onChange={(v) => setW({ ...w, pickup: v })}
                   />
@@ -536,15 +559,16 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 /* ---------- Clover: refresh, the switch, add-ons ---------- */
 
-function CloverCard({ data, status, byRef, act, working }: { data: MenuScreen; status: Map<string, Status>; byRef: Map<string, CloverItem>; act: Act; working: boolean }) {
+function CloverCard({ data, status, byRef, act, working, className }: { data: MenuScreen; status: Map<string, Status>; byRef: Map<string, CloverItem>; act: Act; working: boolean; className?: string }) {
   const count = (k: Status["kind"]) => [...status.values()].filter((s) => s.kind === k).length;
   const linked = data.slots.length - count("none");
   const synced = data.sync?.at;
   const addOnSlots = data.slots.filter((s) => s.kind === "addOn");
   return (
     <Card
+      className={className}
       title="Prices from Clover"
-      hint="Each price on the menu is linked to its item in Clover (in the dish's editor above). With this on, the website charges Clover's price, so a price changed in Clover shows on the website within the hour, or right away with Refresh from Clover."
+      hint="Every price on the website comes from Clover: each dish is linked to its item in Clover (in the dish's editor). Change a price in Clover and the website follows within the hour, or right away with Refresh from Clover. A dish that isn't linked has no price and can't be ordered online."
     >
       {!data.ready && <p className="m-0 mb-3 rounded-lg bg-tomato/10 px-3.5 py-3 text-[0.92rem] text-ink">The Clover merchant ID and API token aren't saved in Cloudflare yet, so the menu can't be read from Clover.</p>}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -556,24 +580,8 @@ function CloverCard({ data, status, byRef, act, working }: { data: MenuScreen; s
       {data.sync && !data.sync.ok && data.sync.error && (
         <p role="alert" className="mt-3 mb-0 rounded-lg bg-tomato/10 px-3.5 py-3 text-[0.92rem] text-ink"><strong className="text-tomato">Last try {ago(data.sync.tried)}:</strong> {data.sync.error}</p>
       )}
-      <div className="mt-3 border-t border-ink/10 pt-2">
-        <Toggle
-          label="Prices from Clover"
-          detail={data.on
-            ? "On: linked dishes cost what they cost in Clover. Dishes that aren't linked keep the website's price."
-            : synced ? "Off: the website uses its own prices. Check the menu above, then turn this on." : "Tap Refresh from Clover first."}
-          on={data.on}
-          disabled={working || (!data.on && !synced)}
-          onChange={(v) => {
-            const differ = count("differs");
-            if (v && differ && !confirm(`${differ} price${differ === 1 ? " is" : "s are"} different in Clover. Turn on prices from Clover anyway? The website will charge Clover's prices.`)) return;
-            act({ action: "switch", on: v });
-          }}
-        />
-      </div>
       <ul className="m-0 mt-3 grid list-none grid-cols-2 gap-2 p-0 text-[0.88rem] max-[420px]:grid-cols-1">
         <Fact n={linked} of={data.slots.length} text="prices linked" />
-        <Fact n={count("differs")} text="different in Clover" warn />
         <Fact n={count("none")} text="not linked" warn />
         <Fact n={count("gone") + count("noprice")} text="Clover problems" warn />
       </ul>
@@ -582,7 +590,7 @@ function CloverCard({ data, status, byRef, act, working }: { data: MenuScreen; s
         <ul className="m-0 list-none divide-y divide-ink/10 p-0">
           {addOnSlots.map((s) => (
             <li key={s.slot} className="py-3">
-              <SlotLine slot={s} st={status.get(s.slot)!} on={data.on} />
+              <SlotLine slot={s} st={status.get(s.slot)!} />
               <SlotPicker slot={s} clover={data.clover} byRef={byRef} act={act} busy={working} />
             </li>
           ))}
@@ -601,17 +609,15 @@ function Fact({ n, of, text, warn }: { n: number; of?: number; text: string; war
 }
 
 /** One price and how it lines up with Clover */
-function SlotLine({ slot, st, on, label }: { slot: MenuSlot; st: Status; on: boolean; label?: string }) {
-  const site = slot.price == null ? "no price" : money(slot.price);
+function SlotLine({ slot, st, label }: { slot: MenuSlot; st: Status; label?: string }) {
   const name = label ?? slot.label;
+  const what = slot.kind === "dish" || slot.kind === "size" ? "can't be ordered online" : "not offered online";
   let line: ReactNode, tone = "text-ink-soft";
   switch (st.kind) {
-    case "none": line = <>Website {site} · not linked to Clover</>; tone = "text-gold-ink"; break;
-    case "same": line = <><IconCheck size={15} stroke={2} className="inline align-[-2px] text-veg" aria-hidden="true" /> {money(st.cp)} · same in Clover ({st.c.name})</>; break;
-    case "differs": line = <>Clover {money(st.cp)} ({st.c.name}) · website {site}{on ? ` · charging ${money(st.cp)}` : ""}</>; tone = "text-gold-ink"; break;
-    case "new": line = <>Clover {money(st.cp)} ({st.c.name}) · no price on the website{on && !slot.label.includes(",") ? " · sold online at Clover's price" : ""}</>; tone = "text-gold-ink"; break;
-    case "gone": line = <><IconAlertTriangle size={15} stroke={1.8} className="inline align-[-2px]" aria-hidden="true" /> {st.c.name} isn't in Clover anymore{on && slot.kind === "dish" ? ": hidden from the website" : ""}</>; tone = "text-tomato"; break;
-    case "noprice": line = <><IconAlertTriangle size={15} stroke={1.8} className="inline align-[-2px]" aria-hidden="true" /> {st.c.name} has no set price in Clover, so the website keeps {site}</>; tone = "text-tomato"; break;
+    case "none": line = <>No price · not linked to Clover, so it {what}</>; tone = "text-gold-ink"; break;
+    case "ok": line = <><IconCheck size={15} stroke={2} className="inline align-[-2px] text-veg" aria-hidden="true" /> <strong className="font-semibold text-ink tabular-nums">{money(st.cp)}</strong> from Clover ({st.c.name})</>; break;
+    case "gone": line = <><IconAlertTriangle size={15} stroke={1.8} className="inline align-[-2px]" aria-hidden="true" /> {st.c.name} isn't in Clover anymore{slot.kind === "dish" ? ", so it's hidden from the website" : ", so it has no price"}</>; tone = "text-tomato"; break;
+    case "noprice": line = <><IconAlertTriangle size={15} stroke={1.8} className="inline align-[-2px]" aria-hidden="true" /> {st.c.name} has no set price in Clover, so it {what}. Give it a price in Clover.</>; tone = "text-tomato"; break;
   }
   return (
     <p className="m-0 text-[0.9rem]">
@@ -656,7 +662,6 @@ function SlotPicker({ slot, clover, byRef, act, busy }: { slot: MenuSlot; clover
         {!picks.length && <li className="text-[0.9rem] text-ink-soft">{q ? "Nothing in Clover by that name." : "No close match in Clover. Search for it above."}</li>}
       </ul>
       <div className="mt-2 flex flex-wrap gap-2">
-        {current && <Btn kind="light" className="min-h-10 px-4 text-[0.88rem]" disabled={busy} onClick={async () => { if (!(await act({ action: "link", slot: slot.slot, ref: "" }))) setOpen(false); }}>Unlink: use the website price</Btn>}
         <Btn kind="ghost" className="min-h-10 px-3 text-[0.88rem]" onClick={() => setOpen(false)}>Never mind</Btn>
       </div>
     </div>

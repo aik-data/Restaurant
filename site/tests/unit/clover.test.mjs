@@ -14,6 +14,7 @@ import { checkoutLines, signatureOk, readNotice, startOfDay, _clearTaxCache } fr
 import { pickupTotals } from "../../src/lib/pickup.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
+import { PRICED } from "../clover-prices.mjs";
 
 const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
 
@@ -137,7 +138,7 @@ async function pay(sessionId, paymentId = "PAY1", { amount, tip = 0, orderId = "
 /* ---------- the pieces ---------- */
 
 test("the payment page lists the dishes with Clover's tax rate, a promo shared out exactly, and the tip untaxed", () => {
-  const live = { date: "2026-12-01", soldOut: [], closures: [] };
+  const live = { date: "2026-12-01", soldOut: [], closures: [], ...PRICED };
   const tax = { id: "TAX825", name: "Sales Tax", rate: 825000 };
   const t = pickupTotals(DATA, live, [{ id: "bolognese-lasagna", qty: 3, side: "Soup" }, { id: "caesar-salad", qty: 1 }], { kind: "amount", value: 7 }, { type: "dollars", value: 5, min: 0 });
   const lines = checkoutLines(t, tax);

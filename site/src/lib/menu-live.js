@@ -2,10 +2,12 @@
  * One menu for the website and Clover: Clover runs the prices, the website
  * runs how the menu looks.
  *
- * menu-data.js has the menu as the website shows it. In the kitchen app's
- * Menu tab, the owners link each dish (each wine's glass and bottle price,
- * and each add-on) to its item in Clover, once. With "Prices from Clover" on,
- * a linked price is whatever Clover says. The Menu tab also changes the words
+ * menu-data.js has the menu as the website shows it, without prices. In the
+ * kitchen app's Menu tab, the owners link each dish (each wine's glass and
+ * bottle, and each add-on) to its item in Clover, once, and the price is
+ * whatever Clover says. A price that isn't linked (or whose Clover item has
+ * no set price) isn't there: the dish shows without a price and can't be
+ * ordered online, and an extra isn't offered. The Menu tab also changes the words
  * (name, description, section, vegetarian and favorite tags), chooses which
  * page each dish shows on (the menu page, the pickup page, both or neither),
  * and adds dishes that are in Clover but not on the website yet.
@@ -13,7 +15,8 @@
  * The backend (worker/src/menu.js) boils all of that down to an "overlay" and
  * sends it with the live settings (GET /status, as live.menu). withMenu() lays
  * it over menu-data.js the same way on the website and on the server, so the
- * price on the page is the price charged.
+ * price on the page is the price charged. Without it (before the live
+ * settings load, or with no backend), there are no prices.
  *
  *   overlay = {
  *     dishes: { "<dish id>": { price?, prices?: { Glass: 9 }, addOns?: { pasta: 5 },
@@ -54,8 +57,9 @@ const baseOf = (data) => data.base || { menu: data.menu, servedWith: data.pickup
 const offPage = (e, page) => !!e.hidden || (page === "menu" && !!e.offMenu) || (page === "pickup" && !!e.offPickup);
 
 /**
- * The menu with the overlay laid over it (or none: then only the wording that
- * carries prices is filled in, "Add chicken $6 or shrimp $8").
+ * The menu with the overlay laid over it: Clover's prices (none without an
+ * overlay), the owners' words and pages, and the wording that carries prices
+ * ("Add chicken $6 or shrimp $8": only the extras that have a price).
  * page: "menu" or "pickup" leaves out the dishes the owners keep off that page;
  * without it, every dish that's on either page is there.
  * Returns the data with `menu` and `pickup.servedWith` replaced; `base` keeps
@@ -65,10 +69,9 @@ export function withMenu(data, overlay, page) {
   const base = baseOf(data);
   const o = overlay && typeof overlay === "object" ? overlay : {};
   const edits = o.dishes || {};
-  const served = base.servedWith && {
-    ...base.servedWith,
-    addOns: (base.servedWith.addOns || []).map((a) => (num(o.addOns?.[slug(a.name)]) ? { ...a, price: o.addOns[slug(a.name)] } : a)),
-  };
+  // Each extra with its Clover price; one without a price isn't offered
+  const priced = (list, prices) => (list || []).filter((a) => num(prices?.[slug(a.name)])).map((a) => ({ name: a.name, price: prices[slug(a.name)] }));
+  const served = base.servedWith && { ...base.servedWith, addOns: priced(base.servedWith.addOns, o.addOns) };
   const sections = base.menu.map((s) => ({ ...s, items: [] }));
   const byId = new Map(sections.map((s) => [s.id, s]));
   for (const s of base.menu) {
@@ -81,9 +84,10 @@ export function withMenu(data, overlay, page) {
       if (typeof e.desc === "string") item.desc = e.desc;
       if (typeof e.veg === "boolean") item.veg = e.veg;
       if (typeof e.favorite === "boolean") item.favorite = e.favorite;
-      if (num(e.price)) item.price = e.price;
-      if (e.prices && it.prices) item.prices = it.prices.map((p) => (num(e.prices[p.label]) ? { ...p, price: e.prices[p.label] } : p));
-      if (it.pickupAddOns) item.pickupAddOns = it.pickupAddOns.map((a) => (num(e.addOns?.[slug(a.name)]) ? { ...a, price: e.addOns[slug(a.name)] } : a));
+      // Prices only from Clover: null (no price) when the overlay has none
+      item.price = num(e.price) ? e.price : null;
+      if (it.sizes) item.prices = it.sizes.filter((l) => num(e.prices?.[l])).map((l) => ({ label: l, price: e.prices[l] }));
+      if (it.pickupAddOns) item.pickupAddOns = priced(it.pickupAddOns, e.addOns);
       (byId.get(e.section) || byId.get(s.id)).items.push(item);
     }
   }
@@ -120,10 +124,11 @@ export function menuPage(data, live) {
 }
 
 /**
- * Every price on the menu that can come from Clover, as the Menu tab lists them:
- *   slot: "chicken-marsala" (a dish), "da-vinci-chianti|Glass" (one of a wine's prices),
+ * Every price on the menu, each from its Clover item, as the Menu tab lists them:
+ *   slot: "chicken-marsala" (a dish), "da-vinci-chianti|Glass" (one of a wine's sizes),
  *         "eggplant-parmesan+pasta" (one dish's extra), "addon:chicken" (the entrée and pasta extras)
- *   names: what it might be called in Clover, for matching
+ *   names: what it might be called in Clover, for matching (a wine's bottle
+ *          may be called just the wine's name)
  */
 export function menuSlots(data) {
   const base = baseOf(data);
@@ -132,18 +137,21 @@ export function menuSlots(data) {
     for (const it of s.items) {
       const id = it.id || slug(it.name);
       const common = { dish: id, section: s.id, dishName: it.name, alcohol: !!it.alcohol };
-      if (it.prices?.length) {
-        for (const p of it.prices) out.push({ ...common, slot: `${id}|${p.label}`, kind: "size", label: `${it.name}, ${p.label.toLowerCase()}`, names: [`${it.name} ${p.label}`, `${p.label} ${it.name}`], price: p.price });
+      if (it.sizes?.length) {
+        for (const l of it.sizes) {
+          const names = [`${it.name} ${l}`, `${l} ${it.name}`, ...(l === "Bottle" ? [it.name] : [])];
+          out.push({ ...common, slot: `${id}|${l}`, kind: "size", label: `${it.name}, ${l.toLowerCase()}`, names });
+        }
       } else {
-        out.push({ ...common, slot: id, kind: "dish", label: it.name, names: [it.name], price: it.price });
+        out.push({ ...common, slot: id, kind: "dish", label: it.name, names: [it.name] });
       }
       for (const a of it.pickupAddOns || []) {
-        out.push({ ...common, slot: `${id}+${slug(a.name)}`, kind: "dishAddOn", label: `${it.name}: add ${a.name.toLowerCase()}`, names: [a.name, `add ${a.name}`, `${it.name} ${a.name}`], price: a.price });
+        out.push({ ...common, slot: `${id}+${slug(a.name)}`, kind: "dishAddOn", label: `${it.name}: add ${a.name.toLowerCase()}`, names: [a.name, `add ${a.name}`, `${it.name} ${a.name}`] });
       }
     }
   }
   for (const a of base.servedWith?.addOns || []) {
-    out.push({ dish: "", section: "", dishName: "", alcohol: false, slot: `addon:${slug(a.name)}`, kind: "addOn", label: `Add ${a.name.toLowerCase()} (entrées and pasta)`, names: [a.name, `add ${a.name}`], price: a.price });
+    out.push({ dish: "", section: "", dishName: "", alcohol: false, slot: `addon:${slug(a.name)}`, kind: "addOn", label: `Add ${a.name.toLowerCase()} (entrées and pasta)`, names: [a.name, `add ${a.name}`] });
   }
   return out;
 }

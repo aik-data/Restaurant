@@ -9,8 +9,9 @@ export type MenuItem = {
   id?: string; // set once laid out by withMenu (lib/menu-live.js)
   name: string;
   desc: string;
-  price: number | null; // null = not confirmed yet, shown as "—"
-  prices?: { label: string; price: number }[]; // wines: glass and bottle
+  price: number | null; // from Clover once laid out by withMenu; null = no price (not linked to Clover, or before the live menu loads)
+  sizes?: string[]; // wines: "Glass", "Bottle" (each its own Clover item)
+  prices?: { label: string; price: number }[]; // wines: the sizes that have a Clover price
   favorite?: boolean;
   veg?: boolean; // vegetarian, marked with a leaf on the menu
   alcohol?: boolean; // left off online pickup orders
@@ -83,6 +84,6 @@ export type SiteData = {
   payment: { title: string; steps: { title: string; text: string }[]; note: string };
 };
 
-/** The menu as built into the pages: menu-data.js with the wording that carries prices filled in.
+/** The menu as built into the pages: menu-data.js, without prices (they all come from Clover).
  * The website lays the live menu (Clover's prices, the owners' changes) over it as it loads. */
 export const D = withMenu(PERFETTO, null) as unknown as SiteData;

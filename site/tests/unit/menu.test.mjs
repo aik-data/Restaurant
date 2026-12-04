@@ -2,19 +2,21 @@
  * One menu, Clover's prices (site/src/lib/menu-live.js and worker/src/menu.js):
  * laying the overlay over the menu, matching names, reading the Clover menu,
  * linking by name, prices from Clover reaching the pickup page and the
- * charge, the owners' changes, and the safety nets (an item gone from
- * Clover, a short read, a price that changed while someone was ordering).
+ * charge (every price comes from Clover: menu-data.js has none), the owners'
+ * changes, and the safety nets (an item gone from Clover, a short read, a
+ * price that changed while someone was ordering, an overlay saved the old way).
  * Against a real (in-memory) database and a fake Clover.
  * Run with: npm run test:unit
  */
 import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../../../worker/src/index.js";
-import { overlayFrom, syncMenu } from "../../../worker/src/menu.js";
+import { OVERLAY_VERSION, overlayFrom, syncMenu } from "../../../worker/src/menu.js";
 import { menuPage, menuSlots, nameScore, suggest, withMenu } from "../../src/lib/menu-live.js";
 import { pickupMenu, pickupTotals, stockList } from "../../src/lib/pickup.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
+import { CLOVER_PRICES } from "../clover-prices.mjs";
 
 const dbTest = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
 const test = nodeTest;
@@ -37,6 +39,7 @@ const freshMenu = () => ({
     { id: "CAESAR", name: "Caesar Salad", price: 1400, priceType: "FIXED" },
     { id: "GARLIC", name: "Garlic Bread", price: 600, priceType: "FIXED", categories: { elements: [{ name: "Appetizers" }] } },
     { id: "KIDS", name: "Kids Spaghetti", price: 1000, priceType: "FIXED" },
+    { id: "PESTO", name: "Pesto Pasta", price: 2200, priceType: "FIXED" },
     { id: "OPEN", name: "Open Item", price: 0, priceType: "VARIABLE" },
     { id: "CHIANTI-G", name: "Da Vinci Chianti Glass", price: 1000, priceType: "FIXED" },
     { id: "OLD", name: "Old Dish", price: 1500, priceType: "FIXED", deleted: true },
@@ -62,7 +65,7 @@ let env;
 beforeEach(() => {
   clover = freshMenu();
   env = {
-    DB: hasSqlite ? fakeD1() : null,
+    DB: hasSqlite ? fakeD1({ prices: false }) : null, // nothing linked or priced until the Clover menu is read
     KITCHEN_PIN: "246810",
     OWNER_PIN: "975310",
     RESEND_API_KEY: "re_test",
@@ -97,13 +100,20 @@ const dish = (data, id) => data.menu.flatMap((s) => s.items).find((it) => it.id 
 
 /* ---------- laying the overlay over the menu ---------- */
 
-test("with no overlay, the wording that carries prices is filled in, once", () => {
-  const d = withMenu(DATA, null);
+test("every price comes from Clover: with no overlay nothing has one; the wording that carries prices follows them, once", () => {
+  const bare = withMenu(DATA, null);
+  assert.ok(bare.menu.every((s) => s.items.every((it) => it.price === null && !it.prices?.length)), "no price without Clover");
+  assert.equal(bare.menu.find((s) => s.id === "entrees").subtitle, "Served with a house salad or soup");
+  assert.doesNotMatch(dish(bare, "eggplant-parmesan").desc, /Add pasta/);
+  const d = withMenu(DATA, CLOVER_PRICES);
   const entrees = d.menu.find((s) => s.id === "entrees");
   assert.equal(entrees.subtitle, "Served with a house salad or soup · Add chicken $6 or shrimp $8");
   assert.match(dish(d, "eggplant-parmesan").desc, /mozzarella\. Add pasta \+\$5\.$/);
+  assert.equal(dish(d, "bolognese-lasagna").price, 26);
+  assert.deepEqual(dish(d, "da-vinci-chianti").prices, [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }]);
+  assert.equal(dish(d, "tiramisu").price, null, "not priced in Clover yet");
   // Laying it again (the website does, over the built-in menu) doesn't add it twice
-  const again = withMenu(d, null);
+  const again = withMenu(d, CLOVER_PRICES);
   assert.equal(again.menu.find((s) => s.id === "entrees").subtitle, entrees.subtitle);
   assert.equal(dish(again, "eggplant-parmesan").desc, dish(d, "eggplant-parmesan").desc);
 });
@@ -126,13 +136,13 @@ test("the overlay changes prices, words and sections, hides dishes and adds new 
   assert.equal(m.desc, "New words.");
   assert.equal(dish(d, "lamb-piccata"), undefined);
   assert.ok(d.menu.find((s) => s.id === "entrees").items.some((it) => it.id === "pesto-pasta" && it.veg === false));
-  assert.deepEqual(dish(d, "da-vinci-chianti").prices, [{ label: "Glass", price: 10 }, { label: "Bottle", price: 34 }]);
+  assert.deepEqual(dish(d, "da-vinci-chianti").prices, [{ label: "Glass", price: 10 }], "the bottle has no Clover price, so none");
   assert.match(dish(d, "eggplant-parmesan").desc, /Add pasta \+\$6\.$/);
-  assert.equal(d.menu.find((s) => s.id === "pasta").subtitle, "House-made pasta · Served with a house salad or soup · Add chicken $7 or shrimp $8");
+  assert.equal(d.menu.find((s) => s.id === "pasta").subtitle, "House-made pasta · Served with a house salad or soup · Add chicken $7", "shrimp has no Clover price, so it isn't offered");
   assert.equal(dish(d, "c-garlic").price, 6);
   // Bad entries in an overlay are left out rather than breaking the menu
   const safe = withMenu(DATA, { dishes: { "caesar-salad": { price: -3 } }, added: [{ id: "x", section: "nope", name: "X", price: 5 }, { id: "y", section: "salads", name: "Y" }] });
-  assert.equal(dish(safe, "caesar-salad").price, 14);
+  assert.equal(dish(safe, "caesar-salad").price, null);
   assert.equal(dish(safe, "x"), undefined);
   assert.equal(dish(safe, "y"), undefined);
 });
@@ -142,7 +152,7 @@ test("the pickup menu and the charge follow live.menu; a cart from before a rena
   const it = pickupMenu(DATA, live).flatMap((s) => s.items).find((x) => x.id === "chicken-marsala");
   assert.equal(it.name, "Marsala");
   assert.equal(it.price, 28);
-  assert.deepEqual(it.addOns.map((a) => [a.id, a.price]), [["chicken", 7], ["shrimp", 8]]);
+  assert.deepEqual(it.addOns.map((a) => [a.id, a.price]), [["chicken", 7]], "shrimp has no Clover price here");
   const t = pickupTotals(DATA, live, [{ id: "chicken-marsala", qty: 2, side: "Soup", addOns: ["chicken"] }], { kind: "none" });
   assert.deepEqual(t.problems, []);
   assert.equal(t.subtotal, 70); // (28 + 7) × 2
@@ -153,8 +163,9 @@ test("the pickup menu and the charge follow live.menu; a cart from before a rena
 });
 
 test("each dish can be on the menu page, the pickup page, both or neither; out of stock is on neither, sold out tonight is marked on the pickup page only", () => {
+  const priced = (id, more) => ({ ...CLOVER_PRICES.dishes[id], ...more });
   const overlay = {
-    dishes: { "caesar-salad": { offPickup: true }, "lamb-piccata": { offMenu: true }, "pesto-pasta": { hidden: true }, tiramisu: { price: 10 } },
+    dishes: { ...CLOVER_PRICES.dishes, "caesar-salad": priced("caesar-salad", { offPickup: true }), "lamb-piccata": priced("lamb-piccata", { offMenu: true }), "pesto-pasta": priced("pesto-pasta", { hidden: true }), tiramisu: { price: 10 } },
     added: [
       { id: "c-choc", section: "desserts", name: "Chocolate Cake", desc: "", price: 9, offMenu: true },
       { id: "c-cheese", section: "desserts", name: "Cheese Cake", desc: "", price: 10 },
@@ -215,10 +226,10 @@ test("matching names: register short forms and small words don't get in the way"
 
 /* ---------- the backend ---------- */
 
-dbTest("reading the Clover menu links exact names by itself; nothing changes prices until the owners turn it on", async () => {
+dbTest("reading the Clover menu links exact names by itself, and the website shows and charges Clover's prices", async () => {
   const r = await syncMenu(env);
   assert.equal(r.ok, true);
-  assert.equal(r.items, 10, "deleted items are left out");
+  assert.equal(r.items, 11, "deleted items are left out");
   assert.equal(r.modifiers, 3);
   const token = await login();
   const [code, screen] = await call("GET", "/kitchen/menu", null, token);
@@ -232,24 +243,14 @@ dbTest("reading the Clover menu links exact names by itself; nothing changes pri
   assert.equal(link("eggplant-parmesan+pasta").ref, "modifier:PASTA");
   assert.equal(link("chicken-a-la-cacciatore"), null, "a near name waits for the owners");
   assert.equal(link("fettuccine-alfredo"), null);
-  assert.equal(screen.on, false);
-  // Off: the website still charges its own prices
-  const live = await status();
-  assert.deepEqual(live.menu, { dishes: {}, addOns: {}, added: [] });
-  const [, placed] = await call("POST", "/pickup", order());
-  assert.equal(placed.subtotal, 33); // 27 + 6
-});
+  assert.equal(screen.on, undefined, "no switch: Clover's prices are always the ones");
+  assert.ok(screen.slots.every((s) => !("price" in s)), "no website prices to show");
 
-dbTest("prices from Clover on: the website shows and charges Clover's prices", async () => {
-  const token = await login();
-  await menuAct(token, { action: "sync" });
-  const [code, screen] = await menuAct(token, { action: "switch", on: true });
-  assert.equal(code, 200);
-  assert.equal(screen.on, true);
-  assert.match(screen.done, /Turned on prices from Clover/);
   const live = await status();
+  assert.equal(live.menu.v, OVERLAY_VERSION);
   assert.equal(live.menu.dishes["chicken-marsala"].price, 28);
   assert.equal(live.menu.dishes.tiramisu.price, 9);
+  assert.equal(live.menu.dishes["da-vinci-chianti"].prices.Glass, 10);
   assert.equal(live.menu.addOns.chicken, 7);
   assert.equal(live.menu.dishes["eggplant-parmesan"].addOns.pasta, 5);
   // The order is charged Clover's prices: 28 + 7
@@ -265,11 +266,29 @@ dbTest("prices from Clover on: the website shows and charges Clover's prices", a
   assert.equal(st.menu.flatMap((s) => s.items).find((i) => i.id === "chicken-marsala").price, 29);
 });
 
+dbTest("a dish that isn't linked to Clover has no price, so it can't be ordered online", async () => {
+  await syncMenu(env);
+  const live = await status();
+  assert.equal(live.menu.dishes["chicken-a-la-cacciatore"]?.price, undefined);
+  assert.ok(!pickupMenu(DATA, live).flatMap((s) => s.items).some((x) => x.id === "chicken-a-la-cacciatore"));
+  assert.ok(menuPage(DATA, live).flatMap((s) => s.items).some((x) => x.id === "chicken-a-la-cacciatore" && x.price === null), "still on the menu page, without a price");
+  const [code, body] = await call("POST", "/pickup", order({ items: [{ id: "chicken-a-la-cacciatore", qty: 1, side: "Soup" }] }));
+  assert.equal(code, 400);
+  assert.match(body.error, /isn't on tonight's menu/);
+});
+
+dbTest("an overlay saved before every price came from Clover is worked out again on the next /status", async () => {
+  await syncMenu(env);
+  await env.DB.prepare("UPDATE settings SET value = ?1 WHERE key = 'menuOverlay'").bind(JSON.stringify({ dishes: {}, addOns: {}, added: [] })).run();
+  const live = await status();
+  assert.equal(live.menu.v, OVERLAY_VERSION);
+  assert.equal(live.menu.dishes["chicken-marsala"].price, 28);
+});
+
 dbTest("a price that changed while someone was ordering: the order isn't charged a different total", async () => {
   const token = await login();
   await menuAct(token, { action: "sync" });
-  await menuAct(token, { action: "switch", on: true });
-  // The page still had the website's $27 (and $6 chicken): 33 + tax
+  // The page was loaded before the price changed in Clover ($27, and $6 chicken): 33 + tax
   const [code, body] = await call("POST", "/pickup", order({ expectTotal: 35.72 }));
   assert.equal(code, 409);
   assert.equal(body.menuChanged, true);
@@ -279,7 +298,6 @@ dbTest("a price that changed while someone was ordering: the order isn't charged
 dbTest("a dish whose Clover item is gone is hidden; a short read from Clover changes nothing; an unreadable menu says why", async () => {
   const token = await login();
   await menuAct(token, { action: "sync" });
-  await menuAct(token, { action: "switch", on: true });
   clover.items = clover.items.filter((i) => i.id !== "MARSALA");
   await syncMenu(env);
   assert.equal((await status()).menu.dishes["chicken-marsala"].hidden, true);
@@ -304,19 +322,21 @@ dbTest("a dish whose Clover item is gone is hidden; a short read from Clover cha
   assert.ok(s2.sync.at, "the last good read is still shown");
 });
 
-dbTest("the owners link, unlink, rename, hide, add from Clover and set items aside", async () => {
+dbTest("the owners link (never unlink), rename, hide, add from Clover and set items aside", async () => {
   const token = await login();
   await menuAct(token, { action: "sync" });
-  await menuAct(token, { action: "switch", on: true });
 
   let [code, s] = await menuAct(token, { action: "link", slot: "chicken-a-la-cacciatore", ref: "item:CACC" });
   assert.equal(code, 200);
   assert.equal(s.done, "Linked Chicken a la Cacciatore to Clover's Chicken Cacciatore ($26)");
-  // Unlinked on purpose: the next read doesn't link it again by name
-  [, s] = await menuAct(token, { action: "link", slot: "bolognese-lasagna", ref: "" });
+  // Every price comes from Clover, so a price can be linked to another item but never unlinked
+  const [cu, unlink] = await menuAct(token, { action: "link", slot: "bolognese-lasagna", ref: "" });
+  assert.equal(cu, 400);
+  assert.match(unlink.error, /Choose the Clover item/);
+  [, s] = await menuAct(token, { action: "link", slot: "bolognese-lasagna", ref: "item:FETT" });
   await syncMenu(env);
   [, s] = await call("GET", "/kitchen/menu", null, token);
-  assert.equal(s.slots.find((x) => x.slot === "bolognese-lasagna").link.ref, "");
+  assert.equal(s.slots.find((x) => x.slot === "bolognese-lasagna").link.ref, "item:FETT", "a link the owners chose stays when the menu is read again");
 
   [code, s] = await menuAct(token, { action: "edit", id: "caesar-salad", name: "Classic Caesar", desc: "Romaine, croutons, Parmesan.", section: "salads", veg: false, favorite: true });
   assert.equal(code, 200);
@@ -367,11 +387,12 @@ dbTest("the owners link, unlink, rename, hide, add from Clover and set items asi
 dbTest("only the owners can see or change the website menu", async () => {
   const kitchen = await login("246810");
   assert.equal((await call("GET", "/kitchen/menu", null, kitchen))[0], 403);
-  assert.equal((await menuAct(kitchen, { action: "switch", on: true }))[0], 403);
+  assert.equal((await menuAct(kitchen, { action: "sync" }))[0], 403);
+  // The old "Prices from Clover" switch is gone: Clover's prices are always the ones
   const owner = await login();
-  const [code, body] = await menuAct(owner, { action: "switch", on: true });
+  const [code, body] = await menuAct(owner, { action: "switch", on: false });
   assert.equal(code, 400);
-  assert.match(body.error, /Refresh from Clover/);
+  assert.match(body.error, /Unknown change/);
 });
 
 test("the overlay leaves out prices Clover can't give: $0, set at the register, or not read yet", () => {
@@ -380,5 +401,5 @@ test("the overlay leaves out prices Clover can't give: $0, set at the register, 
     { ref: "item:A", kind: "item", name: "Chicken Marsala", price: 0, priceType: "FIXED", gone: false },
     { ref: "item:B", kind: "item", name: "Caesar", price: 1500, priceType: "VARIABLE", gone: false },
   ];
-  assert.deepEqual(overlayFrom({ links, clover, edits: new Map(), on: true }), { dishes: {}, addOns: {}, added: [] });
+  assert.deepEqual(overlayFrom({ links, clover, edits: new Map() }), { v: OVERLAY_VERSION, dishes: {}, addOns: {}, added: [] });
 });

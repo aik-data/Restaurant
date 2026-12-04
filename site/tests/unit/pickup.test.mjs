@@ -6,19 +6,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERFETTO as D } from "../../src/lib/menu-data.js";
+import { PRICED } from "../clover-prices.mjs";
 import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, daysText } from "../../src/lib/pickup.js";
 
 const at = (local) => new Date(local + "-08:00");
 const times = (r) => r.slots.map((s) => s.time);
 
 test("pickup menu: priced dishes only, no alcohol, tonight's special first", () => {
-  const menu = pickupMenu(D, { special: { name: "Osso Buco", desc: "Braised veal shank", price: 32 } });
+  const menu = pickupMenu(D, { ...PRICED, special: { name: "Osso Buco", desc: "Braised veal shank", price: 32 } });
   const items = menu.flatMap((s) => s.items);
   assert.equal(menu[0].id, "special");
   assert.equal(items[0].name, "Osso Buco");
   assert.ok(items.some((i) => i.name === "Bolognese Lasagna" && i.price === 26));
   assert.ok(!items.some((i) => /Chianti|Imported Beer|House Wine|Prosecco/.test(i.name)), "no alcohol");
   assert.ok(!items.some((i) => i.name === "Tiramisu"), "no unpriced dishes");
+  // Every price comes from Clover (live.menu): with none, only tonight's special can be ordered
+  assert.deepEqual(pickupMenu(D, { special: { name: "Osso Buco", price: 32 } }).flatMap((s) => s.items).map((i) => i.name), ["Osso Buco"]);
+  assert.match(pickupTotals(D, {}, [{ id: "caesar-salad", qty: 1 }], null).problems[0], /isn't on tonight's menu/);
   assert.ok(items.some((i) => i.name === "Fresh Cinnamon Iced Tea"), "soft drinks stay");
   assert.equal(slug("Chicken a la Cacciatore"), "chicken-a-la-cacciatore");
 });
@@ -76,51 +80,51 @@ test("closures fold into the schedule for the open/closed line", () => {
 });
 
 test("totals: subtotal, 8.25% tax in whole cents, tip, sold-out dishes refused", () => {
-  const r = pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }], { kind: "percent", value: 18 });
+  const r = pickupTotals(D, PRICED, [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }], { kind: "percent", value: 18 });
   assert.deepEqual(r.problems, []);
   assert.equal(r.subtotal, 66);
   assert.equal(r.tax, 5.45);
   assert.equal(r.tip, 11.88);
   assert.equal(r.total, 83.33);
-  assert.equal(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 1, side: "Soup" }], { kind: "amount", value: 5 }).total, 33.15);
-  assert.equal(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 1, side: "Soup" }], { kind: "percent", value: 99 }).tip, 0, "only the offered tip percents");
-  const sold = pickupTotals(D, { soldOut: ["bolognese-lasagna"] }, [{ id: "bolognese-lasagna", qty: 1, side: "Soup" }], null);
+  assert.equal(pickupTotals(D, PRICED, [{ id: "bolognese-lasagna", qty: 1, side: "Soup" }], { kind: "amount", value: 5 }).total, 33.15);
+  assert.equal(pickupTotals(D, PRICED, [{ id: "bolognese-lasagna", qty: 1, side: "Soup" }], { kind: "percent", value: 99 }).tip, 0, "only the offered tip percents");
+  const sold = pickupTotals(D, { ...PRICED, soldOut: ["bolognese-lasagna"] }, [{ id: "bolognese-lasagna", qty: 1, side: "Soup" }], null);
   assert.match(sold.problems[0], /sold out/);
-  assert.match(pickupTotals(D, {}, [{ id: "house-wine", qty: 1 }], null).problems[0], /isn't on tonight's menu/);
-  assert.match(pickupTotals(D, {}, [{ id: "caesar-salad", qty: 0 }], null).problems[0], /between 1 and 20/);
+  assert.match(pickupTotals(D, PRICED, [{ id: "house-wine", qty: 1 }], null).problems[0], /isn't on tonight's menu/);
+  assert.match(pickupTotals(D, PRICED, [{ id: "caesar-salad", qty: 0 }], null).problems[0], /between 1 and 20/);
 });
 
 test("totals: the same dish listed twice counts as one line, so the 20-per-dish limit holds", () => {
-  const twice = pickupTotals(D, {}, [{ id: "caesar-salad", qty: 2 }, { id: "caesar-salad", qty: 3 }], null);
+  const twice = pickupTotals(D, PRICED, [{ id: "caesar-salad", qty: 2 }, { id: "caesar-salad", qty: 3 }], null);
   assert.deepEqual(twice.problems, []);
   assert.deepEqual(twice.lines.map((l) => [l.id, l.qty]), [["caesar-salad", 5]]);
-  assert.match(pickupTotals(D, {}, [{ id: "bolognese-lasagna", qty: 20, side: "Soup" }, { id: "bolognese-lasagna", qty: 20, side: "Soup" }], null).problems[0], /between 1 and 20 of Bolognese Lasagna/);
+  assert.match(pickupTotals(D, PRICED, [{ id: "bolognese-lasagna", qty: 20, side: "Soup" }, { id: "bolognese-lasagna", qty: 20, side: "Soup" }], null).problems[0], /between 1 and 20 of Bolognese Lasagna/);
   const many = Array.from({ length: 60 }, () => ({ id: "caesar-salad", qty: 1 }));
-  assert.match(pickupTotals(D, {}, many, null).problems[0], /between 1 and 20/);
-  assert.match(pickupTotals(D, {}, Array.from({ length: 101 }, () => ({ id: "caesar-salad", qty: 1 })), null).problems[0], /too big/);
+  assert.match(pickupTotals(D, PRICED, many, null).problems[0], /between 1 and 20/);
+  assert.match(pickupTotals(D, PRICED, Array.from({ length: 101 }, () => ({ id: "caesar-salad", qty: 1 })), null).problems[0], /too big/);
 });
 
 test("totals: a tip that rounds to nothing says No tip", () => {
-  const r = pickupTotals(D, {}, [{ id: "caesar-salad", qty: 1 }], { kind: "amount", value: 0.001 });
+  const r = pickupTotals(D, PRICED, [{ id: "caesar-salad", qty: 1 }], { kind: "amount", value: 0.001 });
   assert.equal(r.tip, 0);
   assert.equal(r.tipLabel, "No tip");
-  assert.equal(pickupTotals(D, {}, [{ id: "caesar-salad", qty: 1 }], { kind: "amount", value: 1e9 }).tip, 500, "capped at $500");
+  assert.equal(pickupTotals(D, PRICED, [{ id: "caesar-salad", qty: 1 }], { kind: "amount", value: 1e9 }).tip, 500, "capped at $500");
 });
 
 test("entrées and pasta: salad or soup is required, chicken and shrimp add to the price", () => {
-  const dish = pickupMenu(D, {}).flatMap((s) => s.items).find((i) => i.id === "chicken-marsala");
+  const dish = pickupMenu(D, PRICED).flatMap((s) => s.items).find((i) => i.id === "chicken-marsala");
   assert.deepEqual(dish.sides, ["House salad", "Soup"]);
   assert.deepEqual(dish.addOns.map((a) => [a.id, a.price]), [["chicken", 6], ["shrimp", 8]]);
-  assert.equal(pickupMenu(D, {}).flatMap((s) => s.items).find((i) => i.id === "caesar-salad").sides, undefined, "salads don't come with a side");
-  assert.deepEqual(pickupMenu(D, {}).flatMap((s) => s.items).find((i) => i.id === "eggplant-parmesan").addOns.map((a) => a.id), ["chicken", "shrimp", "pasta"], "a dish's own extras come after the section's");
+  assert.equal(pickupMenu(D, PRICED).flatMap((s) => s.items).find((i) => i.id === "caesar-salad").sides, undefined, "salads don't come with a side");
+  assert.deepEqual(pickupMenu(D, PRICED).flatMap((s) => s.items).find((i) => i.id === "eggplant-parmesan").addOns.map((a) => a.id), ["chicken", "shrimp", "pasta"], "a dish's own extras come after the section's");
 
-  assert.match(pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 1 }], null).problems[0], /Please choose house salad or soup with Chicken Marsala/);
-  assert.match(pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 1, side: "Fries" }], null).problems[0], /house salad or soup/);
-  assert.match(pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["lobster"] }], null).problems[0], /extras you chose for Chicken Marsala/);
-  assert.match(pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: "chicken" }], null).problems[0], /extras/);
-  assert.match(pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["pasta"] }], null).problems[0], /extras/, "pasta is only for the eggplant");
+  assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1 }], null).problems[0], /Please choose house salad or soup with Chicken Marsala/);
+  assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "Fries" }], null).problems[0], /house salad or soup/);
+  assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["lobster"] }], null).problems[0], /extras you chose for Chicken Marsala/);
+  assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: "chicken" }], null).problems[0], /extras/);
+  assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["pasta"] }], null).problems[0], /extras/, "pasta is only for the eggplant");
 
-  const r = pickupTotals(D, {}, [
+  const r = pickupTotals(D, PRICED, [
     { id: "chicken-marsala", qty: 2, side: "Soup", addOns: ["shrimp", "chicken", "shrimp"] },
     { id: "chicken-marsala", qty: 1, side: "House salad" },
     { id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["chicken", "shrimp"] },
@@ -140,9 +144,9 @@ test("entrées and pasta: salad or soup is required, chicken and shrimp add to t
   assert.equal(optionsText(r.lines[2]), "");
   assert.equal(optionsText({ name: "Old order line" }), "", "orders from before options still read fine");
 
-  const over = pickupTotals(D, {}, [{ id: "chicken-marsala", qty: 15, side: "Soup" }, { id: "chicken-marsala", qty: 6, side: "House salad" }], null);
+  const over = pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 15, side: "Soup" }, { id: "chicken-marsala", qty: 6, side: "House salad" }], null);
   assert.deepEqual(over.problems, ["Please choose between 1 and 20 of Chicken Marsala."], "the 20 limit counts every way of ordering a dish, said once");
-  const sold = pickupTotals(D, { soldOut: ["chicken-marsala"] }, [{ id: "chicken-marsala", qty: 1, side: "Soup" }, { id: "chicken-marsala", qty: 1, side: "House salad" }], null);
+  const sold = pickupTotals(D, { ...PRICED, soldOut: ["chicken-marsala"] }, [{ id: "chicken-marsala", qty: 1, side: "Soup" }, { id: "chicken-marsala", qty: 1, side: "House salad" }], null);
   assert.equal(sold.problems.length, 1);
 });
 

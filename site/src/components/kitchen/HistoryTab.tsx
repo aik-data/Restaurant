@@ -120,7 +120,7 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
 
       {data && t && (
         <>
-          <section aria-label="Online totals" className="grid grid-cols-2 gap-3">
+          <section aria-label="Online totals" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             <Stat label="Orders" value={String(t.orders)} />
             <Stat label="Total taken" value={cash(t.total)} big />
             <Stat label="Food" value={cash(t.subtotal)} />

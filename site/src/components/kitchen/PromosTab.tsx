@@ -238,7 +238,7 @@ function EmailsView({ data, openDays, run, busy }: { data: Promos; today: string
   };
 
   return (
-    <>
+    <div className="grid items-start gap-4 xl:grid-cols-2">
       <Card title="New promo email" hint="Goes to people on your email list. With a personal code, each person gets their own: it works once, only with their email address, so it's no use if it's shared.">
         <form onSubmit={send} className="grid gap-4" noValidate>
           <div>
@@ -283,18 +283,20 @@ function EmailsView({ data, openDays, run, busy }: { data: Promos; today: string
         </form>
       </Card>
 
-      <SendingNote data={data} />
+      <div className="grid gap-4">
+        <SendingNote data={data} />
 
-      <Card title="Sent and scheduled">
-        {data.campaigns.length === 0 ? (
-          <p className="m-0 text-ink-soft">No promo emails yet.</p>
-        ) : (
-          <ul className="m-0 grid list-none gap-0 p-0">
-            {data.campaigns.map((c) => <CampaignRow key={c.id} c={c} run={run} busy={busy} onReuse={() => reuse(c)} />)}
-          </ul>
-        )}
-      </Card>
-    </>
+        <Card title="Sent and scheduled">
+          {data.campaigns.length === 0 ? (
+            <p className="m-0 text-ink-soft">No promo emails yet.</p>
+          ) : (
+            <ul className="m-0 grid list-none gap-0 p-0">
+              {data.campaigns.map((c) => <CampaignRow key={c.id} c={c} run={run} busy={busy} onReuse={() => reuse(c)} />)}
+            </ul>
+          )}
+        </Card>
+      </div>
+    </div>
   );
 }
 
@@ -355,7 +357,7 @@ function OfferView({ data, run, busy }: { data: Promos; run: Run; busy: boolean 
   const t = data.thanks;
   const num = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value.replace(/[^\d.]/g, "") });
   return (
-    <>
+    <div className="grid items-start gap-4 xl:grid-cols-2">
       <Card title="Thank-you code after a first order" hint="A day after someone's first online order, they get their own code for their next one. It's how a first order turns into a second. A returning customer (same email or phone) doesn't get another.">
         <Toggle label="Send the thank-you code" detail={o.on ? `On: ${offerLabel({ type: "dollars", value: o.amount })} orders of ${dollars(o.min)}+, good for ${o.days} days, sent ${o.hours} hours after the order` : "Off: no thank-you codes go out"} on={o.on} disabled={busy} onChange={(v) => save(v)} />
         <form onSubmit={(e) => { e.preventDefault(); save(o.on); }} className="mt-4 grid gap-4" noValidate>
@@ -377,7 +379,7 @@ function OfferView({ data, run, busy }: { data: Promos; run: Run; busy: boolean 
           <Stat label="In orders" value={cash(t.revenue)} />
         </dl>
       </Card>
-    </>
+    </div>
   );
 }
 

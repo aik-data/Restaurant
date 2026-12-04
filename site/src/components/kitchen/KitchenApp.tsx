@@ -233,7 +233,9 @@ export default function KitchenApp() {
   if (!ready) return null;
   if (!pass || !active) return <SignIn onIn={(p) => { setPass(p); setPassState(p); setTab("tonight"); }} toast={toast} />;
   const tabs = tabsFor(owner);
-  const wide = tab === "tonight" || tab === "catering";
+  // Narrow tabs stay one readable column on tablets; on a computer every tab has room for two columns
+  const wide = tab === "tonight" || tab === "catering" || tab === "history";
+  const title = TABS.find((t) => t.id === tab)?.label ?? "";
 
   const badges: Partial<Record<Tab, number>> = {
     tonight: state ? state.orders.filter((o) => o.status === "new").length : 0,
@@ -241,11 +243,13 @@ export default function KitchenApp() {
   };
 
   return (
-    <div className="kitchen-screen mx-auto min-h-svh max-w-[1100px] pb-[calc(84px+env(safe-area-inset-bottom))]">
-      <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 px-5 pt-[calc(12px+env(safe-area-inset-top))] pb-3 backdrop-blur">
+    // Phones and tablets: tabs along the bottom. Computers (1024 px and up): tabs down the left side
+    <div className="kitchen-screen mx-auto min-h-svh max-w-[1100px] pb-[calc(84px+env(safe-area-inset-bottom))] lg:max-w-none lg:pb-12 lg:pl-60">
+      <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 px-5 pt-[calc(12px+env(safe-area-inset-top))] pb-3 backdrop-blur md:px-6 lg:px-8 lg:pt-4">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="m-0 font-display text-[1.6rem] leading-none text-ink italic">Perfetto <span className="font-sans text-[0.72rem] font-semibold tracking-[0.2em] text-gold-ink uppercase not-italic">Kitchen</span></h1>
+            <h1 className="m-0 font-display text-[1.6rem] leading-none text-ink italic lg:sr-only">Perfetto <span className="font-sans text-[0.72rem] font-semibold tracking-[0.2em] text-gold-ink uppercase not-italic">Kitchen</span></h1>
+            <p aria-hidden="true" className="m-0 hidden font-display text-[1.9rem] leading-none text-ink lg:block">{title}</p>
             <p className="m-0 mt-1 truncate text-[0.86rem] text-ink-soft">{state ? longDate(state.today) : "Loading…"}{state?.live.pickupMode === "test" && <span className="ml-2 rounded bg-gold-ink px-1.5 py-0.5 text-[0.7rem] font-semibold tracking-[0.08em] text-white uppercase">Test mode</span>}</p>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -271,7 +275,7 @@ export default function KitchenApp() {
         {offline && <p role="alert" className="m-0 mt-3 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.9rem] text-tomato">{offline}</p>}
       </header>
 
-      <main className={cn("px-4 pt-4", !wide && "mx-auto max-w-[720px]")}>
+      <main className={cn("mx-auto px-4 pt-4 md:px-6 lg:px-8 lg:pt-6 xl:max-w-[1360px]", !wide && "max-w-[720px] md:max-w-[768px] lg:max-w-[784px]")}>
         {!state || (state.role === "owner") !== owner ? (
           <p className="mt-16 text-center text-ink-soft">{offline ? "Waiting for the connection…" : "Loading tonight…"}</p>
         ) : tab === "tonight" ? (
@@ -293,28 +297,35 @@ export default function KitchenApp() {
         )}
       </main>
 
-      <nav aria-label="Kitchen app" className="fixed inset-x-0 bottom-0 z-20 border-t border-ink/10 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
-        <ul className="mx-auto m-0 flex max-w-[720px] list-none p-0">
+      <nav aria-label="Kitchen app" className="fixed inset-x-0 bottom-0 z-20 border-t border-ink/10 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:inset-x-auto lg:inset-y-0 lg:left-0 lg:flex lg:w-60 lg:flex-col lg:border-t-0 lg:border-r lg:bg-white lg:pb-0">
+        <p aria-hidden="true" className="m-0 hidden px-7 pt-7 pb-8 font-display text-[1.9rem] leading-none text-ink italic lg:block">
+          Perfetto <span className="mt-1.5 block font-sans text-[0.72rem] font-semibold tracking-[0.22em] text-gold-ink uppercase not-italic">Kitchen</span>
+        </p>
+        <ul className="mx-auto m-0 flex max-w-[720px] list-none p-0 lg:mx-0 lg:max-w-none lg:flex-col lg:gap-1 lg:px-3">
           {tabs.map(({ id, label, Icon }) => (
-            <li key={id} className="flex-1">
+            <li key={id} className="flex-1 lg:flex-none">
               <button
                 type="button"
                 onClick={() => go(id)}
                 aria-current={tab === id ? "page" : undefined}
-                className="relative flex h-[68px] w-full cursor-pointer flex-col items-center justify-center gap-1 text-[0.72rem] font-medium tracking-[-0.01em] text-ink-soft aria-[current=page]:text-ink"
+                className="relative flex h-[68px] w-full cursor-pointer flex-col items-center justify-center gap-1 text-[0.72rem] font-medium tracking-[-0.01em] text-ink-soft aria-[current=page]:text-ink lg:h-12 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-xl lg:px-4 lg:text-[0.98rem] lg:tracking-normal lg:hover:bg-paper lg:hover:text-ink lg:aria-[current=page]:bg-ink lg:aria-[current=page]:text-cream"
               >
-                <Icon size={23} stroke={tab === id ? 2 : 1.5} aria-hidden="true" />
+                <Icon size={23} stroke={tab === id ? 2 : 1.5} aria-hidden="true" className="shrink-0 lg:size-[21px]" />
                 {label}
                 {(badges[id] ?? 0) > 0 && (
-                  <span className="absolute top-2 left-1/2 ml-1.5 grid min-w-5 place-items-center rounded-full bg-tomato px-1.5 text-[0.7rem] leading-5 font-bold text-white" aria-label={`${badges[id]} new`}>{badges[id]}</span>
+                  <span className="absolute top-2 left-1/2 ml-1.5 grid min-w-5 place-items-center rounded-full bg-tomato px-1.5 text-[0.7rem] leading-5 font-bold text-white lg:static lg:ml-auto" aria-label={`${badges[id]} new`}>{badges[id]}</span>
                 )}
               </button>
             </li>
           ))}
         </ul>
+        <p className="m-0 mt-auto hidden px-7 py-6 text-[0.84rem] leading-snug text-ink-soft lg:block">
+          {active.name}
+          <span className="block">{owner ? (unlock ? "Owner view, unlocked" : "Owner") : "Kitchen staff"}</span>
+        </p>
       </nav>
 
-      <ToastView toast={toast} />
+      <ToastView toast={toast} side />
       {unlocking && <OwnerUnlock onClose={() => setUnlocking(false)} onIn={(p) => { setUnlocking(false); setState(null); setUnlock(p); say("ok", "Owner view unlocked"); }} />}
       {printing && <pre id="print-ticket" className="hidden">{printing.join("\n")}</pre>}
     </div>
@@ -377,9 +388,10 @@ function OwnerUnlock({ onClose, onIn }: { onClose: () => void; onIn: (p: Unlock)
   );
 }
 
-function ToastView({ toast }: { toast: Toast }) {
+/** side: centered over the page, beside the tabs down the left on a computer */
+function ToastView({ toast, side }: { toast: Toast; side?: boolean }) {
   return (
-    <div aria-live="polite" className="pointer-events-none fixed inset-x-0 top-[calc(10px+env(safe-area-inset-top))] z-40 flex justify-center px-4">
+    <div aria-live="polite" className={cn("pointer-events-none fixed inset-x-0 top-[calc(10px+env(safe-area-inset-top))] z-40 flex justify-center px-4", side && "lg:pl-64")}>
       {toast && (
         <p
           key={toast.n}

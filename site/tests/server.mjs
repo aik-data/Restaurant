@@ -31,9 +31,9 @@ const pushes = [];
 /* A fake Clover: payment pages, payments, the order printer, refunds and in-store sales */
 const CLOVER_SECRET = "test-webhook-secret";
 let clover;
-/* The fake Clover menu: exact names (same and different prices), near names ("Chicken Cacciatore",
-   "Fett Alfredo"), a dessert the website has no price for, add-ons as modifiers, an item priced at
-   the register, and items that aren't on the website */
+/* The fake Clover menu: exact names, near names ("Chicken Cacciatore", "Fett Alfredo"), add-ons as
+   modifiers, an item priced at the register, and items that aren't on the website. Every website
+   price comes from here once the menu is read; dishes with no item here have none */
 const MENU = () => ({
   items: [
     { id: "I-MARSALA", name: "Chicken Marsala", price: 2800, priceType: "FIXED", categories: { elements: [{ name: "Entrees" }] } },
@@ -44,6 +44,7 @@ const MENU = () => ({
     { id: "I-CAESAR", name: "Caesar Salad", price: 1400, priceType: "FIXED", categories: { elements: [{ name: "Salads" }] } },
     { id: "I-GARLIC", name: "Garlic Bread", price: 600, priceType: "FIXED", categories: { elements: [{ name: "Appetizers" }] } },
     { id: "I-KIDS", name: "Kids Spaghetti", price: 1000, priceType: "FIXED", categories: { elements: [{ name: "Kids" }] } },
+    { id: "I-PESTO", name: "Pesto Pasta", price: 2200, priceType: "FIXED", categories: { elements: [{ name: "Pasta" }] } },
     { id: "I-OPEN", name: "Open Item", price: 0, priceType: "VARIABLE", categories: { elements: [] } },
   ],
   groups: [

@@ -129,17 +129,14 @@ function MenuItem({ item, index, photo }: { item: Item; index: number; photo?: P
             </span>
           )}
         </span>
-        <span className="min-w-4 flex-1 -translate-y-[0.3em] border-b border-dotted border-ink/35" aria-hidden="true" />
-        {item.prices?.length ? (
-          <span className="font-medium whitespace-nowrap tabular-nums">
-            {item.prices.map((p) => `${p.label} ${money(p.price)}`).join(" · ")}
-          </span>
-        ) : item.price != null ? (
-          <span className="font-medium whitespace-nowrap tabular-nums">{money(item.price)}</span>
-        ) : (
-          <span className="text-faint" title="Price to be confirmed">
-            —
-          </span>
+        {/* Prices come from Clover with the live menu; a dish without one (not linked yet, or before it loads) shows none */}
+        {(item.prices?.length || item.price != null) && (
+          <>
+            <span className="min-w-4 flex-1 -translate-y-[0.3em] border-b border-dotted border-ink/35" aria-hidden="true" />
+            <span className="font-medium whitespace-nowrap tabular-nums">
+              {item.prices?.length ? item.prices.map((p) => `${p.label} ${money(p.price)}`).join(" · ") : money(item.price!)}
+            </span>
+          </>
         )}
       </div>
       {item.desc && <p className="mt-1.5 mb-0 max-w-[42ch] text-[0.95rem] text-ink-soft">{item.desc}</p>}

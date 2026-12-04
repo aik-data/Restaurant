@@ -143,7 +143,7 @@ function Totals({ now, before, vs, clover }: { now: SalesTotals; before: SalesTo
   ].filter((p) => p.amount > 0).map((p) => ({ ...p, share: Math.round((p.amount / total) * 100) }));
   if (parts.length) parts[parts.length - 1].share = 100 - parts.slice(0, -1).reduce((n, p) => n + p.share, 0);
   return (
-    <section aria-label="Sales totals" className="grid gap-3">
+    <section aria-label="Sales totals" className="grid gap-3 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
       <div className="rounded-xl bg-ink px-5 py-4 text-cream">
         <p className="m-0 text-[0.76rem] font-semibold tracking-[0.12em] text-gold uppercase">Sales</p>
         <p className="m-0 mt-1 text-[2.6rem] leading-none font-semibold">{usd(now.sales)}</p>
@@ -169,7 +169,7 @@ function Totals({ now, before, vs, clover }: { now: SalesTotals; before: SalesTo
         <Tile label="Refunds" value={now.refunds ? "−" + usd(now.refunds) : "$0"}><Change now={now.refunds} before={before.refunds} vs={vs} upIsGood={false} /></Tile>
         <Tile label="Taken in" value={usd(now.taken)}><Change now={now.taken} before={before.taken} vs={vs} /></Tile>
       </div>
-      <p className="m-0 px-1 text-[0.84rem] leading-snug text-ink-soft">
+      <p className="m-0 px-1 text-[0.84rem] leading-snug text-ink-soft xl:col-span-2">
         Sales are food and drink before tax and tips{now.online.discounts > 0 ? `, after ${cash(now.online.discounts)} in promo codes` : ""}. Checks are checks paid at the restaurant plus online orders. Taken in is sales, tax and tips, less refunds.
         {clover ? " In store is everything Clover took at the restaurant (cards and cash), leaving out the website's orders." : ""}
         {catering > 0 ? " Catering is deposits and payments made through payment links from the Catering tab, on the day they were paid; they aren't counted as checks." : ""} Cancelled and test orders aren't counted.

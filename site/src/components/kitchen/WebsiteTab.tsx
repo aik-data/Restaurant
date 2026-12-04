@@ -27,7 +27,8 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
   state: State; run: Run; busy: boolean; who: string; unlocked: boolean; onSignOut: () => void; token: string; onSignedOut: (why: string) => void;
 }) {
   return (
-    <div className="grid gap-4">
+    // A computer: the cards in two columns, each kept whole
+    <div className="grid gap-4 xl:block xl:columns-2 xl:gap-4 xl:*:mb-4 xl:*:break-inside-avoid">
       <Notice state={state} run={run} busy={busy} />
       <StaffAccess state={state} run={run} busy={busy} />
       <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />

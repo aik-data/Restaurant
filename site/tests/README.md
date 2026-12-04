@@ -22,7 +22,7 @@ the site, and publishes nothing if one fails.
 | `e2e/kitchen.spec.ts` | The kitchen app: orders, history, catering requests, notifications, and changes showing on the website |
 | `e2e/promos.spec.ts` | Promo codes at checkout, joining and leaving the email list, and the owners' Promos tab |
 | `e2e/clover.spec.ts` | Live ordering: paying on (fake) Clover's page and coming back, leaving without paying, cancel and refund, the whole restaurant's sales on the Sales tab, the Clover check, a catering payment link made and emailed from the Catering tab and paid on the /pay page |
-| `e2e/menu.spec.ts` | The owners' Menu tab: reading the (fake) Clover menu, linking a dish in its editor, turning on prices from Clover, putting a Clover item on the website, changing a dish's name, description, section, pages and stock, the pickup page and home menu following, and the printed menu (one 11 × 17 page) |
+| `e2e/menu.spec.ts` | The owners' Menu tab: reading the (fake) Clover menu, linking a dish in its editor (no unlinking: every price comes from Clover), the editor beside the list on a computer, putting a Clover item on the website, changing a dish's name, description, section, pages and stock, the pickup page and home menu following, and the printed menu (one 11 × 17 page) |
 | `e2e/order.spec.ts` | Catering order page: a full order from start to emailed, the saved draft, too-soon dates, boxed lunches capped at the guest count |
 | `e2e/events.spec.ts` | Private event inquiry: checks, emails, the saved draft |
 | `e2e/home.spec.ts` | Hero, pickup-or-catering buttons by time of day, dish band, menu, structured data, phone action bar and menu, packages, magnetic buttons |

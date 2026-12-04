@@ -41,8 +41,9 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut }:
     : { text: "Closed today", tone: "text-ink-soft", dot: "bg-ink/30" };
 
   return (
-    <div className="grid gap-4">
-      <Card>
+    // A computer: tonight's orders on the left; the status, busy, how soon and this phone on the right
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(340px,380px)] xl:grid-rows-[auto_auto_auto_auto_1fr] xl:items-start">
+      <Card className="xl:col-start-2">
         <p className={cn("m-0 flex items-center gap-2.5 text-[1.15rem] font-semibold", headline.tone)}>
           <span className={cn("size-2.5 rounded-full", headline.dot)} aria-hidden="true" />
           {headline.text}
@@ -75,7 +76,7 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut }:
       </Card>
 
       {state.rush && !live.busyMinutes && rushSeen !== state.rush.checks && (
-        <section aria-label="Busy in the restaurant" className="rounded-xl border border-gold-ink/30 bg-[#FBF3E2] px-5 py-4">
+        <section aria-label="Busy in the restaurant" className="rounded-xl border border-gold-ink/30 bg-[#FBF3E2] px-5 py-4 xl:col-start-2">
           <p className="m-0 font-semibold text-ink">Busy in the restaurant</p>
           <p className="mt-1 mb-3 text-[0.95rem] text-ink">{state.rush.checks} checks rung up in Clover in the last {state.rush.minutes} minutes. Give online orders more time tonight?</p>
           <div className="flex flex-wrap gap-2">
@@ -86,7 +87,7 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut }:
         </section>
       )}
 
-      <section aria-labelledby="orders-title">
+      <section aria-labelledby="orders-title" className="@container xl:col-start-1 xl:row-span-5 xl:row-start-1">
         <div className="mt-2 mb-3 flex items-end justify-between gap-3 px-1">
           <h2 id="orders-title" className="m-0 font-display text-[1.8rem] text-ink">Tonight's orders</h2>
           <p className="m-0 text-[0.86rem] text-ink-soft tabular-nums">{state.orders.length}{owner ? ` · ${cash(sales)}` : ` order${state.orders.length === 1 ? "" : "s"}`}</p>
@@ -95,7 +96,7 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut }:
           <Choice label="Show" value={view} onChange={setView} options={[{ value: "todo", label: `To do (${todo.length})` }, { value: "done", label: `Done (${done.length})` }]} />
         </div>
         {shown.length ? (
-          <ol className="m-0 grid list-none items-start gap-3 p-0 min-[900px]:grid-cols-2">
+          <ol className="m-0 grid list-none items-start gap-3 p-0 @min-[700px]:grid-cols-2">
             {shown.map((o) => <OrderCard key={o.id} o={o} owner={owner} run={run} busy={busy} onPrint={onPrint} />)}
           </ol>
         ) : (
@@ -104,7 +105,7 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut }:
           </p>
         )}
       </section>
-      <div className="grid items-start gap-4 min-[900px]:grid-cols-2">
+      <div className="grid items-start gap-4 min-[900px]:grid-cols-2 xl:col-start-2 xl:grid-cols-1">
         <Card title="How soon can orders be ready?" hint={`"As soon as possible" orders and the first pickup time are this far from now. Goes back to normal tomorrow.`}>
           <Choice
             label="Ready in"
@@ -128,7 +129,7 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut }:
         </Card>
         {!owner && <SoldOutTonight state={state} run={run} busy={busy} />}
       </div>
-      <ThisPhone token={token} who={owner ? "" : state.who} onSignOut={onSignOut} />
+      <ThisPhone token={token} who={owner ? "" : state.who} onSignOut={onSignOut} className="xl:col-start-2" />
     </div>
   );
 }
@@ -187,7 +188,7 @@ function SoldOutTonight({ state, run, busy }: { state: State; run: Run; busy: bo
 }
 
 /** Keep the screen on, and notifications: set on each phone (and, for kitchen staff, signing out) */
-function ThisPhone({ token, who, onSignOut }: { token: string; who: string; onSignOut: () => void }) {
+function ThisPhone({ token, who, onSignOut, className }: { token: string; who: string; onSignOut: () => void; className?: string }) {
   const awake = useWakeLock();
   const push = usePush(token);
   const pushText: Record<string, string> = {
@@ -199,7 +200,7 @@ function ThisPhone({ token, who, onSignOut }: { token: string; who: string; onSi
     on: "On. A notification comes for each new order and catering request, even when the app is closed.",
   };
   return (
-    <Card title="On this phone" hint="These are set on each phone separately.">
+    <Card title="On this phone" hint="These are set on each phone separately." className={className}>
       <div className="grid gap-1">
         {awake.supported ? (
           <Toggle

@@ -1,7 +1,7 @@
 /*
- * Menu: tonight's special, then the whole menu (MenuManager.tsx): every dish
- * with its price, where it shows and what's in stock, a full editor for each,
- * Clover's prices, Clover items to add, and Print menu.
+ * Menu: tonight's special and the whole menu (MenuManager.tsx, which lays
+ * them out): every dish with its price, where it shows and what's in stock, a
+ * full editor for each, Clover's prices, Clover items to add, and Print menu.
  */
 import { useState, type FormEvent } from "react";
 import { money } from "@/lib/format";
@@ -15,12 +15,7 @@ import { Btn, Card, fieldClass, Label, Toggle } from "./ui";
 export default function MenuTab({ state, run, busy, token, onSignedOut, onMenuChanged, say }: {
   state: State; run: Run; busy: boolean; token: string; onSignedOut: (why: string) => void; onMenuChanged?: () => void; say: Say;
 }) {
-  return (
-    <div className="grid gap-4">
-      <Special state={state} run={run} busy={busy} />
-      <MenuManager state={state} run={run} busy={busy} token={token} onSignedOut={onSignedOut} onChanged={onMenuChanged} say={say} />
-    </div>
-  );
+  return <MenuManager state={state} run={run} busy={busy} token={token} onSignedOut={onSignedOut} onChanged={onMenuChanged} say={say} special={<Special state={state} run={run} busy={busy} />} />;
 }
 
 function Special({ state, run, busy }: { state: State; run: Run; busy: boolean }) {

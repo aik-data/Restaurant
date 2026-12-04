@@ -2,7 +2,7 @@
  * Building blocks for the Perfetto Kitchen app: big, plain controls that are
  * easy to hit on a phone in a busy kitchen.
  */
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export function Card({ title, hint, children, className, action }: { title?: string; hint?: ReactNode; children: ReactNode; className?: string; action?: ReactNode }) {
@@ -110,3 +110,13 @@ export const shortDate = (ymd: string) =>
 /** "2026-12-24" -> "Thursday, December 24" */
 export const longDate = (ymd: string) =>
   new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+
+/** Whether the screen is at least `px` wide, following it as it changes (a computer's window, a tablet turned) */
+export function useWide(px: number) {
+  const q = `(min-width: ${px}px)`;
+  return useSyncExternalStore(
+    (on) => { const m = window.matchMedia(q); m.addEventListener("change", on); return () => m.removeEventListener("change", on); },
+    () => window.matchMedia(q).matches,
+    () => false
+  );
+}

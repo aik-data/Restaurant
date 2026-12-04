@@ -52,7 +52,8 @@ test("search engines get the menu as structured data", async ({ page }) => {
   expect(ld.hasMenu["@type"]).toBe("Menu");
   const items = ld.hasMenu.hasMenuSection.flatMap((s: { hasMenuItem: unknown[] }) => s.hasMenuItem);
   const lasagna = items.find((i: { name: string }) => i.name === "Bolognese Lasagna");
-  expect(lasagna.offers[0]).toMatchObject({ price: 26, priceCurrency: "USD" });
+  expect(lasagna.description).toBeTruthy();
+  expect(lasagna.offers).toBeUndefined(); // prices come from Clover while the page runs, so the page as built has none
 });
 
 test("leads with pickup while online ordering is open, catering and parties the rest of the time", async ({ page }, info) => {

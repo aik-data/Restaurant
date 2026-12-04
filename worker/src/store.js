@@ -67,7 +67,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS checkouts_open ON checkouts (status, pickup_date)",
   // ref: "item:<Clover id>" or "modifier:<Clover id>"; price in cents; price_type FIXED, VARIABLE or PER_UNIT
   "CREATE TABLE IF NOT EXISTS clover_items (ref TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, alt_name TEXT NOT NULL DEFAULT '', price INTEGER NOT NULL DEFAULT 0, price_type TEXT NOT NULL DEFAULT 'FIXED', hidden INTEGER NOT NULL DEFAULT 0, category TEXT NOT NULL DEFAULT '', grp TEXT NOT NULL DEFAULT '', seen_at TEXT NOT NULL, gone_at TEXT)",
-  // slot: a website price (lib/menu-live.js menuSlots); ref "" = the owners unlinked it on purpose; auto: linked by name
+  // slot: a website price (lib/menu-live.js menuSlots); ref "" (left from before every price came from Clover) counts as not linked; auto: linked by name
   "CREATE TABLE IF NOT EXISTS menu_links (slot TEXT PRIMARY KEY, ref TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)",
   // key: a dish id, "new:<ref>" (a dish added from Clover) or "ignore:<ref>" (a Clover item that isn't for the website)
   "CREATE TABLE IF NOT EXISTS menu_edits (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)",

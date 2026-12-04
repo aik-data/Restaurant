@@ -11,6 +11,7 @@ import { normalizeCode, prettyCode, tehachapiIso, emailBudget, nextClosedSend } 
 import { pickupTotals, promoText } from "../../src/lib/pickup.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
+import { PRICED } from "../clover-prices.mjs";
 
 const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
 
@@ -92,7 +93,7 @@ test("promo emails go out the next closed day at 10 AM, or right away on a close
 });
 
 test("a promo comes off the food before tax; the tip is on the food before the discount", () => {
-  const live = { date: "2026-12-01", soldOut: [], closures: [] };
+  const live = { date: "2026-12-01", soldOut: [], closures: [], ...PRICED };
   const items = order().items;
   const tip = { kind: "percent", value: 18 };
   const t = pickupTotals(DATA, live, items, tip, { type: "dollars", value: 5, min: 30 });

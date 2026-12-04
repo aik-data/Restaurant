@@ -432,7 +432,14 @@ export default function PickupOrder() {
             {msg?.cause === "items" && (
               <p className="mb-3 rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3 text-[0.95rem] text-ink">Add at least one dish to your order first.</p>
             )}
-            <MenuPager menu={menu} cart={cart} onQty={setQty} onPick={setPicking} />
+            {/* Every price comes from Clover, so the dishes come with tonight's status (the page as built has none) */}
+            {menu.length ? (
+              <MenuPager menu={menu} cart={cart} onQty={setQty} onPick={setPicking} />
+            ) : (
+              <p role="status" className="rounded-md border border-ink/15 bg-white px-4 py-8 text-center text-ink-soft">
+                {loaded ? <>We couldn't load tonight's menu. Please call <a className="font-semibold text-ink underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a> to order.</> : "Loading tonight's menu…"}
+              </p>
+            )}
             <OptionsSheet it={picking} cart={cart} onClose={() => setPicking(null)} onAdd={addLine} />
           </Section>
 
@@ -648,7 +655,7 @@ function MenuPager({ menu, cart, onQty, onPick }: { menu: MenuSection[]; cart: R
   const ids = menu.map((s) => s.id).join();
   useLayoutEffect(() => {
     let i = menu.findIndex((s) => s.id === shownId.current);
-    if (i < 0) i = Math.min(at.current, count - 1);
+    if (i < 0) i = Math.max(0, Math.min(at.current, count - 1));
     if (i !== at.current) { at.current = i; setActive(i); }
     place(i, 0);
     shownId.current = menu[i]?.id;

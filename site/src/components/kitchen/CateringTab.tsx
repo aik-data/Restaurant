@@ -45,7 +45,7 @@ export default function CateringTab({ state, run, busy }: { state: State; run: R
   const shown = view === "open" ? open : done;
   const fresh = open.filter((r) => r.status === "new").length;
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(340px,380px)] xl:items-start">
       <section aria-labelledby="requests-title">
         <div className="mt-2 mb-3 flex items-end justify-between gap-3 px-1">
           <h2 id="requests-title" className="m-0 font-display text-[1.8rem] text-ink">Catering & events</h2>

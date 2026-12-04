@@ -1,9 +1,11 @@
 /*
  * One menu, Clover's prices: the owners read the Clover menu (the test
- * Worker's fake Clover, tests/server.mjs), link a dish by hand, turn on prices
- * from Clover, put a Clover item on the website, and the pickup page and the
- * home page menu show Clover's prices. Each dish's editor (a sheet over the
- * Menu tab) sets its words and pages; Print menu makes the 11 × 17 page.
+ * Worker's fake Clover, tests/server.mjs), link a dish by hand (a price can
+ * only ever come from Clover, so there's no unlinking), put a Clover item on
+ * the website, and the pickup page and the home page menu show Clover's
+ * prices. Each dish's editor (a sheet over the Menu tab on a phone, beside
+ * the list on a computer) sets its words and pages; Print menu makes the
+ * 11 × 17 page.
  */
 import type { Page } from "@playwright/test";
 import { test, expect, resetEmails, setNow, WORKER } from "./helpers";
@@ -21,7 +23,7 @@ async function signIn(page: Page) {
   await expect(page.getByText("Taking online orders")).toBeVisible();
 }
 
-test("the owners link the menu to Clover, and the website shows Clover's prices", async ({ page }) => {
+test("the owners link the menu to Clover, and the website shows Clover's prices", async ({ page }, info) => {
   await resetEmails();
   await setNow(page);
   await signIn(page);
@@ -30,29 +32,37 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   const prices = card(page, "Prices from Clover");
   await expect(prices).toContainText("Not read from Clover yet.");
   await prices.getByRole("button", { name: "Refresh from Clover" }).click();
-  await saved(page, "Refreshed the menu from Clover (9 items)");
-  await expect(prices).toContainText("2 different in Clover"); // Chicken Marsala $28, chicken add-on $7
+  await saved(page, "Refreshed the menu from Clover (10 items)");
+  await expect(prices.getByRole("switch")).toHaveCount(0); // no switch: Clover's prices are always the ones
 
-  // Exact names linked themselves; a near name is linked by hand from the suggestions, in the dish's editor
+  // Exact names linked themselves, with Clover's price; a near name is linked by hand from the suggestions, in the dish's editor
   const menu = card(page, "Menu");
-  const editor = page.getByRole("dialog");
-  await expect(menu.getByRole("listitem").filter({ hasText: "Chicken Marsala" }).first()).toContainText("Clover's price is different");
+  const editor = page.locator("[data-dish-editor]");
+  await expect(menu.getByRole("listitem").filter({ hasText: "Chicken Marsala" }).first()).toContainText("$28");
   await menu.getByRole("button", { name: /^Chicken Marsala/ }).click();
-  await expect(editor.getByText(/Clover \$28 \(Chicken Marsala\) · website \$27/)).toBeVisible();
+  await expect(editor.getByText("$28 from Clover (Chicken Marsala)")).toBeVisible();
+  if (info.project.name === "desktop") {
+    // On a computer the editor opens beside the list, in place of the cards on the right, with the dish marked in the list
+    await expect(menu.getByRole("button", { name: /^Chicken Marsala/ })).toHaveAttribute("aria-current", "true");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(prices).toBeHidden();
+  }
   await editor.getByRole("button", { name: "Never mind" }).click();
   await expect(editor).toHaveCount(0);
-  await expect(menu.getByRole("listitem").filter({ hasText: "Chicken a la Cacciatore" })).toContainText("Not linked to Clover");
+  const cacc = menu.getByRole("listitem").filter({ hasText: "Chicken a la Cacciatore" });
+  await expect(cacc).toContainText("No price");
+  await expect(cacc).toContainText("Not linked to Clover");
   await menu.getByRole("button", { name: /^Chicken a la Cacciatore/ }).click();
+  await expect(editor).toContainText("can't be ordered online");
   await editor.getByRole("button", { name: "Link to a Clover item" }).click();
   await editor.getByRole("button", { name: /^Chicken Cacciatore · Entrees \$26/ }).click();
-  await expect(editor).toContainText("$26 · same in Clover (Chicken Cacciatore)");
+  await expect(editor).toContainText("$26 from Clover (Chicken Cacciatore)");
+  // Linked to another Clover item, never back to a website price
+  await editor.getByRole("button", { name: "Change the Clover item" }).click();
+  await expect(editor.getByRole("button", { name: /Unlink|website price/ })).toHaveCount(0);
   await editor.getByRole("button", { name: "Close" }).click();
-  await expect(menu.getByRole("listitem").filter({ hasText: "Chicken a la Cacciatore" })).not.toContainText("Not linked");
-
-  // Turning prices from Clover on asks first, since two prices differ
-  page.once("dialog", (d) => { expect(d.message()).toContain("2 prices are different in Clover"); d.accept(); });
-  await prices.getByRole("switch", { name: /Prices from Clover/ }).click();
-  await saved(page, "Turned on prices from Clover");
+  await expect(cacc).toContainText("$26");
+  await expect(cacc).not.toContainText("Not linked");
 
   // A Clover item that isn't on the website yet
   const extra = card(page, "In Clover, not on the website");
@@ -102,6 +112,7 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await page.getByRole("tab", { name: /^Appetizers/ }).click();
   await expect(page.locator("p", { hasText: "Garlic Bread" }).first()).toContainText("$6");
   await expect(page.getByRole("button", { name: "Add Garlic Bread" })).toBeVisible();
+  await expect(page.locator("#pm-entrees")).not.toContainText("Lamb Piccata"); // not in Clover, so no price
   await page.getByRole("tab", { name: /^Pasta/ }).click();
   await expect(page.locator("#pm-pasta")).not.toContainText("Pesto Pasta");
 

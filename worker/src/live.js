@@ -12,6 +12,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { tehachapiNow } from "../../site/src/lib/pickup.js";
+import { menuOverlay } from "./menu.js";
 import { getSettings, slotCounts } from "./store.js";
 
 /** The home page notice: the kitchen app's once it has set one, else menu-data.js's */
@@ -55,6 +56,6 @@ export async function liveStatus(env, now = new Date()) {
     counts: await slotCounts(env, today, now),
     pickupMode: env.PICKUP_MODE === "live" ? "live" : "test",
     // Clover's prices and the owners' menu changes, laid over menu-data.js by lib/menu-live.js (menu.js)
-    menu: s.menuOverlay || null,
+    menu: await menuOverlay(env, s),
   };
 }

@@ -3,8 +3,8 @@
  * (site/src/lib/menu-live.js explains the idea and lays the result over the menu.)
  *
  * Every hour, and when the owners tap "Refresh from Clover", the menu
- * in Clover is copied into clover_items. Each website price (a dish, a wine's
- * glass or bottle price, an add-on) can be linked to a Clover item or
+ * in Clover is copied into clover_items. Each price on the menu (a dish, a
+ * wine's glass or bottle, an add-on) is linked to a Clover item or
  * modifier in menu_links: by the owners in the kitchen app's Menu tab, or by
  * itself when the names are exactly the same. The owners' other changes are
  * in menu_edits:
@@ -15,15 +15,16 @@
  * Each time any of it changes, the overlay is worked out again and saved as
  * the "menuOverlay" setting, which GET /status sends to the website (live.menu).
  *
- * Prices only come from Clover while the owners have "Prices from Clover" on
- * (the "menuFromClover" setting). Then a linked dish whose Clover item is gone
- * is hidden from the website, and flagged in the Menu tab. A Clover price
- * that's $0 or set at the register (variable) is never used.
+ * Every price comes from Clover; menu-data.js has none. A price that isn't
+ * linked yet, or whose Clover item has no set price ($0 or set at the
+ * register), isn't on the website: the dish shows without one and can't be
+ * ordered online. A linked dish whose Clover item is gone is hidden from the
+ * website. The Menu tab flags all three.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { bareName, menuSlots, slug } from "../../site/src/lib/menu-live.js";
 import { cloverMenu } from "./clover.js";
-import { addLog, cloverItems, getSettings, menuEdits, menuLinks, saveCloverItems, setMenuEdit, setMenuLink, setSetting } from "./store.js";
+import { addLog, cloverItems, getSettings, hasDatabase, menuEdits, menuLinks, saveCloverItems, setMenuEdit, setMenuLink, setSetting } from "./store.js";
 import { clean, money } from "./shared.js";
 
 const SLOTS = menuSlots(DATA);
@@ -38,11 +39,14 @@ export const addedId = (ref) => "c-" + slug(String(ref).split(":")[1] || ref);
 const usable = (c) => !!c && !c.gone && c.priceType === "FIXED" && c.price > 0;
 const cloverReadable = (env) => !!(env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN);
 
+/** How the overlay is worked out; a saved one from an older way is worked out again (menuOverlay) */
+export const OVERLAY_VERSION = 2; // 2: every price from Clover (1, unnumbered: only with "Prices from Clover" on)
+
 /**
  * The overlay the website lays over menu-data.js (lib/menu-live.js withMenu).
- * links: slot -> { ref }; clover: rows; edits: key -> change; on: prices from Clover.
+ * links: slot -> { ref }; clover: rows; edits: key -> change.
  */
-export function overlayFrom({ links, clover, edits, on }) {
+export function overlayFrom({ links, clover, edits }) {
   const byRef = new Map(clover.map((c) => [c.ref, c]));
   const dishes = {}, addOns = {}, added = [];
   const dish = (id) => (dishes[id] ||= {});
@@ -53,20 +57,18 @@ export function overlayFrom({ links, clover, edits, on }) {
     for (const f of ["veg", "favorite", "hidden", "offMenu", "offPickup"]) if (typeof e[f] === "boolean") d[f] = e[f];
     if (Object.keys(d).length) Object.assign(dish(key), d);
   }
-  if (on) {
-    for (const s of SLOTS) {
-      const ref = links.get(s.slot)?.ref;
-      if (!ref) continue;
-      const c = byRef.get(ref);
-      if (!c) continue; // not read from Clover yet
-      if (c.gone && s.kind === "dish") { dish(s.dish).hidden = true; continue; }
-      if (!usable(c)) continue;
-      const p = c.price / 100;
-      if (s.kind === "dish") dish(s.dish).price = p;
-      else if (s.kind === "size") (dish(s.dish).prices ||= {})[s.slot.split("|")[1]] = p;
-      else if (s.kind === "dishAddOn") (dish(s.dish).addOns ||= {})[s.slot.split("+")[1]] = p;
-      else if (s.kind === "addOn") addOns[s.slot.slice("addon:".length)] = p;
-    }
+  for (const s of SLOTS) {
+    const ref = links.get(s.slot)?.ref;
+    if (!ref) continue;
+    const c = byRef.get(ref);
+    if (!c) continue; // not read from Clover yet
+    if (c.gone && s.kind === "dish") { dish(s.dish).hidden = true; continue; }
+    if (!usable(c)) continue;
+    const p = c.price / 100;
+    if (s.kind === "dish") dish(s.dish).price = p;
+    else if (s.kind === "size") (dish(s.dish).prices ||= {})[s.slot.split("|")[1]] = p;
+    else if (s.kind === "dishAddOn") (dish(s.dish).addOns ||= {})[s.slot.split("+")[1]] = p;
+    else if (s.kind === "addOn") addOns[s.slot.slice("addon:".length)] = p;
   }
   for (const [key, e] of edits) {
     if (!key.startsWith("new:") || e.hidden) continue;
@@ -74,21 +76,27 @@ export function overlayFrom({ links, clover, edits, on }) {
     if (!usable(c) || !SECTION_IDS.has(e.section)) continue;
     added.push({ id: addedId(c.ref), section: e.section, name: e.name || c.name, desc: e.desc || "", price: c.price / 100, veg: !!e.veg, favorite: !!e.favorite, ...pageFlags(e) });
   }
-  return { dishes, addOns, added };
+  return { v: OVERLAY_VERSION, dishes, addOns, added };
+}
+
+/** The saved overlay (settings: getSettings), worked out again first if it's from an older version; null with no database */
+export async function menuOverlay(env, settings) {
+  if (!hasDatabase(env)) return null;
+  return settings.menuOverlay?.v === OVERLAY_VERSION ? settings.menuOverlay : saveOverlay(env);
 }
 
 /** Works the overlay out again and saves it for GET /status */
 export async function saveOverlay(env) {
-  const [links, clover, edits, s] = await Promise.all([menuLinks(env), cloverItems(env), menuEdits(env), getSettings(env)]);
-  const overlay = overlayFrom({ links, clover, edits, on: !!s.menuFromClover?.on });
+  const [links, clover, edits] = await Promise.all([menuLinks(env), cloverItems(env), menuEdits(env)]);
+  const overlay = overlayFrom({ links, clover, edits });
   await setSetting(env, "menuOverlay", overlay);
   return overlay;
 }
 
 /**
- * Links each website price that isn't linked yet to the one Clover item with
- * exactly its name (add-ons look for a Clover modifier first). Never one the
- * owners unlinked on purpose, and never when two Clover items have the name.
+ * Links each price that isn't linked yet to the one Clover item with exactly
+ * its name (add-ons look for a Clover modifier first; a wine's bottle may be
+ * called just the wine's name). Never when two Clover items have the name.
  */
 export async function autoLink(env, clover) {
   const links = await menuLinks(env);
@@ -104,7 +112,7 @@ export async function autoLink(env, clover) {
   }
   let n = 0;
   for (const s of SLOTS) {
-    if (links.has(s.slot)) continue;
+    if (links.get(s.slot)?.ref) continue;
     const same = [...new Set(s.names.flatMap((name) => byName.get(bareName(name)) || []))];
     const addOn = s.kind === "addOn" || s.kind === "dishAddOn";
     const mods = same.filter((c) => c.kind === "modifier"), items = same.filter((c) => c.kind === "item");
@@ -154,11 +162,10 @@ export async function menuScreen(env) {
   const [links, clover, edits, s] = await Promise.all([menuLinks(env), cloverItems(env), menuEdits(env), getSettings(env)]);
   return {
     ready: cloverReadable(env),
-    on: !!s.menuFromClover?.on,
     sync: s.cloverMenuSync || null,
     sections: SECTIONS,
     dishes: DISHES.map((d) => ({ id: d.id, section: d.section, name: d.name, desc: d.desc || "", veg: !!d.veg, favorite: !!d.favorite, alcohol: !!d.alcohol, edit: edits.get(d.id) || null })),
-    slots: SLOTS.map((x) => ({ slot: x.slot, kind: x.kind, dish: x.dish, label: x.label, names: x.names, price: x.price, link: links.get(x.slot) || null })),
+    slots: SLOTS.map((x) => ({ slot: x.slot, kind: x.kind, dish: x.dish, label: x.label, names: x.names, link: links.get(x.slot)?.ref ? links.get(x.slot) : null })),
     added: [...edits].filter(([k]) => k.startsWith("new:")).map(([k, e]) => ({ ref: k.slice(4), id: addedId(k.slice(4)), ...e })),
     ignored: [...edits.keys()].filter((k) => k.startsWith("ignore:")).map((k) => k.slice(7)),
     clover,
@@ -191,7 +198,6 @@ const pagesWords = (name, p) => p.hidden ? `Took ${name} off the website menu`
 export async function menuChange(env, who, a, refuse) {
   const clover = await cloverItems(env);
   const byRef = new Map(clover.map((c) => [c.ref, c]));
-  const s = await getSettings(env);
   let words;
   switch (a.action) {
     case "sync": {
@@ -200,26 +206,16 @@ export async function menuChange(env, who, a, refuse) {
       words = `Refreshed the menu from Clover (${r.items} item${r.items === 1 ? "" : "s"})`;
       break;
     }
-    case "switch": {
-      const on = a.on === true;
-      if (on && !s.cloverMenuSync?.at) refuse("Read the menu from Clover first: tap Refresh from Clover.");
-      await setSetting(env, "menuFromClover", { on, at: new Date().toISOString(), who });
-      words = on ? "Turned on prices from Clover: the website now charges Clover's prices for linked dishes" : "Turned off prices from Clover: the website charges its own prices again";
-      break;
-    }
     case "link": {
       const slot = SLOT_BY_ID.get(String(a.slot));
       if (!slot) refuse("That price isn't on the website menu.");
+      // Every price comes from Clover, so a price is only ever linked to another Clover item, never unlinked
       const ref = String(a.ref || "");
-      if (ref) {
-        const c = byRef.get(ref);
-        if (!c || c.gone) refuse("That item isn't on the Clover menu anymore. Tap Refresh from Clover.");
-        await setMenuLink(env, slot.slot, ref, false);
-        words = `Linked ${slot.label} to Clover's ${c.name}${c.priceType === "FIXED" ? ` (${money(c.price / 100)})` : ""}`;
-      } else {
-        await setMenuLink(env, slot.slot, "", false);
-        words = `Unlinked ${slot.label} from Clover: the website price is used`;
-      }
+      if (!ref) refuse("Choose the Clover item this price comes from.");
+      const c = byRef.get(ref);
+      if (!c || c.gone) refuse("That item isn't on the Clover menu anymore. Tap Refresh from Clover.");
+      await setMenuLink(env, slot.slot, ref, false);
+      words = `Linked ${slot.label} to Clover's ${c.name}${c.priceType === "FIXED" ? ` (${money(c.price / 100)})` : ""}`;
       break;
     }
     case "edit": {
