@@ -8,7 +8,7 @@ import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../../../worker/src/index.js";
 import { normalizeCode, prettyCode, tehachapiIso, emailBudget, nextClosedSend } from "../../../worker/src/promos.js";
-import { pickupTotals } from "../../src/lib/pickup.js";
+import { pickupTotals, promoText } from "../../src/lib/pickup.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
@@ -103,6 +103,15 @@ test("a promo comes off the food before tax; the tip is on the food before the d
   assert.equal(t.total, 77.91);
   const pct = pickupTotals(DATA, live, items, tip, { type: "percent", value: 15, min: 0 });
   assert.equal(pct.discount, 9.9);
+  // A percent-off code can have a most it takes off: 50% of $66 is $33, held to $20
+  const capped = pickupTotals(DATA, live, items, tip, { type: "percent", value: 50, min: 0, max: 20 });
+  assert.equal(capped.discount, 20);
+  assert.equal(capped.tax, 3.8); // 8.25% of $46
+  assert.equal(pickupTotals(DATA, live, items, tip, { type: "percent", value: 15, min: 0, max: 20 }).discount, 9.9, "under the most: the full 15%");
+  assert.equal(pickupTotals(DATA, live, items, tip, { type: "percent", value: 50, min: 0, max: 0 }).discount, 33, "0: no limit");
+  assert.equal(pickupTotals(DATA, live, items, tip, { type: "dollars", value: 30, min: 0, max: 20 }).discount, 30, "only percent codes have a most");
+  assert.equal(promoText({ type: "percent", value: 25, min: 30, max: 50 }), "25% off a pickup order of $30 or more (up to $50 off)");
+  assert.equal(promoText({ type: "percent", value: 25, min: 0, max: 0 }), "25% off a pickup order");
   const small = pickupTotals(DATA, live, [{ id: "caesar-salad", qty: 1 }], tip, { type: "dollars", value: 5, min: 30 });
   assert.equal(small.discount, 0);
   assert.ok(small.promoShort > 0, "says how much more to add");
@@ -367,6 +376,26 @@ test("the owners can make a code for one customer, cancel and extend codes, and 
   const [vc, vb] = await call("POST", "/pickup/promo", { code, email: "maria@example.com", items: order().items });
   assert.equal(vc, 400);
   assert.match(vb.error, /cancelled/);
+
+  // 25% off, at most $10: on a $66 order that's $10, not $16.50, at the checkout box and on the order
+  const [pc, p] = await act(owner, { action: "code.gift", contactId: maria.id, offer: { type: "percent", value: 25, min: 0, max: 10, validDays: 30 }, send: false });
+  assert.equal(pc, 200, JSON.stringify(p));
+  assert.match(p.done, /: 25% off a pickup order \(up to \$10 off\), good through/);
+  const pct = /PF-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(p.done)[0];
+  const [cc, checked] = await call("POST", "/pickup/promo", { code: pct, email: "maria@example.com", items: order().items });
+  assert.equal(cc, 200, JSON.stringify(checked));
+  assert.equal(checked.discount, 10);
+  assert.equal(checked.promo.max, 10);
+  assert.equal(checked.promo.text, "25% off a pickup order (up to $10 off)");
+  const [oc, placed] = await call("POST", "/pickup", order({ promo: pct, pickupTime: "17:45" }));
+  assert.equal(oc, 200, JSON.stringify(placed));
+  assert.equal(placed.discount, 10);
+  const [, mine] = await call("GET", `/kitchen/customer?id=${maria.id}`, null, owner);
+  assert.equal(mine.codes.find((x) => x.code === pct).max, 10);
+  // The most off is $1 to $500, or none
+  const [badMax, badMaxBody] = await act(owner, { action: "code.gift", contactId: maria.id, offer: { type: "percent", value: 25, min: 0, max: 0.5, validDays: 30 } });
+  assert.equal(badMax, 400);
+  assert.match(badMaxBody.error, /most off is \$1 to \$500/);
 
   const [bad] = await act(owner, { action: "offer.set", on: true, amount: 0, min: 30, days: 14, hours: 24 });
   assert.equal(bad, 400);

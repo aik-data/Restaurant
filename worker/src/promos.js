@@ -192,8 +192,11 @@ export async function findPromo(env, raw, email, pickupDate) {
   if (pickupDate > row.expires) return { error: `That promo code expired on ${longDate(row.expires)}.` };
   const days = row.days ? row.days.split(",").map(Number) : [];
   if (days.length && !days.includes(weekdayOf(pickupDate))) return { error: `That code works on ${dayList(days)}.` };
-  return { promo: { code, type: row.type, value: Number(row.value), min: Number(row.min_order), expires: row.expires, days } };
+  return { promo: { code, ...promoOf(row), expires: row.expires } };
 }
+
+/** A promo_codes row as the totals and the emails use it: { type, value, min, max (0: no limit), days } */
+const promoOf = (c) => ({ type: c.type, value: Number(c.value), min: Number(c.min_order), max: Number(c.max_off) || 0, days: c.days ? c.days.split(",").map(Number) : [] });
 
 /** Marks a code used before the order is saved, so two orders can't both use it. False if it was just used. */
 export async function claimPromo(env, code, now) {
@@ -229,13 +232,13 @@ export async function promoForCancelled(env, order, cancelled, now) {
 }
 
 /** Makes a personal code and returns it */
-async function makeCode(d, { contactId, email, kind, campaignId = null, type, value, min, days = [], expires, by = "", note = "", test = false, now }) {
+async function makeCode(d, { contactId, email, kind, campaignId = null, type, value, min, max = 0, days = [], expires, by = "", note = "", test = false, now }) {
   for (let i = 0; i < 5; i++) {
     const code = newCode();
     try {
       await d.prepare(
-        "INSERT INTO promo_codes (code, contact_id, email, kind, campaign_id, type, value, min_order, days, expires, created_at, created_by, note, test) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
-      ).bind(code, contactId, email, kind, campaignId, type, value, min, days.join(","), expires, now.toISOString(), by, note, test ? 1 : 0).run();
+        "INSERT INTO promo_codes (code, contact_id, email, kind, campaign_id, type, value, min_order, max_off, days, expires, created_at, created_by, note, test) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
+      ).bind(code, contactId, email, kind, campaignId, type, value, min, type === "percent" ? Number(max) || 0 : 0, days.join(","), expires, now.toISOString(), by, note, test ? 1 : 0).run();
       return code;
     } catch (err) {
       if (!/UNIQUE|constraint/i.test(String(err.message))) throw err; // the same code twice: try another
@@ -421,7 +424,7 @@ async function buildMessage(env, d, row, ctx) {
       const code = await remember(await makeCode(d, { contactId: row.contact_id, email: row.email, kind: "thanks", ...promo, expires: addDays(today, offer.days), test: !!order.test, now }));
       c = await d.prepare("SELECT * FROM promo_codes WHERE code = ?1").bind(code).first();
     }
-    const promo = { type: c.type, value: Number(c.value), min: Number(c.min_order), days: [] };
+    const promo = { ...promoOf(c), days: [] };
     return { code: c.code, message: { ...base, ...thanksEmail({ name: row.name, email: row.email, code: c.code, promo, expires: c.expires, test: !!c.test, onList: row.list === "subscribed", links, site }) } };
   }
 
@@ -436,11 +439,11 @@ async function buildMessage(env, d, row, ctx) {
       c = await codeRow();
       if (!c) {
         const expires = o.until || addDays(today, o.validDays);
-        const code = await remember(await makeCode(d, { contactId: row.contact_id, email: row.email, kind: "email", campaignId: camp.id, type: o.type, value: o.value, min: o.min, days: o.days || [], expires, by: camp.created_by, now }));
+        const code = await remember(await makeCode(d, { contactId: row.contact_id, email: row.email, kind: "email", campaignId: camp.id, type: o.type, value: o.value, min: o.min, max: o.max || 0, days: o.days || [], expires, by: camp.created_by, now }));
         c = await d.prepare("SELECT * FROM promo_codes WHERE code = ?1").bind(code).first();
       }
     }
-    const promo = c ? { type: c.type, value: Number(c.value), min: Number(c.min_order), days: c.days ? c.days.split(",").map(Number) : [] } : null;
+    const promo = c ? promoOf(c) : null;
     return { code: c?.code || null, message: { ...base, ...campaignEmail({ name: row.name, email: row.email, subject: camp.subject, message: camp.message, code: c?.code, promo, expires: c?.expires, links, site }) } };
   }
 
@@ -448,7 +451,7 @@ async function buildMessage(env, d, row, ctx) {
     if (row.list === "unsubscribed") return { skip: "Unsubscribed" };
     const c = await codeRow();
     if (!c || c.void_at) return { skip: "The code was cancelled" };
-    const promo = { type: c.type, value: Number(c.value), min: Number(c.min_order), days: c.days ? c.days.split(",").map(Number) : [] };
+    const promo = promoOf(c);
     return { code: c.code, message: { ...base, ...giftEmail({ name: row.name, email: row.email, code: c.code, promo, expires: c.expires, note: c.note, links, site }) } };
   }
   return { skip: "Unknown kind" };
@@ -524,7 +527,7 @@ async function checkCode(request, env, origin) {
   const totals = pickupTotals(DATA, live, body.items, body.tip, p);
   return respond(200, {
     ok: true,
-    promo: { code: prettyCode(p.code), type: p.type, value: p.value, min: p.min, expires: p.expires, days: p.days, label: promoLabel(p), text: promoText(p), expiresText: longDate(p.expires) },
+    promo: { code: prettyCode(p.code), type: p.type, value: p.value, min: p.min, max: p.max, expires: p.expires, days: p.days, label: promoLabel(p), text: promoText(p), expiresText: longDate(p.expires) },
     discount: totals.discount, short: totals.promoShort,
   }, origin);
 }
@@ -693,8 +696,8 @@ export async function customerData(env, id) {
 function codeForApp(p) {
   return {
     code: prettyCode(p.code), email: p.email, name: p.name ?? undefined, kind: p.kind, campaign: p.subject || null,
-    type: p.type, value: Number(p.value), min: Number(p.min_order), days: p.days ? p.days.split(",").map(Number) : [],
-    label: promoText({ type: p.type, value: Number(p.value), min: Number(p.min_order) }),
+    ...promoOf(p),
+    label: promoText(promoOf(p)),
     expires: p.expires, created_at: p.created_at, created_by: p.created_by, note: p.note,
     used_at: p.used_at, order: p.order_id ? "P-" + (1000 + p.order_id) : null, void_at: p.void_at, test: !!p.test,
   };
@@ -767,6 +770,9 @@ export function readOffer(o, today, refuse) {
   if (type === "percent" && !(value >= 5 && value <= 50)) refuse("The discount is 5% to 50%.");
   const min = roundCents(o.min || 0);
   if (!(min >= 0 && min <= 500)) refuse("The order minimum is $0 to $500.");
+  // A percent-off code can take off at most this many dollars (0 or empty: no limit)
+  const max = type === "percent" ? roundCents(o.max || 0) : 0;
+  if (!(max === 0 || (max >= 1 && max <= 500))) refuse("The most off is $1 to $500, or leave it empty for no limit.");
   let validDays = null, until = null;
   if (o.until) {
     if (!isDate(o.until) || o.until < today) refuse("Choose a last day that hasn't passed.");
@@ -778,7 +784,7 @@ export function readOffer(o, today, refuse) {
   }
   const open = DATA.info.schedule.days;
   const days = Array.isArray(o.days) ? [...new Set(o.days.map(Number))].filter((d) => open.includes(d)).sort() : [];
-  return { type, value, min, validDays, until, days: days.length === open.length ? [] : days };
+  return { type, value, min, max, validDays, until, days: days.length === open.length ? [] : days };
 }
 
 function readEmailText(a, refuse) {
@@ -886,7 +892,7 @@ export async function promoAction(env, who, a, today, refuse) {
       if (!offer) refuse("Choose the discount.");
       const note = clean(a.note, 600);
       const expires = offer.until || addDays(today, offer.validDays);
-      const code = await makeCode(d, { contactId: c.id, email: c.email, kind: "gift", type: offer.type, value: offer.value, min: offer.min, days: offer.days, expires, by: who, note, now });
+      const code = await makeCode(d, { contactId: c.id, email: c.email, kind: "gift", type: offer.type, value: offer.value, min: offer.min, max: offer.max, days: offer.days, expires, by: who, note, now });
       let how = "not emailed: read it to them";
       if (a.send === true) {
         if (c.list === "unsubscribed") how = "not emailed, they unsubscribed: read it to them";

@@ -99,6 +99,8 @@ const ADDED_COLUMNS = [
   "ALTER TABLE orders ADD COLUMN refund_id TEXT",
   "ALTER TABLE orders ADD COLUMN refund_error TEXT",
   "ALTER TABLE orders ADD COLUMN pay_note TEXT",
+  // The most a percent-off code takes off, in dollars (0: no limit)
+  "ALTER TABLE promo_codes ADD COLUMN max_off REAL NOT NULL DEFAULT 0",
 ];
 
 /** "(661) 555-0100" and "+1 661 555 0100" -> "6615550100" */

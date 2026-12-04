@@ -324,14 +324,20 @@ export function promoLabel(promo) {
   return promo.type === "percent" ? `${promo.value}% off` : `$${Number.isInteger(promo.value) ? promo.value : promo.value.toFixed(2)} off`;
 }
 
-/** "$5 off a pickup order of $30 or more" */
+/** A percent-off code's most it takes off, in dollars (0: no limit) */
+export const promoMax = (promo) => (promo?.type === "percent" && Number(promo.max) > 0 ? Number(promo.max) : 0);
+
+/** "$5 off a pickup order of $30 or more", "25% off a pickup order (up to $50 off)" */
 export function promoText(promo) {
-  return promoLabel(promo) + (promo.min > 0 ? ` a pickup order of $${promo.min} or more` : " a pickup order");
+  const max = promoMax(promo);
+  return promoLabel(promo) + (promo.min > 0 ? ` a pickup order of $${promo.min} or more` : " a pickup order") +
+    (max ? ` (up to $${Number.isInteger(max) ? max : max.toFixed(2)} off)` : "");
 }
 
 /**
  * The totals. promo (optional), from a personal promo code the server checked:
- * { type: "dollars" | "percent", value, min }, min being the food total it needs.
+ * { type: "dollars" | "percent", value, min, max? }, min being the food total it needs
+ * and max the most a percent-off code takes off (0 or none: no limit).
  * The discount comes off the food before tax (a restaurant's own discount lowers
  * the taxable amount); a tip by percent is worked out on the food before the discount.
  * Below the minimum there's no discount and promoShort says how much more to add.
@@ -339,7 +345,7 @@ export function promoText(promo) {
  * @param {any} live
  * @param {any} items
  * @param {any} tip
- * @param {{ type: string, value: number, min: number } | null} [promo]
+ * @param {{ type: string, value: number, min: number, max?: number } | null} [promo]
  */
 export function pickupTotals(data, live, items, tip, promo = null) {
   const cfg = data.pickup;
@@ -392,7 +398,10 @@ export function pickupTotals(data, live, items, tip, promo = null) {
   let off = 0, short = 0;
   if (promo && sub > 0) {
     if (sub < cents(promo.min || 0)) short = cents(promo.min) - sub;
-    else off = Math.min(sub, promo.type === "percent" ? Math.round((sub * Number(promo.value)) / 100) : cents(promo.value));
+    else if (promo.type === "percent") {
+      const pct = Math.round((sub * Number(promo.value)) / 100);
+      off = Math.min(sub, promoMax(promo) ? Math.min(pct, cents(promoMax(promo))) : pct);
+    } else off = Math.min(sub, cents(promo.value));
   }
   const tax = Math.round(((sub - off) * Math.round(cfg.taxRate * 10000)) / 10000);
   let tipC = 0, tipLabel = "No tip";

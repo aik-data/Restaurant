@@ -105,7 +105,8 @@ export type State = {
 /* ---------- the owners' Promos tab (worker/src/promos.js) ---------- */
 
 /** A discount as the owners set it: $ or % off, the food total it needs, how long it lasts, which days it works */
-export type Offer = { type: "dollars" | "percent"; value: number; min: number; validDays?: number | null; until?: string | null; days?: number[] };
+/** max: the most a percent-off code takes off, in dollars (none or 0: no limit) */
+export type Offer = { type: "dollars" | "percent"; value: number; min: number; max?: number; validDays?: number | null; until?: string | null; days?: number[] };
 export type ThanksOffer = { on: boolean; amount: number; min: number; days: number; hours: number };
 export type Campaign = {
   id: number; created_at: string; created_by: string; subject: string; message: string; audience: string; audienceLabel: string;
@@ -114,7 +115,7 @@ export type Campaign = {
 };
 export type Code = {
   code: string; email: string; name?: string | null; kind: "thanks" | "email" | "gift"; campaign: string | null;
-  type: "dollars" | "percent"; value: number; min: number; days: number[]; label: string;
+  type: "dollars" | "percent"; value: number; min: number; max: number; days: number[]; label: string;
   expires: string; created_at: string; created_by: string; note: string;
   used_at: string | null; order: string | null; void_at: string | null; test: boolean;
 };

@@ -30,9 +30,10 @@ const DRAFT_KEY = "perfetto-promo-draft";
 const dollars = (n: number) => (Number.isInteger(n) ? `$${n}` : cash(n));
 const offerLabel = (o: { type: string; value: number }) => (o.type === "percent" ? `${o.value}% off` : `${dollars(o.value)} off`);
 const listOf = (names: string[]) => (names.length < 3 ? names.join(" and ") : names.slice(0, -1).join(", ") + " and " + names.at(-1));
-/** "$5 off a pickup order of $25 or more, good for 14 days, on Tuesdays and Wednesdays" */
+/** "$5 off a pickup order of $25 or more, good for 14 days, on Tuesdays and Wednesdays"; "25% off a pickup order, up to $50 off, ..." */
 function offerText(o: Offer) {
   const parts = [offerLabel(o) + (o.min > 0 ? ` a pickup order of ${dollars(o.min)} or more` : " a pickup order")];
+  if (o.type === "percent" && o.max) parts.push(`up to ${dollars(o.max)} off`);
   if (o.until) parts.push(`good through ${shortDate(o.until)}`);
   else if (o.validDays) parts.push(`good for ${o.validDays} days after it's sent`);
   if (o.days?.length) parts.push(`on ${listOf(o.days.map((d) => DAY_PLURAL[d]))}`);
@@ -106,7 +107,15 @@ export default function PromosTab({ token, today, openDays, run, busy, onSignedO
 
 /* ---------- a discount: $ or % off, minimum, how long, which days ---------- */
 
-type OfferDraft = { type: "none" | "dollars" | "percent"; value: string; min: string; validDays: string; days: number[] };
+/** max: the most a percent-off code takes off, in dollars ("" for no limit; drafts saved before it have none) */
+type OfferDraft = { type: "none" | "dollars" | "percent"; value: string; min: string; max?: string; validDays: string; days: number[] };
+
+/** "On a $300 order: $50 off instead of $75." for 25% off, at most $50 */
+function maxExample(pct: number, max: number) {
+  if (!(pct > 0) || !(max > 0)) return "";
+  const order = Math.ceil(((max * 100) / pct) * 1.5 / 10) * 10;
+  return `On a ${dollars(order)} order: ${dollars(max)} off instead of ${dollars(Math.round(order * pct) / 100)}.`;
+}
 
 function OfferFields({ id, o, set, openDays, allowNone = true }: { id: string; o: OfferDraft; set: (o: OfferDraft) => void; openDays: number[]; allowNone?: boolean }) {
   const kinds = [...(allowNone ? [{ value: "none" as const, label: "No code" }] : []), { value: "dollars" as const, label: "$ off" }, { value: "percent" as const, label: "% off" }];
@@ -134,6 +143,15 @@ function OfferFields({ id, o, set, openDays, allowNone = true }: { id: string; o
               </select>
             </div>
           </div>
+          {o.type === "percent" && (
+            <div className="max-w-[260px] max-[520px]:max-w-none">
+              <Label htmlFor={`${id}-max`}>Most off ($)</Label>
+              <input id={`${id}-max`} className={fieldClass} inputMode="decimal" value={o.max ?? ""} onChange={(e) => set({ ...o, max: e.target.value.replace(/[^\d.]/g, "") })} placeholder="No limit" />
+              <p className="m-0 mt-1.5 text-[0.84rem] text-ink-soft">
+                {Number(o.max) > 0 ? maxExample(Number(o.value), Number(o.max)) : "Leave empty for no limit, or set the most dollars the code can take off one order."}
+              </p>
+            </div>
+          )}
           <div>
             <p className="m-0 mb-1.5 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">Works on</p>
             <div className="flex flex-wrap gap-2" role="group" aria-label="Days the code works">
@@ -156,7 +174,10 @@ function OfferFields({ id, o, set, openDays, allowNone = true }: { id: string; o
 }
 
 const toOffer = (o: OfferDraft, openDays: number[]): Offer | null =>
-  o.type === "none" ? null : { type: o.type, value: Number(o.value) || 0, min: Number(o.min) || 0, validDays: Number(o.validDays) || 14, days: o.days.length === openDays.length ? [] : o.days };
+  o.type === "none" ? null : {
+    type: o.type, value: Number(o.value) || 0, min: Number(o.min) || 0, ...(o.type === "percent" && Number(o.max) > 0 ? { max: Number(o.max) } : {}),
+    validDays: Number(o.validDays) || 14, days: o.days.length === openDays.length ? [] : o.days,
+  };
 
 /* ---------- promo emails ---------- */
 
@@ -211,7 +232,7 @@ function EmailsView({ data, openDays, run, busy }: { data: Promos; today: string
   const reuse = (c: Campaign) => {
     setD({
       subject: c.subject, message: c.message, audience: c.audience in data.audiences ? c.audience : "all", when: "closed",
-      offer: c.offer ? { type: c.offer.type, value: String(c.offer.value), min: String(c.offer.min), validDays: String(c.offer.validDays || 14), days: c.offer.days?.length ? c.offer.days : openDays } : { ...blankDraft(openDays).offer, type: "none" },
+      offer: c.offer ? { type: c.offer.type, value: String(c.offer.value), min: String(c.offer.min), max: c.offer.max ? String(c.offer.max) : "", validDays: String(c.offer.validDays || 14), days: c.offer.days?.length ? c.offer.days : openDays } : { ...blankDraft(openDays).offer, type: "none" },
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };

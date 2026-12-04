@@ -241,14 +241,19 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await ann.click();
   await expect(page.getByText("Gets the thank-you code after a first order, not your promo emails.")).toBeVisible();
   await page.getByRole("button", { name: "Make a code for Ann" }).click();
-  await page.getByLabel("Dollars off").fill("10");
+  // 25% off, but never more than $10 off one order
+  await page.getByRole("radio", { name: "% off" }).click();
+  await page.getByLabel("Percent off").fill("25");
+  await page.getByLabel("Most off ($)").fill("10");
+  await expect(page.getByText("On a $60 order: $10 off instead of $15.")).toBeVisible();
   await page.getByLabel("Note in the email (optional)").fill("Sorry about the wait on Friday.");
-  await expect(page.getByText("$10 off a pickup order, good for 30 days after it's sent. Works once, only with ann@example.com.")).toBeVisible();
+  await expect(page.getByText("25% off a pickup order, up to $10 off, good for 30 days after it's sent. Works once, only with ann@example.com.")).toBeVisible();
   await page.getByRole("button", { name: "Make the code" }).click();
-  await saved(page, /Made promo code PF-.+ for Ann Lee: \$10 off a pickup order, good through Friday, January 1 \(emailed\)/);
+  await saved(page, /Made promo code PF-.+ for Ann Lee: 25% off a pickup order \(up to \$10 off\), good through Friday, January 1 \(emailed\)/);
   const gift = (await sentEmails()).at(-1)!;
   expect(gift.to).toEqual(["ann@example.com"]);
   expect(gift.text).toContain("Sorry about the wait on Friday.");
+  expect(gift.text).toContain("25% off a pickup order (up to $10 off)");
   await expect(page.getByRole("listitem").filter({ hasText: CODE.exec(gift.text)![0] }).last()).toContainText("Made by Mom");
 
   await page.getByRole("button", { name: "Email them a sign-up link" }).click();

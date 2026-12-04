@@ -35,7 +35,7 @@ type Done = {
   lines: Line[]; subtotal: number; discount?: number; promoCode?: string | null; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
 };
 /** A personal promo code the server checked (it belongs to the email address on the order) */
-type Promo = { code: string; type: "dollars" | "percent"; value: number; min: number; label: string; text: string; expiresText: string };
+type Promo = { code: string; type: "dollars" | "percent"; value: number; min: number; max?: number; label: string; text: string; expiresText: string };
 const blank = { name: "", phone: "", email: "", notes: "", website: "" };
 
 // Name, phone and email kept on this device after an order, so they're filled in next time ("Not you?" forgets them)
