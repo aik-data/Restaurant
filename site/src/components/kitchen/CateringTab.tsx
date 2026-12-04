@@ -5,12 +5,15 @@
  * restaurant: nobody is emailed. Also the days catering is fully booked.
  * Kitchen staff see only what's coming up and what to make: no prices,
  * quotes, email addresses or status buttons (the server leaves those out).
+ * The owners can make payment links for a deposit or the full amount
+ * (worker/src/paylinks.js): copied into a text or emailed from here, paid on
+ * Clover's payment page, marked paid here by itself, and counted in Sales.
  */
 import { useState } from "react";
-import { IconAlertTriangle, IconChevronDown, IconMail, IconPhone, IconTrash } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconChevronDown, IconCopy, IconLink, IconMail, IconPhone, IconTrash } from "@tabler/icons-react";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Request, State } from "./api";
+import type { PayLink, Request, State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, shortDate } from "./ui";
 
@@ -53,7 +56,7 @@ export default function CateringTab({ state, run, busy }: { state: State; run: R
         </div>
         {shown.length ? (
           <ol className="m-0 grid list-none gap-3 p-0">
-            {shown.map((r) => <RequestCard key={r.id} r={r} today={state.today} run={run} busy={busy} />)}
+            {shown.map((r) => <RequestCard key={r.id} r={r} today={state.today} run={run} busy={busy} cloverPay={!!state.cloverPay} />)}
           </ol>
         ) : (
           <p className="rounded-xl border border-dashed border-ink/20 px-5 py-8 text-center text-ink-soft">
@@ -88,7 +91,7 @@ function KitchenCatering({ state }: { state: State }) {
   );
 }
 
-function RequestCard({ r, today, run, busy, kitchen = false }: { r: Request; today: string; run?: Run; busy?: boolean; kitchen?: boolean }) {
+function RequestCard({ r, today, run, busy, kitchen = false, cloverPay = false }: { r: Request; today: string; run?: Run; busy?: boolean; kitchen?: boolean; cloverPay?: boolean }) {
   const [more, setMore] = useState(kitchen);
   const st = STATUS[r.status];
   const next = NEXT[r.status];
@@ -159,11 +162,13 @@ function RequestCard({ r, today, run, busy, kitchen = false }: { r: Request; tod
         </div>
       )}
 
+      {!kitchen && run && (r.status !== "declined" || (r.links || []).length > 0) && <PayLinks r={r} run={run} busy={!!busy} ready={cloverPay} />}
+
       {!kitchen && (
       <div className="mt-4 flex flex-wrap gap-2">
         {next && <Btn kind={r.status === "new" ? "gold" : "dark"} disabled={busy} onClick={() => set(next.to)} className="flex-1">{next.label}</Btn>}
         {r.status !== "declined" && r.status !== "paid" && (
-          <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Mark ${r.name}'s ${r.kind === "event" ? "event inquiry" : "catering request"} declined? Nobody is emailed; let them know yourself.`)) set("declined"); }}>Decline</Btn>
+          <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Mark ${r.name}'s ${r.kind === "event" ? "event inquiry" : "catering request"} declined? Nobody is emailed; let them know yourself.${(r.links || []).some((l) => l.status === "open") ? " Its unpaid payment links stop working." : ""}`)) set("declined"); }}>Decline</Btn>
         )}
         {r.status !== "new" && (
           <Btn kind="light" disabled={busy} onClick={() => set(r.status === "paid" ? "invoiced" : r.status === "declined" ? "new" : r.status === "invoiced" ? "confirmed" : "new")}>Undo</Btn>
@@ -171,6 +176,89 @@ function RequestCard({ r, today, run, busy, kitchen = false }: { r: Request; tod
       </div>
       )}
     </li>
+  );
+}
+
+const when = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/** The request's payment links, and a form to make one */
+function PayLinks({ r, run, busy, ready }: { r: Request; run: Run; busy: boolean; ready: boolean }) {
+  const links = r.links || [];
+  const paid = links.filter((l) => l.status === "paid").reduce((n, l) => n + (l.paid ?? l.amount), 0);
+  const left = r.total != null ? Math.max(0, Math.round((r.total - paid) * 100) / 100) : 0;
+  const [making, setMaking] = useState(false);
+  const [kind, setKind] = useState<PayLink["kind"]>("deposit");
+  const [amount, setAmount] = useState("");
+  const [copied, setCopied] = useState("");
+  const who = r.kind === "event" ? "event" : "catering";
+  const pick = (k: PayLink["kind"]) => { setKind(k); if (k === "full" && left > 0) setAmount(left.toFixed(2)); else if (k === "deposit") setAmount(""); };
+  async function copy(l: PayLink) {
+    try { await navigator.clipboard.writeText(l.url); setCopied(l.id); window.setTimeout(() => setCopied(""), 2500); }
+    catch { window.prompt("Copy this link:", l.url); }
+  }
+  return (
+    <section aria-label={`Payment links for ${r.name}`} className="mt-4 border-t border-ink/10 pt-3">
+      <p className="m-0 flex items-center gap-1.5 text-[0.78rem] font-semibold tracking-[0.12em] text-ink-soft uppercase"><IconLink size={15} stroke={1.75} aria-hidden="true" /> Payment links</p>
+      {links.length > 0 && (
+        <ul className="m-0 mt-2 grid list-none gap-2 p-0">
+          {links.map((l) => (
+            <li key={l.id} className="rounded-lg bg-paper px-3.5 py-2.5 text-[0.92rem] text-ink">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <strong className="font-semibold">{l.kind === "deposit" ? "Deposit" : "Full amount"} {cash(l.amount)}</strong>
+                <span className={cn("rounded-full px-2.5 py-0.5 text-[0.8rem] font-semibold", l.status === "paid" ? "bg-[#DCEBDD] text-[#22592F]" : l.status === "off" ? "bg-ink/10 text-ink-soft" : "bg-gold/25 text-ink")}>
+                  {l.status === "paid" ? `Paid ${l.paid_at ? when(l.paid_at) : ""}` : l.status === "off" ? "Turned off" : "Not paid yet"}
+                </span>
+              </div>
+              {l.status === "open" && (
+                <>
+                  <p className="m-0 mt-1 text-[0.8rem] break-all text-ink-soft select-all">{l.url}</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Btn kind="light" disabled={busy} onClick={() => copy(l)} className="min-h-10 px-4">
+                      {copied === l.id ? <IconCheck size={17} aria-hidden="true" /> : <IconCopy size={17} stroke={1.6} aria-hidden="true" />} {copied === l.id ? "Copied" : "Copy link"}
+                    </Btn>
+                    {r.email && (
+                      <Btn kind="light" disabled={busy} onClick={() => { if (confirm(`Email this ${cash(l.amount)} payment link to ${r.email}?`)) run({ action: "request.payLink.email", link: l.id }); }} className="min-h-10 px-4">
+                        <IconMail size={17} stroke={1.6} aria-hidden="true" /> {l.emailed_at ? "Email it again" : "Email it to them"}
+                      </Btn>
+                    )}
+                    <Btn kind="ghost" disabled={busy} onClick={() => { if (confirm("Turn off this payment link? The customer won't be able to pay with it.")) run({ action: "request.payLink.off", link: l.id }); }} className="min-h-10">Turn off</Btn>
+                  </div>
+                  {l.emailed_at && <p className="m-0 mt-1 text-[0.8rem] text-ink-soft">Emailed {when(l.emailed_at)}</p>}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {paid > 0 && <p className="m-0 mt-2 text-[0.88rem] text-ink-soft">Paid through links so far: <strong className="text-ink tabular-nums">{cash(paid)}</strong></p>}
+      {!ready ? (
+        <p className="m-0 mt-2 text-[0.88rem] text-ink-soft">Payment links take cards through Clover, once the Clover keys are saved (Settings).</p>
+      ) : r.status === "declined" ? null : !making ? (
+        <Btn kind="light" disabled={busy} onClick={() => { setMaking(true); pick("deposit"); }} className="mt-2">Make a payment link</Btn>
+      ) : (
+        <form
+          className="mt-2 grid gap-2 rounded-lg border border-ink/15 p-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await run({ action: "request.payLink", id: r.id, kind, amount: Number(amount) })) { setMaking(false); setAmount(""); }
+          }}
+        >
+          <Choice label="What it's for" value={kind} onChange={pick} options={[{ value: "deposit", label: "Deposit" }, { value: "full", label: left > 0 && paid > 0 ? "The rest" : "Full amount" }]} />
+          <label htmlFor={`pl-${r.id}`} className="text-[0.88rem] font-medium text-ink">Amount</label>
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <span aria-hidden="true" className="absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-soft">$</span>
+              <input id={`pl-${r.id}`} type="number" inputMode="decimal" min="1" max="20000" step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} className={cn(fieldClass, "w-full pl-7")} />
+            </div>
+            <Btn type="submit" kind="dark" disabled={busy || !(Number(amount) >= 1)}>Make link</Btn>
+          </div>
+          <p className="m-0 text-[0.82rem] leading-snug text-ink-soft">
+            They pay by card on Clover's payment page, with no sales tax added. Copy the link into a text, or email it from here. A paid {kind === "deposit" ? "deposit confirms a new request" : "full amount marks the request paid"}, and it counts in Sales as {who}.
+          </p>
+          <Btn kind="ghost" onClick={() => setMaking(false)} className="justify-self-start">Cancel</Btn>
+        </form>
+      )}
+    </section>
   );
 }
 

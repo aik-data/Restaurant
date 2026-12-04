@@ -21,7 +21,8 @@
  *
  *   POST /kitchen/login   { pin, name, unlock? } -> { token, name, role, expires }
  *   GET  /kitchen/state                     -> everything the app shows
- *   POST /kitchen/action  { action, ... }   -> the new state
+ *   POST /kitchen/action  { action, ... }   -> the new state (catering payment links too:
+ *                                              request.payLink, .email, .off; owner, paylinks.js)
  *   GET  /kitchen/history?from&to&q         -> past pickup orders with daily totals (owner)
  *   GET  /kitchen/sales?from&to             -> the whole restaurant's sales, in store (Clover) and
  *                                              online, next to an earlier stretch (owner, sales.js)
@@ -39,10 +40,11 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, pickupMenu, pickupSlots, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, ownerSoldOut, tonightSoldOut } from "./live.js";
-import { getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet } from "./store.js";
+import { getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
+import { MAX_LINK, emailPayLink, linkForOwners, linkWords, makePayLink } from "./paylinks.js";
 import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shared.js";
-import { refundPayment, checkClover, recentOrders } from "./clover.js";
+import { refundPayment, checkClover, recentOrders, cloverReady } from "./clover.js";
 import { ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { menuScreen, menuChange } from "./menu.js";
@@ -186,14 +188,22 @@ async function state(env, { who, role }) {
   return {
     ...common,
     orders: orders.map((o) => ({ ...o, ticket: ticketLines(o) })),
-    requests: await listRequests(env),
+    requests: await withPayLinks(env, await listRequests(env)),
     log: await recentLog(env, 30),
     // So the owners' settings can say whether the staff really are kept out of them
     ownerPin: !!env.OWNER_PIN,
     staffPinChanged: !!(await storedStaffPin(env)),
+    // Catering payment links can take cards (paylinks.js)
+    cloverPay: cloverReady(env),
     // The nightly sales email (nightly.js): on unless turned off, and whether email is set up
     nightly: { on: settings.nightlyEmail !== false, ready: !!(env.RESEND_API_KEY && env.CATERING_TO_EMAIL && env.CATERING_FROM_EMAIL), sent: settings.nightlySent?.at ? settings.nightlySent.date : null },
   };
+}
+
+/** The owners see each request's payment links (paylinks.js) */
+async function withPayLinks(env, requests) {
+  const links = await payLinksByRequest(env);
+  return requests.map((r) => ({ ...r, links: (links.get(r.id) || []).map((l) => linkForOwners(env, l)) }));
 }
 
 /* ---------- changes ---------- */
@@ -394,7 +404,43 @@ async function apply(env, { who, role }, a, today) {
       const words = { new: "back to new", confirmed: "confirmed", invoiced: "invoiced", paid: "paid", declined: "declined" };
       if (!words[a.status]) refuse("Unknown request status.");
       await setRequestStatus(env, r.id, a.status);
-      return log(`Marked ${r.kind === "event" ? "the event inquiry" : "the catering request"} from ${r.name} (${shortDate(r.event_date)}) ${words[a.status]}`);
+      // Declined: its unpaid payment links stop working
+      let off = 0;
+      if (a.status === "declined") {
+        for (const l of (await payLinksByRequest(env)).get(r.id) || []) if (l.status === "open") { await setPayLinkFields(env, l.id, { status: "off" }); off++; }
+      }
+      return log(`Marked ${r.kind === "event" ? "the event inquiry" : "the catering request"} from ${r.name} (${shortDate(r.event_date)}) ${words[a.status]}${off ? ` and turned off its ${off === 1 ? "payment link" : off + " payment links"}` : ""}`);
+    }
+    case "request.payLink": {
+      const r = await getRequest(env, Number(a.id));
+      if (!r) refuse("That request wasn't found.");
+      if (!cloverReady(env)) refuse("Save the Clover keys first, so the link can take a card.");
+      if (r.status === "declined") refuse("That request is marked declined. Mark it back to new first.");
+      if (a.kind !== "deposit" && a.kind !== "full") refuse("Choose a deposit or the full amount.");
+      const amount = Math.round(Number(a.amount) * 100) / 100;
+      if (!(amount >= 1 && amount <= MAX_LINK)) refuse(`Enter an amount from $1 to $${MAX_LINK.toLocaleString("en-US")}.`);
+      const l = await makePayLink(env, who, r, { kind: a.kind, amount });
+      return log(`Made a payment link for ${linkWords(l)} from ${r.name} (${r.kind === "event" ? "event" : "catering"}, ${shortDate(r.event_date)})`);
+    }
+    case "request.payLink.email":
+    case "request.payLink.off": {
+      const l = await getPayLink(env, String(a.link || ""));
+      const r = l && (await getRequest(env, l.request_id));
+      if (!l || !r) refuse("That payment link wasn't found.");
+      if (l.status === "paid") refuse(a.action === "request.payLink.off" ? "That link was already paid. To give the money back, refund it on the Clover device." : "That link was already paid.");
+      if (l.status !== "open") refuse("That link is turned off. Make a new one.");
+      if (a.action === "request.payLink.off") {
+        await setPayLinkFields(env, l.id, { status: "off" });
+        return log(`Turned off the payment link for ${linkWords(l)} from ${r.name}`);
+      }
+      if (!r.email) refuse("This request has no email address. Copy the link and text it instead.");
+      try {
+        await emailPayLink(env, l, r);
+      } catch (err) {
+        console.error("Couldn't email a payment link:", err.message);
+        refuse(`The email didn't go out (${err.message}). Copy the link and send it yourself.`);
+      }
+      return log(`Emailed the payment link for ${linkWords(l)} to ${r.name}`);
     }
     default: {
       // The Customers tab: the thank-you offer, promo emails, codes (promos.js)

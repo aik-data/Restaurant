@@ -2,7 +2,8 @@
  * Live online ordering with Clover payments, against the test Worker's fake
  * Clover (tests/server.mjs): paying on Clover's page and coming back to the
  * order, coming back without paying, cancelling and refunding in the kitchen
- * app, the whole restaurant's sales on the Sales tab, and the owners' Clover check.
+ * app, the whole restaurant's sales on the Sales tab, the owners' Clover check,
+ * and a catering payment link from the Catering tab, paid on Clover's page.
  */
 import type { Page } from "@playwright/test";
 import { test, expect, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
@@ -123,7 +124,7 @@ test("the owners cancel a paid order and it's refunded; the Sales tab adds in-st
   await expect(totals).toContainText("$70.00");
   await expect(totals).toContainText("+75% vs Nov 18–24");
   await expect(totals).toContainText("In store $70.00");
-  await expect(page.getByRole("img", { name: "In store $70.00 (100%), online $0.00 (0%)" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "In store $70.00 (100%)" })).toBeVisible();
   const kpi = (label: string) => totals.locator("div").filter({ has: page.getByText(label, { exact: true }) }).last();
   await expect(kpi("Checks")).toContainText("2");
   await expect(kpi("Average check")).toContainText("$35.00");
@@ -142,4 +143,59 @@ test("the owners cancel a paid order and it's refunded; the Sales tab adds in-st
   await expect(page.getByText("Tax rate: Sales Tax (8.25%)")).toBeVisible();
   await expect(page.getByText("The payment page opens (nothing was charged)")).toBeVisible();
   await expect(page.getByText("Payment notices are signed")).toBeVisible();
+});
+
+test("a catering payment link: the owners make and email one, the customer pays on Clover's page, it's marked paid and counts in Sales", async ({ page, context }) => {
+  await resetEmails();
+  await setNow(page);
+  await fetch(WORKER + "/", {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" },
+    body: JSON.stringify({ eventType: "Holiday party", date: "2026-12-19", guests: "24", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 2 }], extras: [], notes: "", website: "" }),
+  });
+  await signIn(page);
+  await tab(page, "Catering").click();
+  const sam = page.getByRole("listitem").filter({ hasText: "Sam Reyes" }).first();
+  await sam.getByRole("button", { name: "Make a payment link" }).click();
+  await sam.getByLabel("Amount").fill("150");
+  await sam.getByRole("button", { name: "Make link" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Made a payment link for a $150.00 deposit from Sam Reyes" })).toBeVisible();
+  const links = page.getByRole("region", { name: "Payment links for Sam Reyes" });
+  await expect(links).toContainText("Deposit $150.00");
+  await expect(links).toContainText("Not paid yet");
+  page.once("dialog", (d) => { expect(d.message()).toBe("Email this $150.00 payment link to sam@example.com?"); d.accept(); });
+  await links.getByRole("button", { name: "Email it to them" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Emailed the payment link for a $150.00 deposit to Sam Reyes" })).toBeVisible();
+  const mail = (await sentEmails()).at(-1)!;
+  expect(mail.to).toEqual(["sam@example.com"]);
+  expect(mail.subject).toBe("Deposit for your catering on Saturday, December 19");
+  const url = /http:\/\/localhost:8788\/pay\?l=[\w-]+/.exec(mail.text)![0];
+  await expect(links).toContainText(url);
+
+  // The customer opens the link and pays
+  const customer = await context.newPage();
+  await customer.goto(url);
+  await expect(customer.getByRole("heading", { name: "Hi Sam" })).toBeVisible();
+  await expect(customer.getByText("Here's the deposit for your catering on Saturday, December 19.")).toBeVisible();
+  await customer.getByRole("button", { name: "Pay $150.00" }).click();
+  await expect(customer.getByText("1 × Deposit: catering on Sat, Dec 19: $150.00")).toBeVisible();
+  await customer.getByRole("button", { name: "Pay" }).click();
+  await expect(customer.getByRole("heading", { name: "Paid, thank you, Sam!" })).toBeVisible();
+  await expect(customer.getByText("We received your deposit of $150.00 on December 1 for your catering on Saturday, December 19.")).toBeVisible();
+
+  // The kitchen app: paid, and the new request is confirmed
+  await page.reload();
+  await tab(page, "Catering").click();
+  await expect(links).toContainText(/Paid Dec 1/);
+  await expect(links).toContainText("Paid through links so far: $150.00");
+  await expect(page.getByRole("listitem").filter({ hasText: "Sam Reyes" }).first()).toContainText("Confirmed");
+
+  // Sales: catering on top of the fake Clover's in-store day, and not an in-store sale
+  await tab(page, "Sales").click();
+  const totals = page.getByRole("region", { name: "Sales totals" });
+  await expect(totals).toContainText("Catering $150");
+  await expect(totals).toContainText("In store $70.00");
+  await expect(page.getByRole("img", { name: "In store $70.00 (32%), Catering $150 (68%)" })).toBeVisible();
+  const section = (title: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  await expect(section("Card and cash")).toContainText(/Catering \(card\) · 1 payment\s*\$150 /);
+  await expect(section("Each day")).toContainText("Catering $150.00");
 });

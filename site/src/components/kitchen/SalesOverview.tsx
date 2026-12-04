@@ -17,6 +17,7 @@ import { Card, shortDate } from "./ui";
 
 const STORE = "#1f6fa8";
 const ONLINE = "#c77a14";
+const CATERING = "#a8327a";
 const MUTED = "#d9cfc3";
 const STRONG = "#1C1612";
 
@@ -132,23 +133,30 @@ function Tile({ label, value, children }: { label: string; value: string; childr
 }
 
 function Totals({ now, before, vs, clover }: { now: SalesTotals; before: SalesTotals; vs: string; clover: boolean }) {
-  const total = now.store.sales + now.online.sales;
-  const share = total ? Math.round((now.store.sales / total) * 100) : 0;
+  const catering = now.catering?.sales || 0;
+  const total = now.store.sales + now.online.sales + catering;
+  // Each part's share of the bar, adding up to 100
+  const parts = [
+    { name: "In store", amount: clover ? now.store.sales : 0, color: STORE },
+    { name: "Online", amount: now.online.sales, color: ONLINE },
+    { name: "Catering", amount: catering, color: CATERING },
+  ].filter((p) => p.amount > 0).map((p) => ({ ...p, share: Math.round((p.amount / total) * 100) }));
+  if (parts.length) parts[parts.length - 1].share = 100 - parts.slice(0, -1).reduce((n, p) => n + p.share, 0);
   return (
     <section aria-label="Sales totals" className="grid gap-3">
       <div className="rounded-xl bg-ink px-5 py-4 text-cream">
         <p className="m-0 text-[0.76rem] font-semibold tracking-[0.12em] text-gold uppercase">Sales</p>
         <p className="m-0 mt-1 text-[2.6rem] leading-none font-semibold">{usd(now.sales)}</p>
         <Change now={now.sales} before={before.sales} vs={vs} dark />
-        {clover && total > 0 && (
+        {(clover || catering > 0) && total > 0 && (
           <div className="mt-4">
-            <div className="flex h-7 gap-[2px] overflow-hidden" role="img" aria-label={`In store ${usd(now.store.sales)} (${share}%), online ${usd(now.online.sales)} (${100 - share}%)`}>
-              {now.store.sales > 0 && <div className="flex items-center rounded-[4px] pl-2 text-[0.8rem] font-semibold text-white" style={{ width: `${share}%`, background: STORE }}>{share >= 14 ? share + "%" : ""}</div>}
-              {now.online.sales > 0 && <div className="flex items-center rounded-[4px] pl-2 text-[0.8rem] font-semibold text-white" style={{ width: `${100 - share}%`, background: ONLINE }}>{100 - share >= 14 ? 100 - share + "%" : ""}</div>}
+            <div className="flex h-7 gap-[2px] overflow-hidden" role="img" aria-label={parts.map((p) => `${p.name} ${usd(p.amount)} (${p.share}%)`).join(", ")}>
+              {parts.map((p) => <div key={p.name} className="flex items-center rounded-[4px] pl-2 text-[0.8rem] font-semibold text-white" style={{ width: `${p.share}%`, background: p.color }}>{p.share >= 14 ? p.share + "%" : ""}</div>)}
             </div>
             <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[0.86rem] text-cream/85">
-              <Key color={STORE}>In store {usd(now.store.sales)}</Key>
+              {clover && <Key color={STORE}>In store {usd(now.store.sales)}</Key>}
               <Key color={ONLINE}>Online {usd(now.online.sales)}</Key>
+              {catering > 0 && <Key color={CATERING}>Catering {usd(catering)}</Key>}
             </div>
           </div>
         )}
@@ -163,7 +171,8 @@ function Totals({ now, before, vs, clover }: { now: SalesTotals; before: SalesTo
       </div>
       <p className="m-0 px-1 text-[0.84rem] leading-snug text-ink-soft">
         Sales are food and drink before tax and tips{now.online.discounts > 0 ? `, after ${cash(now.online.discounts)} in promo codes` : ""}. Checks are checks paid at the restaurant plus online orders. Taken in is sales, tax and tips, less refunds.
-        {clover ? " In store is everything Clover took at the restaurant (cards and cash), leaving out the website's orders." : ""} Cancelled and test orders aren't counted.
+        {clover ? " In store is everything Clover took at the restaurant (cards and cash), leaving out the website's orders." : ""}
+        {catering > 0 ? " Catering is deposits and payments made through payment links from the Catering tab, on the day they were paid; they aren't counted as checks." : ""} Cancelled and test orders aren't counted.
       </p>
     </section>
   );
@@ -180,7 +189,7 @@ function Key({ color, children, line }: { color: string; children: ReactNode; li
 
 /* ---------- each day ---------- */
 
-type Bucket = { key: string; label: string; long: string; store: number; online: number; checks: number; unread: boolean };
+type Bucket = { key: string; label: string; long: string; store: number; online: number; catering: number; checks: number; unread: boolean };
 
 /** Days up to two months; weeks (from Monday) up to ~6 months; months past that */
 function buckets(data: Sales): { unit: "day" | "week" | "month"; list: Bucket[] } {
@@ -196,11 +205,12 @@ function buckets(data: Sales): { unit: "day" | "week" | "month"; list: Bucket[] 
     if (!map.has(key)) {
       const label = unit === "month" ? new Date(key + "-15T12:00:00Z").toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }) : monthDay(key);
       const long = unit === "day" ? shortDate(key) : unit === "week" ? `Week of ${monthDay(key)}` : new Date(key + "-15T12:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-      map.set(key, { key, label, long, store: 0, online: 0, checks: 0, unread: false });
+      map.set(key, { key, label, long, store: 0, online: 0, catering: 0, checks: 0, unread: false });
     }
     const b = map.get(key)!;
     b.store += d.store;
     b.online += d.online;
+    b.catering += d.catering || 0;
     b.checks += d.checks;
     if (data.clover && !d.read) b.unread = true;
   }
@@ -223,7 +233,8 @@ function DayChart({ data }: { data: Sales }) {
   const { unit, list } = useMemo(() => buckets(data), [data]);
   const [pick, setPick] = useState<number | null>(null);
   const sel = pick !== null && pick < list.length ? pick : list.length - 1;
-  const max = Math.max(...list.map((b) => b.store + b.online), 0);
+  const max = Math.max(...list.map((b) => b.store + b.online + b.catering), 0);
+  const withCatering = list.some((x) => x.catering > 0);
   const { top, steps } = ticks(max);
   const b = list[sel];
   const title = unit === "day" ? "Each day" : unit === "week" ? "Each week" : "Each month";
@@ -238,14 +249,16 @@ function DayChart({ data }: { data: Sales }) {
       <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-[0.86rem] text-ink-soft">
         <Key color={STORE}>In store</Key>
         <Key color={ONLINE}>Online</Key>
+        {withCatering && <Key color={CATERING}>Catering</Key>}
       </div>
       {/* The readout: the day picked (the latest at first) */}
       <div aria-live="polite" className="mb-3 min-h-[3.2rem] rounded-lg bg-paper px-3.5 py-2">
         <p className="m-0 text-[0.86rem] text-ink-soft">{b.long}{b.unread ? " · still reading Clover" : ""}</p>
         <p className="m-0 flex flex-wrap items-baseline gap-x-4 text-[0.92rem] text-ink">
-          <strong className="text-[1.15rem] font-semibold">{cash(b.store + b.online)}</strong>
+          <strong className="text-[1.15rem] font-semibold">{cash(b.store + b.online + b.catering)}</strong>
           <Key color={STORE} line>In store {cash(b.store)}</Key>
           <Key color={ONLINE} line>Online {cash(b.online)}</Key>
+          {withCatering && <Key color={CATERING} line>Catering {cash(b.catering)}</Key>}
           <span className="text-ink-soft">{plural(b.checks, "check")}</span>
         </p>
       </div>
@@ -263,7 +276,7 @@ function DayChart({ data }: { data: Sales }) {
         ))}
         <div className="absolute inset-y-0 right-0 left-11 flex items-stretch">
           {list.map((x, i) => {
-            const all = x.store + x.online;
+            const all = x.store + x.online + x.catering;
             return (
               <div
                 key={x.key}
@@ -273,8 +286,9 @@ function DayChart({ data }: { data: Sales }) {
                 className={cn("flex min-w-0 flex-1 cursor-pointer flex-col justify-end px-[1px]", i === sel && "bg-ink/[.05]")}
               >
                 <div className="mx-auto flex w-full max-w-6 flex-col justify-end" style={{ height: `${(all / top) * 100}%` }}>
-                  {x.online > 0 && <div className="rounded-t-[4px]" style={{ flexGrow: x.online, flexBasis: 0, background: ONLINE, marginBottom: x.store > 0 ? 2 : 0 }} />}
-                  {x.store > 0 && <div className={x.online > 0 ? "" : "rounded-t-[4px]"} style={{ flexGrow: x.store, flexBasis: 0, background: STORE }} />}
+                  {x.catering > 0 && <div className="rounded-t-[4px]" style={{ flexGrow: x.catering, flexBasis: 0, background: CATERING, marginBottom: x.store + x.online > 0 ? 2 : 0 }} />}
+                  {x.online > 0 && <div className={x.catering > 0 ? "" : "rounded-t-[4px]"} style={{ flexGrow: x.online, flexBasis: 0, background: ONLINE, marginBottom: x.store > 0 ? 2 : 0 }} />}
+                  {x.store > 0 && <div className={x.online + x.catering > 0 ? "" : "rounded-t-[4px]"} style={{ flexGrow: x.store, flexBasis: 0, background: STORE }} />}
                 </div>
               </div>
             );
@@ -288,10 +302,10 @@ function DayChart({ data }: { data: Sales }) {
       </div>
       <Numbers summary={`See the numbers for ${unit === "day" ? "each day" : unit === "week" ? "each week" : "each month"}`}>
         <table className="w-full text-[0.88rem]">
-          <thead><tr className="text-left text-ink-soft"><th className="py-1 font-medium">{unit === "day" ? "Day" : unit === "week" ? "Week of" : "Month"}</th><th className="py-1 text-right font-medium">In store</th><th className="py-1 text-right font-medium">Online</th><th className="py-1 text-right font-medium">Checks</th></tr></thead>
+          <thead><tr className="text-left text-ink-soft"><th className="py-1 font-medium">{unit === "day" ? "Day" : unit === "week" ? "Week of" : "Month"}</th><th className="py-1 text-right font-medium">In store</th><th className="py-1 text-right font-medium">Online</th>{withCatering && <th className="py-1 text-right font-medium">Catering</th>}<th className="py-1 text-right font-medium">Checks</th></tr></thead>
           <tbody>
             {[...list].reverse().map((x) => (
-              <tr key={x.key} className="border-t border-ink/10"><td className="py-1">{unit === "week" ? monthDay(x.key) : x.long}</td><td className="py-1 text-right tabular-nums">{x.unread ? "…" : cash(x.store)}</td><td className="py-1 text-right tabular-nums">{cash(x.online)}</td><td className="py-1 text-right tabular-nums">{x.checks}</td></tr>
+              <tr key={x.key} className="border-t border-ink/10"><td className="py-1">{unit === "week" ? monthDay(x.key) : x.long}</td><td className="py-1 text-right tabular-nums">{x.unread ? "…" : cash(x.store)}</td><td className="py-1 text-right tabular-nums">{cash(x.online)}</td>{withCatering && <td className="py-1 text-right tabular-nums">{cash(x.catering)}</td>}<td className="py-1 text-right tabular-nums">{x.checks}</td></tr>
             ))}
           </tbody>
         </table>
@@ -364,7 +378,7 @@ function Busiest({ data }: { data: Sales }) {
       {hours.length > 0 && (
         <div className={showDays ? "mt-5" : ""}>
           <Columns title="Sales by hour" note={(x) => `${x.long}: ${cash(x.value)}`} items={hours} />
-          <p className="mt-2 mb-0 text-[0.8rem] text-ink-soft">In store by when the check was paid, online by pickup time.</p>
+          <p className="mt-2 mb-0 text-[0.8rem] text-ink-soft">In store by when the check was paid, online by pickup time.{data.now.catering?.payments ? " Catering payment links aren't counted here." : ""}</p>
         </div>
       )}
     </Card>

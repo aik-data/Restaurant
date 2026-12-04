@@ -25,6 +25,8 @@
  *   menu_edits      the owners' changes to the website menu from the kitchen app's Menu tab
  *   clover_days     the restaurant's in-store sales in Clover, added up one day at a time
  *                   for the Sales tab (sales.js), so a long stretch is read from Clover once
+ *   pay_links       catering payment links the owners made from the Catering tab (paylinks.js),
+ *                   and pay_link_sessions, the Clover payment pages opened from them
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -71,6 +73,10 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS menu_edits (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)",
   // date: a day in Tehachapi; data: that day's in-store totals (sales.js); done: read after the day was over
   "CREATE TABLE IF NOT EXISTS clover_days (date TEXT PRIMARY KEY, data TEXT NOT NULL, read_at TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
+  // id: the link's random code; kind: deposit or full; status: open, paid or off; paid_date: the day in Tehachapi
+  "CREATE TABLE IF NOT EXISTS pay_links (id TEXT PRIMARY KEY, request_id INTEGER NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', payment_id TEXT, clover_order_id TEXT, paid REAL, paid_at TEXT, paid_date TEXT, emailed_at TEXT)",
+  "CREATE INDEX IF NOT EXISTS pay_links_by_request ON pay_links (request_id)",
+  "CREATE TABLE IF NOT EXISTS pay_link_sessions (session_id TEXT PRIMARY KEY, link_id TEXT NOT NULL, href TEXT NOT NULL, created_at TEXT NOT NULL)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there
@@ -268,11 +274,18 @@ export async function setOrderFields(env, id, fields) {
   }
 }
 
-/** The website's own payments and Clover orders with pickup dates from..to, to leave them out of in-store sales */
+/**
+ * The website's own payments and Clover orders from..to (pickup orders by pickup date,
+ * catering payment links by the day they were paid), to leave them out of in-store sales
+ */
 export async function websiteCloverIds(env, from, to) {
   const d = await db(env);
-  const { results } = await d.prepare("SELECT payment_id, clover_order_id FROM orders WHERE (payment_id IS NOT NULL OR clover_order_id IS NOT NULL) AND pickup_date >= ?1 AND pickup_date <= ?2").bind(from, to).all();
-  return { payments: new Set(results.map((r) => r.payment_id).filter(Boolean)), orders: new Set(results.map((r) => r.clover_order_id).filter(Boolean)) };
+  const [a, b] = await Promise.all([
+    d.prepare("SELECT payment_id, clover_order_id FROM orders WHERE (payment_id IS NOT NULL OR clover_order_id IS NOT NULL) AND pickup_date >= ?1 AND pickup_date <= ?2").bind(from, to).all(),
+    d.prepare("SELECT payment_id, clover_order_id FROM pay_links WHERE status = 'paid' AND paid_date >= ?1 AND paid_date <= ?2").bind(from, to).all(),
+  ]);
+  const rows = [...a.results, ...b.results];
+  return { payments: new Set(rows.map((r) => r.payment_id).filter(Boolean)), orders: new Set(rows.map((r) => r.clover_order_id).filter(Boolean)) };
 }
 
 /** What the Sales tab needs of each online order that counts (not cancelled, not a test order) */
@@ -284,6 +297,68 @@ export async function onlineSalesRows(env, from, to) {
     try { items = JSON.parse(r.items); } catch { /* keep empty */ }
     return { ...r, items, discount: Number(r.discount) || 0 };
   });
+}
+
+/* ---------- catering payment links (paylinks.js) ---------- */
+
+const linkRow = (r) => r && ({ ...r, amount: Number(r.amount), paid: r.paid == null ? null : Number(r.paid) });
+
+export async function insertPayLink(env, l) {
+  const d = await db(env);
+  await d.prepare("INSERT INTO pay_links (id, request_id, kind, amount, created_at, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(l.id, l.request_id, l.kind, l.amount, nowIso(), l.created_by).run();
+  return getPayLink(env, l.id);
+}
+
+export async function getPayLink(env, id) {
+  const d = await db(env);
+  return linkRow(await d.prepare("SELECT * FROM pay_links WHERE id = ?1").bind(String(id)).first());
+}
+
+/** request id -> its links, oldest first */
+export async function payLinksByRequest(env) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT * FROM pay_links ORDER BY created_at, rowid").all();
+  const out = new Map();
+  for (const r of results) out.set(r.request_id, [...(out.get(r.request_id) || []), linkRow(r)]);
+  return out;
+}
+
+/** A Clover payment page opened from a link in the last 10 minutes, to send the customer back to */
+export async function recentLinkSession(env, linkId, now = new Date()) {
+  const d = await db(env);
+  return d.prepare("SELECT * FROM pay_link_sessions WHERE link_id = ?1 AND created_at >= ?2 ORDER BY created_at DESC LIMIT 1").bind(linkId, new Date(now.getTime() - 10 * 60e3).toISOString()).first();
+}
+
+export async function addLinkSession(env, sessionId, linkId, href, now = new Date()) {
+  const d = await db(env);
+  await d.prepare("INSERT OR REPLACE INTO pay_link_sessions (session_id, link_id, href, created_at) VALUES (?1, ?2, ?3, ?4)").bind(sessionId, linkId, href, now.toISOString()).run();
+}
+
+export async function payLinkBySession(env, sessionId) {
+  const d = await db(env);
+  return linkRow(await d.prepare("SELECT l.* FROM pay_link_sessions s JOIN pay_links l ON l.id = s.link_id WHERE s.session_id = ?1").bind(String(sessionId)).first());
+}
+
+/** Marks a link paid, once: false if it already was */
+export async function markPayLinkPaid(env, id, f) {
+  const d = await db(env);
+  const r = await d.prepare("UPDATE pay_links SET status = 'paid', payment_id = ?2, clover_order_id = ?3, paid = ?4, paid_at = ?5, paid_date = ?6 WHERE id = ?1 AND status != 'paid'")
+    .bind(id, f.payment_id, f.clover_order_id || null, f.paid, f.paid_at, f.paid_date).run();
+  return (r.meta?.changes ?? 0) > 0;
+}
+
+export async function setPayLinkFields(env, id, fields) {
+  const d = await db(env);
+  const keys = Object.keys(fields).filter((k) => ["status", "emailed_at"].includes(k));
+  if (!keys.length) return;
+  await d.prepare(`UPDATE pay_links SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")} WHERE id = ?1`).bind(id, ...keys.map((k) => fields[k])).run();
+}
+
+/** Links paid from..to (days in Tehachapi), for the Sales tab */
+export async function paidPayLinks(env, from, to) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT * FROM pay_links WHERE status = 'paid' AND paid_date >= ?1 AND paid_date <= ?2").bind(from, to).all();
+  return results.map(linkRow);
 }
 
 /* ---------- in-store sales from Clover, a day at a time (sales.js) ---------- */

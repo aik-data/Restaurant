@@ -2,7 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, scrollThrough, setNow, resetEmails } from "./helpers";
 
-for (const path of ["", "pickup", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "email.html?a=unsubscribe&c=1&t=x", "404.html"]) {
+for (const path of ["", "pickup", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "email.html?a=unsubscribe&c=1&t=x", "pay.html?l=AAAAAAAAAAAAAAAAAAAAAAAA", "404.html"]) {
   test(`no accessibility problems on /${path}`, async ({ page }) => {
     await page.goto(path);
     await scrollThrough(page);

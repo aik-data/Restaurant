@@ -9,6 +9,9 @@
  * when it's more than 2 minutes old. The website's own payments are left out of
  * in store: they're the online orders.
  * Online: the pickup orders in the database (not cancelled, not test orders).
+ * Catering: catering payment links paid through the website (paylinks.js), on the day
+ * they were paid; left out of in store too. They count in sales and what came in, not in
+ * checks, the average check, or the busiest days and hours.
  *
  * GET /kitchen/sales?from&to (kitchen.js) answers with what has been read so far
  * and `pending`, the days still to read from Clover; the app asks again until it's 0.
@@ -24,7 +27,7 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { normName, slug, withMenu } from "../../site/src/lib/menu-live.js";
 import { addDays, toMinutes } from "../../site/src/lib/pickup.js";
 import { storeWindow, startOfDay } from "./clover.js";
-import { cloverDays, getSettings, menuLinks, onlineSalesRows, saveCloverDays, websiteCloverIds } from "./store.js";
+import { cloverDays, getSettings, menuLinks, onlineSalesRows, paidPayLinks, saveCloverDays, websiteCloverIds } from "./store.js";
 import { TIME_ZONE, isDate } from "./shared.js";
 
 const MAX_DAYS = 400; // the longest stretch the tab shows at once
@@ -254,24 +257,25 @@ async function dishNames(env) {
   return { name, byRef, byName: (n) => { const id = byName.get(normName(n)); return id && !unlinked.has(id) ? id : null; } };
 }
 
-const blankSum = () => ({ storeSales: 0, storeChecks: 0, storeTax: 0, storeTips: 0, refunds: 0, onlineSales: 0, onlineOrders: 0, onlineTax: 0, onlineTips: 0, discounts: 0 });
+const blankSum = () => ({ storeSales: 0, storeChecks: 0, storeTax: 0, storeTips: 0, refunds: 0, onlineSales: 0, onlineOrders: 0, onlineTax: 0, onlineTips: 0, discounts: 0, cateringSales: 0, cateringPayments: 0 });
 
 function finish(t) {
-  const sales = t.storeSales + t.onlineSales;
+  const sales = t.storeSales + t.onlineSales + t.cateringSales;
   const checks = t.storeChecks + t.onlineOrders;
   const tax = t.storeTax + t.onlineTax, tips = t.storeTips + t.onlineTips;
   return {
-    sales: dollars(sales), checks, average: checks ? dollars(sales / checks) : 0,
+    sales: dollars(sales), checks, average: checks ? dollars((t.storeSales + t.onlineSales) / checks) : 0,
     tax: dollars(tax), tips: dollars(tips), refunds: dollars(t.refunds), taken: dollars(sales + tax + tips - t.refunds),
     store: { sales: dollars(t.storeSales), checks: t.storeChecks, tax: dollars(t.storeTax), tips: dollars(t.storeTips), refunds: dollars(t.refunds) },
     online: { sales: dollars(t.onlineSales), orders: t.onlineOrders, tax: dollars(t.onlineTax), tips: dollars(t.onlineTips), discounts: dollars(t.discounts) },
+    catering: { sales: dollars(t.cateringSales), payments: t.cateringPayments },
   };
 }
 
 /** Adds up a stretch: the totals, and (when `detail`) each day, hour, weekday, tender and dish */
-function summarize(dates, store, online, names, detail) {
+function summarize(dates, store, online, catering, names, detail) {
   const t = blankSum();
-  const byDay = new Map(dates.map((d) => [d, { date: d, store: 0, online: 0, checks: 0, read: store.has(d) }]));
+  const byDay = new Map(dates.map((d) => [d, { date: d, store: 0, online: 0, catering: 0, checks: 0, read: store.has(d) }]));
   const hours = Array.from({ length: 24 }, (_, h) => ({ hour: h, store: 0, online: 0 }));
   const tenders = new Map();
   const dishes = new Map();
@@ -317,9 +321,18 @@ function summarize(dates, store, online, names, detail) {
       x.online += Number(l.qty) || 0; x.amount += cents(l.amount);
     }
   }
+  const paidLinks = { name: "Catering (card)", count: 0, amount: 0 };
+  for (const l of catering) {
+    const day = byDay.get(l.paid_date);
+    if (!day) continue;
+    t.cateringSales += cents(l.paid); t.cateringPayments++;
+    day.catering += cents(l.paid);
+    paidLinks.count++; paidLinks.amount += cents(l.paid);
+  }
   const out = { total: finish(t), partialDays: partial };
   if (!detail) return out;
   if (web.count) tenders.set(web.name, web);
+  if (paidLinks.count) tenders.set(paidLinks.name, paidLinks);
   const wd = Array.from({ length: 7 }, (_, i) => ({ day: i, sales: 0, days: 0 }));
   for (const day of byDay.values()) {
     const w = wd[weekday(day.date)];
@@ -327,7 +340,7 @@ function summarize(dates, store, online, names, detail) {
   }
   return {
     ...out,
-    days: [...byDay.values()].map((d) => ({ date: d.date, store: dollars(d.store), online: dollars(d.online), checks: d.checks, read: d.read })),
+    days: [...byDay.values()].map((d) => ({ date: d.date, store: dollars(d.store), online: dollars(d.online), catering: dollars(d.catering), checks: d.checks, read: d.read })),
     hours: hours.filter((h) => h.store || h.online).map((h) => ({ hour: h.hour, store: dollars(h.store), online: dollars(h.online) })),
     weekdays: wd.map((w) => ({ day: w.day, average: w.days ? dollars(w.sales / w.days) : 0, days: w.days })),
     tenders: [...tenders.values()].sort((a, b) => b.amount - a.amount).map((x) => ({ ...x, amount: dollars(x.amount) })),
@@ -347,12 +360,13 @@ export async function salesReport(env, from, to, now) {
   const cmp = compareRange(from, to);
   const dates = daysFrom(from, to), before = daysFrom(cmp.from, cmp.to);
   const read = await readDays(env, [...dates, ...before], now);
-  const [store, storeBefore, online, onlineBefore, names] = await Promise.all([
+  const [store, storeBefore, online, onlineBefore, catering, cateringBefore, names] = await Promise.all([
     cloverDays(env, from, to), cloverDays(env, cmp.from, cmp.to),
-    onlineSalesRows(env, from, to), onlineSalesRows(env, cmp.from, cmp.to), dishNames(env),
+    onlineSalesRows(env, from, to), onlineSalesRows(env, cmp.from, cmp.to),
+    paidPayLinks(env, from, to), paidPayLinks(env, cmp.from, cmp.to), dishNames(env),
   ]);
-  const nowSum = summarize(dates, store, online, names, true);
-  const beforeSum = summarize(before, storeBefore, onlineBefore, names, false);
+  const nowSum = summarize(dates, store, online, catering, names, true);
+  const beforeSum = summarize(before, storeBefore, onlineBefore, cateringBefore, names, false);
   return {
     from, to, today,
     compare: cmp,

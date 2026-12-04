@@ -29,6 +29,7 @@ import {
 import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyCode, saveCustomer, queueThanks } from "./promos.js";
 import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType } from "./clover.js";
 import { notify, inBackground } from "./push.js";
+import { linkPaymentNotice } from "./paylinks.js";
 import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
 
 const WIDTH = 32; // characters across a receipt printer
@@ -426,6 +427,9 @@ export async function handleCloverWebhook(request, env, ctx) {
   }
   const c = n.sessionId ? await checkoutBySession(env, n.sessionId) : null;
   if (!c) {
+    // A catering payment link's payment page (paylinks.js)
+    const done = n.sessionId ? await linkPaymentNotice(env, ctx, n.sessionId, n, signed, nowFor(env)) : null;
+    if (done) return plain(...done);
     console.error(`Clover: a payment notice for a checkout the website doesn't know (${n.sessionId || "none"})`);
     return plain(200, "Unknown checkout");
   }

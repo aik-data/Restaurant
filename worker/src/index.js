@@ -42,7 +42,7 @@ import * as EST from "../../site/src/lib/estimate.js";
 import { quotePdfBase64 } from "./quote-pdf.js";
 import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, detailsTableHtml, layout, sendEmail, senderFor, allowedOrigin, respond, nowFor, isDate, clientKey } from "./shared.js";
 import { liveStatus } from "./live.js";
-import { recentSends, recordSend, insertRequest } from "./store.js";
+import { recentSends, recordSend, insertRequest, hasDatabase } from "./store.js";
 import { notify, inBackground } from "./push.js";
 import { handlePickup, handleCheckout, handleCloverWebhook, expireCheckouts } from "./pickup-orders.js";
 import { handleKitchen } from "./kitchen.js";
@@ -50,6 +50,7 @@ import { handlePromos, sendPromoEmails } from "./promos.js";
 import { syncMenu } from "./menu.js";
 import { readAhead } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
+import { handlePayLink } from "./paylinks.js";
 
 const MAX_BODY = 20000;
 // Catering and event requests from one connection in an hour (each sends two emails)
@@ -419,6 +420,8 @@ async function handleRequest(request, env, origin, ctx) {
  *   POST /clover/webhook  Clover's notice that a customer paid (clover.js, pickup-orders.js)
  *   GET  /pickup/checkout, POST /pickup/checkout/cancel
  *                    the page back from Clover: has the payment come through?
+ *   GET  /pay/link, POST /pay/link
+ *                    a catering payment link's page (/pay), and its Clover payment page (paylinks.js)
  *   GET  /status     what the kitchen app controls, for the website, the menu's Clover prices included (live.js, menu.js)
  *   POST /pickup/promo, /list/join, /list/confirm, /list/unsubscribe
  *                    promo codes at checkout and the email list (promos.js)
@@ -463,6 +466,10 @@ export default {
       return handlePickup(request, env, origin, ctx);
     }
     if (path === "/pickup/checkout" || path === "/pickup/checkout/cancel") return handleCheckout(request, env, origin, path);
+    if (path === "/pay/link") {
+      if (!hasDatabase(env)) return respond(503, { error: "Payments aren't set up yet. Please call us." }, origin);
+      return handlePayLink(request, env, origin, nowFor(env));
+    }
     if (path.startsWith("/kitchen/")) return handleKitchen(request, env, origin, path, ctx);
     if (path !== "/") return respond(404, { error: "Not found" }, origin);
     if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);

@@ -3,7 +3,7 @@
  * ------------------------------------------------------------
  * At 10 p.m. in Tehachapi (the first run of the Worker's 15-minute schedule
  * after it), the day's sales go to the restaurant's inbox (CATERING_TO_EMAIL):
- * in store and online (sales.js), next to the same day last week, how it was
+ * in store, online and catering payment links (sales.js), next to the same day last week, how it was
  * paid, what sold most, the busiest hour, and anything that needs a look:
  * paid online orders that didn't print, refunds that didn't go through, order
  * emails that didn't arrive.
@@ -56,6 +56,7 @@ export function nightlyMessage(env, r, issues) {
     ["Sales", `${cents(n.sales)}${change(n.sales, b.sales) ? ` (${change(n.sales, b.sales)} vs ${vs})` : ""}`],
     ...(r.clover ? [["In store", `${cents(n.store.sales)} · ${plural(n.store.checks, "check")}`]] : []),
     ["Online", `${cents(n.online.sales)} · ${plural(n.online.orders, "order")}`],
+    ...(n.catering?.payments ? [["Catering", `${cents(n.catering.sales)} · ${plural(n.catering.payments, "payment")} by link`]] : []),
     ["Average check", n.checks ? cents(n.average) : "—"],
     ["Tips", cents(n.tips)],
     ["Sales tax", cents(n.tax)],

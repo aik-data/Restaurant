@@ -36,6 +36,12 @@ export type Request = {
   total?: number | null; quote?: string | null;
   status: "new" | "confirmed" | "invoiced" | "paid" | "declined"; status_at?: string | null;
   emailed?: boolean; confirmation_sent?: boolean;
+  links?: PayLink[]; // owners only: payment links made for it
+};
+/** A catering payment link (worker/src/paylinks.js) */
+export type PayLink = {
+  id: string; kind: "deposit" | "full"; amount: number; status: "open" | "paid" | "off"; url: string;
+  created_at: string; created_by: string; paid: number | null; paid_at: string | null; emailed_at: string | null;
 };
 export type Totals = { orders: number; subtotal: number; discount?: number; tax: number; tip: number; total: number };
 /** One stretch's totals for the whole restaurant (GET kitchen/sales), in dollars */
@@ -43,6 +49,7 @@ export type SalesTotals = {
   sales: number; checks: number; average: number; tax: number; tips: number; refunds: number; taken: number;
   store: { sales: number; checks: number; tax: number; tips: number; refunds: number };
   online: { sales: number; orders: number; tax: number; tips: number; discounts: number };
+  catering: { sales: number; payments: number }; // catering payment links paid through the website
 };
 export type Sales = {
   from: string; to: string; today: string;
@@ -53,7 +60,7 @@ export type Sales = {
   unread: number; // days in this stretch not read from Clover yet
   partialDays: number;
   now: SalesTotals; before: SalesTotals;
-  days: { date: string; store: number; online: number; checks: number; read: boolean }[];
+  days: { date: string; store: number; online: number; catering: number; checks: number; read: boolean }[];
   hours: { hour: number; store: number; online: number }[];
   weekdays: { day: number; average: number; days: number }[];
   tenders: { name: string; count: number; amount: number }[];
@@ -87,6 +94,7 @@ export type State = {
   ownerPin?: boolean; // owners only: is an owner PIN set, so the staff PIN opens only the kitchen view?
   staffPinChanged?: boolean;
   nightly?: { on: boolean; ready: boolean; sent: string | null }; // owners only: the nightly sales email
+  cloverPay?: boolean; // owners only: can payment links take cards (Clover keys saved)?
   rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
 };
 

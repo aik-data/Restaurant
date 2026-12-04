@@ -2,7 +2,8 @@
  * The Sales tab (worker/src/sales.js): the whole restaurant's sales, in store
  * (a fake Clover) and online (pickup orders paid through the fake Clover), the
  * stretch it's compared with, days kept so Clover is read once, and reading a
- * long stretch a few days at a time.
+ * long stretch a few days at a time. Also catering payment links (paylinks.js):
+ * made from the Catering tab, paid through the fake Clover, counted as catering.
  */
 import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +12,7 @@ import worker from "../../../worker/src/index.js";
 import { _clearTaxCache } from "../../../worker/src/clover.js";
 import { addUp, compareRange, localDay, tenderName } from "../../../worker/src/sales.js";
 import { needsALook } from "../../../worker/src/nightly.js";
-import { setMenuLink } from "../../../worker/src/store.js";
+import { insertRequest, setMenuLink } from "../../../worker/src/store.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
 const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
@@ -208,10 +209,11 @@ test("the whole restaurant: in store and online together, next to the same day l
     sales: 146, checks: 3, average: 48.67, tax: 11.23, tips: 19.88, refunds: 5, taken: 172.11,
     store: { sales: 80, checks: 2, tax: 5.78, tips: 8, refunds: 5 },
     online: { sales: 66, orders: 1, tax: 5.45, tips: 11.88, discounts: 0 },
+    catering: { sales: 0, payments: 0 },
   });
   assert.equal(r.before.sales, 40);
   assert.equal(r.before.checks, 1);
-  assert.deepEqual(r.days, [{ date: "2026-12-01", store: 80, online: 66, checks: 3, read: true }]);
+  assert.deepEqual(r.days, [{ date: "2026-12-01", store: 80, online: 66, catering: 0, checks: 3, read: true }]);
   assert.deepEqual(r.hours, [{ hour: 12, store: 50, online: 0 }, { hour: 13, store: 30, online: 0 }, { hour: 17, store: 0, online: 66 }]);
   assert.deepEqual(r.weekdays[2], { day: 2, average: 146, days: 1 });
   assert.deepEqual(r.tenders, [
@@ -404,4 +406,167 @@ test("when Clover is busy, the kitchen app suggests more time for online orders"
   assert.equal(calls.filter((c) => c.path.endsWith("/orders")).length, 0, "Clover is asked every few minutes, not on every refresh");
   const [, after] = await call("POST", "/kitchen/action", { action: "busy", minutes: 45 }, staff);
   assert.equal(after.rush, null, "busy mode is on");
+});
+
+/* ---------- catering payment links (paylinks.js) ---------- */
+
+/** Clover's signed payment notice for a payment page */
+async function notice(sessionId, paymentId) {
+  const raw = JSON.stringify({ createdTime: 1, message: "Approved", status: "APPROVED", type: "PAYMENT", merchantId: MID, id: paymentId, data: sessionId });
+  const t = 1764630000;
+  const sig = `t=${t},v1=${crypto.createHmac("sha256", SECRET).update(`${t}.${raw}`).digest("hex")}`;
+  const waiting = [];
+  const r = await worker.fetch(new Request("https://w.example/clover/webhook", { method: "POST", headers: { "Content-Type": "application/json", "Clover-Signature": sig }, body: raw }), env, { waitUntil: (p) => waiting.push(p) });
+  await Promise.all(waiting);
+  return [r.status, await r.text()];
+}
+const cateringRequest = () => insertRequest(env, {
+  kind: "catering", event_date: "2026-12-12", name: "Dana Whitfield", phone: "(661) 555-0142", email: "dana@example.com",
+  guests: 40, title: "Office holiday lunch", total: 1240, quote: "Q-1001", emailed: true, confirmation_sent: true,
+});
+const act = (token, body) => call("POST", "/kitchen/action", body, token);
+const linkCode = (url) => new URL(url).searchParams.get("l");
+
+test("a catering deposit link: made by an owner, paid on Clover's page, marks the request, counts as catering", async () => {
+  const id = await cateringRequest();
+  const owner = await login();
+  const [code, st] = await act(owner, { action: "request.payLink", id, kind: "deposit", amount: 300 });
+  assert.equal(code, 200, JSON.stringify(st));
+  assert.match(st.done, /Made a payment link for a \$300\.00 deposit from Dana Whitfield/);
+  assert.equal(st.cloverPay, true);
+  const [link] = st.requests.find((r) => r.id === id).links;
+  assert.equal(link.status, "open");
+  assert.match(link.url, /^https:\/\/perfettotehachapi\.com\/pay\?l=[A-Za-z0-9_-]{24}$/);
+  const l = linkCode(link.url);
+
+  // The customer's page: what it's for, no last name, phone or email
+  const [g, page] = await call("GET", `/pay/link?l=${l}`);
+  assert.equal(g, 200);
+  assert.deepEqual(page, { status: "open", kind: "deposit", amount: 300, paidAt: null, what: "catering", title: "Office holiday lunch", date: "2026-12-12", name: "Dana" });
+
+  // Pay: a Clover payment page with one untaxed line; the same page again within a few minutes
+  const [p1, go] = await call("POST", "/pay/link", { l });
+  assert.equal(p1, 200, JSON.stringify(go));
+  assert.equal(clover.checkouts.length, 1);
+  const c = clover.checkouts[0];
+  assert.deepEqual(c.body.shoppingCart.lineItems, [{ name: "Deposit: catering on Sat, Dec 12", price: 30000, unitQty: 1, note: "Office holiday lunch" }]);
+  assert.equal(c.body.customer.email, "dana@example.com");
+  assert.equal(c.body.redirectUrls.success, link.url + "&paid=1");
+  assert.equal(go.url, `https://checkout.clover.test/${c.id}`);
+  const [, again] = await call("POST", "/pay/link", { l });
+  assert.equal(again.url, go.url);
+  assert.equal(clover.checkouts.length, 1, "no second payment page");
+
+  // Clover's notice: the link is paid, a new request is confirmed, the owners are told
+  clover.payments.LINKPAY = { id: "LINKPAY", amount: 30000, tipAmount: 0, taxAmount: 0, result: "SUCCESS", order: { id: "LINKORDER" }, createdTime: at("2026-12-01T22:40:00Z"), tender: CARD };
+  clover.store.orders.push({ id: "LINKORDER", createdTime: at("2026-12-01T22:40:00Z"), lineItems: { elements: [{ name: "Deposit: catering on Sat, Dec 12", price: 30000 }] } });
+  assert.deepEqual(await notice(c.id, "LINKPAY"), [200, "OK"]);
+  assert.deepEqual(await notice(c.id, "LINKPAY"), [200, "Already done"], "the same notice twice");
+  const [, after] = await call("GET", "/kitchen/state", null, owner);
+  const r = after.requests.find((x) => x.id === id);
+  assert.equal(r.status, "confirmed");
+  assert.equal(r.links[0].status, "paid");
+  assert.equal(r.links[0].paid, 300);
+  assert.match(after.log[0].action, /Deposit of \$300 paid by Dana Whitfield for their catering \(Sat, Dec 12\)/);
+  const [, paidPage] = await call("GET", `/pay/link?l=${l}`);
+  assert.equal(paidPage.status, "paid");
+  const [p2, twice] = await call("POST", "/pay/link", { l });
+  assert.equal(p2, 409);
+  assert.match(twice.error, /already paid/);
+
+  // Sales: catering, not in store; in sales and taken in, not in checks or the average check
+  const [, s] = await sales(owner, "2026-12-01", "2026-12-01");
+  assert.deepEqual(s.now.catering, { sales: 300, payments: 1 });
+  assert.equal(s.now.store.sales, 80, "the link's payment isn't an in-store sale");
+  assert.equal(s.now.sales, 380);
+  assert.equal(s.now.checks, 2);
+  assert.equal(s.now.average, 40);
+  assert.equal(s.now.taken, 380 + 5.78 + 8 - 5);
+  assert.deepEqual(s.days[0], { date: "2026-12-01", store: 80, online: 0, catering: 300, checks: 2, read: true });
+  assert.deepEqual(s.tenders.find((t) => t.name === "Catering (card)"), { name: "Catering (card)", count: 1, amount: 300 });
+  assert.ok(!s.hours.some((h) => h.store + h.online >= 300), "not in the busiest hours");
+});
+
+test("the full amount marks a request paid; links can be emailed and turned off; only owners make them", async () => {
+  const id = await cateringRequest();
+  const owner = await login();
+  const staff = await login("246810");
+  const [no] = await act(staff, { action: "request.payLink", id, kind: "full", amount: 1240 });
+  assert.equal(no, 403);
+  const [, staffState] = await call("GET", "/kitchen/state", null, staff);
+  assert.ok(!("links" in staffState.requests[0]), "the kitchen view has no payment links");
+
+  for (const [amount, why] of [[0, /from \$1/], [20001, /from \$1/], ["abc", /from \$1/]]) {
+    const [bad, e] = await act(owner, { action: "request.payLink", id, kind: "full", amount });
+    assert.equal(bad, 400);
+    assert.match(e.error, why);
+  }
+  const [k, e] = await act(owner, { action: "request.payLink", id, kind: "tip", amount: 10 });
+  assert.equal(k, 400);
+  assert.match(e.error, /deposit or the full amount/);
+
+  // Emailed from the catering address; replies go to the restaurant
+  let [, st] = await act(owner, { action: "request.payLink", id, kind: "full", amount: 1240 });
+  const full = st.requests[0].links[0];
+  [, st] = await act(owner, { action: "request.payLink.email", link: full.id });
+  assert.match(st.done, /Emailed the payment link for the full \$1,240\.00 to Dana Whitfield/);
+  const mail = sent.at(-1);
+  assert.deepEqual(mail.to, ["dana@example.com"]);
+  assert.equal(mail.reply_to, "owners@example.com");
+  assert.match(mail.from, /^Perfetto Catering </);
+  assert.equal(mail.subject, "Payment for your catering on Saturday, December 12");
+  assert.ok(mail.html.includes(full.url) && mail.text.includes(full.url));
+  assert.ok(st.requests[0].links[0].emailed_at);
+
+  // Paid in full: the request is paid
+  await call("POST", "/pay/link", { l: full.id });
+  clover.payments.FULLPAY = { id: "FULLPAY", amount: 124000, tipAmount: 0, taxAmount: 0, result: "SUCCESS", order: { id: "FULLORDER" } };
+  assert.deepEqual(await notice(clover.checkouts.at(-1).id, "FULLPAY"), [200, "OK"]);
+  [, st] = await call("GET", "/kitchen/state", null, owner);
+  assert.equal(st.requests[0].status, "paid");
+  const [off1, o1] = await act(owner, { action: "request.payLink.off", link: full.id });
+  assert.equal(off1, 400);
+  assert.match(o1.error, /already paid/);
+
+  // A link turned off can't be paid
+  [, st] = await act(owner, { action: "request.payLink", id, kind: "deposit", amount: 100 });
+  const dep = st.requests[0].links[1];
+  [, st] = await act(owner, { action: "request.payLink.off", link: dep.id });
+  assert.equal(st.requests[0].links[1].status, "off");
+  const [gone, g] = await call("POST", "/pay/link", { l: dep.id });
+  assert.equal(gone, 410);
+  assert.match(g.error, /turned off/);
+  const [, offPage] = await call("GET", `/pay/link?l=${dep.id}`);
+  assert.equal(offPage.status, "off");
+
+  // A made-up code
+  const [nf] = await call("GET", "/pay/link?l=AAAAAAAAAAAAAAAAAAAAAAAA");
+  assert.equal(nf, 404);
+  const [short] = await call("GET", "/pay/link?l=abc");
+  assert.equal(short, 404);
+});
+
+test("payment links need the Clover keys; a payment that didn't go through leaves the link open", async () => {
+  const id = await cateringRequest();
+  const owner = await login();
+  const keys = env.CLOVER_ECOMM_KEY;
+  delete env.CLOVER_ECOMM_KEY;
+  const [nk, e] = await act(owner, { action: "request.payLink", id, kind: "deposit", amount: 200 });
+  assert.equal(nk, 400);
+  assert.match(e.error, /Clover keys/);
+  env.CLOVER_ECOMM_KEY = keys;
+  const [, st] = await act(owner, { action: "request.payLink", id, kind: "deposit", amount: 200 });
+  const l = st.requests[0].links[0];
+  await call("POST", "/pay/link", { l: l.id });
+  clover.payments.DECLINED = { id: "DECLINED", amount: 20000, result: "FAIL" };
+  assert.deepEqual(await notice(clover.checkouts.at(-1).id, "DECLINED"), [200, "Payment didn't go through"]);
+  const [, page] = await call("GET", `/pay/link?l=${l.id}`);
+  assert.equal(page.status, "open");
+  const [, after] = await call("GET", "/kitchen/state", null, owner);
+  assert.equal(after.requests[0].status, "new");
+  // Declining the request turns off its unpaid links
+  const [, d] = await act(owner, { action: "request.status", id, status: "declined" });
+  assert.match(d.done, /declined and turned off its payment link$/);
+  const [, offPage] = await call("GET", `/pay/link?l=${l.id}`);
+  assert.equal(offPage.status, "off");
 });
