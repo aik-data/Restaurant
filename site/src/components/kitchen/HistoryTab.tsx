@@ -230,12 +230,12 @@ function downloadCsv(h: History) {
   };
   // What customers typed can't start a spreadsheet formula (=, +, -, @): it's shown as plain text
   const text = (v: string) => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
-  const head = ["Order", "Pickup date", "Pickup time", "ASAP", "Status", "Test", "Name", "Phone", "Email", "Items", "Food", "Tax", "Tip", "Total", "Notes", "Placed"];
+  const head = ["Order", "Pickup date", "Pickup time", "ASAP", "Status", "Test", "Name", "Phone", "Email", "Items", "Food", "Discount", "Promo code", "Tax", "Tip", "Total", "Notes", "Placed"];
   const rows = h.orders.map((o) => [
     o.number, o.pickup_date, timeLabel(toMinutes(o.pickup_time)), o.asap ? "yes" : "", o.status.replace("_", " "), o.test ? "yes" : "",
     text(o.name), o.phone, text(o.email),
     o.items.map((l) => `${l.qty} x ${l.name}${optionsText(l) ? ` (${optionsText(l)})` : ""}`).join("; "),
-    o.subtotal.toFixed(2), o.tax.toFixed(2), o.tip.toFixed(2), o.total.toFixed(2), text(o.notes || ""),
+    o.subtotal.toFixed(2), (o.discount || 0).toFixed(2), o.promo_code || "", o.tax.toFixed(2), o.tip.toFixed(2), o.total.toFixed(2), text(o.notes || ""),
     new Date(o.created_at).toLocaleString("en-US", { timeZone: "America/Los_Angeles" }),
   ]);
   const csv = "﻿" + [head, ...rows].map((r) => r.map(cell).join(",")).join("\r\n"); // the mark tells Excel it's UTF-8

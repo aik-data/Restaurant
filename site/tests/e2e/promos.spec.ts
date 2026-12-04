@@ -1,0 +1,270 @@
+/*
+ * Customers, the email list and personal promo codes: the thank-you code after
+ * a first order and using it at checkout, joining the email list and leaving
+ * it, and the owners' Promos tab in the kitchen app (promo emails, the
+ * thank-you offer, codes and customers).
+ */
+import type { Page } from "@playwright/test";
+import { test, expect, placePickupOrder, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
+
+const OWNER = "975310";
+const ORIGIN = { "Content-Type": "application/json", Origin: "http://localhost:8788" };
+const saved = (page: Page, text: string | RegExp) => expect(page.getByRole("status").filter({ hasText: text })).toBeVisible();
+const CODE = /PF-[A-Z0-9]{4}-[A-Z0-9]{4}/;
+
+/** The Worker's 15-minute schedule: sends the promo emails that are due */
+const cron = () => fetch(WORKER + "/__cron", { method: "POST" });
+const checkCode = async (code: string, email: string) =>
+  (await fetch(WORKER + "/pickup/promo", { method: "POST", headers: ORIGIN, body: JSON.stringify({ code, email, items: [{ id: "caesar-salad", qty: 3 }] }) })).json();
+
+/** The kitchen app's Promos tab, signing in with the owner PIN first if this browser isn't signed in yet */
+async function ownerPromos(page: Page, signIn = true) {
+  await page.goto("kitchen");
+  if (signIn) {
+    await page.getByLabel("Your name").fill("Mom");
+    await page.getByLabel("PIN", { exact: true }).fill(OWNER);
+    await page.getByRole("button", { name: "Sign in" }).click();
+  }
+  await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: "Promos" }).click();
+  await expect(page.getByRole("heading", { name: "Promotions" })).toBeVisible();
+}
+const show = (page: Page, view: string) => page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: view }).click();
+
+async function addDish(page: Page, name: string, side = "Soup") {
+  await page.getByRole("button", { name: `Add ${name}` }).click();
+  const sheet = page.getByRole("dialog", { name });
+  await sheet.getByRole("radio", { name: side }).check();
+  await sheet.getByRole("button", { name: /Add to order/ }).click();
+  await expect(sheet).toBeHidden();
+}
+
+test("a first order gets a thank-you code a day later; it takes $5 off the next order of $30+, once, for that email only", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  const first = await placePickupOrder({ specials: true });
+  expect(first.thanks).toMatchObject({ amount: 5, min: 30, days: 14 });
+  await cron();
+  expect((await sentEmails()).filter((m) => /\$5 off/.test(m.subject)), "not yet: it goes a day later").toHaveLength(0);
+
+  await setNow(page, "2026-12-02T23:05:00Z"); // Wednesday 3:05 PM
+  await cron();
+  const thanks = (await sentEmails()).filter((m) => /\$5 off/.test(m.subject));
+  expect(thanks).toHaveLength(1);
+  expect(thanks[0].subject).toBe("TEST: Thanks, Maria! Here's $5 off your next pickup order");
+  expect(thanks[0].to).toEqual(["maria@example.com"]);
+  expect(thanks[0].text).toContain("Wednesday, December 16"); // the last day, spelled out
+  const code = CODE.exec(thanks[0].text)![0];
+  await cron();
+  expect((await sentEmails()).filter((m) => /\$5 off/.test(m.subject)), "only once").toHaveLength(1);
+
+  // Someone else can't use it
+  const other = await checkCode(code, "friend@example.com");
+  expect(other.error).toMatch(/only with the email address it was sent to/);
+
+  // The link in the email fills in the code; it's checked once the email address is in
+  await page.goto(`pickup?code=${code}`);
+  await expect(page.locator("#p-promo")).toHaveValue(code);
+  await page.getByRole("tab", { name: "Pasta" }).click();
+  await addDish(page, "Bolognese Lasagna");
+  await page.locator("#p-name").fill("Maria Lopez");
+  await page.locator("#p-phone").fill("(661) 555-0100");
+  await page.locator("#p-email").fill("maria@example.com");
+  const summary = page.locator("aside").filter({ hasText: "Your order" });
+  await expect(summary.getByRole("status").filter({ hasText: code })).toContainText(`${code}: $5 off a pickup order of $30 or more. Good through Wednesday, December 16.`);
+  await expect(summary).toContainText("Add $4.00 more to use it.");
+  await page.getByRole("button", { name: /Place test order/ }).click();
+  await expect(page.locator("form [role=status]").last()).toContainText("Your promo code is for orders of $30 or more. Add $4.00 more, or remove the code.");
+
+  await page.getByRole("tab", { name: "Salads" }).click();
+  await page.getByRole("button", { name: "Add Caesar Salad" }).click();
+  await expect(summary).toContainText(`Promo ${code}`);
+  await expect(summary).toContainText("−$5");
+  await page.getByRole("button", { name: /Place test order/ }).click();
+  await expect(page.getByRole("heading", { name: "Order P-1002 is in." })).toBeVisible();
+  await expect(page.getByRole("status").first()).not.toContainText("first online order"); // not a first order
+  const kitchenMail = (await sentEmails()).find((m) => /Pickup order P-1002/.test(m.subject))!;
+  expect(kitchenMail.html).toContain(`Promo code ${code}`);
+
+  // Used: it doesn't work again
+  expect((await checkCode(code, "maria@example.com")).error).toBe("That promo code has already been used.");
+});
+
+test("joining the email list: the footer form, the link to confirm, and the /join page", async ({ page }) => {
+  await resetEmails();
+  await page.goto("");
+  const footer = page.getByRole("form", { name: "Join our email list" });
+  await footer.scrollIntoViewIfNeeded();
+  await expect(page.locator("astro-island").filter({ has: footer })).not.toHaveAttribute("ssr"); // the form is ready
+  await footer.getByRole("button", { name: "Join" }).click();
+  await expect(footer.getByRole("alert")).toHaveText("Please enter a valid email address.");
+  await footer.getByLabel("Email").fill("lucy@example.com");
+  await footer.getByRole("button", { name: "Join" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Almost done" })).toBeVisible();
+
+  const mail = await sentEmails();
+  expect(mail).toHaveLength(1);
+  expect(mail[0].to).toEqual(["lucy@example.com"]);
+  const link = /http:\/\/localhost:8788\/email\?a=confirm[^\s"<)]+/.exec(mail[0].text)![0];
+  await page.goto(link);
+  await expect(page.getByRole("heading", { name: "You're on the list!" })).toBeVisible();
+
+  // The /join page, with a first name
+  await page.goto("join");
+  await page.getByLabel("First name").fill("Rosa");
+  await page.locator("#join-email").fill("rosa@example.com");
+  await page.getByRole("button", { name: "Join the list" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Almost done" })).toBeVisible();
+  const rosa = (await sentEmails()).at(-1)!;
+  await page.goto(/http:\/\/localhost:8788\/email\?a=confirm[^\s"<)]+/.exec(rosa.text)![0]);
+  await expect(page.getByRole("heading", { name: "You're on the list, Rosa!" })).toBeVisible();
+
+  // A made-up link doesn't work
+  await page.goto("email?a=confirm&c=1&t=madeup");
+  await expect(page.getByRole("heading", { name: "That didn't work" })).toBeVisible();
+});
+
+test("owners: a promo email with a personal code for each person, scheduled for the next closed day, and unsubscribing", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await placePickupOrder({ specials: true });
+  await placePickupOrder({ specials: true, name: "Sam Reyes", email: "sam@example.com", phone: "(661) 555-0101", pickupTime: "17:30" });
+  await placePickupOrder({ name: "Ann Lee", email: "ann@example.com", phone: "(661) 555-0102", pickupTime: "17:45" }); // didn't tick "Email me specials"
+  await ownerPromos(page);
+
+  const everyone = page.getByRole("radio", { name: /Everyone on the list/ });
+  await expect(everyone).toBeChecked();
+  await expect(page.locator("label").filter({ has: everyone })).toContainText("2");
+  await page.getByLabel("Subject").fill("Soup's on");
+  await page.getByLabel("Message").fill("Our minestrone is back this week.\n\nSee you soon!");
+  await page.getByRole("button", { name: "Tue", exact: true }).click(); // not on Tuesdays
+  await expect(page.locator("p").filter({ hasText: /2 people.*each with their own code: \$5 off a pickup order of \$30 or more, good for 14 days after it's sent, on Wednesdays, Thursdays, Fridays and Saturdays/ })).toBeVisible();
+
+  await page.getByRole("button", { name: "Send me a test" }).click();
+  await saved(page, `Sent a test of "Soup's on" to the restaurant's inbox`);
+  const test1 = (await sentEmails()).filter((m) => m.subject.includes("Soup's on"));
+  expect(test1).toHaveLength(1);
+  expect(test1[0].text).toContain("PF-TEST-0000");
+
+  page.once("dialog", (d) => { expect(d.message()).toBe(`Send "Soup's on" to 2 people on Sunday, December 6, 10 AM? Each gets their own code.`); d.accept(); });
+  await page.getByRole("button", { name: "Schedule for Sunday" }).click();
+  await saved(page, /Scheduled "Soup's on" for Sunday, December 6 at 10 AM, to 2 people, each with their own code/);
+  await expect(page.getByLabel("Subject")).toHaveValue(""); // the draft starts over
+  const row = page.getByRole("listitem").filter({ hasText: "Soup's on" });
+  await expect(row).toContainText("Scheduled for Sun, Dec 6, 10:00 AM · Everyone on the list");
+  expect((await sentEmails()).filter((m) => m.subject === "Soup's on")).toHaveLength(0);
+
+  // Sunday 10 AM: one email each, each with its own code
+  await setNow(page, "2026-12-06T18:05:00Z");
+  await cron();
+  const sent = (await sentEmails()).filter((m) => m.subject === "Soup's on");
+  expect(sent.map((m) => m.to[0]).sort()).toEqual(["maria@example.com", "sam@example.com"]);
+  const codes = sent.map((m) => CODE.exec(m.text)![0]);
+  expect(new Set(codes).size).toBe(2);
+  expect(sent[0].text).toContain("Wednesdays, Thursdays, Fridays and Saturdays");
+  expect(sent[0].text).toContain("Sunday, December 20"); // good for 14 days from Sunday
+  const maria = sent.find((m) => m.to[0] === "maria@example.com")!;
+  const headers = (maria as unknown as { headers: Record<string, string> }).headers;
+  expect(headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Promotions" })).toBeVisible();
+  await expect(row).toContainText("Sent to 2 · Everyone on the list");
+  await expect(row).toContainText("$5 off codes · 0 used");
+
+  // Sam unsubscribes with the link in the email (it asks first)
+  const sam = sent.find((m) => m.to[0] === "sam@example.com")!;
+  await page.goto(/http:\/\/localhost:8788\/email\?a=unsubscribe[^\s"<)]+/.exec(sam.text)![0]);
+  await expect(page.getByRole("heading", { name: "Unsubscribe from Perfetto emails?" })).toBeVisible();
+  await page.getByRole("button", { name: "Unsubscribe" }).click();
+  await expect(page.getByRole("heading", { name: "You're unsubscribed" })).toBeVisible();
+  // Maria with her mail program's one-click unsubscribe (a POST to the link in the header)
+  const oneClick = new URL(/<([^>]+)>/.exec(headers["List-Unsubscribe"])![1]);
+  const r = await fetch(WORKER + oneClick.pathname.replace(/^\/api/, "") + oneClick.search, { method: "POST", body: "List-Unsubscribe=One-Click" });
+  expect(r.status).toBe(200);
+
+  await ownerPromos(page, false);
+  await expect(page.locator("label").filter({ has: page.getByRole("radio", { name: /Everyone on the list/ }) })).toContainText("0");
+  await show(page, "Customers");
+  await page.getByRole("radio", { name: "Unsubscribed" }).click();
+  await expect(page.getByRole("button", { name: /Sam Reyes/ })).toContainText("Unsubscribed");
+  await expect(page.getByRole("button", { name: /Maria Lopez/ })).toContainText("Unsubscribed");
+});
+
+test("owners: the thank-you offer, every code, and customers (a code for one person, a sign-up link, taking someone off)", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await placePickupOrder({ specials: true });
+  await placePickupOrder({ name: "Ann Lee", email: "ann@example.com", phone: "(661) 555-0102", pickupTime: "17:45" });
+  await setNow(page, "2026-12-02T23:05:00Z"); // Wednesday: the thank-you codes went out
+  await cron();
+  const mariaCode = CODE.exec((await sentEmails()).find((m) => m.to[0] === "maria@example.com" && /\$5 off/.test(m.subject))!.text)![0];
+  await ownerPromos(page);
+
+  // The thank-you offer: what it is, and how it's doing
+  await show(page, "Thank-you");
+  const toggle = page.getByRole("switch", { name: /Send the thank-you code/ });
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(toggle).toContainText("$5 off orders of $30+, good for 14 days, sent 24 hours after the order");
+  await expect(page.getByRole("definition").first()).toHaveText("2"); // sent: Maria and Ann
+  await page.getByLabel("Dollars off").fill("7");
+  await page.getByRole("button", { name: "Save" }).click();
+  await saved(page, /thank-you/i);
+  await expect(toggle).toContainText("$7 off orders of $30+");
+  await toggle.click();
+  await saved(page, /thank-you/i);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  const live = await (await fetch(WORKER + "/status", { headers: ORIGIN })).json();
+  expect(live.thanks).toBeNull(); // the checkout page stops mentioning it
+  await toggle.click();
+  await saved(page, /thank-you/i);
+
+  // Every code: find one, give it more time, cancel it
+  await show(page, "Codes");
+  await page.getByLabel("Search codes").fill("maria");
+  const code = page.getByRole("listitem").filter({ hasText: mariaCode });
+  await expect(code).toContainText("Thank-you · test");
+  await expect(code).toContainText("Good through Wed, Dec 16");
+  await code.getByRole("button", { name: "Extend 7 days" }).click();
+  await saved(page, `Extended promo code ${mariaCode} to Wednesday, December 23`);
+  await expect(code).toContainText("Good through Wed, Dec 23");
+  page.once("dialog", (d) => d.accept());
+  await code.getByRole("button", { name: "Cancel code" }).click();
+  await saved(page, `Cancelled promo code ${mariaCode}`);
+  await expect(code).toContainText("Cancelled");
+  expect((await checkCode(mariaCode, "maria@example.com")).error).toMatch(/was cancelled/);
+
+  // Customers
+  await show(page, "Customers");
+  await expect(page.getByRole("definition").first()).toHaveText("2");
+  const ann = page.getByRole("button", { name: /Ann Lee/ });
+  await expect(ann).toContainText("1 order");
+  await expect(ann).toContainText("Not on list");
+  await ann.click();
+  await expect(page.getByText("Gets the thank-you code after a first order, not your promo emails.")).toBeVisible();
+  await page.getByRole("button", { name: "Make a code for Ann" }).click();
+  await page.getByLabel("Dollars off").fill("10");
+  await page.getByLabel("Note in the email (optional)").fill("Sorry about the wait on Friday.");
+  await expect(page.getByText("$10 off a pickup order, good for 30 days after it's sent. Works once, only with ann@example.com.")).toBeVisible();
+  await page.getByRole("button", { name: "Make the code" }).click();
+  await saved(page, /Made promo code PF-.+ for Ann Lee: \$10 off a pickup order, good through Friday, January 1 \(emailed\)/);
+  const gift = (await sentEmails()).at(-1)!;
+  expect(gift.to).toEqual(["ann@example.com"]);
+  expect(gift.text).toContain("Sorry about the wait on Friday.");
+  await expect(page.getByRole("listitem").filter({ hasText: CODE.exec(gift.text)![0] }).last()).toContainText("Made by Mom");
+
+  await page.getByRole("button", { name: "Email them a sign-up link" }).click();
+  await saved(page, "Emailed Ann Lee a link to join the email list");
+  expect((await sentEmails()).at(-1)!.to).toEqual(["ann@example.com"]);
+
+  const maria = page.getByRole("button", { name: /Maria Lopez/ });
+  await maria.click();
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Take off the list" }).click();
+  await saved(page, "Took Maria Lopez off the email list and offers");
+  await expect(maria).toContainText("Unsubscribed");
+
+  // A spreadsheet of everyone
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Download/ }).click();
+  expect((await download).suggestedFilename()).toBe("perfetto-customers-2026-12-02.csv");
+});

@@ -20,6 +20,7 @@ export type Order = {
   id: number; number: string; created_at: string; pickup_date: string; pickup_time: string;
   name: string; phone: string; email?: string; items: Line[]; notes: string;
   subtotal?: number; tax?: number; tip?: number; total?: number;
+  discount?: number; promo_code?: string | null; // owners only: a personal promo code used on the order
   status: "new" | "ready" | "picked_up" | "cancelled"; test: boolean; asap: boolean; ticket: string[];
   emailed?: boolean | null; confirmation_sent?: boolean | null; // null: from before these were noted
 };
@@ -33,7 +34,7 @@ export type Request = {
   status: "new" | "confirmed" | "invoiced" | "paid" | "declined"; status_at?: string | null;
   emailed?: boolean; confirmation_sent?: boolean;
 };
-export type Totals = { orders: number; subtotal: number; tax: number; tip: number; total: number };
+export type Totals = { orders: number; subtotal: number; discount?: number; tax: number; tip: number; total: number };
 export type History = {
   from: string; to: string; q: string; orders: FullOrder[]; more: boolean;
   days: (Totals & { date: string })[];
@@ -61,6 +62,50 @@ export type State = {
   done?: string; // after a change: what was saved, in words
   ownerPin?: boolean; // owners only: is an owner PIN set, so the staff PIN opens only the kitchen view?
   staffPinChanged?: boolean;
+};
+
+/* ---------- the owners' Promos tab (worker/src/promos.js) ---------- */
+
+/** A discount as the owners set it: $ or % off, the food total it needs, how long it lasts, which days it works */
+export type Offer = { type: "dollars" | "percent"; value: number; min: number; validDays?: number | null; until?: string | null; days?: number[] };
+export type ThanksOffer = { on: boolean; amount: number; min: number; days: number; hours: number };
+export type Campaign = {
+  id: number; created_at: string; created_by: string; subject: string; message: string; audience: string; audienceLabel: string;
+  offer: Offer | null; status: "sending" | "sent" | "stopped"; total: number; next_at: string | null;
+  sent: number; queued: number; failed: number; skipped: number; used: number; revenue: number;
+};
+export type Code = {
+  code: string; email: string; name?: string | null; kind: "thanks" | "email" | "gift"; campaign: string | null;
+  type: "dollars" | "percent"; value: number; min: number; days: number[]; label: string;
+  expires: string; created_at: string; created_by: string; note: string;
+  used_at: string | null; order: string | null; void_at: string | null; test: boolean;
+};
+export type Stats = { sent: number; queued: number; used: number; revenue: number };
+export type Promos = {
+  offer: ThanksOffer;
+  nextClosed: { at: string; day: string; text: string };
+  thanks: Stats;
+  gifts: Stats;
+  campaigns: Campaign[];
+  codes: Code[];
+  audiences: Record<string, { label: string; count: number }>;
+  sending: { limit: number; used: number; left: number; hold: "dinner" | "limit" | null; queued: number; reserve: number };
+};
+export type ListStatus = "none" | "pending" | "subscribed" | "unsubscribed";
+export type Customer = {
+  id: number; email: string; name: string; phone: string; created_at: string; source: "order" | "signup";
+  list: ListStatus; list_at: string | null; orders: number; spent: number; first_order: string | null; last_order: string | null;
+};
+export type Customers = {
+  counts: { people: number; customers: number; subscribed: number; pending: number; unsubscribed: number };
+  customers: Customer[];
+  more: boolean;
+};
+export type CustomerDetail = {
+  contact: Customer;
+  orders: { id: number; number: string; pickup_date: string; pickup_time: string; total: number; discount: number; promo_code: string | null; status: string; test: number }[];
+  codes: Code[];
+  emails: { kind: string; status: string; sent_at: string | null; send_after: string; note: string; subject: string | null }[];
 };
 
 export class SignedOut extends Error {}
@@ -110,6 +155,11 @@ export const fetchState = (token: string) => call<State>("GET", "kitchen/state",
 export const act = (token: string, action: Record<string, unknown>) => call<State>("POST", "kitchen/action", action, token);
 export const fetchHistory = (token: string, from: string, to: string, q: string) =>
   call<History>("GET", `kitchen/history?${new URLSearchParams({ from, to, q })}`, undefined, token);
+
+export const fetchPromos = (token: string, q = "") => call<Promos>("GET", `kitchen/promos?${new URLSearchParams({ q })}`, undefined, token);
+export const fetchCustomers = (token: string, q: string, filter: string) =>
+  call<Customers>("GET", `kitchen/customers?${new URLSearchParams({ q, filter })}`, undefined, token);
+export const fetchCustomer = (token: string, id: number) => call<CustomerDetail>("GET", `kitchen/customer?id=${id}`, undefined, token);
 
 // Notifications on this phone
 export const pushKey = (token: string) => call<{ key: string }>("GET", "kitchen/push/key", undefined, token);

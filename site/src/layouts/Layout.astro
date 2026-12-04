@@ -18,8 +18,10 @@ interface Props {
   lcp?: Pic;
   /** false for pages that shouldn't name a canonical address (the 404 page) */
   canonical?: boolean;
+  /** false: no preview password screen (the links in our emails, which must work for anyone) */
+  gate?: boolean;
 }
-const { title, description, page, lcp, canonical = true } = Astro.props;
+const { title, description, page, lcp, canonical = true, gate = true } = Astro.props;
 const home = page === "home";
 // Online pickup ordering: "pickup" = the site's own page, a full URL = someone else's
 const pickup = D.info.orderOnline ? (/^https?:/.test(D.info.orderOnline) ? D.info.orderOnline : asset(D.info.orderOnline)) : "";
@@ -75,7 +77,7 @@ const ld = {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <!-- Preview mode: remove the next two lines when the site is ready for customers -->
     <meta name="robots" content="noindex, nofollow" />
-    <script is:inline src={asset("js/gate.js")}></script>
+    {gate && <script is:inline src={asset("js/gate.js")}></script>}
     <script is:inline>document.documentElement.classList.add("js");</script>
     {/* Lead with pickup while online ordering is open tonight (from an hour before opening), else with
         catering and private parties. Decided here from the regular hours so nothing flickers; site.ts

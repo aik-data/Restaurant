@@ -3,15 +3,16 @@
  * the kitchen tablet's home screens.
  *   - Kitchen view (staff PIN): tonight's pickup orders without prices, Ready
  *     and Picked up, pause, busy mode, sold out tonight, upcoming catering.
- *   - Owner view (owner PIN): that, plus sales, the menu, hours, the website
- *     notice, catering statuses, cancelling orders and the staff PIN.
+ *   - Owner view (owner PIN): that, plus sales, the menu, hours, promotions
+ *     (customers, promo emails, codes), the website notice, catering statuses,
+ *     cancelling orders and the staff PIN.
  * On the kitchen tablet, "Owner" unlocks the owner view with the owner PIN;
  * it locks again after 10 minutes without a tap, or with "Lock".
  * The backend (worker/src/kitchen.js) checks the PIN and every change, so a
  * staff sign-in can't reach the owners' parts however it's sent.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { IconBell, IconCalendarEvent, IconChartBar, IconChefHat, IconConfetti, IconLoader2, IconLock, IconLockOpen, IconSettings, IconToolsKitchen2 } from "@tabler/icons-react";
+import { IconBell, IconCalendarEvent, IconChartBar, IconChefHat, IconConfetti, IconLoader2, IconLock, IconLockOpen, IconSettings, IconTicket, IconToolsKitchen2 } from "@tabler/icons-react";
 import { act, fetchState, getPass, login, Offline, setPass, SignedOut, type Pass, type State } from "./api";
 import { Btn, fieldClass, Label, longDate } from "./ui";
 import Tonight from "./Tonight";
@@ -19,6 +20,7 @@ import MenuTab from "./MenuTab";
 import HoursTab from "./HoursTab";
 import WebsiteTab from "./WebsiteTab";
 import HistoryTab from "./HistoryTab";
+import PromosTab from "./PromosTab";
 import CateringTab from "./CateringTab";
 import { registerWorker, stopPush } from "./device";
 import { cn } from "@/lib/utils";
@@ -30,6 +32,7 @@ const TABS = [
   { id: "catering", label: "Catering", Icon: IconConfetti, kitchen: true },
   { id: "menu", label: "Menu", Icon: IconToolsKitchen2, kitchen: false },
   { id: "hours", label: "Hours", Icon: IconCalendarEvent, kitchen: false },
+  { id: "promos", label: "Promos", Icon: IconTicket, kitchen: false },
   { id: "website", label: "Settings", Icon: IconSettings, kitchen: false },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
@@ -92,6 +95,9 @@ export default function KitchenApp() {
     knownRequests.current = null;
     if (why) say("err", why);
   }, [say]);
+
+  // An owners' tab found the pass ran out: an unlocked tablet just locks, otherwise sign out
+  const signedOutOwner = useCallback((why = "") => (unlockRef.current ? lock(why) : signOut(why)), [lock, signOut]);
 
   // New online orders since the last look: a sound, a buzz and a note
   const noticeNewOrders = useCallback((s: State) => {
@@ -273,13 +279,15 @@ export default function KitchenApp() {
         ) : !owner ? (
           <CateringTab state={state} run={run} busy={busy} />
         ) : tab === "history" ? (
-          <HistoryTab token={token} today={state.today} onSignedOut={(why?: string) => (unlock ? lock(why) : signOut(why))} />
+          <HistoryTab token={token} today={state.today} onSignedOut={signedOutOwner} />
         ) : tab === "catering" ? (
           <CateringTab state={state} run={run} busy={busy} />
         ) : tab === "menu" ? (
           <MenuTab state={state} run={run} busy={busy} />
         ) : tab === "hours" ? (
           <HoursTab state={state} run={run} busy={busy} />
+        ) : tab === "promos" ? (
+          <PromosTab token={token} today={state.today} openDays={state.schedule.days} run={run} busy={busy} onSignedOut={signedOutOwner} />
         ) : (
           <WebsiteTab state={state} run={run} busy={busy} who={active.name} unlocked={!!unlock} onSignOut={() => (unlock ? lock() : signOut())} />
         )}
@@ -348,7 +356,7 @@ function OwnerUnlock({ onClose, onIn }: { onClose: () => void; onIn: (p: Unlock)
       <form onSubmit={submit} noValidate className="grid gap-5 rounded-2xl bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)]">
         <div>
           <h2 id="unlock-title" className="m-0 font-sans text-[1.2rem] font-semibold text-ink">Owner view</h2>
-          <p className="m-0 mt-1 text-[0.9rem] text-ink-soft">Sales, the menu, hours and settings. Locks again after 10 minutes without a tap.</p>
+          <p className="m-0 mt-1 text-[0.9rem] text-ink-soft">Sales, the menu, hours, promotions and settings. Locks again after 10 minutes without a tap.</p>
         </div>
         <div>
           <Label htmlFor="u-name">Your name</Label>

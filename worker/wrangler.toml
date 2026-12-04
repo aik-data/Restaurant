@@ -20,6 +20,19 @@ PICKUP_MODE = "test"
 # in the inbox. Any address at the verified domain works; replies go to the
 # restaurant's inbox.
 PICKUP_FROM_EMAIL = "Perfetto Pickup Orders <pickup@perfettotehachapi.com>"
+# Promo emails (the thank-you offer, the owners' promo emails) and the email list
+PROMO_FROM_EMAIL = "Perfetto <specials@perfettotehachapi.com>"
+# Links in emails (unsubscribe, order pickup with a code filled in)
+SITE_URL = "https://perfettotehachapi.com"
+# The email plan's daily limit, shared by order emails and promo emails. On a
+# limited plan promo emails leave room for orders and wait out the dinner rush.
+# Resend's free plan: 100 a day. After upgrading to a plan without a daily
+# limit, set this to "0".
+EMAILS_PER_DAY = "100"
+
+# Every 15 minutes the Worker sends promo emails that are due (src/promos.js)
+[triggers]
+crons = ["*/15 * * * *"]
 
 # Workers Logs: errors (a failed email, a failed notification) and each request
 # are kept for a few days in the Cloudflare dashboard → this Worker → Logs.

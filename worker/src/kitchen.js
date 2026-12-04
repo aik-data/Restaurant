@@ -23,6 +23,9 @@
  *   GET  /kitchen/state                     -> everything the app shows
  *   POST /kitchen/action  { action, ... }   -> the new state
  *   GET  /kitchen/history?from&to&q         -> past pickup orders with daily totals (owner)
+ *   GET  /kitchen/customers?q&filter        -> customers and the email list (owner, promos.js)
+ *   GET  /kitchen/customer?id               -> one customer's orders, codes and emails (owner)
+ *   GET  /kitchen/promos?q                  -> the thank-you offer, promo emails and codes (owner)
  *   GET  /kitchen/push/key                  -> the key a phone needs to turn notifications on
  *   POST /kitchen/push/subscribe   { subscription }   this phone gets notifications
  *   POST /kitchen/push/unsubscribe { endpoint }       ...and stops
@@ -35,6 +38,7 @@ import { getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, ge
 import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate } from "./shared.js";
 import { ticketLines } from "./pickup-orders.js";
+import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 
 const PASS_DAYS = 180;
 const UNLOCK_MINUTES = 60;
@@ -99,7 +103,7 @@ async function checkPass(env, request) {
 
 /** An order as kitchen staff see it: what to cook and who it's for, no money and no email address */
 function forKitchen(o) {
-  const { subtotal, tax, tip, total, email, ...rest } = o;
+  const { subtotal, tax, tip, total, email, discount, promo_code, ...rest } = o;
   return {
     ...rest,
     items: (o.items || []).map(({ price, amount, ...l }) => (l.addOns ? { ...l, addOns: l.addOns.map(({ price: _p, ...a }) => a) } : l)),
@@ -301,6 +305,8 @@ async function apply(env, { who, role }, a, today) {
       if (role !== "owner" && order.status === "cancelled") throw new NotAllowed("Only the owners can bring back a cancelled order.");
       if (!["new", "ready", "picked_up", "cancelled"].includes(a.status)) refuse("Unknown order status.");
       await setOrderStatus(env, order.id, a.status);
+      // A cancelled order gives its promo code back; bringing it back uses the code again
+      if ((a.status === "cancelled") !== (order.status === "cancelled")) await promoForCancelled(env, order, a.status === "cancelled", nowFor(env));
       const words = { new: "back to new", ready: order.status === "new" ? "ready" : "back to ready", picked_up: "picked up", cancelled: "cancelled" };
       return log(`Marked ${order.number} ${words[a.status] || a.status}`);
     }
@@ -321,8 +327,12 @@ async function apply(env, { who, role }, a, today) {
       await setRequestStatus(env, r.id, a.status);
       return log(`Marked ${r.kind === "event" ? "the event inquiry" : "the catering request"} from ${r.name} (${shortDate(r.event_date)}) ${words[a.status]}`);
     }
-    default:
-      refuse("Unknown change.");
+    default: {
+      // The Customers tab: the thank-you offer, promo emails, codes (promos.js)
+      const words = await promoAction(env, who, a, today, refuse);
+      if (words === null) refuse("Unknown change.");
+      return log(words);
+    }
   }
 }
 
@@ -357,9 +367,9 @@ async function history(env, url, today) {
     || (digits.length >= 4 && o.phone.replace(/\D/g, "").includes(digits));
   const list = orders.filter(matches);
 
-  const blank = () => ({ orders: 0, subtotal: 0, tax: 0, tip: 0, total: 0 });
-  const add = (t, o) => { t.orders++; t.subtotal += cents(o.subtotal); t.tax += cents(o.tax); t.tip += cents(o.tip); t.total += cents(o.total); };
-  const asDollars = (t) => ({ ...t, subtotal: t.subtotal / 100, tax: t.tax / 100, tip: t.tip / 100, total: t.total / 100 });
+  const blank = () => ({ orders: 0, subtotal: 0, discount: 0, tax: 0, tip: 0, total: 0 });
+  const add = (t, o) => { t.orders++; t.subtotal += cents(o.subtotal); t.discount += cents(o.discount || 0); t.tax += cents(o.tax); t.tip += cents(o.tip); t.total += cents(o.total); };
+  const asDollars = (t) => ({ ...t, subtotal: t.subtotal / 100, discount: t.discount / 100, tax: t.tax / 100, tip: t.tip / 100, total: t.total / 100 });
   const all = blank();
   const byDay = new Map();
   const dishes = new Map();
@@ -389,7 +399,7 @@ async function history(env, url, today) {
 
 /* ---------- routes ---------- */
 
-export async function handleKitchen(request, env, origin, path) {
+export async function handleKitchen(request, env, origin, path, ctx) {
   if (!env.KITCHEN_PIN || !hasDatabase(env)) return respond(503, { error: "The kitchen app isn't set up yet." }, origin);
 
   if (path === "/kitchen/login") {
@@ -431,6 +441,22 @@ export async function handleKitchen(request, env, origin, path) {
     }
   }
 
+  // Customers, the email list and promo codes: the owners only
+  const ownerReads = {
+    "/kitchen/customers": (url, today) => customersData(env, url, today),
+    "/kitchen/customer": async (url) => (await customerData(env, Number(url.searchParams.get("id")))) || refuse("That customer wasn't found."),
+    "/kitchen/promos": (url, today) => promosData(env, url, today),
+  };
+  if (ownerReads[path] && request.method === "GET") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can see customers and promotions." }, origin);
+    try {
+      return respond(200, await ownerReads[path](new URL(request.url), tehachapiNow(nowFor(env)).date), origin);
+    } catch (err) {
+      if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+      throw err;
+    }
+  }
+
   // Notifications on this phone
   if (path === "/kitchen/push/key" && request.method === "GET") return respond(200, { key: (await vapidKeys(env)).publicKey }, origin);
   if (path.startsWith("/kitchen/push/") && request.method === "POST") {
@@ -455,7 +481,7 @@ export async function handleKitchen(request, env, origin, path) {
   }
 
   if (path === "/kitchen/action" && request.method === "POST") {
-    const body = await readJson(request, 4000);
+    const body = await readJson(request, 12000);
     if (!body || typeof body.action !== "string") return respond(400, { error: "Invalid request." }, origin);
     let done = "";
     try {

@@ -1,0 +1,410 @@
+/*
+ * Customers, the email list and personal promo codes (worker/src/promos.js),
+ * against a real (in-memory) database. "Now" starts at Tuesday, December 1,
+ * 2026, 3 PM in Tehachapi; emails are recorded instead of sent.
+ * Run with: npm run test:unit
+ */
+import { test as nodeTest, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import worker from "../../../worker/src/index.js";
+import { normalizeCode, prettyCode, tehachapiIso, emailBudget, nextClosedSend } from "../../../worker/src/promos.js";
+import { pickupTotals } from "../../src/lib/pickup.js";
+import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
+import { fakeD1, hasSqlite } from "../fake-d1.mjs";
+
+const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
+
+let sent = [];
+let failNext = 0;
+globalThis.fetch = async (url, opts) => {
+  if (failNext) { failNext--; return new Response('{"name":"daily_quota_exceeded"}', { status: 429 }); }
+  const body = JSON.parse(opts.body);
+  if (String(url).endsWith("/emails/batch")) {
+    for (const m of body) sent.push({ ...m, batch: true, idempotency: opts.headers["Idempotency-Key"] });
+    return new Response(JSON.stringify({ data: body.map(() => ({ id: "x" })) }), { status: 200 });
+  }
+  sent.push(body);
+  return new Response('{"id":"x"}', { status: 200 });
+};
+
+const ORIGIN = "https://perfettotehachapi.com";
+let env;
+beforeEach(() => {
+  sent = [];
+  failNext = 0;
+  env = {
+    DB: hasSqlite ? fakeD1() : null,
+    KITCHEN_PIN: "246810",
+    OWNER_PIN: "975310",
+    RESEND_API_KEY: "re_test",
+    CATERING_FROM_EMAIL: "Perfetto Catering <catering@example.com>",
+    CATERING_TO_EMAIL: "owners@example.com",
+    ALLOWED_ORIGINS: ORIGIN,
+    PICKUP_MODE: "test",
+    SITE_URL: ORIGIN,
+    EMAILS_PER_DAY: "0",
+    TEST_NOW: "2026-12-01T23:00:00Z", // Tuesday 3 PM in Tehachapi
+  };
+});
+
+const call = async (method, path, body, token, { ip = "1.2.3.4", origin = ORIGIN, raw } = {}) => {
+  const headers = { "Content-Type": raw ? "application/x-www-form-urlencoded" : "application/json", "CF-Connecting-IP": ip };
+  if (origin) headers.Origin = origin;
+  if (token) headers.Authorization = "Bearer " + token;
+  const r = await worker.fetch(new Request("https://w.example" + path, { method, headers, body: raw ?? (body ? JSON.stringify(body) : undefined) }), env);
+  return [r.status, await r.json()];
+};
+const login = async (pin = "975310") => (await call("POST", "/kitchen/login", { pin, name: "Mom" }))[1].token;
+const act = (token, body) => call("POST", "/kitchen/action", body, token);
+const order = (extra = {}) => ({
+  items: [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }], // $66
+  pickupTime: "17:15", name: "Maria Lopez", phone: "(661) 555-0100", email: "Maria@Example.com",
+  notes: "", tip: { kind: "percent", value: 18 }, website: "", ...extra,
+});
+const at = (iso) => { env.TEST_NOW = iso; };
+// The Worker's 15-minute schedule, waiting for what it hands to waitUntil
+const cron = async () => {
+  const waiting = [];
+  await worker.scheduled({}, env, { waitUntil: (p) => waiting.push(p) });
+  await Promise.all(waiting);
+};
+const codeIn = (msg) => /PF-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(msg.text)?.[0];
+
+test("codes are typed loosely and shown with dashes", () => {
+  assert.equal(normalizeCode(" pf-7k3m q9xa "), "PF7K3MQ9XA");
+  assert.equal(prettyCode("PF7K3MQ9XA"), "PF-7K3M-Q9XA");
+});
+
+test("10 AM in Tehachapi, winter and summer", () => {
+  assert.equal(tehachapiIso("2026-12-06", "10:00"), "2026-12-06T18:00:00.000Z");
+  assert.equal(tehachapiIso("2026-07-06", "10:00"), "2026-07-06T17:00:00.000Z");
+});
+
+test("promo emails go out the next closed day at 10 AM, or right away on a closed day that's under way", async () => {
+  const tue = await nextClosedSend(env, new Date("2026-12-01T23:00:00Z")); // Tuesday 3 PM
+  assert.deepEqual(tue, { at: "2026-12-06T18:00:00.000Z", day: "2026-12-06", text: "Sunday, December 6, 10 AM" });
+  const sunEarly = await nextClosedSend(env, new Date("2026-12-06T15:00:00Z")); // Sunday 7 AM
+  assert.equal(sunEarly.at, "2026-12-06T18:00:00.000Z");
+  const sunNoon = await nextClosedSend(env, new Date("2026-12-06T20:00:00Z")); // Sunday noon
+  assert.deepEqual(sunNoon, { at: "2026-12-06T20:00:00.000Z", day: "2026-12-06", text: "Today (we're closed)" });
+  const sunEvening = await nextClosedSend(env, new Date("2026-12-07T03:00:00Z")); // Sunday 7 PM: Monday morning
+  assert.equal(sunEvening.text, "Monday, December 7, 10 AM");
+});
+
+test("a promo comes off the food before tax; the tip is on the food before the discount", () => {
+  const live = { date: "2026-12-01", soldOut: [], closures: [] };
+  const items = order().items;
+  const tip = { kind: "percent", value: 18 };
+  const t = pickupTotals(DATA, live, items, tip, { type: "dollars", value: 5, min: 30 });
+  assert.equal(t.subtotal, 66);
+  assert.equal(t.discount, 5);
+  assert.equal(t.tax, 5.03); // 8.25% of $61
+  assert.equal(t.tip, 11.88); // 18% of $66
+  assert.equal(t.total, 77.91);
+  const pct = pickupTotals(DATA, live, items, tip, { type: "percent", value: 15, min: 0 });
+  assert.equal(pct.discount, 9.9);
+  const small = pickupTotals(DATA, live, [{ id: "caesar-salad", qty: 1 }], tip, { type: "dollars", value: 5, min: 30 });
+  assert.equal(small.discount, 0);
+  assert.ok(small.promoShort > 0, "says how much more to add");
+});
+
+test("a first order queues the thank-you offer; a day later it goes out with a personal code, good for 14 days", async () => {
+  const [c, body] = await call("POST", "/pickup", order());
+  assert.equal(c, 200, JSON.stringify(body));
+  assert.deepEqual(body.thanks, { amount: 5, min: 30, days: 14, hours: 24 });
+  assert.equal(sent.length, 2, "only the two order emails right away");
+
+  at("2026-12-02T22:00:00Z"); // 23 hours later: not yet
+  await cron();
+  assert.equal(sent.length, 2);
+
+  at("2026-12-02T23:05:00Z"); // a day later, Wednesday 3:05 PM
+  await cron();
+  assert.equal(sent.length, 3);
+  const m = sent[2];
+  assert.equal(m.to[0], "maria@example.com");
+  assert.equal(m.from, "Perfetto <specials@example.com>");
+  assert.match(m.subject, /^TEST: Thanks, Maria! Here's \$5 off your next pickup order$/);
+  assert.match(m.text, /\$5 off a pickup order of \$30 or more/);
+  assert.match(m.text, /Good through Wednesday, December 16/);
+  assert.match(m.headers["List-Unsubscribe"], /^<https:\/\/perfettotehachapi\.com\/api\/list\/unsubscribe\?c=\d+&t=[\w-]+>$/);
+  assert.equal(m.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
+  assert.match(m.html, /Join our email list/, "not on the list: invited to join");
+  const code = codeIn(m);
+  assert.ok(code, "a personal code");
+  assert.match(m.html, new RegExp(`/pickup\\?code=${code}`));
+
+  await cron();
+  assert.equal(sent.length, 3, "sent once");
+});
+
+test("a returning customer (same phone, new email) doesn't get another thank-you", async () => {
+  await call("POST", "/pickup", order());
+  const [, second] = await call("POST", "/pickup", order({ email: "other@example.com", pickupTime: "17:30" }));
+  assert.equal(second.thanks, null);
+  const [, third] = await call("POST", "/pickup", order({ phone: "661 555 0199", email: "maria@example.com", pickupTime: "17:45" }));
+  assert.equal(third.thanks, null, "same email, new phone");
+});
+
+test("the code works once, only with its email address, and a cancelled order gives it back", async () => {
+  await call("POST", "/pickup", order());
+  at("2026-12-02T23:05:00Z");
+  await cron();
+  const code = codeIn(sent.at(-1));
+
+  at("2026-12-03T23:00:00Z"); // Thursday
+  const [wrong, w] = await call("POST", "/pickup/promo", { code, email: "someone@else.com", items: order().items });
+  assert.equal(wrong, 400);
+  assert.match(w.error, /only with the email address it was sent to/);
+  const [, small] = await call("POST", "/pickup/promo", { code: code.toLowerCase(), email: "maria@example.com", items: [{ id: "caesar-salad", qty: 1 }] });
+  assert.ok(small.short > 0 && small.discount === 0);
+  const [okc, ok] = await call("POST", "/pickup/promo", { code, email: "maria@example.com", items: order().items, tip: { kind: "percent", value: 18 } });
+  assert.equal(okc, 200);
+  assert.equal(ok.discount, 5);
+  assert.equal(ok.promo.expiresText, "Wednesday, December 16");
+
+  const [tooSmall, ts] = await call("POST", "/pickup", order({ promo: code, items: [{ id: "caesar-salad", qty: 1 }] }));
+  assert.equal(tooSmall, 400);
+  assert.match(ts.error, /orders of \$30 or more/);
+
+  const [placed, p] = await call("POST", "/pickup", order({ promo: code }));
+  assert.equal(placed, 200, JSON.stringify(p));
+  assert.equal(p.discount, 5);
+  assert.equal(p.total, 77.91);
+  assert.equal(p.promoCode, code);
+  assert.ok(p.ticket.some((l) => l.startsWith("Promo " + code) && l.endsWith("-$5")));
+  assert.match(sent.at(-1).html, /Promo code PF-/, "the confirmation shows the discount");
+
+  const [again, a] = await call("POST", "/pickup", order({ promo: code, pickupTime: "18:00" }));
+  assert.equal(again, 400);
+  assert.match(a.error, /already been used/);
+
+  // The owners cancel the order: the code works again
+  const owner = await login();
+  const [, st] = await call("GET", "/kitchen/state", null, owner);
+  const used = st.orders.find((o) => o.promo_code);
+  assert.equal(used.discount, 5);
+  await act(owner, { action: "order.status", id: used.id, status: "cancelled" });
+  const [back] = await call("POST", "/pickup/promo", { code, email: "maria@example.com", items: order().items });
+  assert.equal(back, 200);
+
+  // ...and it expires after its last day
+  at("2026-12-18T00:30:00Z"); // Thursday Dec 17, 4:30 PM
+  const [late, l] = await call("POST", "/pickup/promo", { code, email: "maria@example.com", items: order().items });
+  assert.equal(late, 400);
+  assert.match(l.error, /expired on Wednesday, December 16/);
+});
+
+test("the kitchen view never sees discounts or codes", async () => {
+  await call("POST", "/pickup", order());
+  const staff = await login("246810");
+  const [, st] = await call("GET", "/kitchen/state", null, staff);
+  assert.equal(st.orders[0].discount, undefined);
+  assert.equal(st.orders[0].promo_code, undefined);
+  for (const path of ["/kitchen/promos", "/kitchen/customers", "/kitchen/customer?id=1"]) {
+    const [c] = await call("GET", path, null, staff);
+    assert.equal(c, 403, path);
+  }
+  const [c] = await act(staff, { action: "campaign.send", subject: "Hi", message: "Hello", audience: "all" });
+  assert.equal(c, 403);
+});
+
+test("one-click unsubscribe works without a website, and stops the queued offer", async () => {
+  await call("POST", "/pickup", order());
+  at("2026-12-02T23:05:00Z");
+  await cron();
+  const link = /<([^>]+)>/.exec(sent.at(-1).headers["List-Unsubscribe"])[1];
+  const path = new URL(link).pathname.replace(/^\/api/, "") + new URL(link).search;
+
+  const [bad] = await call("POST", path.replace(/t=[\w-]+/, "t=nope"), null, null, { origin: "", raw: "List-Unsubscribe=One-Click" });
+  assert.equal(bad, 400);
+  const [okc, ok] = await call("POST", path, null, null, { origin: "", raw: "List-Unsubscribe=One-Click" });
+  assert.equal(okc, 200);
+  assert.equal(ok.ok, true);
+
+  // Another first order from someone else, cancelled before the offer goes out
+  at("2026-12-03T23:00:00Z");
+  await call("POST", "/pickup", order({ name: "Tom Baker", email: "tom@example.com", phone: "6615550111" }));
+  const owner = await login();
+  const [, st] = await call("GET", "/kitchen/state", null, owner);
+  await act(owner, { action: "order.status", id: st.orders[0].id, status: "cancelled" });
+  // Maria orders again after unsubscribing: no offer
+  const [, again] = await call("POST", "/pickup", order({ pickupTime: "17:30" }));
+  assert.equal(again.thanks, null);
+  const before = sent.length;
+  at("2026-12-05T00:00:00Z");
+  await cron();
+  assert.equal(sent.length, before, "nothing for a cancelled order or an unsubscribed customer");
+  const [, people] = await call("GET", "/kitchen/customers", null, owner);
+  assert.equal(people.customers.find((c) => c.email === "maria@example.com").list, "unsubscribed");
+});
+
+test("joining the list takes a confirmed email; the checkout box puts a customer on it", async () => {
+  const [c1] = await call("POST", "/list/join", { email: "Ann@Example.com", name: "Ann" });
+  assert.equal(c1, 200);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /Confirm your email/);
+  const link = new URL(/https:\/\/\S+\/email\?a=confirm[^\s"]+/.exec(sent[0].text)[0]);
+  const c = link.searchParams.get("c"), t = link.searchParams.get("t");
+
+  const [badc] = await call("POST", "/list/confirm", { c, t: t.slice(0, -1) + "x" });
+  assert.equal(badc, 400);
+  const [okc, ok] = await call("POST", "/list/confirm", { c, t });
+  assert.equal(okc, 200);
+  assert.equal(ok.name, "Ann");
+  await call("POST", "/list/join", { email: "ann@example.com" });
+  assert.equal(sent.length, 1, "already on the list: no second email");
+
+  await call("POST", "/pickup", order({ specials: true }));
+  const owner = await login();
+  const [, people] = await call("GET", "/kitchen/customers", null, owner);
+  assert.equal(people.counts.subscribed, 2);
+  assert.equal(people.counts.customers, 1);
+  const maria = people.customers.find((p) => p.email === "maria@example.com");
+  assert.equal(maria.orders, 1);
+  assert.equal(maria.spent, 83.33);
+});
+
+test("a promo email goes out the next closed day, each person with their own code", async () => {
+  await call("POST", "/list/join", { email: "ann@example.com", name: "Ann" });
+  const link = new URL(/https:\/\/\S+\/email\?a=confirm[^\s"]+/.exec(sent[0].text)[0]);
+  await call("POST", "/list/confirm", { c: link.searchParams.get("c"), t: link.searchParams.get("t") });
+  await call("POST", "/pickup", order({ specials: true }));
+  await call("POST", "/pickup", order({ name: "Tom", email: "tom@example.com", phone: "6615550111", pickupTime: "17:30" })); // not on the list
+  sent = [];
+
+  const owner = await login();
+  const [, p0] = await call("GET", "/kitchen/promos", null, owner);
+  assert.equal(p0.audiences.all.count, 2);
+  assert.equal(p0.audiences.customers.count, 1);
+  assert.equal(p0.audiences.never.count, 1);
+  assert.equal(p0.nextClosed.text, "Sunday, December 6, 10 AM");
+
+  const offer = { type: "dollars", value: 5, min: 25, validDays: 10, days: [2, 3] };
+  const [tc, tst] = await act(owner, { action: "campaign.test", subject: "Soup's on", message: "Our minestrone is back.\n\nSee you soon!", offer });
+  assert.equal(tc, 200, JSON.stringify(tst));
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].to, ["owners@example.com"]);
+  assert.match(sent[0].subject, /^TEST: Soup's on$/);
+  assert.match(sent[0].text, /PF-TEST-0000/);
+
+  const [sc, s] = await act(owner, { action: "campaign.send", subject: "Soup's on", message: "Our minestrone is back.\n\nSee you soon!", audience: "all", offer });
+  assert.equal(sc, 200, JSON.stringify(s));
+  assert.match(s.done, /Scheduled "Soup's on" for Sunday, December 6 at 10 AM, to 2 people, each with their own code/);
+  await cron();
+  assert.equal(sent.length, 1, "not before Sunday");
+
+  at("2026-12-06T18:00:00Z"); // Sunday 10 AM
+  await cron();
+  const out = sent.slice(1).filter((m) => m.subject === "Soup's on"); // the thank-you offers from Tuesday's orders go too
+  assert.equal(out.length, 2);
+  assert.deepEqual(out.map((m) => m.to[0]).sort(), ["ann@example.com", "maria@example.com"]);
+  const codes = out.map(codeIn);
+  assert.notEqual(codes[0], codes[1], "a code per person");
+  assert.match(out[0].text, /or more, on Tuesdays and Wednesdays\./);
+  assert.match(out[0].html, /Good on Tuesdays and Wednesdays/);
+  assert.match(out[0].text, /Good through Wednesday, December 16/);
+  assert.match(out[0].html, /Our minestrone is back\.<\/p><p[^>]*>See you soon!/);
+
+  // Ann's code doesn't work for Maria, and only on Tuesdays and Wednesdays
+  const anns = codes[out.findIndex((m) => m.to[0] === "ann@example.com")];
+  const [x, xb] = await call("POST", "/pickup/promo", { code: anns, email: "maria@example.com", items: order().items });
+  assert.equal(x, 400, JSON.stringify(xb));
+  at("2026-12-10T23:00:00Z"); // Thursday
+  const [y, yb] = await call("POST", "/pickup/promo", { code: anns, email: "ann@example.com", items: order().items });
+  assert.equal(y, 400);
+  assert.match(yb.error, /Tuesdays and Wednesdays/);
+
+  const [, p1] = await call("GET", "/kitchen/promos", null, owner);
+  const camp = p1.campaigns[0];
+  assert.equal(camp.status, "sent");
+  assert.equal(camp.sent, 2);
+  assert.equal(p1.codes.filter((c) => c.kind === "email").length, 2);
+});
+
+test("'right now' sends at once; a stopped email sends no more", async () => {
+  await call("POST", "/pickup", order({ specials: true }));
+  sent = [];
+  const owner = await login();
+  const [, s] = await act(owner, { action: "campaign.send", subject: "Tonight", message: "Fresh gnocchi.", audience: "all", when: "now" });
+  assert.match(s.done, /^Sent "Tonight" to 1 person$/);
+  assert.equal(sent.length, 1);
+  assert.equal(codeIn(sent[0]), undefined, "no offer, no code");
+
+  await call("POST", "/pickup", order({ name: "Tom", email: "tom@example.com", phone: "6615550111", pickupTime: "17:30", specials: true }));
+  const [, s2] = await act(owner, { action: "campaign.send", subject: "Sunday", message: "Hi", audience: "all" });
+  assert.match(s2.done, /Scheduled/);
+  const [, p] = await call("GET", "/kitchen/promos", null, owner);
+  const [stc, st] = await act(owner, { action: "campaign.stop", id: p.campaigns[0].id });
+  assert.equal(stc, 200, JSON.stringify(st));
+  assert.match(st.done, /Stopped "Sunday" \(2 not sent\)/);
+  at("2026-12-06T18:00:00Z");
+  const before = sent.length;
+  await cron();
+  assert.ok(!sent.slice(before).some((m) => m.subject === "Sunday"), "nothing from the stopped email");
+});
+
+test("the owners can make a code for one customer, cancel and extend codes, and change the offer", async () => {
+  await call("POST", "/pickup", order());
+  const owner = await login();
+  const [, people] = await call("GET", "/kitchen/customers", null, owner);
+  const maria = people.customers[0];
+  sent = [];
+  const [gc, g] = await act(owner, { action: "code.gift", contactId: maria.id, offer: { type: "dollars", value: 10, min: 0, validDays: 30 }, note: "Sorry about the wait on Friday.", send: true });
+  assert.equal(gc, 200, JSON.stringify(g));
+  assert.match(g.done, /Made promo code PF-\w{4}-\w{4} for Maria Lopez: \$10 off a pickup order, good through Thursday, December 31 \(emailed\)/);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /^Maria, here's \$10 off your next pickup order$/);
+  assert.match(sent[0].text, /Sorry about the wait on Friday\./);
+  const code = codeIn(sent[0]);
+
+  const [, ex] = await act(owner, { action: "code.extend", code, days: 7 });
+  assert.match(ex.done, /to Thursday, January 7/);
+  const [, v] = await act(owner, { action: "code.void", code });
+  assert.match(v.done, /Cancelled promo code/);
+  const [vc, vb] = await call("POST", "/pickup/promo", { code, email: "maria@example.com", items: order().items });
+  assert.equal(vc, 400);
+  assert.match(vb.error, /cancelled/);
+
+  const [bad] = await act(owner, { action: "offer.set", on: true, amount: 0, min: 30, days: 14, hours: 24 });
+  assert.equal(bad, 400);
+  const [, off] = await act(owner, { action: "offer.set", on: false, amount: 5, min: 30, days: 14, hours: 24 });
+  assert.match(off.done, /Turned off the thank-you offer/);
+  const [, st] = await call("GET", "/status");
+  assert.equal(st.thanks, null, "checkout stops mentioning it");
+  const [, next] = await call("POST", "/pickup", order({ name: "Tom", email: "tom@example.com", phone: "6615550111", pickupTime: "17:30" }));
+  assert.equal(next.thanks, null);
+});
+
+test("on a plan with a daily limit, promo emails wait out the dinner rush and leave room for orders", async () => {
+  env.EMAILS_PER_DAY = "100";
+  at("2026-12-02T02:00:00Z"); // Tuesday 6 PM: ordering is open
+  let b = await emailBudget(env, new Date(env.TEST_NOW));
+  assert.equal(b.hold, "dinner");
+  at("2026-12-01T20:00:00Z"); // Tuesday noon
+  b = await emailBudget(env, new Date(env.TEST_NOW));
+  assert.equal(b.left, 85, "100 less the 15 kept for orders");
+
+  // A queued thank-you due during dinner waits until after it
+  await call("POST", "/pickup", order());
+  sent = [];
+  at("2026-12-03T00:00:00Z"); // Wednesday 4 PM, just inside the half hour before opening
+  await cron();
+  assert.equal(sent.length, 0);
+  at("2026-12-03T04:35:00Z"); // 8:35 PM, after closing
+  await cron();
+  assert.equal(sent.length, 1);
+
+  // Over the limit (the email service says so): it waits for the next run
+  env.EMAILS_PER_DAY = "0";
+  await call("POST", "/list/join", { email: "ann@example.com" });
+  const link = new URL(/https:\/\/\S+\/email\?a=confirm[^\s"]+/.exec(sent.at(-1).text)[0]);
+  await call("POST", "/list/confirm", { c: link.searchParams.get("c"), t: link.searchParams.get("t") });
+  const owner = await login();
+  failNext = 1;
+  const [, s] = await act(owner, { action: "campaign.send", subject: "Hi", message: "Hello", audience: "all", when: "now" });
+  assert.match(s.done, /0 sent so far/);
+  const before = sent.length;
+  await cron();
+  assert.equal(sent.length, before + 1, "sent on the next run");
+});

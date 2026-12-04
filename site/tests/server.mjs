@@ -5,6 +5,7 @@
  *   :8787  the real email Worker (worker/src/index.js) with a fake email service
  *          and an in-memory database: emails are kept instead of sent.
  *          GET /__sent lists them (GET /__pushes the notifications), POST /__reset clears them and the database,
+ *          POST /__cron runs the Worker's 15-minute schedule (promo emails that are due),
  *          POST /__now {"now": ISO time} sets the Worker's clock (the browser
  *          tests set the page's clock to match). The kitchen app's staff PIN is 246810, the owner PIN 975310.
  */
@@ -25,7 +26,13 @@ globalThis.fetch = async (url, opts) => {
     pushes.push({ url: String(url), bytes: opts.body?.length || 0 });
     return new Response("", { status: 201 });
   }
-  sent.push(JSON.parse(opts.body));
+  const body = JSON.parse(opts.body);
+  // Promo emails go in batches (an array); everything else one at a time
+  if (Array.isArray(body)) {
+    sent.push(...body);
+    return new Response(JSON.stringify({ data: body.map(() => ({ id: "test" })) }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  sent.push(body);
   return new Response('{"id":"test"}', { status: 200, headers: { "Content-Type": "application/json" } });
 };
 const env = {
@@ -39,6 +46,9 @@ const env = {
   PICKUP_MODE: "test",
   // The browser tests' stand-in for a phone's push service (kitchen.spec.ts): notifications to it are recorded at /__pushes
   PUSH_TEST_ORIGIN: "http://localhost:8787",
+  // Links in emails point at the test site; no daily email limit (so promo emails don't wait out "dinner")
+  SITE_URL: "http://localhost:8788",
+  EMAILS_PER_DAY: "0",
 };
 
 http
@@ -58,6 +68,13 @@ http
       pushes.length = 0;
       env.DB = fakeD1();
       delete env.TEST_NOW;
+      res.writeHead(204);
+      return res.end();
+    }
+    if (req.url === "/__cron") {
+      const waiting = [];
+      await worker.scheduled({}, env, { waitUntil: (p) => waiting.push(p) });
+      await Promise.all(waiting);
       res.writeHead(204);
       return res.end();
     }

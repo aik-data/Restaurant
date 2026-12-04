@@ -1,0 +1,17 @@
+---
+/* The email list sign-up: linked from the footer, the thank-you email, and a QR card at the register */
+import Layout from "@/layouts/Layout.astro";
+import ListSignup from "@/components/site/ListSignup";
+import { asset } from "@/lib/utils";
+---
+<Layout page="legal" title="Specials by Email | Perfetto Italian Restaurant" description="Join the Perfetto email list for seasonal dishes, holiday menus and the occasional offer from our family restaurant in Downtown Tehachapi.">
+  <section class="surface-paper pt-(--header-h)">
+    <div class="container-site max-w-[40rem] py-[clamp(56px,8vw,112px)]">
+      <p class="eyebrow mb-5">Perfetto Italian Restaurant</p>
+      <h1 class="display-2 mb-4">Specials by email</h1>
+      <p class="mb-8 text-[1.08rem] leading-relaxed text-ink-soft">Seasonal dishes, holiday menus and the occasional offer with a code made just for you, about twice a month. We'll email you a link to confirm, and every email has a link to stop them.</p>
+      <ListSignup client:load variant="page" />
+      <p class="mt-8 text-[0.9rem] text-ink-soft">We never share your email address. See our <a class="underline underline-offset-2" href={asset("privacy")}>privacy policy</a>.</p>
+    </div>
+  </section>
+</Layout>

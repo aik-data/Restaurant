@@ -37,6 +37,15 @@ export function currentSoldOut(settings, today) {
   return [...new Set([...ownerSoldOut(settings, today), ...tonightSoldOut(settings, today)])];
 }
 
+/** The thank-you offer after a first order (promos.js), as the owners set it in the kitchen app */
+export const THANKS_DEFAULT = { on: true, amount: 5, min: 30, days: 14, hours: 24 };
+export const thanksOffer = (settings) => ({ ...THANKS_DEFAULT, ...(settings.thanksOffer || {}) });
+
+function thanksFor(s) {
+  const o = thanksOffer(s);
+  return o.on ? { amount: o.amount, min: o.min, days: o.days, hours: o.hours } : null;
+}
+
 export async function liveStatus(env, now = new Date()) {
   const today = tehachapiNow(now).date;
   const s = await getSettings(env);
@@ -54,5 +63,7 @@ export async function liveStatus(env, now = new Date()) {
     slotLimit: s.slotLimit || 0,
     counts: await slotCounts(env, today),
     pickupMode: env.PICKUP_MODE === "live" ? "live" : "test",
+    // The thank-you offer after a first order, so checkout can mention it
+    thanks: thanksFor(s),
   };
 }

@@ -6,6 +6,10 @@
  * sold-out list, the pickup time, tax and tip. Then it is saved (so it shows
  * in the kitchen app), and the restaurant and the customer are emailed.
  *
+ * A personal promo code (promos.js) comes off the food before tax; the order's
+ * customer goes on the customer list (and the email list if they ticked the
+ * box), and a first order queues the thank-you offer for the next day.
+ *
  * TEST MODE (PICKUP_MODE = "test" in wrangler.toml, for now): no payment is
  * taken; orders are marked TEST everywhere. When Clover is connected, live mode
  * will send the customer to Clover's payment page first, save the order as
@@ -15,6 +19,7 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { pickupSlots, pickupTotals, toMinutes, timeLabel, optionsText } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
 import { insertOrder, hasDatabase, recentSends, recordSend, setOrderEmails } from "./store.js";
+import { findPromo, claimPromo, attachPromo, unclaimPromo, prettyCode, saveCustomer, queueThanks } from "./promos.js";
 import { notify, inBackground } from "./push.js";
 import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
 
@@ -50,7 +55,11 @@ export function ticketLines(order, { prices = true } = {}) {
     if (line) out.push(line);
     out.push(rule);
   }
-  if (prices) out.push(pad("Subtotal", money(order.subtotal)), pad("Tax", money(order.tax)), pad("Tip", money(order.tip)), pad("TOTAL", money(order.total)));
+  if (prices) {
+    out.push(pad("Subtotal", money(order.subtotal)));
+    if (order.discount) out.push(pad(`Promo ${prettyCode(order.promo_code)}`.slice(0, WIDTH - 9), "-" + money(order.discount)));
+    out.push(pad("Tax", money(order.tax)), pad("Tip", money(order.tip)), pad("TOTAL", money(order.total)));
+  }
   out.push(order.test ? "TEST ORDER: NOT CHARGED" : "PAID ONLINE");
   return out;
 }
@@ -59,7 +68,9 @@ function itemsTableHtml(order) {
   const row = (a, b, style = "") => `<tr><td style="padding:6px 0;border-top:1px solid #eee3d1;${style}">${a}</td><td style="padding:6px 0;border-top:1px solid #eee3d1;text-align:right;white-space:nowrap;${style}">${b}</td></tr>`;
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:15px;">` +
     order.items.map((l) => row(`${l.qty} × ${escapeHtml(l.name)}${optionsText(l) ? `<br><span style="color:#6b5e57;font-size:14px;">${escapeHtml(optionsText(l))}</span>` : ""}`, money(l.amount))).join("") +
-    row("Subtotal", money(order.subtotal), "color:#6b5e57;") + row("Tax", money(order.tax), "color:#6b5e57;") + row(escapeHtml(order.tipLabel || "Tip"), money(order.tip), "color:#6b5e57;") +
+    row("Subtotal", money(order.subtotal), "color:#6b5e57;") +
+    (order.discount ? row(`Promo code ${escapeHtml(prettyCode(order.promo_code))}`, "-" + money(order.discount), "color:#6b5e57;") : "") +
+    row("Tax", money(order.tax), "color:#6b5e57;") + row(escapeHtml(order.tipLabel || "Tip"), money(order.tip), "color:#6b5e57;") +
     row("<strong>Total</strong>", `<strong>${money(order.total)}</strong>`, "border-top:2px solid #2b211c;") +
     `</table>`;
 }
@@ -101,6 +112,7 @@ function customerPickupEmail(order) {
   `);
   const text = `Thanks, ${first}! Your Perfetto pickup order ${order.number} is in.\n${ready}, ${DATA.info.address}, ${DATA.info.city}.\n\n` +
     order.items.map((l) => `${l.qty} x ${l.name}${optionsText(l) ? ` (${optionsText(l)})` : ""}: ${money(l.amount)}`).join("\n") +
+    (order.discount ? `\nPromo code ${prettyCode(order.promo_code)}: -${money(order.discount)}` : "") +
     `\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
   return { subject, html, text };
 }
@@ -139,21 +151,50 @@ export async function handlePickup(request, env, origin, ctx) {
   if (!isPhone(phone)) return respond(400, { error: "Please enter a phone number we can reach you at." }, origin);
   if (!isEmail(email)) return respond(400, { error: "Please enter a valid email address." }, origin);
 
-  const totals = pickupTotals(DATA, live, body.items, body.tip);
+  // A personal promo code: it must belong to this email address, and still work today
+  let promo = null;
+  if (clean(body.promo, 40)) {
+    const found = await findPromo(env, body.promo, email, live.date);
+    if (found.error) return respond(400, { error: found.error, promo: true }, origin);
+    promo = found.promo;
+  }
+  const totals = pickupTotals(DATA, live, body.items, body.tip, promo);
   if (totals.problems.length) return respond(400, { error: totals.problems[0] }, origin);
   if (!totals.lines.length) return respond(400, { error: "Please add at least one dish." }, origin);
+  if (promo && totals.promoShort > 0) {
+    return respond(400, { error: `Your promo code is for orders of ${money(promo.min)} or more. Add ${money(totals.promoShort)} more, or remove the code.`, promo: true }, origin);
+  }
 
   const who = clientKey(request);
   if (who && (await recentSends(env, "pickup", who, 60)) >= ORDERS_PER_HOUR) {
     return respond(429, { error: `You've placed several orders in the last hour. To order more, please call us at ${DATA.info.phone}.` }, origin);
   }
 
-  const order = await insertOrder(env, {
-    pickup_date: live.date, pickup_time: slot.time, asap, name, phone, email, notes,
-    items: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, total: totals.total, test: true,
-  });
+  // The code is marked used before the order is saved, so two orders can't both use it
+  if (promo && !(await claimPromo(env, promo.code, now))) return respond(400, { error: "That promo code has already been used.", promo: true }, origin);
+  let order;
+  try {
+    order = await insertOrder(env, {
+      pickup_date: live.date, pickup_time: slot.time, asap, name, phone, email, notes,
+      items: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, total: totals.total, test: true,
+      promo_code: promo?.code || null, discount: totals.discount,
+    });
+  } catch (err) {
+    if (promo) await unclaimPromo(env, promo.code);
+    throw err;
+  }
+  if (promo) await attachPromo(env, promo.code, order.id);
   order.tipLabel = totals.tipLabel;
   if (who) await recordSend(env, "pickup", who);
+
+  // The customer list, and the thank-you offer after a first order. Never stops the order.
+  let thanks = null;
+  try {
+    const contact = await saveCustomer(env, { name, email, phone }, body.specials === true, now);
+    thanks = await queueThanks(env, order, contact, now);
+  } catch (err) {
+    console.error("Couldn't save the customer or the thank-you offer:", err.message);
+  }
   // A notification on the owners' phones, sent while the emails go out
   const pushed = notify(env, {
     title: `New pickup order ${order.number}${order.test ? " (test)" : ""}`,
@@ -182,7 +223,9 @@ export async function handlePickup(request, env, origin, ctx) {
 
   return respond(200, {
     ok: true, test: true, number: order.number, asap, pickupTime: slot.time, pickupLabel: slot.label,
-    lines: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, tipLabel: totals.tipLabel, total: totals.total,
+    lines: totals.lines, subtotal: totals.subtotal, discount: totals.discount, promoCode: promo ? prettyCode(promo.code) : null,
+    tax: totals.tax, tip: totals.tip, tipLabel: totals.tipLabel, total: totals.total,
     ticket: ticketLines(order), emailed, confirmationSent,
+    thanks: thanks ? { amount: thanks.amount, min: thanks.min, days: thanks.days, hours: thanks.hours } : null,
   }, origin);
 }

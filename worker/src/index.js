@@ -31,6 +31,9 @@
  *   EVENTS_FROM_EMAIL    optional sender for private event inquiries; unset, it's
  *                                 "Perfetto Events <events@...>" on the catering sender's domain
  *   PICKUP_FROM_EMAIL    optional sender for pickup orders; unset, "Perfetto Pickup Orders <pickup@...>"
+ *   PROMO_FROM_EMAIL     optional sender for promo emails and the email list; unset, "Perfetto <specials@...>"
+ *   EMAILS_PER_DAY       variable the email plan's daily limit (wrangler.toml); "0" once the plan has none
+ *   SITE_URL             variable the website, for links in emails (wrangler.toml)
  *   ALLOWED_ORIGINS      variable websites allowed to send orders (set in wrangler.toml)
  */
 
@@ -43,6 +46,7 @@ import { recentSends, recordSend, insertRequest } from "./store.js";
 import { notify, inBackground } from "./push.js";
 import { handlePickup } from "./pickup-orders.js";
 import { handleKitchen } from "./kitchen.js";
+import { handlePromos, sendPromoEmails } from "./promos.js";
 
 const MAX_BODY = 20000;
 // Catering and event requests from one connection in an hour (each sends two emails)
@@ -409,7 +413,10 @@ async function handleRequest(request, env, origin, ctx) {
  *   POST /           catering order or private event inquiry
  *   POST /pickup     online pickup order (pickup-orders.js)
  *   GET  /status     what the kitchen app controls, for the website (live.js)
+ *   POST /pickup/promo, /list/join, /list/confirm, /list/unsubscribe
+ *                    promo codes at checkout and the email list (promos.js)
  *   /kitchen/...     the Perfetto Kitchen app (kitchen.js)
+ * And every 15 minutes (wrangler.toml, [triggers]): promo emails that are due go out (promos.js).
  */
 export default {
   async fetch(request, env, ctx) {
@@ -434,15 +441,25 @@ export default {
       if (request.method !== "GET") return respond(405, { error: "Method not allowed" }, origin);
       return respond(200, await liveStatus(env, nowFor(env)), origin);
     }
+    // One-click unsubscribe: the email service (Gmail, Yahoo) posts it from its own servers, with
+    // no website behind it. The signed link is the permission, so it doesn't need a listed website.
+    if (path === "/list/unsubscribe") return handlePromos(request, env, origin, path);
     if (!origin) return respond(403, { error: "Not allowed." }, "");
+    const promos = await handlePromos(request, env, origin, path);
+    if (promos) return promos;
     if (path === "/pickup") {
       if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
       return handlePickup(request, env, origin, ctx);
     }
-    if (path.startsWith("/kitchen/")) return handleKitchen(request, env, origin, path);
+    if (path.startsWith("/kitchen/")) return handleKitchen(request, env, origin, path, ctx);
     if (path !== "/") return respond(404, { error: "Not found" }, origin);
     if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
     return handleRequest(request, env, origin, ctx);
+  },
+
+  // Every 15 minutes: promo emails that are due (thank-you offers, scheduled promo emails)
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(sendPromoEmails(env).catch((err) => console.error("Promo emails failed:", err.message)));
   },
 };
 

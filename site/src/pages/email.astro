@@ -1,0 +1,16 @@
+---
+/*
+ * Where the links in our emails land: /email?a=confirm (joining the email list)
+ * and /email?a=unsubscribe. No preview password screen: anyone with the link
+ * must be able to use it. Not in the sitemap.
+ */
+import Layout from "@/layouts/Layout.astro";
+import EmailLink from "@/components/site/EmailLink";
+---
+<Layout page="legal" gate={false} canonical={false} title="Email Preferences | Perfetto Italian Restaurant" description="Confirm or stop emails from Perfetto Italian Restaurant.">
+  <section class="surface-paper pt-(--header-h)">
+    <div class="container-site max-w-[40rem] py-[clamp(56px,8vw,112px)] text-[1.05rem] leading-relaxed text-ink [&_a]:underline [&_a]:underline-offset-2 [&_p]:mb-4">
+      <EmailLink client:load />
+    </div>
+  </section>
+</Layout>

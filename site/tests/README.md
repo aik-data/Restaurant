@@ -14,8 +14,10 @@ the site, and publishes nothing if one fails.
 | `unit/inbox.test.mjs` | Catering and event requests saved for the kitchen app, email warnings |
 | `unit/push.test.mjs` | Kitchen notifications: encryption, sign-up, sending, cleanup |
 | `unit/edge.test.mjs` | The website's /api address handing requests to the order system |
+| `unit/promos.test.mjs` | Customers, the email list and personal promo codes: the thank-you code, promo emails, sending limits, unsubscribing |
 | `e2e/pickup.spec.ts` | Pickup ordering: menu, choices, times, remembered details, the confirmation and emails |
 | `e2e/kitchen.spec.ts` | The kitchen app: orders, history, catering requests, notifications, and changes showing on the website |
+| `e2e/promos.spec.ts` | Promo codes at checkout, joining and leaving the email list, and the owners' Promos tab |
 | `e2e/order.spec.ts` | Catering order page: a full order from start to emailed, the saved draft, too-soon dates |
 | `e2e/events.spec.ts` | Private event inquiry: checks, emails, the saved draft |
 | `e2e/home.spec.ts` | Hero, pickup-or-catering buttons by time of day, dish band, menu, structured data, phone action bar and menu, packages, magnetic buttons |

@@ -330,6 +330,12 @@ test("kitchen view (staff PIN): orders without prices, sold out tonight, upcomin
   const pass = await page.evaluate(() => JSON.parse(localStorage.getItem("perfetto-kitchen-pass") || "{}").token as string);
   const history = await fetch(WORKER + "/kitchen/history", { headers: { Authorization: "Bearer " + pass, Origin: "http://localhost:8788" } });
   expect(history.status).toBe(403);
+  for (const owners of ["kitchen/customers", "kitchen/customer?id=1", "kitchen/promos"]) {
+    const r = await fetch(`${WORKER}/${owners}`, { headers: { Authorization: "Bearer " + pass, Origin: "http://localhost:8788" } });
+    expect(r.status, owners).toBe(403);
+  }
+  const promo = await fetch(WORKER + "/kitchen/action", { method: "POST", headers: { Authorization: "Bearer " + pass, Origin: "http://localhost:8788", "Content-Type": "application/json" }, body: JSON.stringify({ action: "campaign.send", subject: "x", message: "y", audience: "all" }) });
+  expect(promo.status).toBe(403);
 
   await page.goto("pickup");
   await expect(page.locator("#pm-salads").getByText("Sold out", { exact: true })).toBeVisible();
@@ -349,7 +355,7 @@ test("the owner view on the kitchen tablet: unlock with the owner PIN, then it l
   await expect(dialog.getByRole("alert")).toContainText("That isn't the owner PIN.");
   await dialog.getByLabel("Owner PIN").fill(OWNER);
   await dialog.getByRole("button", { name: "Unlock" }).click();
-  await expect(nav.getByRole("button")).toHaveText([/^Orders/, "Sales", /^Catering/, "Menu", "Hours", "Settings"]);
+  await expect(nav.getByRole("button")).toHaveText([/^Orders/, "Sales", /^Catering/, "Menu", "Hours", "Promos", "Settings"]);
   await expect(page.getByText(/Owner view, unlocked by Mom/)).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: "P-1001" })).toContainText("$83.33");
 

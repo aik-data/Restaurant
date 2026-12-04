@@ -29,8 +29,13 @@ const hasOptions = (it: MenuItem) => !!(it.sides?.length || it.addOns?.length);
 type MenuSection = { id: string; title: string; items: MenuItem[] };
 type Done = {
   number: string; asap: boolean; pickupLabel: string; test: boolean; confirmationSent: boolean; email: string;
-  lines: Line[]; subtotal: number; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
+  lines: Line[]; subtotal: number; discount?: number; promoCode?: string | null; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
+  thanks?: { amount: number; min: number; days: number; hours: number } | null;
 };
+/** A personal promo code the server checked (it belongs to the email address on the order) */
+type Promo = { code: string; type: "dollars" | "percent"; value: number; min: number; label: string; text: string; expiresText: string };
+/** "$5 off your next order of $30 or more" */
+const thanksText = (t: { amount: number; min: number }) => `$${t.amount} off your next order${t.min ? ` of $${t.min} or more` : ""}`;
 const blank = { name: "", phone: "", email: "", notes: "", website: "" };
 
 // "Remember my details": name, phone and email kept on this device (only when the box is ticked)
@@ -79,6 +84,15 @@ export default function PickupOrder() {
   const [msg, setMsg] = useState<Msg>(null);
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
+  // "Email me Perfetto specials" (never ticked for them)
+  const [specials, setSpecials] = useState(false);
+  // A personal promo code: what's typed, and the code once the server says it works for this email address
+  const [promoOpen, setPromoOpen] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
+  const [promo, setPromo] = useState<Promo | null>(null);
+  const [promoMsg, setPromoMsg] = useState("");
+  const [checking, setChecking] = useState(false);
+  const promoFromLink = useRef(false);
   const draftReady = useRef(false);
   const summaryRef = useRef<HTMLElement>(null);
   const summaryInView = useInView(summaryRef, { amount: 0.1 });
@@ -91,6 +105,16 @@ export default function PickupOrder() {
     refresh(false);
     const id = window.setInterval(() => refresh(true), 60_000);
     return () => { alive = false; window.clearInterval(id); };
+  }, []);
+
+  // A promo code from the link in a promo email (/pickup?code=PF-7K3M-Q9XA)
+  useEffect(() => {
+    const code = new URLSearchParams(location.search).get("code");
+    if (code) {
+      setPromoInput(code.slice(0, 20));
+      setPromoOpen(true);
+      promoFromLink.current = true;
+    }
   }, []);
 
   // A cart and details from earlier on this device
@@ -133,7 +157,7 @@ export default function PickupOrder() {
     const { id, side, addOns } = parseLineKey(key);
     return { id, qty, ...(side ? { side } : {}), ...(addOns.length ? { addOns } : {}) };
   });
-  const totals = pickupTotals(D, live, items, tip);
+  const totals = pickupTotals(D, live, items, tip, promo);
   const itemCount = items.reduce((n, i) => n + i.qty, 0);
   const testMode = !live || live.pickupMode !== "live";
   const chosen = time === ASAP ? slots.asap : slots.slots.find((s) => s.time === time);
@@ -165,7 +189,59 @@ export default function PickupOrder() {
   const set = (k: keyof typeof blank) => (v: string) => {
     setF((s) => ({ ...s, [k]: v }));
     if (invalid.has(k)) setInvalid((s) => { const n = new Set(s); n.delete(k); return n; });
+    // A code belongs to one email address: a new address means checking it again
+    if (k === "email" && promo) {
+      setPromo(null);
+      setPromoMsg("Your email address changed. Tap Apply to check your promo code again.");
+    }
   };
+
+  /** Asks the server whether the code works for this email address: "ok", "email" (not this address) or "no" */
+  async function applyPromo(): Promise<"ok" | "email" | "no"> {
+    const code = promoInput.trim();
+    setPromoMsg("");
+    if (!code) { setPromoMsg("Enter your promo code."); return "no"; }
+    if (fieldInvalid("email", f.email)) {
+      setPromoMsg("Enter your email address first: your code works with the email address it was sent to.");
+      return "email";
+    }
+    if (!hasBackend) { setPromoMsg("Promo codes work once online ordering is connected."); return "no"; }
+    setChecking(true);
+    try {
+      const res = await fetch(backendUrl("pickup/promo"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ code, email: f.email.trim(), items, tip }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body.promo) {
+        setPromo(body.promo);
+        setPromoInput(body.promo.code);
+        return "ok";
+      }
+      setPromo(null);
+      setPromoMsg(body.error || "We couldn't check that code just now. Please try again.");
+      return body.wrongEmail ? "email" : "no";
+    } catch {
+      setPromoMsg("We couldn't check that code just now. Please try again.");
+      return "no";
+    } finally {
+      setChecking(false);
+    }
+  }
+  const removePromo = () => { setPromo(null); setPromoInput(""); setPromoMsg(""); };
+
+  // A code from an email link: checked once there's an email address (remembered, or typed and left
+  // alone for a moment, so it isn't checked halfway through typing). Until it works with an address,
+  // it keeps checking as the address changes.
+  useEffect(() => {
+    if (!promoFromLink.current || !loaded || !promoInput || promo || fieldInvalid("email", f.email)) return;
+    const id = window.setTimeout(() => {
+      applyPromo().then((r) => { if (r !== "email") promoFromLink.current = false; });
+    }, 900);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, f.email]);
   const setQty = (key: string, qty: number) => {
     setCart((c) => {
       const n = { ...c, [key]: qty };
@@ -193,6 +269,15 @@ export default function PickupOrder() {
       return;
     }
     if (totals.problems.length) { setMsg({ kind: "err", body: totals.problems[0] }); return; }
+    if (promoInput.trim() && !promo && !bad.has("email")) {
+      setPromoOpen(true);
+      setMsg({ kind: "err", body: "Tap Apply to add your promo code, or remove it." });
+      return;
+    }
+    if (promo && totals.promoShort > 0) {
+      setMsg({ kind: "err", body: `Your promo code is for orders of $${promo.min} or more. Add ${cash(totals.promoShort)} more, or remove the code.` });
+      return;
+    }
     if (bad.size) {
       setMsg({ kind: "err", body: "Please fill in the highlighted fields." });
       document.getElementById("p-" + ["name", "phone", "email"].find((k) => bad.has(k)))?.focus();
@@ -208,19 +293,25 @@ export default function PickupOrder() {
       const res = await fetch(backendUrl("pickup"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ items, pickupTime: time, tip, ...f }),
+        body: JSON.stringify({ items, pickupTime: time, tip, ...f, specials, promo: promo?.code || "" }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.number) {
         saveMe(remember ? { name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() } : null);
         setDone({ ...body, email: f.email.trim() });
         setCart({});
+        setPromo(null);
+        setPromoInput("");
+        setPromoOpen(false);
+        setSpecials(false);
         setTime(ASAP);
         setTimeNote("");
         clearDraft(DRAFT_KEY);
         loadLive(true).then(setLive);
       } else if ((res.status === 400 || res.status === 429) && body.error) {
         setMsg({ kind: "err", body: body.error, cause: /pickup time/i.test(body.error) ? "time" : undefined });
+        // The code stopped working (used, expired): take it off so the total is right again
+        if (body.promo) { setPromo(null); setPromoMsg(body.error); setPromoOpen(true); }
         // Something changed (a dish sold out, a time filled up or passed): catch up
         loadLive(true).then((l) => { setLive(l); setNow(new Date()); });
       } else throw new Error("send failed");
@@ -313,6 +404,20 @@ export default function PickupOrder() {
                 />
                 <span>Remember my name, phone and email on this device for next time</span>
               </label>
+              <label className="col-span-full -mt-1 flex cursor-pointer items-start gap-3 text-[0.92rem] leading-snug text-ink-soft">
+                <input
+                  type="checkbox"
+                  checked={specials}
+                  onChange={(e) => setSpecials(e.target.checked)}
+                  className="mt-0.5 size-[18px] shrink-0 accent-[var(--ink)]"
+                />
+                <span>Email me Perfetto specials and seasonal dishes (about twice a month, unsubscribe anytime)</span>
+              </label>
+              {live?.thanks && (
+                <p className="col-span-full m-0 rounded-md border border-gold-ink/25 bg-white px-4 py-3 text-[0.92rem] leading-snug text-ink-soft">
+                  <strong className="font-semibold text-ink">First online order?</strong> We'll email you {thanksText(live.thanks)} the next day, good for {live.thanks.days} days.
+                </p>
+              )}
               <Field id="p-notes" label="Notes for the kitchen" optional className="col-span-full">
                 <Textarea id="p-notes" rows={2} value={f.notes} onChange={(e) => set("notes")(e.target.value)} placeholder="e.g. dressing on the side, no onions" className={cn(inputClass, "min-h-20 py-3")} />
               </Field>
@@ -339,9 +444,16 @@ export default function PickupOrder() {
           </ul>
           <dl className="m-0 grid grid-cols-[1fr_auto] gap-y-1.5 text-[0.9rem] text-muted-foreground">
             <dt>Subtotal</dt><dd className="m-0 text-right tabular-nums">{cash(totals.subtotal)}</dd>
+            {promo && totals.discount > 0 && (<><dt className="text-gold-2">Promo {promo.code}</dt><dd className="m-0 text-right text-gold-2 tabular-nums">−{cash(totals.discount)}</dd></>)}
             <dt>Tax ({(D.pickup.taxRate * 100).toFixed(2).replace(/0$/, "")}%)</dt><dd className="m-0 text-right tabular-nums">{cash(totals.tax)}</dd>
             <dt>{totals.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(totals.tip)}</dd>
           </dl>
+          <PromoBox
+            open={promoOpen} onOpen={() => setPromoOpen(true)}
+            value={promoInput} onChange={(v) => { setPromoInput(v); setPromoMsg(""); }}
+            promo={promo} short={totals.promoShort} msg={promoMsg} checking={checking}
+            onApply={applyPromo} onRemove={removePromo}
+          />
           <fieldset className="m-0 mt-4 border-0 p-0">
             <legend className="mb-2 p-0 text-[0.78rem] font-semibold tracking-[0.12em] text-muted-foreground uppercase">Add a tip</legend>
             <div className="flex flex-wrap gap-2">
@@ -832,6 +944,53 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
   );
 }
 
+/**
+ * "Have a promo code?" in the order summary. A code works only with the email
+ * address it was sent to, so Apply checks it against the email entered above.
+ */
+function PromoBox({ open, onOpen, value, onChange, promo, short, msg, checking, onApply, onRemove }: {
+  open: boolean; onOpen: () => void; value: string; onChange: (v: string) => void; promo: Promo | null; short: number;
+  msg: string; checking: boolean; onApply: () => void; onRemove: () => void;
+}) {
+  if (!open && !promo) {
+    return (
+      <button type="button" onClick={onOpen} className="mt-3 border-0 bg-transparent p-0 text-[0.88rem] text-cream underline underline-offset-2 hover:text-gold-2">
+        Have a promo code?
+      </button>
+    );
+  }
+  if (promo) {
+    return (
+      <div className="mt-3 rounded-md border border-gold/40 bg-gold/10 px-3.5 py-3 text-[0.86rem] leading-normal text-cream" role="status">
+        <div className="flex items-start justify-between gap-3">
+          <p className="m-0">
+            <strong className="font-semibold text-gold-2">{promo.code}</strong>: {promo.text}. Good through {promo.expiresText}.
+          </p>
+          <button type="button" onClick={onRemove} className="shrink-0 border-0 bg-transparent p-0 text-[0.84rem] text-cream underline underline-offset-2 hover:text-gold-2">Remove</button>
+        </div>
+        {short > 0 && <p className="m-0 mt-2 text-gold-2">Add {cash(short)} more to use it.</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3">
+      <label htmlFor="p-promo" className="mb-1.5 block text-[0.78rem] font-semibold tracking-[0.12em] text-muted-foreground uppercase">Promo code</label>
+      <div className="flex gap-2">
+        <Input
+          id="p-promo" value={value} onChange={(e) => onChange(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onApply(); } }}
+          placeholder="PF-XXXX-XXXX" aria-describedby={msg ? "p-promo-msg" : undefined} aria-invalid={msg ? true : undefined}
+          className="h-11 min-w-0 flex-1 border-cream/25 bg-transparent font-mono tracking-wider text-cream uppercase placeholder:text-cream/35"
+        />
+        <button type="button" onClick={onApply} disabled={checking} className="min-h-11 shrink-0 rounded-full border border-cream/35 px-4 text-[0.9rem] text-cream transition-colors hover:border-cream/70 disabled:opacity-60">
+          {checking ? "Checking…" : "Apply"}
+        </button>
+      </div>
+      {msg && <p id="p-promo-msg" role="alert" className="m-0 mt-2 text-[0.84rem] leading-snug text-[#F2A08E]">{msg}</p>}
+    </div>
+  );
+}
+
 function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
   const top = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -857,6 +1016,11 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
           {done.confirmationSent && done.email ? <> We emailed your confirmation to {done.email}.</> : null}
         </p>
         {done.test && <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft"><strong className="text-ink">Test order:</strong> no card was charged. The restaurant got it marked TEST.</p>}
+        {done.thanks && (
+          <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft">
+            <strong className="text-ink">Thanks for your first online order!</strong> Look for {thanksText(done.thanks)} in your email {done.thanks.hours >= 20 && done.thanks.hours <= 30 ? "tomorrow" : `in about ${done.thanks.hours} hours`}.
+          </p>
+        )}
         <ul className="m-0 mb-4 list-none border-t border-border p-0">
           {done.lines.map((l, i) => (
             <li key={i} className="flex justify-between gap-4 border-b border-border py-2.5">
@@ -867,6 +1031,7 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
         </ul>
         <dl className="m-0 mb-8 grid grid-cols-[1fr_auto] gap-y-1 text-ink-soft">
           <dt>Subtotal</dt><dd className="m-0 text-right tabular-nums">{cash(done.subtotal)}</dd>
+          {!!done.discount && (<><dt>Promo {done.promoCode}</dt><dd className="m-0 text-right tabular-nums">−{cash(done.discount)}</dd></>)}
           <dt>Tax</dt><dd className="m-0 text-right tabular-nums">{cash(done.tax)}</dd>
           <dt>{done.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(done.tip)}</dd>
           <dt className="font-semibold text-ink">Total</dt><dd className="m-0 text-right font-semibold text-ink tabular-nums">{cash(done.total)}</dd>

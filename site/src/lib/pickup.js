@@ -283,12 +283,34 @@ const dollars = (c) => c / 100;
  * Returns { lines: [{ key, id, name, price, qty, amount, side?, addOns? }], subtotal, tax, tip, tipLabel, total, problems: [text] }
  * A line's price is the dish's price plus its extras, each.
  */
-export function pickupTotals(data, live, items, tip) {
+/** "$5 off" or "15% off" */
+export function promoLabel(promo) {
+  return promo.type === "percent" ? `${promo.value}% off` : `$${Number.isInteger(promo.value) ? promo.value : promo.value.toFixed(2)} off`;
+}
+
+/** "$5 off a pickup order of $30 or more" */
+export function promoText(promo) {
+  return promoLabel(promo) + (promo.min > 0 ? ` a pickup order of $${promo.min} or more` : " a pickup order");
+}
+
+/**
+ * The totals. promo (optional), from a personal promo code the server checked:
+ * { type: "dollars" | "percent", value, min }, min being the food total it needs.
+ * The discount comes off the food before tax (a restaurant's own discount lowers
+ * the taxable amount); a tip by percent is worked out on the food before the discount.
+ * Below the minimum there's no discount and promoShort says how much more to add.
+ * @param {any} data
+ * @param {any} live
+ * @param {any} items
+ * @param {any} tip
+ * @param {{ type: string, value: number, min: number } | null} [promo]
+ */
+export function pickupTotals(data, live, items, tip, promo = null) {
   const cfg = data.pickup;
   const menu = new Map(pickupMenu(data, live).flatMap((s) => s.items).map((it) => [it.id, it]));
   const problems = [];
   const list = Array.isArray(items) ? items : [];
-  if (list.length > 100) return { lines: [], subtotal: 0, tax: 0, tip: 0, tipLabel: "No tip", total: 0, problems: ["That order is too big to place online. Please call us."] };
+  if (list.length > 100) return { lines: [], subtotal: 0, discount: 0, promoShort: 0, tax: 0, tip: 0, tipLabel: "No tip", total: 0, problems: ["That order is too big to place online. Please call us."] };
   // The same dish ordered the same way twice counts as one line; the per-dish limit counts every way of ordering it
   const wanted = new Map();
   const perDish = new Map();
@@ -331,7 +353,12 @@ export function pickupTotals(data, live, items, tip) {
     lines.push(line);
   }
   const sub = lines.reduce((n, l) => n + cents(l.amount), 0);
-  const tax = Math.round((sub * Math.round(cfg.taxRate * 10000)) / 10000);
+  let off = 0, short = 0;
+  if (promo && sub > 0) {
+    if (sub < cents(promo.min || 0)) short = cents(promo.min) - sub;
+    else off = Math.min(sub, promo.type === "percent" ? Math.round((sub * Number(promo.value)) / 100) : cents(promo.value));
+  }
+  const tax = Math.round(((sub - off) * Math.round(cfg.taxRate * 10000)) / 10000);
   let tipC = 0, tipLabel = "No tip";
   if (tip?.kind === "percent" && cfg.tipPercents.includes(Number(tip.value))) {
     tipC = Math.round((sub * Number(tip.value)) / 100);
@@ -341,5 +368,5 @@ export function pickupTotals(data, live, items, tip) {
     if (Number.isFinite(v) && v > 0) tipC = Math.min(cents(v), 50000);
     if (tipC > 0) tipLabel = "Tip";
   }
-  return { lines, subtotal: dollars(sub), tax: dollars(tax), tip: dollars(tipC), tipLabel, total: dollars(sub + tax + tipC), problems };
+  return { lines, subtotal: dollars(sub), discount: dollars(off), promoShort: dollars(short), tax: dollars(tax), tip: dollars(tipC), tipLabel, total: dollars(sub - off + tax + tipC), problems };
 }

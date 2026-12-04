@@ -2,7 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, scrollThrough, setNow, resetEmails } from "./helpers";
 
-for (const path of ["", "pickup", "order.html", "events.html", "privacy.html", "terms.html", "404.html"]) {
+for (const path of ["", "pickup", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "email.html?a=unsubscribe&c=1&t=x", "404.html"]) {
   test(`no accessibility problems on /${path}`, async ({ page }) => {
     await page.goto(path);
     await scrollThrough(page);
@@ -52,6 +52,13 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   for (const tab of ["Orders", "Menu", "Hours", "Settings"]) {
     await nav(tab).click();
     await page.waitForTimeout(300);
+    await check();
+  }
+  // Promos, on each of its views
+  await nav("Promos").click();
+  for (const view of ["Emails", "Thank-you", "Codes", "Customers"]) {
+    await page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: view }).click();
+    await page.waitForTimeout(400);
     await check();
   }
 });

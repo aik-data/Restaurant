@@ -1,0 +1,907 @@
+/*
+ * Customers, the email list and personal promo codes.
+ * ------------------------------------------------------------
+ * Customers: every pickup order adds (or updates) a contact, one per email
+ * address. A contact is on the email list only if they asked: the "Email me
+ * Perfetto specials" box at checkout, or the sign-up form (which emails a link
+ * to confirm, so nobody can sign up someone else). Every promo email has an
+ * unsubscribe link, and the one-click unsubscribe header Gmail and Yahoo show.
+ *
+ * Personal promo codes: each code belongs to one email address and works once,
+ * on an order placed with that email address, so a code posted on Facebook is
+ * no use to anyone else. Codes come from:
+ *   - the thank-you offer: a day after a customer's first online order (new
+ *     email address and phone number), "$5 off your next order of $30 or more,
+ *     good for 14 days". The owners set the amounts in the kitchen app, or turn
+ *     it off. It goes to every first-time customer who hasn't unsubscribed; the
+ *     checkout page and the privacy policy say so.
+ *   - promo emails the owners send from the kitchen app to people on the list,
+ *     each person with their own code
+ *   - a code the owners make for one customer (to make up for a mistake, say)
+ * A cancelled order gives its code back.
+ *
+ * Sending: promo emails wait in the outbox and go out in batches, from the
+ * Worker's schedule (every 15 minutes, wrangler.toml). The owners' promo emails
+ * go out the next day the restaurant is closed (Sunday or Monday, 10 AM), when
+ * no order emails need the room, unless they choose "right now". The email plan's daily limit (EMAILS_PER_DAY: 100 on Resend's free
+ * plan, "0" for none) is shared with order emails, so on a limited plan promo
+ * emails leave room for orders (EMAIL_RESERVE), wait while online ordering is
+ * open (they go out after the dinner rush), and what doesn't fit goes the next day.
+ *
+ * Routes (public):
+ *   POST /pickup/promo      { code, email, items, tip } -> the discount, or why the code doesn't work
+ *   POST /list/join         { email, name } -> emails a link to confirm
+ *   POST /list/confirm      { c, t } -> on the list
+ *   POST /list/unsubscribe  { c, t }, or ?c=&t= (one-click unsubscribe) -> off the list, no more offers
+ */
+import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
+import { addDays, hoursOn, pickupTotals, promoLabel, promoText, tehachapiNow, toMinutes } from "../../site/src/lib/pickup.js";
+import { liveStatus, THANKS_DEFAULT, thanksOffer } from "./live.js";
+import { database, getSettings, hasDatabase, phoneKey, recentSends, recordSend, setSetting, vaultPutOnce } from "./store.js";
+import { clean, clientKey, escapeHtml, isDate, isEmail, money, nowFor, oneLine, readJson, respond, sendEmail, senderFor } from "./shared.js";
+
+export { THANKS_DEFAULT, thanksOffer };
+/** Emails a day kept free for orders and requests on a plan with a daily limit */
+export const EMAIL_RESERVE = 15;
+const BATCH = 100; // Resend's batch limit
+const RESEND_BATCH_URL = "https://api.resend.com/emails/batch";
+const WRONG_CODES_PER_HOUR = 20;
+const JOINS_PER_HOUR = 5;
+
+/* ---------- small helpers ---------- */
+
+const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L to mix up
+/** What someone typed -> "PF7K3MQ9XA" (capitals, no dashes or spaces) */
+export const normalizeCode = (s) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 20);
+/** "PF7K3MQ9XA" -> "PF-7K3M-Q9XA" */
+export const prettyCode = (c) => (c && c.length === 10 ? `${c.slice(0, 2)}-${c.slice(2, 6)}-${c.slice(6)}` : c || "");
+function newCode() {
+  const r = crypto.getRandomValues(new Uint8Array(8));
+  return "PF" + Array.from(r, (b) => ALPHABET[b % ALPHABET.length]).join("");
+}
+
+const WEEKDAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+const weekdayOf = (ymd) => new Date(ymd + "T12:00:00Z").getUTCDay();
+/** "Tuesdays and Wednesdays" */
+export function dayList(days) {
+  const names = days.map((d) => WEEKDAYS[d]);
+  return names.length < 3 ? names.join(" and ") : names.slice(0, -1).join(", ") + " and " + names.at(-1);
+}
+/** "Friday, December 18" */
+export const longDate = (ymd) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+const siteUrl = (env) => String(env.SITE_URL || "https://perfettotehachapi.com").replace(/\/+$/, "");
+const inbox = (env) => String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "").split(",").map((s) => s.trim()).filter(Boolean);
+const firstName = (name) => String(name || "").trim().split(/\s+/)[0] || "";
+const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+/** Which orders count as customers' orders: in test mode the test orders, once live only real ones */
+const orderFilter = (env) => (env.PICKUP_MODE === "live" ? "AND test = 0" : "");
+
+
+/** A clock time in Tehachapi on a date ("2026-12-06", "10:00") as an ISO time, summer or winter */
+export function tehachapiIso(ymd, hhmm) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const target = toMinutes(hhmm);
+  let t = Date.UTC(y, m - 1, d) + (target + 8 * 60) * 60000; // as if Pacific Standard Time
+  const local = tehachapiNow(new Date(t));
+  if (local.date === ymd) t -= (local.minutes - target) * 60000; // daylight time lands an hour late
+  return new Date(t).toISOString();
+}
+
+/**
+ * When the owners' promo emails go out: the next day the restaurant is closed
+ * (regular days off and holiday closures), at 10 AM; today if it's a closed day
+ * and not yet evening. Returns { at: ISO time, day, text: "Sunday, December 6, 10 AM" }.
+ */
+export async function nextClosedSend(env, now) {
+  const live = await liveStatus(env, now);
+  const t = tehachapiNow(now);
+  for (let i = 0; i < 21; i++) {
+    const day = addDays(t.date, i);
+    if (hoursOn(day, DATA.info.schedule, live)) continue;
+    if (i === 0) {
+      if (t.minutes >= 18 * 60) continue;
+      if (t.minutes >= 10 * 60) return { at: now.toISOString(), day, text: "Today (we're closed)" };
+    }
+    return { at: tehachapiIso(day, "10:00"), day, text: `${longDate(day)}, 10 AM` };
+  }
+  return { at: now.toISOString(), day: t.date, text: "Right away" };
+}
+
+/* ---------- unsubscribe and confirm links ---------- */
+
+async function listKey(env) {
+  return vaultPutOnce(env, "listKey", b64url(crypto.getRandomValues(new Uint8Array(32))));
+}
+
+/** A signature for one contact and one purpose ("u" unsubscribe, "c" confirm), so links can't be made up */
+async function linkToken(env, purpose, id) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(await listKey(env)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64url(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${purpose}:${id}`))).slice(0, 24);
+}
+
+async function tokenOk(env, purpose, id, token) {
+  if (!Number.isInteger(id) || id < 1 || typeof token !== "string") return false;
+  const want = await linkToken(env, purpose, id);
+  if (want.length !== token.length) return false;
+  let diff = 0;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ token.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function unsubscribeLinks(env, contactId) {
+  const t = await linkToken(env, "u", contactId);
+  return {
+    page: `${siteUrl(env)}/email?a=unsubscribe&c=${contactId}&t=${t}`,
+    oneClick: `${siteUrl(env)}/api/list/unsubscribe?c=${contactId}&t=${t}`,
+  };
+}
+const confirmLink = async (env, contactId) => `${siteUrl(env)}/email?a=confirm&c=${contactId}&t=${await linkToken(env, "c", contactId)}`;
+
+/* ---------- customers ---------- */
+
+/** Adds or updates the customer behind an order; optIn = they ticked "Email me Perfetto specials" */
+export async function saveCustomer(env, { name, email, phone }, optIn, now) {
+  const d = await database(env);
+  const e = email.trim().toLowerCase();
+  const at = now.toISOString();
+  await d.prepare("INSERT INTO contacts (email, name, phone, created_at, source) VALUES (?1, ?2, ?3, ?4, 'order') ON CONFLICT(email) DO UPDATE SET name = excluded.name, phone = excluded.phone")
+    .bind(e, name, phone, at).run();
+  if (optIn) await d.prepare("UPDATE contacts SET list = 'subscribed', list_at = ?2 WHERE email = ?1 AND list != 'subscribed'").bind(e, at).run();
+  return d.prepare("SELECT * FROM contacts WHERE email = ?1").bind(e).first();
+}
+
+/**
+ * Queues the thank-you offer if this is the customer's first online order
+ * (no earlier order, not cancelled, with the same email address or phone number).
+ * Returns the offer as queued, or null.
+ */
+export async function queueThanks(env, order, contact, now) {
+  const offer = thanksOffer(await getSettings(env));
+  if (!offer.on || !contact || contact.list === "unsubscribed") return null;
+  const d = await database(env);
+  const earlier = await d.prepare(
+    "SELECT COUNT(*) AS n FROM orders WHERE id != ?1 AND status != 'cancelled' AND test = ?2 AND (lower(email) = ?3 OR (?4 != '' AND phone_key = ?4))"
+  ).bind(order.id, order.test ? 1 : 0, order.email.trim().toLowerCase(), phoneKey(order.phone)).first();
+  if (Number(earlier?.n) > 0) return null;
+  const after = new Date(now.getTime() + offer.hours * 3600e3).toISOString();
+  await d.prepare("INSERT OR IGNORE INTO outbox (kind, contact_id, order_id, send_after, created_at) VALUES ('thanks', ?1, ?2, ?3, ?4)")
+    .bind(contact.id, order.id, after, now.toISOString()).run();
+  return offer;
+}
+
+/* ---------- promo codes ---------- */
+
+/**
+ * Checks a code for an order placed with `email` for pickup on `pickupDate`.
+ * Returns { promo: { code, type, value, min, expires, days } } or { error, unknown?, wrongEmail? }.
+ */
+export async function findPromo(env, raw, email, pickupDate) {
+  const code = normalizeCode(raw);
+  if (!code) return { error: "Enter your promo code." };
+  const d = await database(env);
+  const row = await d.prepare("SELECT * FROM promo_codes WHERE code = ?1").bind(code).first();
+  if (!row) return { error: "That promo code isn't right. Check it against the email we sent you.", unknown: true };
+  if (row.void_at) return { error: "That promo code was cancelled. Please call us if that's a mistake." };
+  if (row.used_at) return { error: "That promo code has already been used." };
+  const e = String(email || "").trim().toLowerCase();
+  if (!isEmail(e)) return { error: "Enter your email address first: the code works with the email address it was sent to." };
+  if (row.email !== e) return { error: "That code works only with the email address it was sent to. Please use that email address on your order.", wrongEmail: true };
+  if (pickupDate > row.expires) return { error: `That promo code expired on ${longDate(row.expires)}.` };
+  const days = row.days ? row.days.split(",").map(Number) : [];
+  if (days.length && !days.includes(weekdayOf(pickupDate))) return { error: `That code works on ${dayList(days)}.` };
+  return { promo: { code, type: row.type, value: Number(row.value), min: Number(row.min_order), expires: row.expires, days } };
+}
+
+/** Marks a code used before the order is saved, so two orders can't both use it. False if it was just used. */
+export async function claimPromo(env, code, now) {
+  const d = await database(env);
+  const r = await d.prepare("UPDATE promo_codes SET used_at = ?2 WHERE code = ?1 AND used_at IS NULL AND void_at IS NULL").bind(code, now.toISOString()).run();
+  return Number(r.meta?.changes) === 1;
+}
+
+export async function attachPromo(env, code, orderId) {
+  const d = await database(env);
+  await d.prepare("UPDATE promo_codes SET order_id = ?2 WHERE code = ?1").bind(code, orderId).run();
+}
+
+/** The order wasn't saved after all: the code works again */
+export async function unclaimPromo(env, code) {
+  const d = await database(env);
+  await d.prepare("UPDATE promo_codes SET used_at = NULL, order_id = NULL WHERE code = ?1").bind(code).run();
+}
+
+/** A cancelled order gives its code back; bringing the order back uses it again (if it's still free) */
+export async function promoForCancelled(env, order, cancelled, now) {
+  if (!order.promo_code) return;
+  const d = await database(env);
+  if (cancelled) await d.prepare("UPDATE promo_codes SET used_at = NULL, order_id = NULL WHERE code = ?1 AND order_id = ?2").bind(order.promo_code, order.id).run();
+  else await d.prepare("UPDATE promo_codes SET used_at = ?3, order_id = ?2 WHERE code = ?1 AND used_at IS NULL").bind(order.promo_code, order.id, now.toISOString()).run();
+}
+
+/** Makes a personal code and returns it */
+async function makeCode(d, { contactId, email, kind, campaignId = null, type, value, min, days = [], expires, by = "", note = "", test = false, now }) {
+  for (let i = 0; i < 5; i++) {
+    const code = newCode();
+    try {
+      await d.prepare(
+        "INSERT INTO promo_codes (code, contact_id, email, kind, campaign_id, type, value, min_order, days, expires, created_at, created_by, note, test) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
+      ).bind(code, contactId, email, kind, campaignId, type, value, min, days.join(","), expires, now.toISOString(), by, note, test ? 1 : 0).run();
+      return code;
+    } catch (err) {
+      if (!/UNIQUE|constraint/i.test(String(err.message))) throw err; // the same code twice: try another
+    }
+  }
+  throw new Error("Couldn't make a unique promo code");
+}
+
+/* ---------- the emails ---------- */
+
+const button = (href, label) =>
+  `<p style="margin:20px 0;"><a href="${escapeHtml(href)}" style="display:inline-block;background:#2b211c;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:999px;font-weight:bold;">${escapeHtml(label)}</a></p>`;
+
+const paragraphs = (text) => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+  .map((p) => `<p style="margin:0 0 14px;">${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("");
+
+/** The code, what it's worth and until when */
+function codeBox(code, promo, expires) {
+  const days = promo.days?.length ? `<div style="font-size:14px;">Good on ${escapeHtml(dayList(promo.days))}</div>` : "";
+  return `<div style="margin:20px 0;padding:16px 18px;border:1px dashed #b8402f;border-radius:10px;text-align:center;">
+    <div style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6b5e57;">Your code</div>
+    <div style="font-family:'Courier New',Courier,monospace;font-size:24px;font-weight:bold;letter-spacing:.06em;margin:6px 0;color:#2b211c;">${escapeHtml(prettyCode(code))}</div>
+    <div style="font-size:15px;">${escapeHtml(promoText(promo))}</div>${days}
+    <div style="font-size:15px;margin-top:4px;"><strong>Good through ${escapeHtml(longDate(expires))}</strong></div>
+  </div>`;
+}
+
+const codeTerms = (email) =>
+  `<p style="margin:0 0 14px;font-size:13px;color:#6b5e57;">Just for you: the code works once, on a pickup order placed with this email address (${escapeHtml(email)}). Tap Order pickup and it's filled in, or enter it at checkout.</p>`;
+
+const codeTextLines = (code, promo, expires, email, orderUrl) =>
+  `Your code: ${prettyCode(code)}\n${promoText(promo)}${promo.days?.length ? `, on ${dayList(promo.days)}` : ""}.\nGood through ${longDate(expires)}.\n\n` +
+  `Order pickup: ${orderUrl}\nJust for you: the code works once, on a pickup order placed with this email address (${email}).`;
+
+/** A promo email's frame: the same plain letter as the order emails, with why they got it and how to stop */
+function letter(inner, why, unsubscribeUrl) {
+  return `<!doctype html><html><body style="margin:0;padding:0;">
+<div style="max-width:600px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;font-size:15px;color:#2b211c;line-height:1.55;">
+  <p style="margin:0 0 18px;font-family:Georgia,serif;font-style:italic;font-size:20px;color:#7a1f1f;">Perfetto</p>
+  ${inner}
+  <p style="margin:28px 0 0;padding-top:12px;border-top:1px solid #eee3d1;font-size:12px;color:#6b5e57;">
+    ${escapeHtml(DATA.info.name)} · ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)} · ${escapeHtml(DATA.info.phone)}
+  </p>
+  <p style="margin:6px 0 0;font-size:12px;color:#6b5e57;">${why} <a href="${escapeHtml(unsubscribeUrl)}" style="color:#6b5e57;">Unsubscribe</a></p>
+</div></body></html>`;
+}
+
+const textFooter = (why, unsubscribeUrl) =>
+  `\n\n--\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city}, ${DATA.info.phone}\n${why.replace(/<[^>]+>/g, "")}\nUnsubscribe: ${unsubscribeUrl}`;
+
+/** The thank-you offer, a day after a first order */
+export function thanksEmail({ name, email, code, promo, expires, test, onList, links, site }) {
+  const first = firstName(name);
+  const orderUrl = `${site}/pickup?code=${prettyCode(code)}`;
+  const subject = `${test ? "TEST: " : ""}Thanks${first ? `, ${first}` : ""}! Here's ${promoLabel(promo)} your next pickup order`;
+  const why = "You're getting this one-time thank-you because you ordered pickup online from Perfetto." +
+    (onList ? "" : ` Want our specials too? <a href="${escapeHtml(site)}/join" style="color:#6b5e57;">Join our email list</a>.`);
+  const html = letter(`
+    <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
+    <p style="margin:0 0 14px;">Thank you for ordering pickup from Perfetto. We hope you loved it! Here's ${escapeHtml(promoText(promo))}, from our family to yours.</p>
+    ${codeBox(code, promo, expires)}
+    ${button(orderUrl, "Order pickup")}
+    ${codeTerms(email)}
+    <p style="margin:16px 0 0;">See you soon,<br>The Perfetto family</p>
+  `, why, links.page);
+  const text = `Hi${first ? ` ${first}` : ""},\n\nThank you for ordering pickup from Perfetto. We hope you loved it! Here's ${promoText(promo)}.\n\n` +
+    codeTextLines(code, promo, expires, email, orderUrl) + "\n\nSee you soon,\nThe Perfetto family" + textFooter(why, links.page);
+  return { subject, html, text };
+}
+
+/** A promo email the owners wrote, with the person's own code if it has an offer */
+export function campaignEmail({ name, email, subject, message, code, promo, expires, links, site, test = false }) {
+  const first = firstName(name);
+  const orderUrl = code ? `${site}/pickup?code=${prettyCode(code)}` : `${site}/pickup`;
+  const why = "You're getting this because you joined the Perfetto email list.";
+  const html = letter(`
+    <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
+    ${paragraphs(message)}
+    ${code ? codeBox(code, promo, expires) : ""}
+    ${button(orderUrl, "Order pickup")}
+    ${code ? codeTerms(email) : ""}
+    <p style="margin:16px 0 0;">The Perfetto family</p>
+  `, why, links.page);
+  const text = `Hi${first ? ` ${first}` : ""},\n\n${message.trim()}\n\n` +
+    (code ? codeTextLines(code, promo, expires, email, orderUrl) : `Order pickup: ${orderUrl}`) + "\n\nThe Perfetto family" + textFooter(why, links.page);
+  return { subject: (test ? "TEST: " : "") + subject, html, text };
+}
+
+/** A code the owners made for one customer */
+export function giftEmail({ name, email, code, promo, expires, note, links, site }) {
+  const first = firstName(name);
+  const orderUrl = `${site}/pickup?code=${prettyCode(code)}`;
+  const subject = `${first ? `${first}, here's` : "Here's"} ${promoLabel(promo)} your next pickup order`;
+  const why = "You're getting this because the Perfetto family made this code just for you.";
+  const html = letter(`
+    <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
+    ${paragraphs(note || "A little thank-you from all of us at Perfetto.")}
+    ${codeBox(code, promo, expires)}
+    ${button(orderUrl, "Order pickup")}
+    ${codeTerms(email)}
+    <p style="margin:16px 0 0;">The Perfetto family</p>
+  `, why, links.page);
+  const text = `Hi${first ? ` ${first}` : ""},\n\n${(note || "A little thank-you from all of us at Perfetto.").trim()}\n\n` +
+    codeTextLines(code, promo, expires, email, orderUrl) + "\n\nThe Perfetto family" + textFooter(why, links.page);
+  return { subject, html, text };
+}
+
+/** "Tap to confirm" after the sign-up form */
+export function confirmEmail({ name, url }) {
+  const first = firstName(name);
+  const subject = "Confirm your email for Perfetto specials";
+  const html = `<!doctype html><html><body style="margin:0;padding:0;">
+<div style="max-width:600px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;font-size:15px;color:#2b211c;line-height:1.55;">
+  <p style="margin:0 0 18px;font-family:Georgia,serif;font-style:italic;font-size:20px;color:#7a1f1f;">Perfetto</p>
+  <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
+  <p style="margin:0 0 14px;">Tap the button to join the Perfetto email list. We send specials and seasonal dishes, about twice a month, and every email has a link to stop them.</p>
+  ${button(url, "Yes, add me to the list")}
+  <p style="margin:0 0 14px;font-size:13px;color:#6b5e57;">Didn't sign up? Just ignore this email and you won't hear from us.</p>
+  <p style="margin:28px 0 0;padding-top:12px;border-top:1px solid #eee3d1;font-size:12px;color:#6b5e57;">
+    ${escapeHtml(DATA.info.name)} · ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)} · ${escapeHtml(DATA.info.phone)}
+  </p>
+</div></body></html>`;
+  const text = `Hi${first ? ` ${first}` : ""},\n\nTo join the Perfetto email list, open this link:\n${url}\n\nWe send specials and seasonal dishes, about twice a month. Didn't sign up? Just ignore this email.\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city}`;
+  return { subject, html, text };
+}
+
+/* ---------- sending ---------- */
+
+/** Emails sent today (by the email service's day, UTC): orders and requests send two each, plus promo and list emails */
+export async function emailsToday(env, now) {
+  const d = await database(env);
+  const since = now.toISOString().slice(0, 10) + "T00:00:00.000Z";
+  const r = await d.prepare(
+    "SELECT (SELECT COUNT(*) FROM orders WHERE created_at >= ?1) AS o, (SELECT COUNT(*) FROM requests WHERE created_at >= ?1) AS r, (SELECT COUNT(*) FROM outbox WHERE status = 'sent' AND sent_at >= ?1) AS p"
+  ).bind(since).first();
+  return 2 * Number(r?.o || 0) + 2 * Number(r?.r || 0) + Number(r?.p || 0);
+}
+
+/** How many promo emails may go out now: { left, hold?: "dinner" | "limit", limit, used } */
+export async function emailBudget(env, now) {
+  const limit = Number.parseInt(env.EMAILS_PER_DAY ?? "100", 10);
+  if (!(limit > 0)) return { left: 3 * BATCH, limit: 0, used: 0 };
+  const t = tehachapiNow(now);
+  const hours = hoursOn(t.date, DATA.info.schedule, await liveStatus(env, now));
+  const used = await emailsToday(env, now);
+  // While online ordering is open (and half an hour either side), order emails come first
+  if (hours && t.minutes >= toMinutes(hours.open) - 30 && t.minutes <= toMinutes(hours.close) + 30) return { left: 0, hold: "dinner", limit, used };
+  const left = Math.max(0, limit - EMAIL_RESERVE - used);
+  return { left, limit, used, ...(left ? {} : { hold: "limit" }) };
+}
+
+async function sendBatch(apiKey, messages, idempotencyKey) {
+  const res = await fetch(RESEND_BATCH_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify(messages),
+  });
+  if (res.ok) return { ok: true };
+  const detail = await res.text().catch(() => "");
+  // 429: over the plan's limit or sending too fast, try again later; 5xx: the service had a problem
+  return { ok: false, wait: res.status === 429, retry: res.status >= 500, error: `Resend ${res.status}: ${detail.slice(0, 200)}` };
+}
+
+/** One outbox row -> { message, code } to send, or { skip: why } */
+async function buildMessage(env, d, row, ctx) {
+  const { offer, campaigns, now, from, site } = ctx;
+  if (!row.email) return { skip: "The customer is gone" };
+  const today = tehachapiNow(now).date;
+  const links = await unsubscribeLinks(env, row.contact_id);
+  const headers = { "List-Unsubscribe": `<${links.oneClick}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
+  const base = { from, to: [row.email], reply_to: inbox(env), headers };
+  const codeRow = async () => (row.code ? d.prepare("SELECT * FROM promo_codes WHERE code = ?1").bind(row.code).first() : null);
+  const remember = async (code) => { await d.prepare("UPDATE outbox SET code = ?2 WHERE id = ?1").bind(row.id, code).run(); return code; };
+
+  if (row.kind === "thanks") {
+    if (!offer.on) return { skip: "The thank-you offer was turned off" };
+    if (row.list === "unsubscribed") return { skip: "Unsubscribed" };
+    const order = await d.prepare("SELECT status, test FROM orders WHERE id = ?1").bind(row.order_id).first();
+    if (!order || order.status === "cancelled") return { skip: "The order was cancelled" };
+    let c = await codeRow();
+    if (!c) {
+      const promo = { type: "dollars", value: offer.amount, min: offer.min };
+      const code = await remember(await makeCode(d, { contactId: row.contact_id, email: row.email, kind: "thanks", ...promo, expires: addDays(today, offer.days), test: !!order.test, now }));
+      c = await d.prepare("SELECT * FROM promo_codes WHERE code = ?1").bind(code).first();
+    }
+    const promo = { type: c.type, value: Number(c.value), min: Number(c.min_order), days: [] };
+    return { code: c.code, message: { ...base, ...thanksEmail({ name: row.name, email: row.email, code: c.code, promo, expires: c.expires, test: !!c.test, onList: row.list === "subscribed", links, site }) } };
+  }
+
+  if (row.kind === "campaign") {
+    if (!campaigns.has(row.campaign_id)) campaigns.set(row.campaign_id, await d.prepare("SELECT * FROM campaigns WHERE id = ?1").bind(row.campaign_id).first());
+    const camp = campaigns.get(row.campaign_id);
+    if (!camp || camp.status === "stopped") return { skip: "Stopped" };
+    if (row.list !== "subscribed") return { skip: "Not on the list anymore" };
+    const o = camp.offer ? JSON.parse(camp.offer) : null;
+    let c = null;
+    if (o) {
+      c = await codeRow();
+      if (!c) {
+        const expires = o.until || addDays(today, o.validDays);
+        const code = await remember(await makeCode(d, { contactId: row.contact_id, email: row.email, kind: "email", campaignId: camp.id, type: o.type, value: o.value, min: o.min, days: o.days || [], expires, by: camp.created_by, now }));
+        c = await d.prepare("SELECT * FROM promo_codes WHERE code = ?1").bind(code).first();
+      }
+    }
+    const promo = c ? { type: c.type, value: Number(c.value), min: Number(c.min_order), days: c.days ? c.days.split(",").map(Number) : [] } : null;
+    return { code: c?.code || null, message: { ...base, ...campaignEmail({ name: row.name, email: row.email, subject: camp.subject, message: camp.message, code: c?.code, promo, expires: c?.expires, links, site }) } };
+  }
+
+  if (row.kind === "gift") {
+    if (row.list === "unsubscribed") return { skip: "Unsubscribed" };
+    const c = await codeRow();
+    if (!c || c.void_at) return { skip: "The code was cancelled" };
+    const promo = { type: c.type, value: Number(c.value), min: Number(c.min_order), days: c.days ? c.days.split(",").map(Number) : [] };
+    return { code: c.code, message: { ...base, ...giftEmail({ name: row.name, email: row.email, code: c.code, promo, expires: c.expires, note: c.note, links, site }) } };
+  }
+  return { skip: "Unknown kind" };
+}
+
+/**
+ * Sends what's due in the outbox, within today's email budget. Called by the
+ * schedule and right after the owners send something. Returns { sent, held? }.
+ */
+export async function sendPromoEmails(env, now = nowFor(env), { batches = 3 } = {}) {
+  const from = senderFor(env, "promo");
+  if (!env.RESEND_API_KEY || !from || !hasDatabase(env)) return { sent: 0, held: "setup" };
+  const d = await database(env);
+  const budget = await emailBudget(env, now);
+  const room = Math.min(budget.left, batches * BATCH);
+  let sent = 0;
+  if (room > 0) {
+    const { results: rows } = await d.prepare(
+      "SELECT o.*, c.email, c.name, c.list FROM outbox o LEFT JOIN contacts c ON c.id = o.contact_id WHERE o.status = 'queued' AND o.send_after <= ?1 ORDER BY o.send_after, o.id LIMIT ?2"
+    ).bind(now.toISOString(), room).all();
+    const ctx = { offer: thanksOffer(await getSettings(env)), campaigns: new Map(), now, from, site: siteUrl(env) };
+    const ready = [];
+    const finished = []; // [id, status, note]
+    for (const row of rows) {
+      try {
+        const m = await buildMessage(env, d, row, ctx);
+        if (m.skip) finished.push([row.id, "skipped", m.skip]);
+        else ready.push({ row, ...m });
+      } catch (err) {
+        console.error("Couldn't write a promo email:", err.message);
+        finished.push([row.id, "failed", "Couldn't be written"]);
+      }
+    }
+    const at = now.toISOString();
+    for (let i = 0; i < ready.length; i += BATCH) {
+      const chunk = ready.slice(i, i + BATCH);
+      const res = await sendBatch(env.RESEND_API_KEY, chunk.map((x) => x.message), `outbox-${chunk[0].row.id}-${chunk.at(-1).row.id}-${chunk[0].row.tries}`);
+      if (res.ok) {
+        await d.batch(chunk.map((x) => d.prepare("UPDATE outbox SET status = 'sent', sent_at = ?2 WHERE id = ?1").bind(x.row.id, at)));
+        sent += chunk.length;
+        continue;
+      }
+      console.error("Promo emails didn't send:", res.error);
+      if (res.wait) break; // over the limit: the rest wait for the next run
+      await d.batch(chunk.map((x) => (res.retry && x.row.tries < 4
+        ? d.prepare("UPDATE outbox SET tries = tries + 1 WHERE id = ?1").bind(x.row.id)
+        : d.prepare("UPDATE outbox SET status = 'failed', tries = tries + 1, note = ?2 WHERE id = ?1").bind(x.row.id, res.error.slice(0, 120)))));
+    }
+    if (finished.length) await d.batch(finished.map(([id, status, note]) => d.prepare("UPDATE outbox SET status = ?2, note = ?3 WHERE id = ?1").bind(id, status, note)));
+  }
+  // A campaign with nothing left to send is done
+  await d.prepare("UPDATE campaigns SET status = 'sent' WHERE status = 'sending' AND NOT EXISTS (SELECT 1 FROM outbox WHERE outbox.campaign_id = campaigns.id AND outbox.status = 'queued')").run();
+  return { sent, ...(budget.hold ? { held: budget.hold } : {}) };
+}
+
+/* ---------- public routes ---------- */
+
+/** "Apply" at checkout: does the code work for this email address and this order? */
+async function checkCode(request, env, origin) {
+  const body = (await readJson(request, 20000)) || {};
+  const who = clientKey(request);
+  if (who && (await recentSends(env, "promo-miss", who, 60)) >= WRONG_CODES_PER_HOUR) {
+    return respond(429, { error: `Too many promo codes tried. Please call us at ${DATA.info.phone}.` }, origin);
+  }
+  const now = nowFor(env);
+  const live = await liveStatus(env, now);
+  const found = await findPromo(env, body.code, oneLine(clean(body.email, 200)), live.date);
+  if (found.error) {
+    if (found.unknown && who) await recordSend(env, "promo-miss", who);
+    return respond(400, { error: found.error, wrongEmail: !!found.wrongEmail }, origin);
+  }
+  const p = found.promo;
+  const totals = pickupTotals(DATA, live, body.items, body.tip, p);
+  return respond(200, {
+    ok: true,
+    promo: { code: prettyCode(p.code), type: p.type, value: p.value, min: p.min, expires: p.expires, days: p.days, label: promoLabel(p), text: promoText(p), expiresText: longDate(p.expires) },
+    discount: totals.discount, short: totals.promoShort,
+  }, origin);
+}
+
+async function join(request, env, origin) {
+  const body = (await readJson(request, 2000)) || {};
+  if (clean(body.website, 200)) return respond(200, { ok: true }, origin); // spam trap
+  const email = oneLine(clean(body.email, 200)).toLowerCase();
+  const name = oneLine(clean(body.name, 100));
+  if (!isEmail(email)) return respond(400, { error: "Please enter a valid email address." }, origin);
+  const who = clientKey(request);
+  if (who && (await recentSends(env, "join", who, 60)) >= JOINS_PER_HOUR) {
+    return respond(429, { error: "That's several sign-ups in the last hour. Please try again later." }, origin);
+  }
+  if (who) await recordSend(env, "join", who);
+  const d = await database(env);
+  const now = nowFor(env);
+  await d.prepare("INSERT INTO contacts (email, name, created_at, source) VALUES (?1, ?2, ?3, 'signup') ON CONFLICT(email) DO UPDATE SET name = CASE WHEN contacts.name = '' THEN excluded.name ELSE contacts.name END")
+    .bind(email, name, now.toISOString()).run();
+  const contact = await d.prepare("SELECT * FROM contacts WHERE email = ?1").bind(email).first();
+  // Already on the list, or a link went out in the last 10 minutes: nothing more to send (same answer either way)
+  if (contact.list === "subscribed") return respond(200, { ok: true }, origin);
+  const recent = await d.prepare("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'confirm' AND contact_id = ?1 AND sent_at > ?2")
+    .bind(contact.id, new Date(now.getTime() - 10 * 60000).toISOString()).first();
+  if (Number(recent?.n) > 0) return respond(200, { ok: true }, origin);
+  // Someone who unsubscribed stays unsubscribed until they confirm, so nobody can undo it for them
+  if (contact.list === "none") await d.prepare("UPDATE contacts SET list = 'pending', list_at = ?2 WHERE id = ?1").bind(contact.id, now.toISOString()).run();
+  const sent = await sendList(env, contact, confirmEmail({ name: contact.name || name, url: await confirmLink(env, contact.id) }), now, "confirm");
+  if (!sent) return respond(502, { error: `We couldn't send the email just now. Please try again later.` }, origin);
+  return respond(200, { ok: true }, origin);
+}
+
+/** Sends one list email (a sign-up confirmation) right away, and counts it */
+async function sendList(env, contact, msg, now, kind) {
+  const from = senderFor(env, "promo");
+  if (!env.RESEND_API_KEY || !from) return false;
+  const d = await database(env);
+  let ok = true;
+  try {
+    await sendEmail(env.RESEND_API_KEY, { from, to: [contact.email], reply_to: inbox(env), ...msg });
+  } catch (err) {
+    ok = false;
+    console.error("List email failed:", err.message);
+  }
+  await d.prepare("INSERT INTO outbox (kind, contact_id, send_after, status, sent_at, created_at) VALUES (?1, ?2, ?3, ?4, ?3, ?3)")
+    .bind(kind, contact.id, now.toISOString(), ok ? "sent" : "failed").run();
+  return ok;
+}
+
+/** Reads { c, t } from a JSON body, or ?c=&t= (the one-click unsubscribe sends a form body instead) */
+async function linkParams(request) {
+  const url = new URL(request.url);
+  let c = url.searchParams.get("c"), t = url.searchParams.get("t");
+  if (!c || !t) {
+    const body = (await readJson(request, 2000)) || {};
+    c = body.c; t = body.t;
+  }
+  return { id: Number(c), token: String(t || "") };
+}
+
+async function confirm(request, env, origin) {
+  const { id, token } = await linkParams(request);
+  if (!(await tokenOk(env, "c", id, token))) return respond(400, { error: "That link doesn't work. Please sign up again." }, origin);
+  const d = await database(env);
+  const contact = await d.prepare("SELECT * FROM contacts WHERE id = ?1").bind(id).first();
+  if (!contact) return respond(400, { error: "That link doesn't work. Please sign up again." }, origin);
+  await d.prepare("UPDATE contacts SET list = 'subscribed', list_at = ?2 WHERE id = ?1").bind(id, nowFor(env).toISOString()).run();
+  return respond(200, { ok: true, name: firstName(contact.name) }, origin);
+}
+
+export async function unsubscribe(env, id, by = "") {
+  const d = await database(env);
+  const at = nowFor(env).toISOString();
+  await d.batch([
+    d.prepare("UPDATE contacts SET list = 'unsubscribed', list_at = ?2 WHERE id = ?1").bind(id, at),
+    d.prepare("UPDATE outbox SET status = 'skipped', note = ?2 WHERE contact_id = ?1 AND status = 'queued'").bind(id, by ? `Unsubscribed by ${by}` : "Unsubscribed"),
+  ]);
+}
+
+async function unsubscribeRoute(request, env, origin) {
+  const { id, token } = await linkParams(request);
+  if (!(await tokenOk(env, "u", id, token))) return respond(400, { error: "That link doesn't work. Please call us and we'll take you off the list." }, origin);
+  await unsubscribe(env, id);
+  return respond(200, { ok: true }, origin);
+}
+
+/** The public routes above; null if the path isn't one of them */
+export async function handlePromos(request, env, origin, path) {
+  const routes = { "/pickup/promo": checkCode, "/list/join": join, "/list/confirm": confirm, "/list/unsubscribe": unsubscribeRoute };
+  const route = routes[path];
+  if (!route) return null;
+  if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
+  if (!hasDatabase(env)) return respond(503, { error: "This isn't set up yet. Please call us." }, origin);
+  return route(request, env, origin);
+}
+
+/* ---------- the owners' Customers tab (kitchen.js checks it's the owners) ---------- */
+
+/** Every contact with their order count, spend and last order, newest activity first */
+async function contactsWithOrders(env) {
+  const d = await database(env);
+  const { results } = await d.prepare(
+    `SELECT c.*, COALESCE(s.n, 0) AS orders, COALESCE(s.spent, 0) AS spent, s.first AS first_order, s.last AS last_order
+     FROM contacts c LEFT JOIN (SELECT lower(email) AS e, COUNT(*) AS n, SUM(total) AS spent, MIN(pickup_date) AS first, MAX(pickup_date) AS last
+       FROM orders WHERE status != 'cancelled' ${orderFilter(env)} GROUP BY lower(email)) s ON s.e = c.email
+     ORDER BY COALESCE(s.last, substr(c.created_at, 1, 10)) DESC, c.id DESC LIMIT 5000`
+  ).all();
+  return results.map((r) => ({ ...r, orders: Number(r.orders), spent: Math.round(Number(r.spent) * 100) / 100 }));
+}
+
+/** Who each promo email can go to: people on the list, narrowed down */
+export const AUDIENCES = {
+  all: { label: "Everyone on the list", test: () => true },
+  customers: { label: "On the list and ordered online", test: (c) => c.orders > 0 },
+  regulars: { label: "Regulars: 3 or more orders", test: (c) => c.orders >= 3 },
+  lapsed: { label: "Haven't ordered in 60 days", test: (c, today) => c.orders > 0 && c.last_order < addDays(today, -60) },
+  never: { label: "On the list, never ordered online", test: (c) => c.orders === 0 },
+};
+const inAudience = (key, c, today) => c.list === "subscribed" && AUDIENCES[key].test(c, today);
+
+export async function customersData(env, url, today) {
+  const all = await contactsWithOrders(env);
+  const q = oneLine(clean(url.searchParams.get("q"), 60)).toLowerCase();
+  const filter = url.searchParams.get("filter") || "all";
+  const digits = q.replace(/\D/g, "");
+  const filters = {
+    all: () => true,
+    list: (c) => c.list === "subscribed",
+    regulars: (c) => c.orders >= 3,
+    lapsed: (c) => c.orders > 0 && c.last_order < addDays(today, -60),
+    unsubscribed: (c) => c.list === "unsubscribed",
+  };
+  const keep = filters[filter] || filters.all;
+  const list = all.filter((c) => keep(c) && (!q || c.name.toLowerCase().includes(q) || c.email.includes(q) || (digits.length >= 4 && c.phone.replace(/\D/g, "").includes(digits))));
+  return {
+    counts: {
+      people: all.length,
+      customers: all.filter((c) => c.orders > 0).length,
+      subscribed: all.filter((c) => c.list === "subscribed").length,
+      pending: all.filter((c) => c.list === "pending").length,
+      unsubscribed: all.filter((c) => c.list === "unsubscribed").length,
+    },
+    customers: list.slice(0, 500).map(({ source, ...c }) => ({ ...c, source })),
+    more: list.length > 500,
+  };
+}
+
+/** One customer: their orders, codes and the promo emails they got */
+export async function customerData(env, id) {
+  const d = await database(env);
+  const c = await d.prepare("SELECT * FROM contacts WHERE id = ?1").bind(id).first();
+  if (!c) return null;
+  const [orders, codes, emails] = await Promise.all([
+    d.prepare(`SELECT id, pickup_date, pickup_time, total, discount, promo_code, status, test FROM orders WHERE lower(email) = ?1 ${orderFilter(env)} ORDER BY id DESC LIMIT 30`).bind(c.email).all(),
+    d.prepare("SELECT p.*, camp.subject FROM promo_codes p LEFT JOIN campaigns camp ON camp.id = p.campaign_id WHERE p.contact_id = ?1 ORDER BY p.created_at DESC LIMIT 30").bind(id).all(),
+    d.prepare("SELECT o.kind, o.status, o.sent_at, o.send_after, o.note, camp.subject FROM outbox o LEFT JOIN campaigns camp ON camp.id = o.campaign_id WHERE o.contact_id = ?1 ORDER BY o.id DESC LIMIT 30").bind(id).all(),
+  ]);
+  return {
+    contact: c,
+    orders: orders.results.map((o) => ({ ...o, number: "P-" + (1000 + o.id) })),
+    codes: codes.results.map(codeForApp),
+    emails: emails.results,
+  };
+}
+
+function codeForApp(p) {
+  return {
+    code: prettyCode(p.code), email: p.email, name: p.name ?? undefined, kind: p.kind, campaign: p.subject || null,
+    type: p.type, value: Number(p.value), min: Number(p.min_order), days: p.days ? p.days.split(",").map(Number) : [],
+    label: promoText({ type: p.type, value: Number(p.value), min: Number(p.min_order) }),
+    expires: p.expires, created_at: p.created_at, created_by: p.created_by, note: p.note,
+    used_at: p.used_at, order: p.order_id ? "P-" + (1000 + p.order_id) : null, void_at: p.void_at, test: !!p.test,
+  };
+}
+
+/** Everything the Promotions screens show */
+export async function promosData(env, url, today) {
+  const d = await database(env);
+  const settings = await getSettings(env);
+  const contacts = await contactsWithOrders(env);
+  const q = normalizeCode(url.searchParams.get("q") || "");
+  const qText = oneLine(clean(url.searchParams.get("q"), 60)).toLowerCase();
+  const stat = (kind) => d.prepare(
+    `SELECT (SELECT COUNT(*) FROM outbox WHERE kind = ?1 AND status = 'sent') AS sent,
+            (SELECT COUNT(*) FROM outbox WHERE kind = ?1 AND status = 'queued') AS queued,
+            (SELECT COUNT(*) FROM promo_codes p JOIN orders r ON r.id = p.order_id WHERE p.kind = ?2 AND r.status != 'cancelled') AS used,
+            (SELECT COALESCE(SUM(r.total), 0) FROM promo_codes p JOIN orders r ON r.id = p.order_id WHERE p.kind = ?2 AND r.status != 'cancelled') AS revenue`
+  ).bind(kind, kind === "thanks" ? "thanks" : "gift").first();
+  const [thanks, gifts, campaigns, codes] = await Promise.all([
+    stat("thanks"),
+    stat("gift"),
+    d.prepare(
+      `SELECT c.*,
+         (SELECT COUNT(*) FROM outbox o WHERE o.campaign_id = c.id AND o.status = 'sent') AS sent,
+         (SELECT COUNT(*) FROM outbox o WHERE o.campaign_id = c.id AND o.status = 'queued') AS queued,
+         (SELECT MIN(send_after) FROM outbox o WHERE o.campaign_id = c.id AND o.status = 'queued') AS next_at,
+         (SELECT COUNT(*) FROM outbox o WHERE o.campaign_id = c.id AND o.status = 'failed') AS failed,
+         (SELECT COUNT(*) FROM outbox o WHERE o.campaign_id = c.id AND o.status = 'skipped') AS skipped,
+         (SELECT COUNT(*) FROM promo_codes p JOIN orders r ON r.id = p.order_id WHERE p.campaign_id = c.id AND r.status != 'cancelled') AS used,
+         (SELECT COALESCE(SUM(r.total), 0) FROM promo_codes p JOIN orders r ON r.id = p.order_id WHERE p.campaign_id = c.id AND r.status != 'cancelled') AS revenue
+       FROM campaigns c ORDER BY c.id DESC LIMIT 30`
+    ).all(),
+    d.prepare(
+      `SELECT p.*, c.name, camp.subject FROM promo_codes p LEFT JOIN contacts c ON c.id = p.contact_id LEFT JOIN campaigns camp ON camp.id = p.campaign_id
+       WHERE (?1 = '' OR p.code LIKE '%' || ?1 || '%' OR p.email LIKE '%' || ?2 || '%' OR lower(c.name) LIKE '%' || ?2 || '%')
+       ORDER BY p.created_at DESC LIMIT 200`
+    ).bind(q, qText).all(),
+  ]);
+  const num = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Number(v) || 0]));
+  const budget = await emailBudget(env, nowFor(env));
+  const queued = await d.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status = 'queued'").first();
+  const next = await nextClosedSend(env, nowFor(env));
+  return {
+    offer: thanksOffer(settings),
+    nextClosed: next,
+    thanks: num(thanks),
+    gifts: num(gifts),
+    campaigns: campaigns.results.map((c) => ({
+      id: c.id, created_at: c.created_at, created_by: c.created_by, subject: c.subject, message: c.message, audience: c.audience,
+      audienceLabel: AUDIENCES[c.audience]?.label || c.audience, offer: c.offer ? JSON.parse(c.offer) : null, status: c.status, total: c.total,
+      next_at: c.next_at || null, sent: Number(c.sent), queued: Number(c.queued), failed: Number(c.failed), skipped: Number(c.skipped), used: Number(c.used), revenue: Number(c.revenue),
+    })),
+    codes: codes.results.map(codeForApp),
+    audiences: Object.fromEntries(Object.entries(AUDIENCES).map(([k, a]) => [k, { label: a.label, count: contacts.filter((c) => inAudience(k, c, today)).length }])),
+    sending: { limit: budget.limit, used: budget.used, left: budget.left, hold: budget.hold || null, queued: Number(queued?.n || 0), reserve: EMAIL_RESERVE },
+  };
+}
+
+/* ---------- the owners' changes (kitchen.js logs them; refuse() turns away bad input) ---------- */
+
+const whole = (v) => Number.isInteger(Number(v)) ? Number(v) : NaN;
+const roundCents = (v) => Math.round(Number(v) * 100) / 100;
+
+/** A promo email's or a gift's offer, as the app sends it; null for none */
+export function readOffer(o, today, refuse) {
+  if (!o || typeof o !== "object" || !o.type || o.type === "none") return null;
+  const type = o.type === "percent" ? "percent" : "dollars";
+  const value = type === "percent" ? whole(o.value) : roundCents(o.value);
+  if (type === "dollars" && !(value >= 1 && value <= 100)) refuse("The discount is $1 to $100.");
+  if (type === "percent" && !(value >= 5 && value <= 50)) refuse("The discount is 5% to 50%.");
+  const min = roundCents(o.min || 0);
+  if (!(min >= 0 && min <= 500)) refuse("The order minimum is $0 to $500.");
+  let validDays = null, until = null;
+  if (o.until) {
+    if (!isDate(o.until) || o.until < today) refuse("Choose a last day that hasn't passed.");
+    if (o.until > addDays(today, 180)) refuse("A code can last up to 6 months.");
+    until = o.until;
+  } else {
+    validDays = whole(o.validDays);
+    if (!(validDays >= 1 && validDays <= 90)) refuse("A code lasts 1 to 90 days.");
+  }
+  const open = DATA.info.schedule.days;
+  const days = Array.isArray(o.days) ? [...new Set(o.days.map(Number))].filter((d) => open.includes(d)).sort() : [];
+  return { type, value, min, validDays, until, days: days.length === open.length ? [] : days };
+}
+
+function readEmailText(a, refuse) {
+  const subject = oneLine(clean(a.subject, 120));
+  const message = clean(a.message, 3000);
+  if (!subject) refuse("Write a subject line.");
+  if (!message) refuse("Write a message.");
+  return { subject, message };
+}
+
+/**
+ * The owners' promo changes. Returns the words for the change log.
+ * Actions: offer.set, campaign.test, campaign.send, campaign.stop, code.void,
+ * code.extend, code.gift, contact.unsubscribe, contact.invite
+ */
+export async function promoAction(env, who, a, today, refuse) {
+  const d = await database(env);
+  const now = nowFor(env);
+  switch (a.action) {
+    case "offer.set": {
+      const on = a.on === true;
+      const amount = roundCents(a.amount), min = roundCents(a.min), days = whole(a.days), hours = whole(a.hours);
+      if (!(amount >= 1 && amount <= 50)) refuse("The thank-you discount is $1 to $50.");
+      if (!(min >= 0 && min <= 200)) refuse("The order minimum is $0 to $200.");
+      if (!(days >= 3 && days <= 60)) refuse("The code lasts 3 to 60 days.");
+      if (!(hours >= 1 && hours <= 168)) refuse("Send it 1 to 168 hours after the first order.");
+      await setSetting(env, "thanksOffer", { on, amount, min, days, hours });
+      return on
+        ? `Set the thank-you offer: ${promoText({ type: "dollars", value: amount, min })}, good for ${days} days, sent ${hours} hours after a first order`
+        : "Turned off the thank-you offer after a first order";
+    }
+    case "campaign.test": {
+      const { subject, message } = readEmailText(a, refuse);
+      const offer = readOffer(a.offer, today, refuse);
+      const from = senderFor(env, "promo");
+      if (!env.RESEND_API_KEY || !from) refuse("Email isn't set up yet.");
+      const sample = "PFTEST0000"; // never a real code: 0 isn't in the codes' alphabet
+      const msg = campaignEmail({
+        name: who, email: inbox(env)[0] || "", subject, message, test: true, site: siteUrl(env),
+        code: offer ? sample : null, promo: offer, expires: offer ? offer.until || addDays(today, offer.validDays) : null,
+        links: { page: `${siteUrl(env)}/email`, oneClick: `${siteUrl(env)}/email` },
+      });
+      try {
+        await sendEmail(env.RESEND_API_KEY, { from, to: inbox(env), ...msg });
+      } catch (err) {
+        console.error("Test promo email failed:", err.message);
+        refuse("The test email didn't go out. Please try again in a minute.");
+      }
+      await d.prepare("INSERT INTO outbox (kind, contact_id, send_after, status, sent_at, created_at) VALUES ('test', 0, ?1, 'sent', ?1, ?1)").bind(now.toISOString()).run();
+      return `Sent a test of "${subject}" to the restaurant's inbox`;
+    }
+    case "campaign.send": {
+      const { subject, message } = readEmailText(a, refuse);
+      const offer = readOffer(a.offer, today, refuse);
+      if (!AUDIENCES[a.audience]) refuse("Choose who it goes to.");
+      if (!env.RESEND_API_KEY || !senderFor(env, "promo")) refuse("Email isn't set up yet.");
+      const people = (await contactsWithOrders(env)).filter((c) => inAudience(a.audience, c, today));
+      if (!people.length) refuse("Nobody is in that group yet.");
+      const res = await d.prepare("INSERT INTO campaigns (created_at, created_by, subject, message, offer, audience, status, total) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'sending', ?7)")
+        .bind(now.toISOString(), who, subject, message, offer ? JSON.stringify(offer) : "", a.audience, people.length).run();
+      const id = Number(res.meta.last_row_id);
+      // The next closed day (Sunday or Monday morning), unless they chose right now
+      const when = a.when === "now" ? null : await nextClosedSend(env, now);
+      const at = when ? when.at : now.toISOString();
+      for (let i = 0; i < people.length; i += 100) {
+        await d.batch(people.slice(i, i + 100).map((c) => d.prepare("INSERT INTO outbox (kind, contact_id, campaign_id, send_after, created_at) VALUES ('campaign', ?1, ?2, ?3, ?4)").bind(c.id, id, at, now.toISOString())));
+      }
+      const n = people.length;
+      const offerWords = offer ? `, each with their own code for ${promoText(offer)}` : "";
+      if (at > now.toISOString()) {
+        return `Scheduled "${subject}" for ${longDate(when.day)} at 10 AM, to ${n} ${n === 1 ? "person" : "people"}${offerWords}`;
+      }
+      const out = await sendPromoEmails(env, now, { batches: 1 });
+      const later = n - out.sent;
+      const whenText = !later ? "" : out.held === "dinner" ? ` (${out.sent ? `${out.sent} sent, the rest` : "they"} go out after the dinner rush)` : out.held === "limit" || out.held ? ` (${out.sent} sent, the rest go out as the daily email limit allows)` : ` (${out.sent} sent so far)`;
+      return `Sent "${subject}" to ${n} ${n === 1 ? "person" : "people"}${offerWords}${whenText}`;
+    }
+    case "campaign.stop": {
+      const camp = await d.prepare("SELECT * FROM campaigns WHERE id = ?1").bind(whole(a.id)).first();
+      if (!camp) refuse("That email wasn't found.");
+      const r = await d.prepare("UPDATE outbox SET status = 'skipped', note = 'Stopped' WHERE campaign_id = ?1 AND status = 'queued'").bind(camp.id).run();
+      await d.prepare("UPDATE campaigns SET status = 'stopped' WHERE id = ?1 AND status = 'sending'").bind(camp.id).run();
+      return `Stopped "${camp.subject}" (${Number(r.meta?.changes) || 0} not sent)`;
+    }
+    case "code.void": {
+      const code = normalizeCode(a.code);
+      const r = await d.prepare("UPDATE promo_codes SET void_at = ?2 WHERE code = ?1 AND used_at IS NULL AND void_at IS NULL").bind(code, now.toISOString()).run();
+      if (Number(r.meta?.changes) !== 1) refuse("That code is already used or cancelled.");
+      return `Cancelled promo code ${prettyCode(code)}`;
+    }
+    case "code.extend": {
+      const code = normalizeCode(a.code);
+      const row = await d.prepare("SELECT * FROM promo_codes WHERE code = ?1").bind(code).first();
+      if (!row || row.used_at || row.void_at) refuse("That code is already used or cancelled.");
+      const days = whole(a.days ?? 7);
+      if (!(days >= 1 && days <= 60)) refuse("Extend a code by 1 to 60 days.");
+      const expires = addDays(row.expires > today ? row.expires : today, days);
+      await d.prepare("UPDATE promo_codes SET expires = ?2 WHERE code = ?1").bind(code, expires).run();
+      return `Extended promo code ${prettyCode(code)} to ${longDate(expires)}`;
+    }
+    case "code.gift": {
+      const c = await d.prepare("SELECT * FROM contacts WHERE id = ?1").bind(whole(a.contactId)).first();
+      if (!c) refuse("That customer wasn't found.");
+      const offer = readOffer({ ...a.offer, type: a.offer?.type || "dollars" }, today, refuse);
+      if (!offer) refuse("Choose the discount.");
+      const note = clean(a.note, 600);
+      const expires = offer.until || addDays(today, offer.validDays);
+      const code = await makeCode(d, { contactId: c.id, email: c.email, kind: "gift", type: offer.type, value: offer.value, min: offer.min, days: offer.days, expires, by: who, note, now });
+      let how = "not emailed: read it to them";
+      if (a.send === true) {
+        if (c.list === "unsubscribed") how = "not emailed, they unsubscribed: read it to them";
+        else {
+          await d.prepare("INSERT INTO outbox (kind, contact_id, code, send_after, created_at) VALUES ('gift', ?1, ?2, ?3, ?3)").bind(c.id, code, now.toISOString()).run();
+          const out = await sendPromoEmails(env, now, { batches: 1 });
+          how = out.sent ? "emailed" : out.held === "dinner" ? "emails after the dinner rush" : "emails as the daily email limit allows";
+        }
+      }
+      return `Made promo code ${prettyCode(code)} for ${c.name || c.email}: ${promoText(offer)}, good through ${longDate(expires)} (${how})`;
+    }
+    case "contact.unsubscribe": {
+      const c = await d.prepare("SELECT * FROM contacts WHERE id = ?1").bind(whole(a.id)).first();
+      if (!c) refuse("That customer wasn't found.");
+      await unsubscribe(env, c.id, who);
+      return `Took ${c.name || c.email} off the email list and offers`;
+    }
+    case "contact.invite": {
+      const c = await d.prepare("SELECT * FROM contacts WHERE id = ?1").bind(whole(a.id)).first();
+      if (!c) refuse("That customer wasn't found.");
+      if (c.list === "subscribed") refuse("They're already on the list.");
+      if (!(await sendList(env, c, confirmEmail({ name: c.name, url: await confirmLink(env, c.id) }), now, "confirm"))) refuse("The email didn't go out. Please try again in a minute.");
+      return `Emailed ${c.name || c.email} a link to join the email list`;
+    }
+    default:
+      return null;
+  }
+}
