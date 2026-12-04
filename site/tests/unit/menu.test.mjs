@@ -11,8 +11,8 @@ import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../../../worker/src/index.js";
 import { overlayFrom, syncMenu } from "../../../worker/src/menu.js";
-import { menuSlots, nameScore, suggest, withMenu } from "../../src/lib/menu-live.js";
-import { pickupMenu, pickupTotals } from "../../src/lib/pickup.js";
+import { menuPage, menuSlots, nameScore, suggest, withMenu } from "../../src/lib/menu-live.js";
+import { pickupMenu, pickupTotals, stockList } from "../../src/lib/pickup.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
@@ -152,6 +152,44 @@ test("the pickup menu and the charge follow live.menu; a cart from before a rena
   assert.ok(!pickupMenu(DATA, live).flatMap((s) => s.items).some((x) => x.id === "tiramisu"));
 });
 
+test("each dish can be on the menu page, the pickup page, both or neither; out of stock is on neither, sold out tonight is marked", () => {
+  const overlay = {
+    dishes: { "caesar-salad": { offPickup: true }, "lamb-piccata": { offMenu: true }, "pesto-pasta": { hidden: true }, tiramisu: { price: 10 } },
+    added: [
+      { id: "c-choc", section: "desserts", name: "Chocolate Cake", desc: "", price: 9, offMenu: true },
+      { id: "c-cheese", section: "desserts", name: "Cheese Cake", desc: "", price: 10 },
+    ],
+  };
+  const ids = (sections) => sections.flatMap((s) => s.items.map((i) => i.id));
+  const live = { date: "2026-12-01", soldOut: ["tiramisu"], outOfStock: ["c-cheese"], closures: [], menu: overlay };
+  // The menu page
+  const page = ids(menuPage(DATA, live));
+  for (const id of ["caesar-salad", "tiramisu", "da-vinci-chianti"]) assert.ok(page.includes(id), id);
+  for (const id of ["lamb-piccata", "pesto-pasta", "c-choc", "c-cheese"]) assert.ok(!page.includes(id), id);
+  assert.equal(menuPage(DATA, live).flatMap((s) => s.items).find((i) => i.id === "tiramisu").soldOut, true);
+  // The pickup page
+  const pick = ids(pickupMenu(DATA, live));
+  for (const id of ["lamb-piccata", "c-choc", "tiramisu"]) assert.ok(pick.includes(id), id);
+  for (const id of ["caesar-salad", "pesto-pasta", "c-cheese", "da-vinci-chianti"]) assert.ok(!pick.includes(id), id);
+  assert.equal(pickupMenu(DATA, live).flatMap((s) => s.items).find((i) => i.id === "tiramisu").soldOut, true);
+  // Chocolate cake (pickup only) can be ordered; the out-of-stock cheesecake and the menu-only Caesar can't
+  assert.deepEqual(pickupTotals(DATA, live, [{ id: "c-choc", qty: 1 }], null).problems, []);
+  assert.match(pickupTotals(DATA, live, [{ id: "c-cheese", qty: 1 }], null).problems[0], /isn't on tonight's menu/);
+  assert.match(pickupTotals(DATA, live, [{ id: "caesar-salad", qty: 1 }], null).problems[0], /isn't on tonight's menu/);
+  // The Sold out card lists every dish on either page, out of stock too, with where it shows
+  const stock = new Map(stockList(DATA, live).flatMap((s) => s.items).map((i) => [i.id, i]));
+  assert.ok(!stock.has("pesto-pasta"), "on neither page: not listed");
+  assert.deepEqual([stock.get("caesar-salad").menu, stock.get("caesar-salad").pickup], [true, false]);
+  assert.deepEqual([stock.get("c-choc").menu, stock.get("c-choc").pickup, stock.get("c-choc").price], [false, true, 9]);
+  assert.deepEqual([stock.get("da-vinci-chianti").menu, stock.get("da-vinci-chianti").pickup, stock.get("da-vinci-chianti").price], [true, false, null]);
+  assert.equal(stock.get("c-cheese").stock, "out");
+  assert.equal(stock.get("tiramisu").stock, "tonight");
+  assert.equal(stock.get("chicken-marsala").stock, "in");
+  // A section with everything out of stock comes off the menu page
+  const allOut = { ...live, outOfStock: withMenu(DATA, null).menu.find((s) => s.id === "desserts").items.map((i) => i.id).concat("c-cheese") };
+  assert.ok(!menuPage(DATA, allOut).some((s) => s.id === "desserts"));
+});
+
 test("every price that can come from Clover has a slot", () => {
   const slots = menuSlots(DATA);
   const ids = new Set(slots.map((s) => s.slot));
@@ -284,6 +322,14 @@ dbTest("the owners link, unlink, rename, hide, add from Clover and set items asi
   assert.equal(code, 200);
   assert.deepEqual(s.dishes.find((d) => d.id === "caesar-salad").edit, { name: "Classic Caesar", desc: "Romaine, croutons, Parmesan.", favorite: true }, "only what differs is kept");
   await menuAct(token, { action: "edit", id: "lamb-piccata", name: "Lamb Piccata", desc: "Chunks of lamb in a lemony garlic white wine sauce over pasta.", hidden: true });
+  // Which pages: the menu page only, the pickup page only, neither (kept as hidden), both (nothing kept)
+  [, s] = await menuAct(token, { action: "edit", id: "pesto-pasta", name: "Pesto Pasta", desc: DATA.menu.flatMap((x) => x.items).find((i) => i.name === "Pesto Pasta").desc, menu: true, pickup: false });
+  assert.equal(s.done, "Pesto Pasta: on the menu page only");
+  assert.deepEqual(s.dishes.find((d) => d.id === "pesto-pasta").edit, { offPickup: true });
+  [, s] = await menuAct(token, { action: "edit", id: "pesto-pasta", name: "Pesto Pasta", desc: DATA.menu.flatMap((x) => x.items).find((i) => i.name === "Pesto Pasta").desc, menu: false, pickup: false });
+  assert.deepEqual(s.dishes.find((d) => d.id === "pesto-pasta").edit, { hidden: true });
+  [, s] = await menuAct(token, { action: "edit", id: "pesto-pasta", name: "Pesto Pasta", desc: DATA.menu.flatMap((x) => x.items).find((i) => i.name === "Pesto Pasta").desc, menu: false, pickup: true });
+  assert.deepEqual(s.dishes.find((d) => d.id === "pesto-pasta").edit, { offMenu: true });
 
   [code, s] = await menuAct(token, { action: "add", ref: "item:GARLIC", section: "appetizers", name: "Garlic Bread", desc: "Toasted, with butter.", veg: true });
   assert.equal(code, 200);
@@ -299,10 +345,19 @@ dbTest("the owners link, unlink, rename, hide, add from Clover and set items asi
   assert.equal(live.menu.dishes["lamb-piccata"].hidden, true);
   assert.equal(live.menu.dishes["chicken-a-la-cacciatore"].price, 26);
   assert.deepEqual(live.menu.added, [{ id: "c-garlic", section: "appetizers", name: "Garlic Bread", desc: "Toasted, with butter.", price: 6, veg: true, favorite: false }]);
+  assert.equal(live.menu.dishes["pesto-pasta"].offMenu, true);
+  assert.ok(pickupMenu(DATA, live).flatMap((x) => x.items).some((i) => i.id === "pesto-pasta"), "pickup only: on the pickup page");
+  assert.ok(!menuPage(DATA, live).flatMap((x) => x.items).some((i) => i.id === "pesto-pasta"), "...and not on the menu page");
   // The new dish can be ordered for pickup
   const [c4, placed] = await call("POST", "/pickup", order({ items: [{ id: "c-garlic", qty: 2 }] }));
   assert.equal(c4, 200, JSON.stringify(placed));
   assert.equal(placed.subtotal, 12);
+
+  // An added dish can be on the pickup page only (a cake that's here some weeks)
+  [, s] = await menuAct(token, { action: "add", ref: "item:GARLIC", section: "appetizers", name: "Garlic Bread", desc: "Toasted, with butter.", veg: true, menu: false, pickup: true });
+  assert.equal(s.done, "Garlic Bread: on the pickup page only");
+  assert.equal(s.added[0].offMenu, true);
+  assert.equal((await status()).menu.added[0].offMenu, true);
 
   [code, s] = await menuAct(token, { action: "remove", ref: "item:GARLIC" });
   assert.equal(code, 200);

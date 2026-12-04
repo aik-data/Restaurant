@@ -6,15 +6,15 @@
 import { backendUrl } from "./endpoint";
 
 export type MenuOverlay = {
-  dishes?: Record<string, { price?: number; prices?: Record<string, number>; addOns?: Record<string, number>; name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean }>;
+  dishes?: Record<string, { price?: number; prices?: Record<string, number>; addOns?: Record<string, number>; name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean }>;
   addOns?: Record<string, number>;
-  added?: { id: string; section: string; name: string; desc: string; price: number; veg?: boolean; favorite?: boolean }[];
+  added?: { id: string; section: string; name: string; desc: string; price: number; veg?: boolean; favorite?: boolean; offMenu?: boolean; offPickup?: boolean }[];
 };
 export type Closure = { id: string; start: string; end?: string; type: "closed" | "hours"; open?: string; close?: string; note?: string };
 export type Live = {
   date: string;
-  soldOut: string[];
-  soldOutDaily: boolean; // true: sold-out dishes come back each morning
+  soldOut: string[]; // sold out tonight: marked on the menu and pickup pages, back tomorrow morning
+  outOfStock: string[]; // off the menu and pickup pages until the owners put them back
   paused: boolean;
   busyMinutes: number;
   special: { name: string; desc: string; price: number } | null;

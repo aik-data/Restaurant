@@ -10,12 +10,12 @@ the site, and publishes nothing if one fails.
 | `unit/worker.test.mjs` | The email Worker: who may send, every check on an order, server-side prices, what the emails say |
 | `unit/status.test.mjs` | The "Open now / Closed" line, including holiday closures |
 | `unit/pickup.test.mjs` | Pickup times, salad or soup and extras, totals, tax and tip, when the site leads with pickup |
-| `unit/kitchen.test.mjs` | Pickup orders and the kitchen app's backend: sign-in, statuses, sold out, hours, history |
+| `unit/kitchen.test.mjs` | Pickup orders and the kitchen app's backend: sign-in, statuses, sold out tonight and out of stock, hours, history |
 | `unit/inbox.test.mjs` | Catering and event requests saved for the kitchen app, email warnings |
 | `unit/push.test.mjs` | Kitchen notifications: encryption, sign-up, sending, cleanup |
 | `unit/edge.test.mjs` | The website's /api address handing requests to the order system |
 | `unit/promos.test.mjs` | Customers, the email list and personal promo codes: the thank-you code, promo emails, sending limits, unsubscribing |
-| `unit/menu.test.mjs` | One menu with Clover: laying Clover's prices and the owners' changes over the menu, matching names, linking, adding and hiding dishes, the price-changed check at checkout |
+| `unit/menu.test.mjs` | One menu with Clover: laying Clover's prices and the owners' changes over the menu, matching names, linking, adding and hiding dishes, the menu page vs the pickup page, stock, the price-changed check at checkout |
 | `unit/sales.test.mjs` | The Sales tab with a fake Clover: in store and online together, the stretch compared with, card and cash, busiest times, dishes, Clover days read once, a week at a time (fewer after a run Cloudflare cut off), "Too Many Requests" waited out, a day Clover can't send narrowed down; the schedule taking turns (menu at the top of the hour, sales the other quarter hours); the nightly sales email; online orders labeled "Online pickup" in Clover; the busy suggestion; catering payment links (made by the owners, emailed, paid through Clover's notice, turned off, counted as catering) |
 | `unit/clover.test.mjs` | Card payments through Clover (with a fake Clover): the payment page, Clover's signed payment notice, printing, refunds, unpaid checkouts running out, the owners' Clover check |
 | `e2e/pickup.spec.ts` | Pickup ordering: menu, choices, times, remembered details, the confirmation and emails |

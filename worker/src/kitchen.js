@@ -38,8 +38,8 @@
  *   POST /kitchen/push/test        { endpoint }       sends this phone a test notification
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { addDays, pickupMenu, pickupSlots, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
-import { liveStatus, ownerSoldOut, tonightSoldOut } from "./live.js";
+import { addDays, pickupMenu, pickupSlots, stockList, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
+import { liveStatus, outOfStock, tonightSoldOut } from "./live.js";
 import { getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
 import { MAX_LINK, emailPayLink, linkForOwners, linkWords, makePayLink } from "./paylinks.js";
 import { notify, readSubscription, vapidKeys } from "./push.js";
@@ -176,6 +176,8 @@ async function state(env, { who, role }) {
     today: live.date,
     live,
     menu: pickupMenu(DATA, live),
+    // Every dish on the menu or pickup page, with whether it's in stock (the Sold out card)
+    stock: stockList(DATA, live),
     slots,
     rush: await rush(env, settings, now, live, slots, orders),
     soldOutTonight: tonightSoldOut(settings, live.date),
@@ -228,43 +230,44 @@ async function apply(env, { who, role }, a, today) {
   const s = await getSettings(env);
   // Each change is logged, and its words come back to the app ("Saved: Marked P-1001 ready")
   const log = async (text) => { await addLog(env, who, text); return text; };
-  const menu = new Map(pickupMenu(DATA, await liveStatus(env, nowFor(env))).flatMap((sec) => sec.items).map((it) => [it.id, it]));
+  // A dish on the menu or pickup page (out-of-stock ones too, so they can be put back), or tonight's special
+  const dishFor = async (id) => {
+    const live = await liveStatus(env, nowFor(env));
+    if (id === "special") return live.special ? { id, name: live.special.name, special: true } : null;
+    return stockList(DATA, live).flatMap((sec) => sec.items).find((it) => it.id === id) || null;
+  };
+  const setStock = async (dish, stock) => {
+    const tonight = new Set(tonightSoldOut(s, today)), out = new Set(outOfStock(s));
+    if (stock === "tonight") tonight.add(dish.id); else tonight.delete(dish.id);
+    if (stock === "out") out.add(dish.id); else out.delete(dish.id);
+    await setSetting(env, "soldOutTonight", { date: today, ids: [...tonight] });
+    await setSetting(env, "outOfStock", { ids: [...out] });
+  };
 
   switch (a.action) {
-    case "soldOut": {
-      const dish = menu.get(String(a.id));
-      if (!dish) refuse("That dish isn't on the pickup menu.");
-      const ids = new Set(ownerSoldOut(s, today));
-      if (a.value) ids.add(dish.id); else ids.delete(dish.id);
-      await setSetting(env, "soldOut", { date: today, ids: [...ids] });
-      // Back on the menu means back, whoever marked it
-      if (!a.value) await setSetting(env, "soldOutTonight", { date: today, ids: tonightSoldOut(s, today).filter((id) => id !== dish.id) });
-      return log(a.value ? `Marked ${dish.name} sold out${s.soldOutDaily ? " for tonight" : ""}` : `Put ${dish.name} back on the menu`);
+    case "stock": {
+      // The owners: available, sold out tonight (back tomorrow morning) or out of stock (off the website until it's back)
+      const dish = await dishFor(String(a.id));
+      if (!dish) refuse("That dish isn't on the menu or the pickup page.");
+      const stock = String(a.stock);
+      if (!["in", "tonight", "out"].includes(stock)) refuse("Choose available, sold out tonight or out of stock.");
+      if (stock === "out" && dish.special) refuse("Tonight's special can only be sold out for tonight.");
+      await setStock(dish, stock);
+      return log(stock === "out" ? `Marked ${dish.name} out of stock: off the menu and pickup pages until it's back`
+        : stock === "tonight" ? `Marked ${dish.name} sold out for tonight` : `Put ${dish.name} back on the menu`);
     }
+    case "soldOut": // the app before "stock": sold out meant tonight
     case "soldOut.tonight": {
-      // The kitchen's own: always back the next morning, and it can't bring back what the owners took off
-      const dish = menu.get(String(a.id));
+      // Back the next morning by itself. The kitchen can't bring back what the owners marked out of stock.
+      const dish = await dishFor(String(a.id));
       if (!dish) refuse("That dish isn't on the pickup menu.");
-      const tonight = new Set(tonightSoldOut(s, today));
-      if (a.value) {
-        tonight.add(dish.id);
-      } else {
-        if (!tonight.has(dish.id) && ownerSoldOut(s, today).includes(dish.id)) refuse(`The owners took ${dish.name} off the menu, so only they can put it back.`);
-        tonight.delete(dish.id);
-      }
-      await setSetting(env, "soldOutTonight", { date: today, ids: [...tonight] });
+      if (outOfStock(s).includes(dish.id)) refuse(`The owners marked ${dish.name} out of stock, so only they can put it back.`);
+      await setStock(dish, a.value ? "tonight" : "in");
       return log(a.value ? `Marked ${dish.name} sold out for tonight` : `Put ${dish.name} back on the menu`);
     }
     case "soldOut.clear":
-      await setSetting(env, "soldOut", { date: today, ids: [] });
       await setSetting(env, "soldOutTonight", { date: today, ids: [] });
-      return log("Put every sold-out dish back on the menu");
-    case "soldOutDaily": {
-      // Switching keeps what's sold out right now; the new rule applies from tomorrow
-      await setSetting(env, "soldOut", { date: today, ids: ownerSoldOut(s, today) });
-      await setSetting(env, "soldOutDaily", !!a.value);
-      return log(a.value ? "Sold-out dishes now come back each morning" : "Sold-out dishes now stay sold out until turned back on");
-    }
+      return log("Put every dish sold out tonight back on the menu");
     case "nightlyEmail":
       await setSetting(env, "nightlyEmail", !!a.value);
       return log(a.value ? "Turned on the nightly sales email" : "Turned off the nightly sales email");
@@ -453,7 +456,6 @@ async function apply(env, { who, role }, a, today) {
 
 /** A new special starts out available, and a removed one leaves nothing sold out behind */
 async function clearSpecialSoldOut(env, s, today) {
-  await setSetting(env, "soldOut", { date: today, ids: ownerSoldOut(s, today).filter((id) => id !== "special") });
   await setSetting(env, "soldOutTonight", { date: today, ids: tonightSoldOut(s, today).filter((id) => id !== "special") });
 }
 

@@ -56,6 +56,24 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await extra.getByRole("listitem").filter({ hasText: "Kids Spaghetti" }).getByRole("button", { name: "Not for the website" }).click();
   await saved(page, "Marked Kids Spaghetti as not for the website");
 
+  // Which page each dish is on: Garlic Bread on the pickup page only, Pesto Pasta on the menu page only
+  await menu.getByRole("radio", { name: "Every dish" }).click();
+  const garlicRow = menu.getByRole("listitem").filter({ hasText: "Garlic Bread" });
+  await garlicRow.getByRole("button", { name: /Garlic Bread/ }).click();
+  await garlicRow.getByRole("switch", { name: /On the menu page/ }).click();
+  await garlicRow.getByRole("button", { name: "Save" }).click();
+  await saved(page, "Garlic Bread: on the pickup page only");
+  await expect(garlicRow).toContainText("Pickup page only");
+  const pesto = menu.getByRole("listitem").filter({ hasText: "Pesto Pasta" });
+  await pesto.getByRole("button", { name: /Pesto Pasta/ }).click();
+  await pesto.getByRole("switch", { name: /On the pickup page/ }).click();
+  await pesto.getByRole("button", { name: "Save" }).click();
+  await saved(page, "Pesto Pasta: on the menu page only");
+  // Both are on the Sold out card, saying where they show
+  const stock = card(page, "Sold out");
+  await expect(stock.getByRole("listitem").filter({ hasText: "Garlic Bread" })).toContainText("Pickup page only");
+  await expect(stock.getByRole("listitem").filter({ hasText: "Pesto Pasta" })).toContainText("Menu page only");
+
   // The pickup page charges Clover's prices and has the new dish
   await page.goto("pickup");
   await page.getByRole("tab", { name: /^Entrées/ }).click();
@@ -63,6 +81,8 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await page.getByRole("tab", { name: /^Appetizers/ }).click();
   await expect(page.locator("p", { hasText: "Garlic Bread" }).first()).toContainText("$6");
   await expect(page.getByRole("button", { name: "Add Garlic Bread" })).toBeVisible();
+  await page.getByRole("tab", { name: /^Pasta/ }).click();
+  await expect(page.locator("#pm-pasta")).not.toContainText("Pesto Pasta");
 
   // So does the home page menu, add-on wording included
   await page.goto("");
@@ -72,6 +92,10 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   const panel = page.getByRole("tabpanel");
   await expect(panel).toContainText("Add chicken $7 or shrimp $8");
   await expect(panel.getByRole("listitem").filter({ hasText: "Chicken Marsala" }).first()).toContainText("$28");
+  await page.getByRole("tab", { name: "Pasta" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("Pesto Pasta");
+  await page.getByRole("tab", { name: "Appetizers" }).click();
+  await expect(page.getByRole("tabpanel")).not.toContainText("Garlic Bread");
 
   // A price changed in Clover reaches the website after the next read, at the top of the hour
   await fetch(WORKER + "/__clover/menu", { method: "POST", body: JSON.stringify({ price: { "Chicken Marsala": 2950 } }) });

@@ -134,14 +134,13 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut }:
 }
 
 /**
- * Kitchen staff: take a dish off online orders for the rest of tonight (back
- * by itself tomorrow morning). Dishes the owners took off show here too, but
- * only the owners can put those back.
+ * Kitchen staff: mark a dish sold out for the rest of tonight (back by itself
+ * tomorrow morning). Dishes the owners marked out of stock aren't on the
+ * pickup menu at all, so they aren't here; only the owners put those back.
  */
 function SoldOutTonight({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const tonight = new Set(state.soldOutTonight);
   const all = state.menu.flatMap((s) => s.items);
   const soldOut = all.filter((d) => d.soldOut);
   const match = (name: string) => name.toLowerCase().includes(q.trim().toLowerCase());
@@ -149,16 +148,16 @@ function SoldOutTonight({ state, run, busy }: { state: State; run: Run; busy: bo
     <li key={d.id}>
       <Toggle
         label={d.name}
-        detail={d.soldOut ? (tonight.has(d.id) ? <span className="font-semibold text-tomato">Sold out tonight</span> : <span className="font-semibold text-tomato">Taken off by the owners</span>) : undefined}
+        detail={d.soldOut ? <span className="font-semibold text-tomato">Sold out tonight</span> : undefined}
         on={d.soldOut}
         tone="tomato"
-        disabled={busy || (d.soldOut && !tonight.has(d.id))}
+        disabled={busy}
         onChange={(v) => run({ action: "soldOut.tonight", id: d.id, value: v })}
       />
     </li>
   );
   return (
-    <Card title="Sold out tonight" hint="Ran out of something? Take it off online orders for the rest of tonight. It's back on the menu by itself tomorrow morning.">
+    <Card title="Sold out tonight" hint="Ran out of something? Mark it sold out for the rest of tonight, on the website menu and online orders. It's back by itself tomorrow morning.">
       {soldOut.length > 0 ? (
         <ul className="m-0 mb-3 list-none divide-y divide-ink/10 rounded-lg bg-tomato/8 px-3.5 py-0">{soldOut.map(row)}</ul>
       ) : (

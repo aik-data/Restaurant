@@ -73,10 +73,15 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await setNow(page);
   await signIn(page);
 
-  // Menu: one dish sold out, and tonight's special
+  // Menu: one dish sold out tonight, one out of stock, and tonight's special
   await tab(page, "Menu").click();
-  await page.getByRole("switch", { name: /Bolognese Lasagna/ }).click();
-  await saved(page, "Marked Bolognese Lasagna sold out");
+  await page.getByLabel("Bolognese Lasagna", { exact: true }).selectOption("tonight");
+  await saved(page, "Marked Bolognese Lasagna sold out for tonight");
+  await page.getByLabel("Caesar Salad", { exact: true }).selectOption("out");
+  await saved(page, /Marked Caesar Salad out of stock/);
+  const soldOutCard = page.locator("section").filter({ has: page.getByRole("heading", { name: "Sold out", exact: true }) });
+  await expect(soldOutCard).toContainText("Sold out tonight: Bolognese Lasagna");
+  await expect(soldOutCard).toContainText("Out of stock: Caesar Salad");
   await page.getByRole("button", { name: "Add tonight's special" }).click();
   await page.getByLabel("Dish", { exact: true }).fill("Osso Buco");
   await page.getByLabel(/Description/).fill("Braised veal shank, saffron risotto");
@@ -108,6 +113,13 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await expect(page.locator("[data-live-special]")).toContainText("$32");
   await expect(page.locator("[data-live-hours]")).toContainText("Fri, Dec 25 · Christmas");
   await expect(page.locator("[data-live-hours]")).toContainText("Closed");
+  // The menu: sold out tonight is marked, out of stock is gone
+  await page.locator("#menu").scrollIntoViewIfNeeded();
+  await expect(page.locator('astro-island[component-url*="MenuBoard"]')).not.toHaveAttribute("ssr", /.*/);
+  await page.getByRole("tab", { name: "Pasta" }).click();
+  await expect(page.getByRole("tabpanel").getByRole("listitem").filter({ hasText: "Bolognese Lasagna" })).toContainText("Sold out tonight");
+  await page.getByRole("tab", { name: "Salads" }).click();
+  await expect(page.getByRole("tabpanel")).not.toContainText("Caesar Salad");
 
   // The pickup page follows
   await page.goto("pickup");
@@ -115,6 +127,7 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await page.getByRole("tab", { name: /^Pasta/ }).click();
   await expect(page.getByRole("button", { name: "Add Bolognese Lasagna" })).toHaveCount(0);
   await expect(page.locator("#pm-pasta").getByText("Sold out", { exact: true })).toBeVisible();
+  await expect(page.locator("#pm-salads")).not.toContainText("Caesar Salad");
 
   // Pause online orders: the pickup page says to call
   await page.goto("kitchen");

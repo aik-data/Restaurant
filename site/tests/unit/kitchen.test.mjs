@@ -105,12 +105,14 @@ test("kitchen sign-in: wrong PINs are counted and locked out; passes are checked
   assert.equal((await call("GET", "/kitchen/state", null, token))[0], 401, "a new PIN signs phones out");
 });
 
-test("sold out, pause and busy mode change what can be ordered; pause and busy reset the next day, sold out stays", async () => {
+test("sold out tonight, pause and busy mode change what can be ordered, and all reset the next day", async () => {
   const token = await login();
-  let [code, st] = await act(token, { action: "soldOut", id: "bolognese-lasagna", value: true });
+  let [code, st] = await act(token, { action: "stock", id: "bolognese-lasagna", stock: "tonight" });
   assert.equal(code, 200);
+  assert.equal(st.done, "Marked Bolognese Lasagna sold out for tonight");
   assert.deepEqual(st.live.soldOut, ["bolognese-lasagna"]);
   assert.ok(st.menu.flatMap((s) => s.items).find((i) => i.id === "bolognese-lasagna").soldOut);
+  assert.equal(st.stock.flatMap((s) => s.items).find((i) => i.id === "bolognese-lasagna").stock, "tonight");
   assert.match((await call("POST", "/pickup", order()))[1].error, /sold out/);
 
   [, st] = await act(token, { action: "busy", minutes: 60 });
@@ -123,38 +125,18 @@ test("sold out, pause and busy mode change what can be ordered; pause and busy r
 
   env.TEST_NOW = "2026-12-02T23:00:00Z"; // the next afternoon
   const s = await status();
-  assert.deepEqual(s.soldOut, ["bolognese-lasagna"], "sold out stays until it's turned back on");
-  assert.equal(s.soldOutDaily, false);
+  assert.deepEqual(s.soldOut, [], "sold out tonight is back the next day");
+  assert.deepEqual(s.outOfStock, []);
   assert.equal(s.paused, false);
   assert.equal(s.busyMinutes, 0);
-  [, st] = await act(token, { action: "soldOut", id: "bolognese-lasagna", value: false });
-  assert.deepEqual(st.live.soldOut, []);
-  assert.match(st.log[0].action, /Put Bolognese Lasagna back on the menu/);
-});
-
-test("with \"bring sold-out dishes back each morning\" on, sold out resets the next day", async () => {
-  const token = await login();
-  await act(token, { action: "soldOut", id: "caesar-salad", value: true });
-  let [code, st] = await act(token, { action: "soldOutDaily", value: true });
-  assert.equal(code, 200);
-  assert.equal(st.live.soldOutDaily, true);
-  assert.deepEqual(st.live.soldOut, ["caesar-salad"], "switching keeps tonight's list");
-  env.TEST_NOW = "2026-12-02T23:00:00Z";
-  assert.deepEqual((await status()).soldOut, []);
-
-  // and "put them all back" clears the list at once
-  await act(token, { action: "soldOutDaily", value: false });
-  await act(token, { action: "soldOut", id: "caesar-salad", value: true });
-  await act(token, { action: "soldOut", id: "bolognese-lasagna", value: true });
-  [, st] = await act(token, { action: "soldOut.clear" });
-  assert.deepEqual(st.live.soldOut, []);
 });
 
 test("a new special starts out available, even if yesterday's sold out", async () => {
   const token = await login();
   await act(token, { action: "special", name: "Osso Buco", price: 32 });
-  let [, st] = await act(token, { action: "soldOut", id: "special", value: true });
+  let [, st] = await act(token, { action: "soldOut.tonight", id: "special", value: true });
   assert.ok(st.menu[0].items[0].soldOut);
+  assert.equal((await act(token, { action: "stock", id: "special", stock: "out" }))[0], 400, "the special can only be sold out tonight");
   env.TEST_NOW = "2026-12-02T23:00:00Z";
   [, st] = await act(token, { action: "special", name: "Veal Saltimbocca", price: 30 });
   assert.equal(st.menu[0].items[0].name, "Veal Saltimbocca");
@@ -356,6 +338,7 @@ test("kitchen staff can mark ready and picked up, pause, set busy mode and mark 
   assert.match(body.error, /Only the owners can cancel/);
   for (const a of [
     { action: "soldOut", id: "caesar-salad", value: true },
+    { action: "stock", id: "caesar-salad", stock: "out" },
     { action: "soldOut.clear" },
     { action: "special", name: "Osso Buco", price: 32 },
     { action: "notice", text: "Hi", href: "" },
@@ -377,7 +360,46 @@ test("kitchen staff can mark ready and picked up, pause, set busy mode and mark 
   assert.equal((await call("GET", "/kitchen/history", null, o.token))[0], 200);
 });
 
-test("sold out tonight: back the next morning; the kitchen can't bring back what the owners took off", async () => {
+test("out of stock: off the pickup page and the menu page until it's back; the kitchen can't bring it back", async () => {
+  env.OWNER_PIN = OWNER;
+  const [, o] = await signIn(OWNER);
+  const [, k] = await signIn("246810");
+  let [code, st] = await act(o.token, { action: "stock", id: "bolognese-lasagna", stock: "out" });
+  assert.equal(code, 200);
+  assert.match(st.done, /Marked Bolognese Lasagna out of stock/);
+  assert.deepEqual(st.live.outOfStock, ["bolognese-lasagna"]);
+  assert.deepEqual(st.live.soldOut, []);
+  assert.ok(!st.menu.flatMap((s) => s.items).some((i) => i.id === "bolognese-lasagna"), "not on the pickup menu");
+  const row = st.stock.flatMap((s) => s.items).find((i) => i.id === "bolognese-lasagna");
+  assert.deepEqual([row.stock, row.menu, row.pickup], ["out", true, true], "still listed on the Sold out card, to put back");
+  assert.match((await call("POST", "/pickup", order()))[1].error, /isn't on tonight's menu/);
+  // The kitchen can't mark it or put it back
+  [code, st] = await act(k.token, { action: "soldOut.tonight", id: "bolognese-lasagna", value: false });
+  assert.equal(code, 400);
+  assert.match(st.error, /out of stock, so only they can put it back/);
+  assert.equal((await act(k.token, { action: "stock", id: "bolognese-lasagna", stock: "in" }))[0], 403);
+  // It stays out of stock the next day
+  env.TEST_NOW = "2026-12-02T23:00:00Z";
+  assert.deepEqual((await status()).outOfStock, ["bolognese-lasagna"]);
+  // Sold out tonight and out of stock are one or the other
+  [, st] = await act(o.token, { action: "stock", id: "bolognese-lasagna", stock: "tonight" });
+  assert.deepEqual([st.live.soldOut, st.live.outOfStock], [["bolognese-lasagna"], []]);
+  [, st] = await act(o.token, { action: "stock", id: "bolognese-lasagna", stock: "in" });
+  assert.deepEqual([st.live.soldOut, st.live.outOfStock], [[], []]);
+  assert.equal(st.done, "Put Bolognese Lasagna back on the menu");
+  // A dish only on the menu page (no price online) can be out of stock too; nonsense is refused
+  [code, st] = await act(o.token, { action: "stock", id: "tiramisu", stock: "out" });
+  assert.equal(code, 200);
+  assert.deepEqual(st.live.outOfStock, ["tiramisu"]);
+  assert.equal((await act(o.token, { action: "stock", id: "tiramisu", stock: "gone" }))[0], 400);
+  assert.equal((await act(o.token, { action: "stock", id: "no-such-dish", stock: "out" }))[0], 400);
+  // "Put tonight's back" leaves out of stock alone
+  await act(o.token, { action: "stock", id: "caesar-salad", stock: "tonight" });
+  [, st] = await act(o.token, { action: "soldOut.clear" });
+  assert.deepEqual([st.live.soldOut, st.live.outOfStock], [[], ["tiramisu"]]);
+});
+
+test("sold out tonight from the kitchen: back the next morning, and either side can put it back", async () => {
   env.OWNER_PIN = OWNER;
   const [, k] = await signIn("246810");
   const [, o] = await signIn(OWNER);
@@ -388,19 +410,14 @@ test("sold out tonight: back the next morning; the kitchen can't bring back what
   // A mistake: the kitchen puts it back
   [, st] = await act(k.token, { action: "soldOut.tonight", id: "caesar-salad", value: false });
   assert.ok(!(await status()).soldOut.includes("caesar-salad"));
-  // The owners take a dish off (it stays off: "bring back each morning" is off)
-  await act(o.token, { action: "soldOut", id: "bolognese-lasagna", value: true });
+  // The owners' "sold out tonight" is the same list, so the kitchen can put it back when more is made
+  await act(o.token, { action: "stock", id: "bolognese-lasagna", stock: "tonight" });
   [code, st] = await act(k.token, { action: "soldOut.tonight", id: "bolognese-lasagna", value: false });
-  assert.equal(code, 400);
-  assert.match(st.error, /only they can put it back/);
-  // Tonight's comes back tomorrow; the owners' stays
+  assert.equal(code, 200);
+  // Tonight's comes back tomorrow
   await act(k.token, { action: "soldOut.tonight", id: "caesar-salad", value: true });
   env.TEST_NOW = "2026-12-02T18:00:00Z";
-  assert.deepEqual((await status()).soldOut, ["bolognese-lasagna"]);
-  // The owners putting a dish back clears the kitchen's mark too
-  env.TEST_NOW = "2026-12-01T23:00:00Z";
-  await act(o.token, { action: "soldOut", id: "caesar-salad", value: false });
-  assert.ok(!(await status()).soldOut.includes("caesar-salad"));
+  assert.deepEqual((await status()).soldOut, []);
 });
 
 test("unlocking the owner view on the kitchen tablet: owner PIN only, for an hour", async () => {

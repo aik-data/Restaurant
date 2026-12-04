@@ -6,7 +6,8 @@
  * Menu tab, the owners link each dish (each wine's glass and bottle price,
  * and each add-on) to its item in Clover, once. With "Prices from Clover" on,
  * a linked price is whatever Clover says. The Menu tab also changes the words
- * (name, description, section, vegetarian and favorite tags), hides dishes,
+ * (name, description, section, vegetarian and favorite tags), chooses which
+ * page each dish shows on (the menu page, the pickup page, both or neither),
  * and adds dishes that are in Clover but not on the website yet.
  *
  * The backend (worker/src/menu.js) boils all of that down to an "overlay" and
@@ -16,10 +17,17 @@
  *
  *   overlay = {
  *     dishes: { "<dish id>": { price?, prices?: { Glass: 9 }, addOns?: { pasta: 5 },
- *                             name?, desc?, section?, veg?, favorite?, hidden? } },
+ *                             name?, desc?, section?, veg?, favorite?,
+ *                             hidden?, offMenu?, offPickup? } },
  *     addOns: { chicken: 6, shrimp: 8 },   // the extras entrées and pastas can have
- *     added: [{ id, section, name, desc, price, veg, favorite }],
+ *     added: [{ id, section, name, desc, price, veg, favorite, offMenu?, offPickup? }],
  *   }
+ * hidden: on neither page; offMenu: not on the menu page (pickup only);
+ * offPickup: not on the pickup page (menu page only).
+ *
+ * What's in stock is separate (the Sold out card in the kitchen app, live.js):
+ * live.soldOut dishes are marked sold out tonight on both pages, and
+ * live.outOfStock dishes are on neither page until they're back.
  *
  * Plain JavaScript (no TypeScript) because the Worker imports it too.
  */
@@ -42,13 +50,18 @@ const num = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
 /** The menu as menu-data.js has it, before any overlay (data may already have one laid over it) */
 const baseOf = (data) => data.base || { menu: data.menu, servedWith: data.pickup?.servedWith };
 
+/** Is a dish (its overlay entry, or an added dish) left off this page? */
+const offPage = (e, page) => !!e.hidden || (page === "menu" && !!e.offMenu) || (page === "pickup" && !!e.offPickup);
+
 /**
  * The menu with the overlay laid over it (or none: then only the wording that
  * carries prices is filled in, "Add chicken $6 or shrimp $8").
+ * page: "menu" or "pickup" leaves out the dishes the owners keep off that page;
+ * without it, every dish that's on either page is there.
  * Returns the data with `menu` and `pickup.servedWith` replaced; `base` keeps
  * the original, so laying a newer overlay over the result starts from scratch.
  */
-export function withMenu(data, overlay) {
+export function withMenu(data, overlay, page) {
   const base = baseOf(data);
   const o = overlay && typeof overlay === "object" ? overlay : {};
   const edits = o.dishes || {};
@@ -62,7 +75,7 @@ export function withMenu(data, overlay) {
     for (const it of s.items) {
       const id = it.id || slug(it.name);
       const e = edits[id] || {};
-      if (e.hidden) continue;
+      if (offPage(e, page) || (!page && e.offMenu && e.offPickup)) continue;
       const item = { ...it, id };
       if (typeof e.name === "string" && e.name.trim()) item.name = e.name.trim();
       if (typeof e.desc === "string") item.desc = e.desc;
@@ -76,7 +89,7 @@ export function withMenu(data, overlay) {
   }
   for (const a of Array.isArray(o.added) ? o.added : []) {
     const sec = byId.get(a?.section);
-    if (!sec || !a.id || !a.name || !num(a.price)) continue;
+    if (!sec || !a.id || !a.name || !num(a.price) || offPage(a, page) || (!page && a.offMenu && a.offPickup)) continue;
     sec.items.push({ id: String(a.id), name: String(a.name), desc: String(a.desc || ""), price: a.price, ...(a.veg ? { veg: true } : {}), ...(a.favorite ? { favorite: true } : {}) });
   }
   // The wording that carries prices follows them
@@ -91,6 +104,19 @@ export function withMenu(data, overlay) {
     }
   }
   return { ...data, base, menu: sections, ...(data.pickup ? { pickup: { ...data.pickup, servedWith: served } } : {}) };
+}
+
+/**
+ * The menu page as it is right now: the dishes the owners show on it, without
+ * the ones out of stock, and those sold out tonight marked `soldOut`. A section
+ * with nothing left in it is left out.
+ */
+export function menuPage(data, live) {
+  const out = new Set(live?.outOfStock || []);
+  const tonight = new Set(live?.soldOut || []);
+  return withMenu(data, live?.menu || null, "menu")
+    .menu.map((s) => ({ ...s, items: s.items.filter((it) => !out.has(it.id)).map((it) => (tonight.has(it.id) ? { ...it, soldOut: true } : it)) }))
+    .filter((s) => s.items.length);
 }
 
 /**

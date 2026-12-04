@@ -73,6 +73,9 @@ export type History = {
   dishes: { name: string; qty: number; amount: number }[];
 };
 export type Dish = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean };
+/** A dish on the Sold out card: which pages it's on and whether it's in stock (lib/pickup.js stockList) */
+export type Stock = "in" | "tonight" | "out";
+export type StockDish = { id: string; name: string; price: number | null; veg: boolean; menu: boolean; pickup: boolean; stock: Stock };
 export type Slots = {
   date: string; open: boolean; reason: string; message: string; busy: boolean; readyText: string;
   asap: { time: string; label: string } | null; slots: { time: string; label: string; full: boolean }[];
@@ -83,13 +86,14 @@ export type State = {
   today: string;
   live: Live;
   menu: { id: string; title: string; items: Dish[] }[];
+  stock: { id: string; title: string; items: StockDish[] }[];
   slots: Slots;
   orders: Order[];
   requests: Request[];
   log: { at: string; who: string; action: string }[];
   schedule: { days: number[]; open: string; close: string };
   pickup: { leadMinutes: number };
-  soldOutTonight: string[]; // dish ids the kitchen marked sold out for tonight (it can put these back)
+  soldOutTonight: string[]; // dish ids sold out for tonight (back by themselves tomorrow morning)
   done?: string; // after a change: what was saved, in words
   ownerPin?: boolean; // owners only: is an owner PIN set, so the staff PIN opens only the kitchen view?
   staffPinChanged?: boolean;
@@ -199,9 +203,9 @@ export const fetchCustomer = (token: string, id: number) => call<CustomerDetail>
 /* ---------- the website menu and Clover's prices (worker/src/menu.js) ---------- */
 export type CloverItem = { ref: string; kind: "item" | "modifier"; name: string; altName: string; price: number; priceType: string; hidden: boolean; category: string; group: string; gone: boolean };
 export type MenuSlot = { slot: string; kind: "dish" | "size" | "dishAddOn" | "addOn"; dish: string; label: string; names: string[]; price: number | null; link: { ref: string; auto: boolean } | null };
-export type MenuDishEdit = { name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean };
+export type MenuDishEdit = { name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean };
 export type MenuDish = { id: string; section: string; name: string; desc: string; veg: boolean; favorite: boolean; alcohol: boolean; edit: MenuDishEdit | null };
-export type AddedDish = { ref: string; id: string; section: string; name: string; desc: string; veg?: boolean; favorite?: boolean; hidden?: boolean };
+export type AddedDish = { ref: string; id: string; section: string; name: string; desc: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean };
 export type MenuScreen = {
   ready: boolean;
   on: boolean;

@@ -8,8 +8,9 @@
  * modifier in menu_links: by the owners in the kitchen app's Menu tab, or by
  * itself when the names are exactly the same. The owners' other changes are
  * in menu_edits:
- *   "<dish id>"     { name, desc, section, veg, favorite, hidden }: only what differs from menu-data.js
- *   "new:<ref>"     a dish added from Clover: { section, name, desc, veg, favorite, hidden }
+ *   "<dish id>"     { name, desc, section, veg, favorite, hidden | offMenu | offPickup }: only what differs from menu-data.js
+ *   "new:<ref>"     a dish added from Clover: { section, name, desc, veg, favorite, hidden, offMenu?, offPickup? }
+ * hidden: on neither page; offMenu: on the pickup page only; offPickup: on the menu page only.
  *   "ignore:<ref>"  a Clover item that isn't for the website (an open item, a server's button)
  * Each time any of it changes, the overlay is worked out again and saved as
  * the "menuOverlay" setting, which GET /status sends to the website (live.menu).
@@ -49,7 +50,7 @@ export function overlayFrom({ links, clover, edits, on }) {
     if (key.includes(":") || !DISH_BY_ID.has(key)) continue;
     const d = {};
     for (const f of ["name", "desc", "section"]) if (typeof e[f] === "string") d[f] = e[f];
-    for (const f of ["veg", "favorite", "hidden"]) if (typeof e[f] === "boolean") d[f] = e[f];
+    for (const f of ["veg", "favorite", "hidden", "offMenu", "offPickup"]) if (typeof e[f] === "boolean") d[f] = e[f];
     if (Object.keys(d).length) Object.assign(dish(key), d);
   }
   if (on) {
@@ -71,7 +72,7 @@ export function overlayFrom({ links, clover, edits, on }) {
     if (!key.startsWith("new:") || e.hidden) continue;
     const c = byRef.get(key.slice(4));
     if (!usable(c) || !SECTION_IDS.has(e.section)) continue;
-    added.push({ id: addedId(c.ref), section: e.section, name: e.name || c.name, desc: e.desc || "", price: c.price / 100, veg: !!e.veg, favorite: !!e.favorite });
+    added.push({ id: addedId(c.ref), section: e.section, name: e.name || c.name, desc: e.desc || "", price: c.price / 100, veg: !!e.veg, favorite: !!e.favorite, ...pageFlags(e) });
   }
   return { dishes, addOns, added };
 }
@@ -166,6 +167,23 @@ export async function menuScreen(env) {
 
 const TEXT = { name: 80, desc: 300 };
 
+/** Only the flags that are set: { offMenu: true } and/or { offPickup: true } */
+const pageFlags = (e) => ({ ...(e.offMenu ? { offMenu: true } : {}), ...(e.offPickup ? { offPickup: true } : {}) });
+
+/**
+ * Which pages a dish shows on, from the Menu tab: { menu, pickup } (each true
+ * unless switched off; the app before these two sent hidden for neither).
+ * Neither page is kept as hidden, as before.
+ */
+function pagesFrom(a) {
+  const menu = a.menu !== false && a.hidden !== true, pickup = a.pickup !== false && a.hidden !== true;
+  if (!menu && !pickup) return { hidden: true };
+  return pageFlags({ offMenu: !menu, offPickup: !pickup });
+}
+const pagesWords = (name, p) => p.hidden ? `Took ${name} off the website menu`
+  : p.offMenu ? `${name}: on the pickup page only`
+  : p.offPickup ? `${name}: on the menu page only` : "";
+
 /**
  * A change from the Menu tab. Returns the words for the kitchen log
  * ("Linked Chicken Marsala to Clover's Chicken Marsala ($27)"); refuse() throws.
@@ -217,9 +235,10 @@ export async function menuChange(env, who, a, refuse) {
       if (section !== d.section) e.section = section;
       if (typeof a.veg === "boolean" && a.veg !== !!d.veg) e.veg = a.veg;
       if (typeof a.favorite === "boolean" && a.favorite !== !!d.favorite) e.favorite = a.favorite;
-      if (a.hidden === true) e.hidden = true;
+      const pages = pagesFrom(a);
+      Object.assign(e, pages);
       await setMenuEdit(env, d.id, Object.keys(e).length ? e : null);
-      words = a.hidden === true ? `Took ${name} off the website menu` : `Saved ${name} on the website menu`;
+      words = pagesWords(name, pages) || `Saved ${name} on the website menu`;
       break;
     }
     case "add": {
@@ -230,9 +249,10 @@ export async function menuChange(env, who, a, refuse) {
       const section = String(a.section || "");
       if (!SECTION_IDS.has(section)) refuse("Choose a section of the menu.");
       const name = clean(a.name, TEXT.name) || c.name;
-      await setMenuEdit(env, "new:" + ref, { section, name, desc: clean(a.desc, TEXT.desc), veg: a.veg === true, favorite: a.favorite === true, hidden: a.hidden === true });
+      const pages = pagesFrom(a);
+      await setMenuEdit(env, "new:" + ref, { section, name, desc: clean(a.desc, TEXT.desc), veg: a.veg === true, favorite: a.favorite === true, hidden: !!pages.hidden, ...pageFlags(pages) });
       await setMenuEdit(env, "ignore:" + ref, null);
-      words = a.hidden === true ? `Took ${name} off the website menu` : `Put ${name} on the website menu (${money(c.price / 100)}, from Clover)`;
+      words = pagesWords(name, pages) || `Put ${name} on the website menu (${money(c.price / 100)}, from Clover)`;
       break;
     }
     case "remove": {

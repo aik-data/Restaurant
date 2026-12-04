@@ -5,7 +5,7 @@
  * code, so the page and the server always agree.
  *
  * "live" is what the kitchen app controls, as the Worker's /status returns it:
- *   { date, soldOut: [ids], paused, busyMinutes, closures: [...], special,
+ *   { date, soldOut: [ids], outOfStock: [ids], paused, busyMinutes, closures: [...], special,
  *     slotLimit, counts: { "17:15": 2 }, blackout: [dates], notice }
  *   menu: the owners' changes and Clover's prices (lib/menu-live.js)
  * Plain JavaScript (no TypeScript) because the Worker imports it too.
@@ -85,9 +85,13 @@ export function nextOpenDay(today, schedule, live) {
   return null;
 }
 
+/** A dish that can be sold online: it has one price, and isn't alcohol */
+const orderable = (it) => typeof it.price === "number" && !it.alcohol;
+
 /**
  * The dishes that can be ordered for pickup, by menu section: everything with
- * a price except alcohol (sold-out dishes stay listed, marked).
+ * a price except alcohol, unless the owners keep it off the pickup page or
+ * it's out of stock (sold-out-tonight dishes stay listed, marked).
  * Tonight's special from the kitchen app comes first when there is one.
  * A dish served with a side has `sides` (pick one: house salad or soup), and
  * `addOns` lists the extras it can have ({ id: "chicken", name, price }).
@@ -95,8 +99,9 @@ export function nextOpenDay(today, schedule, live) {
  * the owners' changes), laid over menu-data.js by withMenu().
  */
 export function pickupMenu(data, live) {
-  data = withMenu(data, live?.menu || null);
+  data = withMenu(data, live?.menu || null, "pickup");
   const soldOut = new Set(live?.soldOut || []);
+  const out = new Set(live?.outOfStock || []);
   const served = data.pickup?.servedWith;
   const sections = data.menu
     .map((s) => {
@@ -105,7 +110,7 @@ export function pickupMenu(data, live) {
         id: s.id,
         title: s.title,
         items: s.items
-          .filter((it) => typeof it.price === "number" && !it.alcohol)
+          .filter((it) => orderable(it) && !out.has(it.id || slug(it.name)))
           .map((it) => {
             const extras = [...(withSides ? served.addOns || [] : []), ...(it.pickupAddOns || [])];
             const id = it.id || slug(it.name);
@@ -122,6 +127,39 @@ export function pickupMenu(data, live) {
     sections.unshift({ id: "special", title: "Tonight's special", items: [{ id: "special", name: sp.name, desc: sp.desc || "", price: sp.price, veg: false, soldOut: soldOut.has("special"), special: true }] });
   }
   return sections;
+}
+
+/**
+ * Every dish on the menu page or the pickup page (or both), by section, for
+ * the kitchen app's Sold out card: where it shows, and whether it's in stock.
+ *   { id, name, price (null: none online), veg, menu: on the menu page,
+ *     pickup: on the pickup page, stock: "in" | "tonight" (sold out tonight) | "out" (out of stock) }
+ * Out-of-stock dishes are listed with where they'd show, so they can be put back.
+ */
+export function stockList(data, live) {
+  const overlay = live?.menu || null;
+  const ids = (d, keep = () => true) => new Set(d.menu.flatMap((s) => s.items.filter(keep).map((it) => it.id)));
+  const onMenu = ids(withMenu(data, overlay, "menu"));
+  const onPickup = ids(withMenu(data, overlay, "pickup"), orderable);
+  const tonight = new Set(live?.soldOut || []);
+  const out = new Set(live?.outOfStock || []);
+  return withMenu(data, overlay)
+    .menu.map((s) => ({
+      id: s.id,
+      title: s.title,
+      items: s.items
+        .filter((it) => onMenu.has(it.id) || onPickup.has(it.id))
+        .map((it) => ({
+          id: it.id,
+          name: it.name,
+          price: typeof it.price === "number" ? it.price : null,
+          veg: !!it.veg,
+          menu: onMenu.has(it.id),
+          pickup: onPickup.has(it.id),
+          stock: out.has(it.id) ? "out" : tonight.has(it.id) ? "tonight" : "in",
+        })),
+    }))
+    .filter((s) => s.items.length);
 }
 
 /** "house salad or soup", "a, b or c" */

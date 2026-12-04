@@ -2,8 +2,9 @@
  * The website menu and Clover's prices (owners only), at the bottom of the
  * Menu tab. Each website price is linked to its Clover item once; with
  * "Prices from Clover" on, the website charges Clover's price. Names,
- * descriptions, sections and tags are changed here, dishes can be hidden, and
- * items that are in Clover but not on the website can be added.
+ * descriptions, sections and tags are changed here, each dish can be on the
+ * menu page, the pickup page, both or neither, and items that are in Clover
+ * but not on the website can be added.
  * The backend's /kitchen/menu (worker/src/menu.js) does the work.
  */
 import { useEffect, useMemo, useState, type FormEvent } from "react";
@@ -47,7 +48,7 @@ function guessSection(c: CloverItem, sections: MenuScreen["sections"]) {
   return hit ? hit[1] : sections[0]?.id ?? "";
 }
 
-export default function WebsiteMenu({ token, onSignedOut }: { token: string; onSignedOut: (why: string) => void }) {
+export default function WebsiteMenu({ token, onSignedOut, onChanged }: { token: string; onSignedOut: (why: string) => void; onChanged?: () => void }) {
   const [data, setData] = useState<MenuScreen | null>(null);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
@@ -75,6 +76,7 @@ export default function WebsiteMenu({ token, onSignedOut }: { token: string; onS
       const d = await menuAct(token, action);
       setData(d);
       setNote(d.done || "Saved.");
+      onChanged?.();
       return true;
     } catch (e) {
       if (e instanceof SignedOut) onSignedOut(e.message);
@@ -291,21 +293,29 @@ function SlotPicker({ slot, clover, byRef, act, busy }: { slot: MenuSlot; clover
   );
 }
 
-function Tags({ veg, favorite, hidden, fromClover }: { veg?: boolean; favorite?: boolean; hidden?: boolean; fromClover?: boolean }) {
+/** Which pages a dish is on, from its saved change */
+const pagesOf = (e: { hidden?: boolean; offMenu?: boolean; offPickup?: boolean }) => ({ menu: !e.hidden && !e.offMenu, pickup: !e.hidden && !e.offPickup });
+
+function Tags({ veg, favorite, pages, fromClover, alcohol }: { veg?: boolean; favorite?: boolean; pages: { menu: boolean; pickup: boolean }; fromClover?: boolean; alcohol?: boolean }) {
+  const off = !pages.menu && (alcohol || !pages.pickup) ? "Hidden" : !pages.menu ? "Pickup page only" : !pages.pickup && !alcohol ? "Menu page only" : "";
   return (
     <>
       {veg && <IconLeaf size={15} stroke={1.6} className="ml-1.5 inline align-[-2px] text-veg" aria-label="vegetarian" />}
       {favorite && <IconStarFilled size={13} className="ml-1.5 inline align-[-1px] text-gold-ink" aria-label="favorite" />}
       {fromClover && <span className="ml-2 rounded bg-paper px-1.5 py-0.5 text-[0.72rem] font-semibold tracking-[0.06em] text-ink-soft uppercase">From Clover</span>}
-      {hidden && <span className="ml-2 rounded bg-tomato/12 px-1.5 py-0.5 text-[0.72rem] font-semibold tracking-[0.06em] text-tomato uppercase">Hidden</span>}
+      {off && <span className={cn("ml-2 rounded px-1.5 py-0.5 text-[0.72rem] font-semibold tracking-[0.06em] uppercase", off === "Hidden" ? "bg-tomato/12 text-tomato" : "bg-gold/20 text-gold-ink")}>{off}</span>}
     </>
   );
 }
 
-type Words = { name: string; desc: string; section: string; veg: boolean; favorite: boolean; show: boolean };
+type Words = { name: string; desc: string; section: string; veg: boolean; favorite: boolean; menu: boolean; pickup: boolean };
 
-/** Name, description, section, tags and show on the website */
-function WordsForm({ idBase, init, sections, busy, onSave, onCancel, extra }: { idBase: string; init: Words; sections: MenuScreen["sections"]; busy: boolean; onSave: (w: Words) => void; onCancel: () => void; extra?: React.ReactNode }) {
+/**
+ * Name, description, section, tags, and which pages it's on.
+ * alcohol: never sold online, so there's no pickup page switch.
+ * noPrice: can't be ordered until it has a price (said under the pickup switch).
+ */
+function WordsForm({ idBase, init, sections, busy, onSave, onCancel, extra, alcohol, noPrice }: { idBase: string; init: Words; sections: MenuScreen["sections"]; busy: boolean; onSave: (w: Words) => void; onCancel: () => void; extra?: React.ReactNode; alcohol?: boolean; noPrice?: boolean }) {
   const [w, setW] = useState(init);
   const submit = (e: FormEvent) => { e.preventDefault(); onSave(w); };
   return (
@@ -327,7 +337,17 @@ function WordsForm({ idBase, init, sections, busy, onSave, onCancel, extra }: { 
       <div className="divide-y divide-ink/10">
         <Toggle label="Vegetarian" detail="Shows a leaf next to the dish." on={w.veg} onChange={(v) => setW({ ...w, veg: v })} />
         <Toggle label="Favorite" detail="Shows a Favorite tag." on={w.favorite} onChange={(v) => setW({ ...w, favorite: v })} />
-        <Toggle label="Show on the website" detail={w.show ? "On the menu and the pickup page." : "Hidden from the menu and the pickup page."} on={w.show} onChange={(v) => setW({ ...w, show: v })} />
+        <Toggle label="On the menu page" detail={w.menu ? "Shows on the menu on the home page." : "Not on the menu page."} on={w.menu} onChange={(v) => setW({ ...w, menu: v })} />
+        {alcohol ? (
+          <p className="m-0 py-2 text-[0.86rem] text-ink-soft">Wine and beer aren't sold online, so this is never on the pickup page.</p>
+        ) : (
+          <Toggle
+            label="On the pickup page"
+            detail={!w.pickup ? "Can't be ordered online." : noPrice ? "Can't be ordered until it has a price: link it to its Clover item and turn on Prices from Clover." : "Can be ordered online for pickup."}
+            on={w.pickup}
+            onChange={(v) => setW({ ...w, pickup: v })}
+          />
+        )}
       </div>
       {extra}
       <div className="flex flex-wrap gap-2">
@@ -344,13 +364,17 @@ function DishRow({ d, slots, status, data, byRef, on, open, onOpen, act, busy }:
 }) {
   const e = d.edit || {};
   const name = e.name || d.name;
-  const words: Words = { name, desc: e.desc ?? d.desc, section: e.section || d.section, veg: e.veg ?? d.veg, favorite: e.favorite ?? d.favorite, show: !e.hidden };
+  const pages = pagesOf(e);
+  const words: Words = { name, desc: e.desc ?? d.desc, section: e.section || d.section, veg: e.veg ?? d.veg, favorite: e.favorite ?? d.favorite, ...pages };
   const one = slots.length === 1;
+  // One price, none on the website, and none coming from Clover: it can't be ordered online yet
+  const st = one ? status.get(slots[0].slot) : undefined;
+  const noPrice = one && slots[0].kind === "dish" && slots[0].price == null && !(on && st && (st.kind === "new" || st.kind === "same" || st.kind === "differs"));
   return (
     <li className="py-3">
       <button type="button" aria-expanded={open} onClick={() => onOpen(!open)} className="block w-full cursor-pointer text-left">
         <span className="text-[1rem] font-semibold text-ink">{name}</span>
-        <Tags veg={words.veg} favorite={words.favorite} hidden={!!e.hidden} />
+        <Tags veg={words.veg} favorite={words.favorite} pages={pages} alcohol={d.alcohol} />
         {d.alcohol && <span className="ml-2 text-[0.8rem] text-ink-soft">(not sold online)</span>}
       </button>
       {slots.map((s) => <SlotLine key={s.slot} slot={s} st={status.get(s.slot)!} on={on} label={one ? "" : s.kind === "size" ? s.slot.split("|")[1] : s.label.replace(`${d.name}: `, "")} />)}
@@ -362,9 +386,11 @@ function DishRow({ d, slots, status, data, byRef, on, open, onOpen, act, busy }:
             init={words}
             sections={data.sections}
             busy={busy}
+            alcohol={d.alcohol}
+            noPrice={noPrice}
             onCancel={() => onOpen(false)}
             onSave={async (w) => {
-              if (await act({ action: "edit", id: d.id, name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, hidden: !w.show })) onOpen(false);
+              if (await act({ action: "edit", id: d.id, name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, menu: w.menu, pickup: d.alcohol || w.pickup })) onOpen(false);
             }}
           />
         </>
@@ -379,7 +405,7 @@ function AddedRow({ a, c, data, open, onOpen, act, busy }: { a: AddedDish; c?: C
     <li className="py-3">
       <button type="button" aria-expanded={open} onClick={() => onOpen(!open)} className="block w-full cursor-pointer text-left">
         <span className="text-[1rem] font-semibold text-ink">{a.name}</span>
-        <Tags veg={a.veg} favorite={a.favorite} hidden={a.hidden} fromClover />
+        <Tags veg={a.veg} favorite={a.favorite} pages={pagesOf(a)} fromClover />
       </button>
       <p className={cn("m-0 text-[0.9rem]", gone ? "text-tomato" : "text-ink-soft")}>
         {gone ? "Not in Clover anymore: hidden from the website." : c.priceType === "FIXED" && c.price > 0 ? `${money(c.price / 100)} from Clover (${c.name})` : `${c.name} has no set price in Clover: hidden from the website.`}
@@ -387,11 +413,11 @@ function AddedRow({ a, c, data, open, onOpen, act, busy }: { a: AddedDish; c?: C
       {open && (
         <WordsForm
           idBase={"a-" + a.id}
-          init={{ name: a.name, desc: a.desc || "", section: a.section, veg: !!a.veg, favorite: !!a.favorite, show: !a.hidden }}
+          init={{ name: a.name, desc: a.desc || "", section: a.section, veg: !!a.veg, favorite: !!a.favorite, ...pagesOf(a) }}
           sections={data.sections}
           busy={busy}
           onCancel={() => onOpen(false)}
-          onSave={async (w) => { if (await act({ action: "add", ref: a.ref, name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, hidden: !w.show })) onOpen(false); }}
+          onSave={async (w) => { if (await act({ action: "add", ref: a.ref, name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, menu: w.menu, pickup: w.pickup })) onOpen(false); }}
           extra={<Btn kind="danger" disabled={busy} onClick={async () => { if (confirm(`Take ${a.name} off the website menu? It stays in Clover.`) && (await act({ action: "remove", ref: a.ref }))) onOpen(false); }}>Take it off the website</Btn>}
         />
       )}
@@ -418,11 +444,11 @@ function NewItemRow({ c, data, open, onOpen, act, busy }: { c: CloverItem; data:
       {open && (
         <WordsForm
           idBase={"n-" + c.ref.replace(/[^a-z0-9]/gi, "-")}
-          init={{ name: c.name, desc: "", section: guessSection(c, data.sections), veg: false, favorite: false, show: true }}
+          init={{ name: c.name, desc: "", section: guessSection(c, data.sections), veg: false, favorite: false, menu: true, pickup: true }}
           sections={data.sections}
           busy={busy}
           onCancel={() => onOpen(false)}
-          onSave={async (w) => { if (await act({ action: "add", ref: c.ref, name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, hidden: !w.show })) onOpen(false); }}
+          onSave={async (w) => { if (await act({ action: "add", ref: c.ref, name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, menu: w.menu, pickup: w.pickup })) onOpen(false); }}
         />
       )}
     </li>

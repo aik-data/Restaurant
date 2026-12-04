@@ -13,6 +13,7 @@ export type MenuItem = {
   prices?: { label: string; price: number }[]; // wines: glass and bottle
   favorite?: boolean;
   veg?: boolean; // vegetarian, marked with a leaf on the menu
+  soldOut?: boolean; // sold out tonight (set on the menu page from the live settings, lib/menu-live.js menuPage)
   alcohol?: boolean; // left off online pickup orders
 };
 export type MenuSection = { id: string; title: string; subtitle: string; items: MenuItem[] };
