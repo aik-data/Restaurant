@@ -19,7 +19,7 @@ ALLOWED_ORIGINS = "https://perfettotehachapi.com,https://www.perfettotehachapi.c
 # and CLOVER_WEBHOOK_SECRET for Clover's payment notices
 # (https://perfettotehachapi.com/api/clover/webhook). The kitchen app's
 # Settings → "Check the Clover connection" tests them without charging anyone.
-PICKUP_MODE = "test"
+PICKUP_MODE = "live"
 # Who pickup order emails come from, so they stand out from "Perfetto Catering"
 # in the inbox. Any address at the verified domain works; replies go to the
 # restaurant's inbox.
