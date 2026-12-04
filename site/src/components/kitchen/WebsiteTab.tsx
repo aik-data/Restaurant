@@ -1,14 +1,14 @@
 /*
  * Settings (owners only): the notice above the home page headline, the staff
- * PIN, card payments (Clover), who changed what (activity log), and this
- * phone's sign-in.
+ * PIN, card payments (Clover), the nightly sales email, who changed what
+ * (activity log), and this phone's sign-in.
  */
 import { useEffect, useState, type FormEvent } from "react";
 import { IconAlertTriangle, IconArrowRight, IconCircleCheck, IconCircleX, IconDeviceMobile, IconLoader2, IconLock, IconLogout } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { checkClover, SignedOut, type CloverCheck, type State } from "./api";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, fieldClass, Label, shortDate } from "./ui";
+import { Btn, Card, fieldClass, Label, shortDate, Toggle } from "./ui";
 
 const LINKS = [
   { value: "", label: "No link" },
@@ -31,6 +31,7 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
       <Notice state={state} run={run} busy={busy} />
       <StaffAccess state={state} run={run} busy={busy} />
       <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
+      {state.nightly && <Nightly n={state.nightly} run={run} busy={busy} />}
 
       <Card title="Recent changes" hint="Every change made in this app, newest first.">
         {state.log.length ? (
@@ -209,6 +210,22 @@ function Notice({ state, run, busy }: { state: State; run: Run; busy: boolean })
           {n && <Btn kind="danger" disabled={busy} onClick={() => run({ action: "notice", clear: true })}>Remove</Btn>}
         </div>
       </form>
+    </Card>
+  );
+}
+
+/** The day's sales by email at 10 p.m. (nightly.js) */
+function Nightly({ n, run, busy }: { n: NonNullable<State["nightly"]>; run: Run; busy: boolean }) {
+  return (
+    <Card title="Nightly sales email" hint="At 10 p.m., the day's sales in store and online, what sold most, and anything that needs a look, to the restaurant's inbox (where catering requests go). Not sent on days with no sales.">
+      {n.ready ? (
+        <>
+          <Toggle label="Email the day's sales at 10 p.m." detail={n.on ? (n.sent ? `On. Last sent ${shortDate(n.sent)}.` : "On.") : "Off."} on={n.on} disabled={busy} onChange={(v) => run({ action: "nightlyEmail", value: v })} />
+          <Btn kind="light" className="mt-3" disabled={busy} onClick={() => run({ action: "nightlyEmail.send" })}>Send today's now</Btn>
+        </>
+      ) : (
+        <p className="m-0 text-[0.92rem] text-ink-soft">Email isn't set up yet, so this can't be sent.</p>
+      )}
     </Card>
   );
 }

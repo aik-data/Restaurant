@@ -24,9 +24,10 @@ import { liveStatus } from "./live.js";
 import {
   insertOrder, getOrder, hasDatabase, database, recentSends, recordSend, setOrderEmails, setOrderFields,
   insertCheckout, getCheckout, checkoutBySession, setCheckoutSession, moveCheckout, checkoutsHolding, staleCheckouts,
+  getSettings, setSetting,
 } from "./store.js";
 import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyCode, saveCustomer, queueThanks } from "./promos.js";
-import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder } from "./clover.js";
+import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType } from "./clover.js";
 import { notify, inBackground } from "./push.js";
 import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
 
@@ -191,8 +192,31 @@ async function afterOrder(env, ctx, order, specials, now) {
 }
 
 /**
- * Names a paid order in Clover (its number, pickup time and customer) and prints it on
- * the restaurant's order printer. Never fails; the kitchen app shows whether it printed.
+ * The "Online pickup" order type's id in Clover, looked up (or made) once and kept in the
+ * settings. If Clover won't, it's tried again the next day, and orders go without it.
+ */
+async function orderTypeId(env) {
+  const s = await getSettings(env);
+  const kept = s.cloverOrderType;
+  if (kept?.id) return kept.id;
+  const today = new Date().toISOString().slice(0, 10);
+  if (kept?.failed === today) return null;
+  try {
+    const t = await onlineOrderType(env);
+    await setSetting(env, "cloverOrderType", { id: t.id, label: t.label, made: t.made });
+    if (t.made) console.log(`Made the "${t.label}" order type in Clover`);
+    return t.id;
+  } catch (err) {
+    console.error("Couldn't find or make the online order type in Clover:", err.message);
+    await setSetting(env, "cloverOrderType", { failed: today, error: err.message.slice(0, 160) });
+    return null;
+  }
+}
+
+/**
+ * Names a paid order in Clover (its number, pickup time and customer), labels it with
+ * the "Online pickup" order type, and prints it on the restaurant's order printer.
+ * Never fails; the kitchen app shows whether it printed.
  */
 async function printInClover(env, order) {
   if (!env.CLOVER_API_TOKEN || !env.CLOVER_MERCHANT_ID || !order.payment_id) return;
@@ -205,6 +229,7 @@ async function printInClover(env, order) {
       const when = (order.asap ? "ASAP ~" : "") + timeLabel(toMinutes(order.pickup_time));
       try {
         await nameOrder(env, cloverId, {
+          orderTypeId: await orderTypeId(env),
           title: `${order.number} PICKUP ${when}`,
           note: `Online pickup ${when} · ${order.name} · ${order.phone}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
         });

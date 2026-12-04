@@ -1,0 +1,407 @@
+/*
+ * The Sales tab (worker/src/sales.js): the whole restaurant's sales, in store
+ * (a fake Clover) and online (pickup orders paid through the fake Clover), the
+ * stretch it's compared with, days kept so Clover is read once, and reading a
+ * long stretch a few days at a time.
+ */
+import { test as nodeTest, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import worker from "../../../worker/src/index.js";
+import { _clearTaxCache } from "../../../worker/src/clover.js";
+import { addUp, compareRange, localDay, tenderName } from "../../../worker/src/sales.js";
+import { needsALook } from "../../../worker/src/nightly.js";
+import { setMenuLink } from "../../../worker/src/store.js";
+import { fakeD1, hasSqlite } from "../fake-d1.mjs";
+
+const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
+
+const API = "https://clover.test";
+const ECOMM = "https://scl.clover.test";
+const MID = "MERCHANT1";
+const SECRET = "whsec-test-secret";
+const at = (iso) => Date.parse(iso);
+const CARD = { labelKey: "com.clover.tender.credit_card", label: "Credit Card" };
+const CASH = { labelKey: "com.clover.tender.cash", label: "Cash" };
+
+/* ---------- the pieces ---------- */
+
+test("the stretch to compare with: a week before, last month, last year, weekdays lined up", () => {
+  assert.deepEqual(compareRange("2026-12-01", "2026-12-01"), { from: "2026-11-24", to: "2026-11-24" }, "today: the same weekday last week");
+  assert.deepEqual(compareRange("2026-11-25", "2026-12-01"), { from: "2026-11-18", to: "2026-11-24" }, "7 days: the 7 before");
+  assert.deepEqual(compareRange("2026-12-01", "2026-12-04"), { from: "2026-11-01", to: "2026-11-04" }, "this month so far: the same days last month");
+  assert.deepEqual(compareRange("2026-11-01", "2026-11-30"), { from: "2026-10-01", to: "2026-10-31" }, "a whole month: the whole month before");
+  assert.deepEqual(compareRange("2026-03-01", "2026-03-31"), { from: "2026-02-01", to: "2026-02-28" });
+  assert.deepEqual(compareRange("2026-03-01", "2026-03-30"), { from: "2026-02-01", to: "2026-02-28" }, "a day past the end of a short month stops at its end");
+  assert.deepEqual(compareRange("2026-01-01", "2026-12-01"), { from: "2025-01-01", to: "2025-12-01" }, "this year so far: the same days last year");
+  assert.deepEqual(compareRange("2028-01-01", "2028-02-29"), { from: "2027-01-01", to: "2027-02-28" }, "leap day");
+  assert.deepEqual(compareRange("2026-11-10", "2026-11-20"), { from: "2026-10-27", to: "2026-11-06" }, "11 days: moved 2 weeks back");
+});
+
+test("card, cash and gift cards are told apart; other ways keep Clover's name", () => {
+  assert.equal(tenderName(CARD), "Card");
+  assert.equal(tenderName({ labelKey: "com.clover.tender.debit_card", label: "Debit Card" }), "Card");
+  assert.equal(tenderName(CASH), "Cash");
+  assert.equal(tenderName({ labelKey: "com.clover.tender.external_gift_card", label: "Gift Card" }), "Gift card");
+  assert.equal(tenderName({ labelKey: "com.clover.tender.check", label: "Check" }), "Check");
+  assert.equal(tenderName(undefined), "Other");
+});
+
+test("days and hours are Tehachapi's", () => {
+  assert.deepEqual(localDay(at("2026-12-02T07:59:00Z")), { date: "2026-12-01", hour: 23 });
+  assert.deepEqual(localDay(at("2026-12-02T08:00:00Z")), { date: "2026-12-02", hour: 0 });
+});
+
+test("adding up Clover: the website's payments, failed ones and refunded dishes are left out; a split check counts once", () => {
+  const days = addUp({
+    payments: [
+      { id: "A", amount: 1083, taxAmount: 83, tipAmount: 200, result: "SUCCESS", createdTime: at("2026-12-01T19:10:00Z"), tender: CARD, order: { id: "O1" } },
+      { id: "B", amount: 1000, taxAmount: 0, tipAmount: 0, result: "SUCCESS", createdTime: at("2026-12-01T19:12:00Z"), tender: CASH, order: { id: "O1" } },
+      { id: "WEB", amount: 5000, taxAmount: 400, tipAmount: 0, result: "SUCCESS", createdTime: at("2026-12-01T20:00:00Z"), tender: CARD, order: { id: "WO" } },
+      { id: "WEB2", amount: 5000, taxAmount: 400, tipAmount: 0, result: "SUCCESS", createdTime: at("2026-12-01T20:00:00Z"), tender: CARD, order: { id: "WO2" } },
+      { id: "F", amount: 9999, taxAmount: 0, tipAmount: 0, result: "FAIL", createdTime: at("2026-12-01T20:00:00Z"), tender: CARD },
+      { id: "LATE", amount: 500, taxAmount: 0, tipAmount: 0, result: "SUCCESS", createdTime: at("2026-12-02T09:00:00Z"), tender: CASH },
+    ],
+    refunds: [
+      { id: "R", amount: 300, tipAmount: 0, createdTime: at("2026-12-01T22:00:00Z"), payment: { id: "A" } },
+      { id: "RW", amount: 5000, createdTime: at("2026-12-01T22:00:00Z"), payment: { id: "WEB" } },
+    ],
+    orders: [
+      { id: "O1", lineItems: { elements: [{ name: "Chicken Marsala", price: 1500, item: { id: "I1" } }, { name: "Chicken Marsala", price: 1500, item: { id: "I1" } }, { name: "Wine", price: 900, refunded: true }, { name: "Gift card", price: 2500, isRevenue: false }, { name: "Bread to go", price: 400, unitQty: 1500 }] } },
+      { id: "WO", lineItems: { elements: [{ name: "Lasagna", price: 2000, item: { id: "I2" } }] } },
+      { id: "OPEN", lineItems: { elements: [{ name: "Tiramisu", price: 900, item: { id: "I3" } }] } }, // not paid
+    ],
+  }, { payments: new Set(["WEB"]), orders: new Set(["WO2"]) }, ["2026-12-01"]);
+  const d = days.get("2026-12-01");
+  assert.equal(d.payments, 2);
+  assert.equal(d.checks, 1, "two payments on one check");
+  assert.equal(d.sales, 2000);
+  assert.equal(d.tax, 83);
+  assert.equal(d.tips, 200);
+  assert.equal(d.refunds, 300, "the website's refund isn't in store");
+  assert.deepEqual(d.tenders, { Card: [1, 1283], Cash: [1, 1000] });
+  assert.deepEqual(d.hours, { 11: [1, 2000] });
+  assert.deepEqual(d.dishes, { "item:I1": ["Chicken Marsala", 2, 3000], "name:bread to go": ["Bread to go", 1, 600] });
+  assert.equal(days.size, 1, "a payment on another day is left for that day");
+});
+
+/* ---------- the Sales tab, through the Worker ---------- */
+
+let calls, clover, env, sent;
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+function created(u, list) {
+  let from = -Infinity, to = Infinity;
+  for (const f of u.searchParams.getAll("filter")) {
+    const m = /^createdTime(>=|<)(\d+)$/.exec(f);
+    if (m?.[1] === ">=") from = Number(m[2]);
+    if (m?.[1] === "<") to = Number(m[2]);
+  }
+  return Number(u.searchParams.get("offset")) ? [] : list.filter((x) => x.createdTime >= from && x.createdTime < to);
+}
+globalThis.fetch = async (url, opts = {}) => {
+  const u = new URL(String(url));
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  if (u.host === "api.resend.com") { sent.push(body); return json({ id: "x" }); }
+  calls.push({ method: opts.method || "GET", path: u.pathname, search: decodeURIComponent(u.search), body });
+  const auth = opts.headers?.Authorization;
+  if (u.origin === API && u.pathname === "/invoicingcheckoutservice/v1/checkouts") {
+    const id = `sess-${++clover.sessions}`;
+    clover.checkouts.push({ id, body });
+    return json({ href: `https://checkout.clover.test/${id}`, checkoutSessionId: id, createdTime: 1, expirationTime: 2 });
+  }
+  if (u.origin === API && u.pathname.startsWith(`/v3/merchants/${MID}`)) {
+    if (auth !== "Bearer api-token") return json({ message: "Unauthorized" }, 401);
+    const rest = u.pathname.slice(`/v3/merchants/${MID}`.length);
+    if (rest === "/tax_rates") return json({ elements: [{ id: "TAX825", name: "Sales Tax", rate: 825000, isDefault: true }] });
+    if (rest.startsWith("/payments/")) return json(clover.payments[decodeURIComponent(rest.slice(10))]);
+    if (rest === "/payments") return json({ elements: created(u, [...clover.store.payments, ...Object.values(clover.payments)]) });
+    if (rest === "/refunds") return json({ elements: created(u, clover.store.refunds) });
+    if (rest === "/orders") return json({ elements: created(u, clover.store.orders) });
+    if (rest.startsWith("/orders/")) return json({ id: rest.slice(8), ...body });
+    if (rest.startsWith("/order_types")) {
+      if (opts.method !== "POST") return json({ elements: clover.orderTypes });
+      clover.orderTypes.push({ id: "OT-NEW", ...body });
+      return json({ id: "OT-NEW", ...body });
+    }
+    if (rest === "/print_event") return json({ id: "PE1" });
+    if (rest === "/items" || rest === "/modifier_groups") return json({ elements: [] });
+  }
+  return json({ message: "Unknown fake Clover address " + u.pathname }, 404);
+};
+
+const STORE = () => ({
+  payments: [
+    { id: "S1", amount: 5413, taxAmount: 413, tipAmount: 800, result: "SUCCESS", createdTime: at("2026-12-01T20:30:00Z"), tender: CARD, order: { id: "O1" } },
+    { id: "S2", amount: 2165, taxAmount: 165, tipAmount: 0, result: "SUCCESS", createdTime: at("2026-12-01T21:45:00Z"), tender: CASH, order: { id: "O2" } },
+    { id: "S2b", amount: 1000, taxAmount: 0, tipAmount: 0, result: "SUCCESS", createdTime: at("2026-12-01T21:46:00Z"), tender: CARD, order: { id: "O2" } },
+    { id: "S3", amount: 4330, taxAmount: 330, tipAmount: 600, result: "SUCCESS", createdTime: at("2026-11-25T03:00:00Z"), tender: CARD, order: { id: "O3" } },
+  ],
+  refunds: [{ id: "R1", amount: 500, tipAmount: 0, createdTime: at("2026-12-01T22:00:00Z"), payment: { id: "S1" } }],
+  orders: [
+    { id: "O1", createdTime: at("2026-12-01T19:50:00Z"), lineItems: { elements: [{ name: "Chicken Marsala", price: 2800, item: { id: "I-MARSALA" } }, { name: "Caesar Salad", price: 1400, item: { id: "I-CAESAR" } }, { name: "Garlic Bread", price: 600, item: { id: "I-GARLIC" } }, { name: "Soda", price: 200 }] } },
+    { id: "O2", createdTime: at("2026-12-01T21:20:00Z"), lineItems: { elements: [{ name: "Lasagna", price: 2000, item: { id: "I-LASAGNA" } }, { name: "Kids Spaghetti", price: 1000, item: { id: "I-KIDS" } }, { name: "Soda", price: 200, refunded: true }] } },
+    { id: "O3", createdTime: at("2026-11-25T02:10:00Z"), lineItems: { elements: [{ name: "Chicken Marsala", price: 2800, item: { id: "I-MARSALA" } }, { name: "Tiramisu", price: 900, item: { id: "I-TIRA" } }] } },
+    // The website's own order in Clover: left out
+    { id: "CLOVERORDER1", createdTime: at("2026-12-01T22:30:00Z"), lineItems: { elements: [{ name: "Bolognese Lasagna", price: 2400, item: { id: "I-LASAGNA" } }] } },
+  ],
+});
+
+beforeEach(() => {
+  _clearTaxCache();
+  calls = [];
+  sent = [];
+  clover = { sessions: 0, checkouts: [], payments: {}, store: STORE(), orderTypes: [{ id: "OT-DINE", label: "Dine In" }] };
+  env = {
+    DB: hasSqlite ? fakeD1() : null,
+    KITCHEN_PIN: "246810", OWNER_PIN: "975310",
+    RESEND_API_KEY: "re_test", CATERING_FROM_EMAIL: "Perfetto Catering <catering@example.com>", CATERING_TO_EMAIL: "owners@example.com",
+    ALLOWED_ORIGINS: "https://perfettotehachapi.com", PICKUP_MODE: "live", SITE_URL: "https://perfettotehachapi.com", EMAILS_PER_DAY: "0",
+    TEST_NOW: "2026-12-01T23:00:00Z", // Tuesday 3 PM in Tehachapi
+    CLOVER_MERCHANT_ID: MID, CLOVER_ECOMM_KEY: "ecomm-key", CLOVER_API_TOKEN: "api-token", CLOVER_WEBHOOK_SECRET: SECRET,
+    CLOVER_API_BASE: API, CLOVER_ECOMM_BASE: ECOMM,
+  };
+});
+
+const call = async (method, path, body, token) => {
+  const headers = { "Content-Type": "application/json", "CF-Connecting-IP": "1.2.3.4", Origin: "https://perfettotehachapi.com" };
+  if (token) headers.Authorization = "Bearer " + token;
+  const waiting = [];
+  const r = await worker.fetch(new Request("https://w.example" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }), env, { waitUntil: (p) => waiting.push(p) });
+  await Promise.all(waiting);
+  return [r.status, await r.json()];
+};
+const login = async (pin = "975310") => (await call("POST", "/kitchen/login", { pin, name: "Mom" }))[1].token;
+const sales = (token, from, to) => call("GET", `/kitchen/sales?from=${from}&to=${to}`, null, token);
+
+/** An online order of $66 in food (2 lasagnas, a Caesar salad), paid through the fake Clover */
+async function onlineOrder() {
+  const [code, res] = await call("POST", "/pickup", {
+    items: [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }],
+    pickupTime: "17:15", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com", notes: "", tip: { kind: "percent", value: 18 }, website: "",
+  });
+  assert.equal(code, 200, JSON.stringify(res));
+  const c = clover.checkouts.at(-1);
+  const lines = c.body.shoppingCart.lineItems;
+  const tax = Math.round(lines.filter((l) => l.taxRates).reduce((n, l) => n + l.price * l.unitQty, 0) * 0.0825);
+  clover.payments.PAY1 = { id: "PAY1", amount: lines.reduce((n, l) => n + l.price * l.unitQty, 0) + tax, tipAmount: 0, taxAmount: tax, result: "SUCCESS", order: { id: "CLOVERORDER1" }, createdTime: at("2026-12-01T22:30:00Z"), tender: CARD };
+  const raw = JSON.stringify({ createdTime: 1, message: "Approved", status: "APPROVED", type: "PAYMENT", merchantId: MID, id: "PAY1", data: c.id });
+  const t = 1764630000;
+  const sig = `t=${t},v1=${crypto.createHmac("sha256", SECRET).update(`${t}.${raw}`).digest("hex")}`;
+  const waiting = [];
+  const r = await worker.fetch(new Request("https://w.example/clover/webhook", { method: "POST", headers: { "Content-Type": "application/json", "Clover-Signature": sig }, body: raw }), env, { waitUntil: (p) => waiting.push(p) });
+  await Promise.all(waiting);
+  assert.equal(r.status, 200);
+}
+
+test("the whole restaurant: in store and online together, next to the same day last week", async () => {
+  await onlineOrder();
+  await setMenuLink(env, "caesar-salad", "item:I-CAESAR");
+  await setMenuLink(env, "bolognese-lasagna", "item:I-LASAGNA");
+  const owner = await login();
+  calls = [];
+  const [code, r] = await sales(owner, "2026-12-01", "2026-12-01");
+  assert.equal(code, 200, JSON.stringify(r));
+  assert.deepEqual(r.compare, { from: "2026-11-24", to: "2026-11-24" });
+  assert.equal(r.pending, 0);
+  assert.equal(r.error, "");
+  assert.deepEqual(r.now, {
+    sales: 146, checks: 3, average: 48.67, tax: 11.23, tips: 19.88, refunds: 5, taken: 172.11,
+    store: { sales: 80, checks: 2, tax: 5.78, tips: 8, refunds: 5 },
+    online: { sales: 66, orders: 1, tax: 5.45, tips: 11.88, discounts: 0 },
+  });
+  assert.equal(r.before.sales, 40);
+  assert.equal(r.before.checks, 1);
+  assert.deepEqual(r.days, [{ date: "2026-12-01", store: 80, online: 66, checks: 3, read: true }]);
+  assert.deepEqual(r.hours, [{ hour: 12, store: 50, online: 0 }, { hour: 13, store: 30, online: 0 }, { hour: 17, store: 0, online: 66 }]);
+  assert.deepEqual(r.weekdays[2], { day: 2, average: 146, days: 1 });
+  assert.deepEqual(r.tenders, [
+    { name: "Online (card)", count: 1, amount: 83.33 },
+    { name: "Card", count: 2, amount: 72.13 },
+    { name: "Cash", count: 1, amount: 21.65 },
+  ]);
+  // Linked Clover items count with the website's dishes; the rest keep Clover's name
+  const dish = (name) => r.dishes.find((d) => d.name === name);
+  assert.deepEqual(dish("Bolognese Lasagna"), { name: "Bolognese Lasagna", store: 1, online: 2, amount: 72 });
+  assert.deepEqual(dish("Caesar Salad"), { name: "Caesar Salad", store: 1, online: 1, amount: 28 });
+  assert.deepEqual(dish("Garlic Bread"), { name: "Garlic Bread", store: 1, online: 0, amount: 6 });
+  assert.equal(r.dishes[0].name, "Bolognese Lasagna");
+  assert.ok(!r.dishes.some((d) => d.name === "Tiramisu"), "last week's dishes aren't this week's");
+
+  // Read from midnight to midnight in Tehachapi, and each day only once
+  const first = calls.filter((c) => c.path.endsWith("/payments"));
+  assert.equal(first.length, 2, "today and the same day last week");
+  assert.ok(first.some((c) => /createdTime>=1796112000000&filter=createdTime<1796198400000&expand=tender/.test(c.search)));
+  calls = [];
+  await sales(owner, "2026-12-01", "2026-12-01");
+  assert.equal(calls.length, 0, "today was just read, and last week is done");
+  env.TEST_NOW = "2026-12-01T23:03:00Z";
+  await sales(owner, "2026-12-01", "2026-12-01");
+  assert.equal(calls.filter((c) => c.path.endsWith("/payments")).length, 1, "today is read again after a couple of minutes");
+});
+
+test("a long stretch is read a few days at a time, newest first, then kept", async () => {
+  const owner = await login();
+  const [, a] = await sales(owner, "2026-01-01", "2026-12-01");
+  assert.ok(a.pending > 300, `still to read: ${a.pending}`);
+  assert.ok(calls.filter((c) => c.path.startsWith("/v3/")).length <= 30, "a few Clover reads per visit");
+  assert.equal(a.days.at(-1).read, true, "today first");
+  assert.equal(a.days[0].read, false);
+  let r = a, rounds = 0;
+  while (r.pending > 0 && rounds++ < 60) [, r] = await sales(owner, "2026-01-01", "2026-12-01");
+  assert.equal(r.pending, 0);
+  assert.equal(r.unread, 0);
+  assert.equal(r.now.store.sales, 120, "Nov 24 and Dec 1");
+  assert.deepEqual(r.compare, { from: "2025-01-01", to: "2025-12-01" });
+  assert.equal(r.days.length, 335);
+  calls = [];
+  await sales(owner, "2026-01-01", "2026-11-30");
+  assert.equal(calls.length, 0, "nothing to read again");
+});
+
+test("the schedule reads ahead, so the Sales tab is ready", async () => {
+  const waiting = [];
+  await worker.scheduled({}, env, { waitUntil: (p) => waiting.push(p) });
+  await Promise.all(waiting);
+  assert.ok(calls.some((c) => c.path.endsWith("/payments") && c.search.includes("createdTime<1796198400000")), "today");
+  const owner = await login();
+  calls = [];
+  const [, r] = await sales(owner, "2026-11-25", "2026-12-01");
+  assert.equal(calls.filter((c) => c.path.startsWith("/v3/")).length, 0, "already read");
+  assert.equal(r.now.store.sales, 80);
+});
+
+test("without Clover, or when Clover refuses, the online numbers still show", async () => {
+  await onlineOrder();
+  const owner = await login();
+  env.CLOVER_API_TOKEN = "wrong";
+  const [code, r] = await sales(owner, "2026-12-01", "2026-12-01");
+  assert.equal(code, 200);
+  assert.match(r.error, /Clover didn't let the app read in-store sales/);
+  assert.equal(r.unread, 1);
+  assert.equal(r.now.online.sales, 66);
+  assert.equal(r.now.store.sales, 0);
+  delete env.CLOVER_API_TOKEN;
+  const [, none] = await sales(owner, "2026-12-01", "2026-12-01");
+  assert.equal(none.clover, false);
+  assert.equal(none.error, "");
+  assert.equal(none.unread, 0);
+});
+
+test("only the owners see sales, a year at a time, never past today", async () => {
+  const staff = await login("246810");
+  const [code] = await sales(staff, "2026-12-01", "2026-12-01");
+  assert.equal(code, 403);
+  const owner = await login();
+  const [long, l] = await sales(owner, "2025-01-01", "2026-12-01");
+  assert.equal(long, 400);
+  assert.match(l.error, /up to a year/);
+  const [, future] = await sales(owner, "2026-11-30", "2026-12-25");
+  assert.equal(future.to, "2026-12-01");
+  const [bad] = await sales(owner, "yesterday", "2026-12-01");
+  assert.equal(bad, 400);
+});
+
+/* ---------- the nightly sales email (worker/src/nightly.js) ---------- */
+
+const cron = async () => {
+  const waiting = [];
+  await worker.scheduled({}, env, { waitUntil: (p) => waiting.push(p) });
+  await Promise.all(waiting);
+};
+const nightly = () => sent.filter((m) => /in sales$/.test(m.subject));
+
+test("at 10 p.m. the owners get the day's sales by email, once", async () => {
+  await onlineOrder();
+  await setMenuLink(env, "bolognese-lasagna", "item:I-LASAGNA");
+  await cron();
+  assert.equal(nightly().length, 0, "not at 3 p.m.");
+  env.TEST_NOW = "2026-12-02T06:05:00Z"; // 10:05 p.m.
+  await cron();
+  const [m] = nightly();
+  assert.ok(m, "sent");
+  assert.equal(m.subject, "Tuesday, December 1: $146 in sales");
+  assert.deepEqual(m.to, ["owners@example.com"]);
+  assert.equal(m.from, "Perfetto Kitchen <kitchen@example.com>");
+  assert.match(m.text, /Sales: \$146\.00 \(\+265% vs Tue, Nov 24\)/);
+  assert.match(m.text, /In store: \$80\.00 · 2 checks/);
+  assert.match(m.text, /Online: \$66\.00 · 1 order/);
+  assert.match(m.text, /Refunds: −\$5\.00/);
+  assert.match(m.text, /How it was paid: Online \(card\) \$83\.33, Card \$72\.13, Cash \$21\.65/);
+  assert.match(m.text, /Most ordered: Bolognese Lasagna: 3, /);
+  assert.match(m.text, /Busiest hour: 5 p\.m\. \(\$66\.00\)/);
+  assert.match(m.text, /Most ordered: Bolognese Lasagna: 3, Caesar Salad: 2, /, "Clover's Caesar Salad has the dish's name, so it counts with it");
+  assert.doesNotMatch(m.text, /Needs a look/, "it printed, and the emails went out");
+  assert.match(m.html, /kitchen#history/);
+  env.TEST_NOW = "2026-12-02T06:20:00Z";
+  await cron();
+  assert.equal(nightly().length, 1, "only once a day");
+});
+
+test("no email on a day with no sales, or when the owners turn it off; they can send today's right away", async () => {
+  env.TEST_NOW = "2026-12-03T06:05:00Z"; // Wednesday 10:05 p.m.: no sales
+  await cron();
+  assert.equal(nightly().length, 0);
+  const owner = await login();
+  const [, off] = await call("POST", "/kitchen/action", { action: "nightlyEmail", value: false }, owner);
+  assert.equal(off.done, "Turned off the nightly sales email");
+  assert.deepEqual(off.nightly, { on: false, ready: true, sent: null });
+  env.TEST_NOW = "2026-12-02T06:05:00Z";
+  await cron();
+  assert.equal(nightly().length, 0, "off");
+  const [, now] = await call("POST", "/kitchen/action", { action: "nightlyEmail.send" }, owner);
+  assert.equal(now.done, "Sent today's sales email to the restaurant's inbox");
+  assert.equal(nightly().length, 1);
+  const staff = await login("246810");
+  const [code] = await call("POST", "/kitchen/action", { action: "nightlyEmail.send" }, staff);
+  assert.equal(code, 403);
+});
+
+test("what needs a look: orders that didn't print, refunds that failed, emails that didn't arrive", () => {
+  const o = (extra) => ({ number: "P-1001", name: "Ann", pickup_time: "17:15", status: "picked_up", payment_id: "PAY1", printed: "sent", emailed: true, ...extra });
+  assert.deepEqual(needsALook([o({})]), []);
+  assert.deepEqual(needsALook([o({ printed: "No order printer" })]), ["P-1001 (Ann, 5:15 PM) didn't print on the order printer."]);
+  assert.deepEqual(needsALook([o({ status: "cancelled", refund_error: "Clover 400" })]), ["P-1001 (Ann, 5:15 PM) was cancelled but the refund didn't go through: refund it on the Clover device."]);
+  assert.deepEqual(needsALook([o({ status: "cancelled", printed: "No order printer" })]), [], "a cancelled order doesn't need printing");
+  assert.deepEqual(needsALook([o({ emailed: false })]), ["P-1001 (Ann, 5:15 PM): the order email didn't reach the restaurant's inbox."]);
+});
+
+/* ---------- online orders labeled in Clover, and a busy restaurant ---------- */
+
+test("online orders get Clover's \"Online pickup\" order type, made once if the restaurant has none", async () => {
+  await onlineOrder();
+  const made = calls.filter((c) => c.method === "POST" && c.path.endsWith("/order_types"));
+  assert.equal(made.length, 1);
+  assert.equal(made[0].body.label, "Online pickup");
+  const named = calls.find((c) => c.path.endsWith("/orders/CLOVERORDER1"));
+  assert.deepEqual(named.body.orderType, { id: "OT-NEW" });
+  calls = [];
+  clover.checkouts = [];
+  delete clover.payments.PAY1;
+  await onlineOrder();
+  assert.equal(calls.filter((c) => c.path.endsWith("/order_types")).length, 0, "kept from the first time");
+});
+
+test("a type the restaurant already has, like \"Online Order\", is used as it is", async () => {
+  clover.orderTypes.push({ id: "OT-WEB", label: "Online Order" });
+  await onlineOrder();
+  assert.equal(calls.filter((c) => c.method === "POST" && c.path.endsWith("/order_types")).length, 0);
+  assert.deepEqual(calls.find((c) => c.path.endsWith("/orders/CLOVERORDER1")).body.orderType, { id: "OT-WEB" });
+});
+
+test("when Clover is busy, the kitchen app suggests more time for online orders", async () => {
+  const staff = await login("246810");
+  const state = async () => (await call("GET", "/kitchen/state", null, staff))[1];
+  let s = await state();
+  assert.equal(s.slots.open, true, "online orders are open on Tuesday afternoon");
+  assert.equal(s.rush, null, "a quiet afternoon");
+  // 12 checks in the last half hour (and the website's own order, which doesn't count)
+  env.TEST_NOW = "2026-12-01T23:04:00Z";
+  for (let i = 0; i < 12; i++) clover.store.orders.push({ id: "R" + i, createdTime: at("2026-12-01T22:50:00Z") + i * 60e3, lineItems: { elements: [] } });
+  s = await state();
+  assert.deepEqual(s.rush, { checks: 12, minutes: 30 });
+  calls = [];
+  await state();
+  assert.equal(calls.filter((c) => c.path.endsWith("/orders")).length, 0, "Clover is asked every few minutes, not on every refresh");
+  const [, after] = await call("POST", "/kitchen/action", { action: "busy", minutes: 45 }, staff);
+  assert.equal(after.rush, null, "busy mode is on");
+});

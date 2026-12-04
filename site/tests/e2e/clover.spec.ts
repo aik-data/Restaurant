@@ -2,7 +2,7 @@
  * Live online ordering with Clover payments, against the test Worker's fake
  * Clover (tests/server.mjs): paying on Clover's page and coming back to the
  * order, coming back without paying, cancelling and refunding in the kitchen
- * app, in-store sales on the Sales tab, and the owners' Clover check.
+ * app, the whole restaurant's sales on the Sales tab, and the owners' Clover check.
  */
 import type { Page } from "@playwright/test";
 import { test, expect, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
@@ -116,10 +116,25 @@ test("the owners cancel a paid order and it's refunded; the Sales tab adds in-st
   const c = await fakeClover();
   expect(c.calls.find((x: { path: string }) => x.path === "/v1/refunds").body).toEqual({ charge: "PAY1" });
 
+  // The whole restaurant: the fake Clover's two checks today (the cancelled online order isn't counted),
+  // next to the week before (one check on Nov 24)
   await tab(page, "Sales").click();
-  const store = page.locator("section").filter({ has: page.getByRole("heading", { name: "In store and online" }) });
-  await expect(store).toContainText("In store, Clover (1 payment)");
-  await expect(store).toContainText("$62.13");
+  const totals = page.getByRole("region", { name: "Sales totals" });
+  await expect(totals).toContainText("$70.00");
+  await expect(totals).toContainText("+75% vs Nov 18–24");
+  await expect(totals).toContainText("In store $70.00");
+  await expect(page.getByRole("img", { name: "In store $70.00 (100%), online $0.00 (0%)" })).toBeVisible();
+  const kpi = (label: string) => totals.locator("div").filter({ has: page.getByText(label, { exact: true }) }).last();
+  await expect(kpi("Checks")).toContainText("2");
+  await expect(kpi("Average check")).toContainText("$35.00");
+  await expect(kpi("Tips")).toContainText("$8.00");
+  const section = (title: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  await expect(section("Each day")).toContainText("Tue, Dec 1");
+  await expect(section("Card and cash")).toContainText(/Card · 1 payment\s*\$62\.13/);
+  await expect(section("Card and cash")).toContainText(/Cash · 1 payment\s*\$21\.65/);
+  await expect(section("Most ordered").getByRole("listitem").first()).toContainText("Kids Spaghetti");
+  await section("Busiest times").getByRole("button", { name: /^Tuesdays:/ }).click();
+  await expect(section("Busiest times")).toContainText("Tuesdays: $70.00 on average");
 
   await tab(page, "Settings").click();
   await page.getByRole("button", { name: "Check the Clover connection" }).click();

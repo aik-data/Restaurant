@@ -218,9 +218,28 @@ export const paidCents = (p) => (Number(p?.amount) || 0) + (Number(p?.tipAmount)
 
 /* ---------- the order in Clover: its name and the printer ---------- */
 
-/** Names the Clover order (the order number, pickup time and customer show on its ticket) */
-export async function nameOrder(env, cloverOrderId, { title, note }) {
-  return rest(env, "POST", `/orders/${encodeURIComponent(cloverOrderId)}`, { title: title.slice(0, 127), note: note.slice(0, 500) });
+/**
+ * Names the Clover order (the order number, pickup time and customer show on its ticket),
+ * and gives it the "Online pickup" order type when there is one (orderTypeId)
+ */
+export async function nameOrder(env, cloverOrderId, { title, note, orderTypeId }) {
+  return rest(env, "POST", `/orders/${encodeURIComponent(cloverOrderId)}`, { title: title.slice(0, 127), note: note.slice(0, 500), ...(orderTypeId ? { orderType: { id: orderTypeId } } : {}) });
+}
+
+export const ONLINE_ORDER_TYPE = "Online pickup";
+
+/**
+ * The id of the restaurant's "Online pickup" order type in Clover (Setup, Order Types),
+ * so online orders are labeled on the Clover screens and in its reports. Made if there's
+ * none yet. A type named like "Online Pickup" or "Online order" is used as it is.
+ */
+export async function onlineOrderType(env) {
+  const list = (await rest(env, "GET", "/order_types?limit=100")).elements || [];
+  const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z]+/g, " ").trim();
+  const found = list.find((t) => norm(t.label) === norm(ONLINE_ORDER_TYPE)) || list.find((t) => /\bonline\b/.test(norm(t.label)));
+  if (found) return { id: found.id, label: found.label, made: false };
+  const made = await rest(env, "POST", "/order_types", { label: ONLINE_ORDER_TYPE, taxable: true, isDefault: false, filterCategories: false, isHidden: false });
+  return { id: made.id, label: made.label || ONLINE_ORDER_TYPE, made: true };
 }
 
 /** Prints the order on the restaurant's order printer (set in Clover under Setup, Printers) */
@@ -269,42 +288,43 @@ export function startOfDay(date) {
 }
 
 const PAGE = 1000;
-const MAX_PAGES = 25;
 
-async function everything(env, what, from, to) {
+/**
+ * Everything of one kind (payments, refunds, orders) created between two timestamps,
+ * a page of 1000 at a time, up to maxPages. partial: there was more than that.
+ */
+async function everything(env, what, from, to, { expand = "", maxPages = 5 } = {}) {
   const out = [];
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const q = `filter=${encodeURIComponent(`createdTime>=${from}`)}&filter=${encodeURIComponent(`createdTime<${to}`)}&limit=${PAGE}&offset=${page * PAGE}`;
+  for (let page = 0; page < maxPages; page++) {
+    const q = `filter=${encodeURIComponent(`createdTime>=${from}`)}&filter=${encodeURIComponent(`createdTime<${to}`)}${expand ? `&expand=${expand}` : ""}&limit=${PAGE}&offset=${page * PAGE}`;
     const list = (await rest(env, "GET", `/${what}?${q}`)).elements || [];
     out.push(...list);
-    if (list.length < PAGE) return { list: out, partial: false };
+    if (list.length < PAGE) return { list: out, partial: false, calls: page + 1 };
   }
-  return { list: out, partial: true };
+  return { list: out, partial: true, calls: maxPages };
 }
 
 /**
- * Card and cash payments taken in Clover between two dates (Tehachapi, both included),
- * leaving out the website's own payments (online: their payment ids). Amounts in dollars.
+ * What Clover took between two timestamps, for the Sales tab (sales.js adds it up):
+ * payments with how they were paid (card, cash...), refunds, and orders with their dishes.
  */
-export async function storeSales(env, from, to, online) {
-  const start = startOfDay(from);
-  const end = startOfDay(new Date(Date.parse(to + "T12:00:00Z") + 864e5).toISOString().slice(0, 10));
-  const [pay, ref] = await Promise.all([everything(env, "payments", start, end), everything(env, "refunds", start, end)]);
-  const t = { payments: 0, sales: 0, tax: 0, tips: 0, refunds: 0, total: 0 };
-  for (const p of pay.list) {
-    if (online.has(p.id) || String(p.result || "SUCCESS").toUpperCase() !== "SUCCESS") continue;
-    t.payments++;
-    t.sales += (Number(p.amount) || 0) - (Number(p.taxAmount) || 0);
-    t.tax += Number(p.taxAmount) || 0;
-    t.tips += Number(p.tipAmount) || 0;
-  }
-  for (const r of ref.list) {
-    if (online.has(r.payment?.id)) continue;
-    t.refunds += (Number(r.amount) || 0) + (Number(r.tipAmount) || 0);
-  }
-  t.total = t.sales + t.tax + t.tips - t.refunds;
-  const d = (n) => Math.round(n) / 100;
-  return { payments: t.payments, sales: d(t.sales), tax: d(t.tax), tips: d(t.tips), refunds: d(t.refunds), total: d(t.total), partial: pay.partial || ref.partial };
+export async function storeWindow(env, from, to) {
+  const [payments, refunds, orders] = await Promise.all([
+    everything(env, "payments", from, to, { expand: "tender" }),
+    everything(env, "refunds", from, to, { maxPages: 2 }),
+    everything(env, "orders", from, to, { expand: "lineItems" }),
+  ]);
+  return {
+    payments: payments.list, refunds: refunds.list, orders: orders.list,
+    partial: payments.partial || refunds.partial || orders.partial,
+    calls: payments.calls + refunds.calls + orders.calls,
+  };
+}
+
+/** Ids of the orders (checks) rung up in Clover since a timestamp, up to 100 */
+export async function recentOrders(env, since) {
+  const list = (await rest(env, "GET", `/orders?filter=${encodeURIComponent(`createdTime>=${since}`)}&limit=100`)).elements || [];
+  return list.map((o) => o.id);
 }
 
 /**

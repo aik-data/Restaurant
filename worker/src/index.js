@@ -48,6 +48,8 @@ import { handlePickup, handleCheckout, handleCloverWebhook, expireCheckouts } fr
 import { handleKitchen } from "./kitchen.js";
 import { handlePromos, sendPromoEmails } from "./promos.js";
 import { syncMenu } from "./menu.js";
+import { readAhead } from "./sales.js";
+import { nightlyEmail } from "./nightly.js";
 
 const MAX_BODY = 20000;
 // Catering and event requests from one connection in an hour (each sends two emails)
@@ -422,7 +424,8 @@ async function handleRequest(request, env, origin, ctx) {
  *                    promo codes at checkout and the email list (promos.js)
  *   /kitchen/...     the Perfetto Kitchen app (kitchen.js)
  * And every 15 minutes (wrangler.toml, [triggers]): promo emails that are due go out (promos.js),
- * orders nobody paid for give back their pickup times, and the menu is read from Clover (menu.js).
+ * orders nobody paid for give back their pickup times, the menu and in-store sales are read
+ * from Clover (menu.js, sales.js), and at 10 p.m. the owners get the day's sales (nightly.js).
  */
 export default {
   async fetch(request, env, ctx) {
@@ -471,9 +474,13 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(sendPromoEmails(env).catch((err) => console.error("Promo emails failed:", err.message)));
     ctx.waitUntil(expireCheckouts(env).catch((err) => console.error("Expiring unpaid checkouts failed:", err.message)));
+    // The owners' nightly sales email, once a day at 10 p.m. (nightly.js)
+    ctx.waitUntil(nightlyEmail(env, nowFor(env)).catch((err) => console.error("The nightly sales email failed:", err.message)));
     // The Clover menu's prices, for the website (menu.js); skipped until the Clover keys are saved
     if (env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN) {
       ctx.waitUntil(syncMenu(env).then((r) => { if (!r.ok) console.error("Reading the Clover menu failed:", r.error); }).catch((err) => console.error("Reading the Clover menu failed:", err.message)));
+      // In-store sales for the Sales tab (sales.js): today, and older days a few at a time
+      ctx.waitUntil(readAhead(env, nowFor(env)).catch((err) => console.error("Reading sales from Clover failed:", err.message)));
     }
   },
 };

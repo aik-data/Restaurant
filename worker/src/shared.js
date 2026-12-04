@@ -57,7 +57,8 @@ export function layout(title, inner) {
  * catering is CATERING_FROM_EMAIL; private events, pickup orders and promo
  * emails (offers, the email list) have their own (EVENTS_FROM_EMAIL,
  * PICKUP_FROM_EMAIL, PROMO_FROM_EMAIL), or else the same domain as the
- * catering sender with their own name:
+ * catering sender with their own name (the owners' nightly sales email is
+ * "Perfetto Kitchen"):
  *   "Perfetto Catering <catering@perfettotehachapi.com>"
  *   -> "Perfetto Events <events@perfettotehachapi.com>"
  * (Any address on a domain verified in Resend can send; replies go to the
@@ -70,7 +71,7 @@ export function senderFor(env, kind) {
   if (own) return own;
   const domain = (/@([^\s>]+)>?\s*$/.exec(base) || [])[1];
   if (!domain) return base;
-  return { event: `Perfetto Events <events@${domain}>`, promo: `Perfetto <specials@${domain}>` }[kind] || `Perfetto Pickup Orders <pickup@${domain}>`;
+  return { event: `Perfetto Events <events@${domain}>`, promo: `Perfetto <specials@${domain}>`, kitchen: `Perfetto Kitchen <kitchen@${domain}>` }[kind] || `Perfetto Pickup Orders <pickup@${domain}>`;
 }
 
 export async function sendEmail(apiKey, message) {

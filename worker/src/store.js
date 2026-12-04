@@ -23,6 +23,8 @@
  *                   15 minutes (menu.js); gone_at is set once one isn't in Clover anymore
  *   menu_links      which Clover item or modifier each website price comes from (menu.js)
  *   menu_edits      the owners' changes to the website menu from the kitchen app's Menu tab
+ *   clover_days     the restaurant's in-store sales in Clover, added up one day at a time
+ *                   for the Sales tab (sales.js), so a long stretch is read from Clover once
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -67,6 +69,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS menu_links (slot TEXT PRIMARY KEY, ref TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)",
   // key: a dish id, "new:<ref>" (a dish added from Clover) or "ignore:<ref>" (a Clover item that isn't for the website)
   "CREATE TABLE IF NOT EXISTS menu_edits (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)",
+  // date: a day in Tehachapi; data: that day's in-store totals (sales.js); done: read after the day was over
+  "CREATE TABLE IF NOT EXISTS clover_days (date TEXT PRIMARY KEY, data TEXT NOT NULL, read_at TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there
@@ -264,11 +268,42 @@ export async function setOrderFields(env, id, fields) {
   }
 }
 
-/** Payment ids of the website's own orders with pickup dates from..to, to tell them apart in Clover */
-export async function onlinePaymentIds(env, from, to) {
+/** The website's own payments and Clover orders with pickup dates from..to, to leave them out of in-store sales */
+export async function websiteCloverIds(env, from, to) {
   const d = await db(env);
-  const { results } = await d.prepare("SELECT payment_id FROM orders WHERE payment_id IS NOT NULL AND pickup_date >= ?1 AND pickup_date <= ?2").bind(from, to).all();
-  return new Set(results.map((r) => r.payment_id));
+  const { results } = await d.prepare("SELECT payment_id, clover_order_id FROM orders WHERE (payment_id IS NOT NULL OR clover_order_id IS NOT NULL) AND pickup_date >= ?1 AND pickup_date <= ?2").bind(from, to).all();
+  return { payments: new Set(results.map((r) => r.payment_id).filter(Boolean)), orders: new Set(results.map((r) => r.clover_order_id).filter(Boolean)) };
+}
+
+/** What the Sales tab needs of each online order that counts (not cancelled, not a test order) */
+export async function onlineSalesRows(env, from, to) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT pickup_date, pickup_time, items, subtotal, discount, tax, tip, total FROM orders WHERE pickup_date >= ?1 AND pickup_date <= ?2 AND status != 'cancelled' AND test = 0").bind(from, to).all();
+  return results.map((r) => {
+    let items = [];
+    try { items = JSON.parse(r.items); } catch { /* keep empty */ }
+    return { ...r, items, discount: Number(r.discount) || 0 };
+  });
+}
+
+/* ---------- in-store sales from Clover, a day at a time (sales.js) ---------- */
+
+/** date -> { data, readAt, done } for the days from..to that have been read */
+export async function cloverDays(env, from, to) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT date, data, read_at, done FROM clover_days WHERE date >= ?1 AND date <= ?2").bind(from, to).all();
+  const out = new Map();
+  for (const r of results) { try { out.set(r.date, { data: JSON.parse(r.data), readAt: r.read_at, done: !!r.done }); } catch { /* read it again */ } }
+  return out;
+}
+
+/** Saves days read from Clover: [{ date, data, done }] */
+export async function saveCloverDays(env, days, now = new Date()) {
+  const d = await db(env);
+  const at = now.toISOString();
+  const writes = days.map((x) => d.prepare("INSERT INTO clover_days (date, data, read_at, done) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(date) DO UPDATE SET data = excluded.data, read_at = excluded.read_at, done = excluded.done")
+    .bind(x.date, JSON.stringify(x.data), at, x.done ? 1 : 0));
+  for (let i = 0; i < writes.length; i += 50) await d.batch(writes.slice(i, i + 50));
 }
 
 /* ---------- orders waiting for payment (live mode) ---------- */

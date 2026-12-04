@@ -2,7 +2,7 @@
  * Card payments through Clover (worker/src/clover.js and the live mode of
  * pickup-orders.js), against a real (in-memory) database and a fake Clover:
  * the payment page, Clover's payment notice, printing, refunds, unpaid
- * checkouts running out, and in-store sales on the Sales tab.
+ * checkouts running out, and the owners' Clover check (in-store sales: sales.test.mjs).
  * "Now" starts at Tuesday, December 1, 2026, 3 PM in Tehachapi.
  * Run with: npm run test:unit
  */
@@ -47,9 +47,9 @@ globalThis.fetch = async (url, opts = {}) => {
       const p = clover.payments[decodeURIComponent(rest.slice(10))];
       return p ? json(p) : json({ message: "Not found" }, 404);
     }
-    if (rest === "/payments") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.storePayments });
-    if (rest === "/refunds") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.storeRefunds });
+    if (rest === "/payments" || rest === "/refunds" || rest === "/orders" || rest === "/items" || rest === "/modifier_groups") return json({ elements: [] }); // in-store sales and the menu: sales.test.mjs, menu.test.mjs
     if (rest.startsWith("/orders/")) return json({ id: rest.slice(8), ...body });
+    if (rest.startsWith("/order_types")) return opts.method === "POST" ? json({ id: "OT1", ...body }) : json({ elements: [] });
     if (rest === "/print_event") return clover.printFails ? json({ message: "No order printer" }, 400) : json({ id: "PE1", state: "CREATED", orderRef: body.orderRef });
   }
   if (u.origin === ECOMM && u.pathname === "/v1/refunds") {
@@ -71,7 +71,7 @@ beforeEach(() => {
   sent = [];
   calls = [];
   clover = {
-    sessions: 0, checkouts: [], payments: {}, storePayments: [], storeRefunds: [],
+    sessions: 0, checkouts: [], payments: {},
     taxRates: [{ id: "OTHER", name: "Liquor", rate: 1000000 }, { id: "TAX825", name: "Sales Tax", rate: 825000, isDefault: true }],
   };
   env = {
@@ -215,6 +215,7 @@ test("live: the customer pays on Clover's page; only Clover's notice makes the o
   // Named and printed in Clover
   const named = calls.find((x) => x.path === `/v3/merchants/${MID}/orders/CLOVERORDER1`);
   assert.equal(named.body.title, "P-1001 PICKUP 5:15 PM");
+  assert.deepEqual(named.body.orderType, { id: "OT1" }, "labeled Online pickup in Clover");
   assert.match(named.body.note, /Maria Lopez · \(661\) 555-0100\nNotes: No croutons/);
   const printed = calls.find((x) => x.path === `/v3/merchants/${MID}/print_event`);
   assert.deepEqual(printed.body, { orderRef: { id: "CLOVERORDER1" } });
@@ -420,33 +421,7 @@ test("test orders are never refunded (nothing was charged)", async () => {
   assert.equal(calls.filter((x) => x.path.includes("refund")).length, 0);
 });
 
-/* ---------- the Sales tab and the owners' check ---------- */
-
-test("the Sales tab adds Clover's in-store sales, leaving out the website's own payments", async () => {
-  await call("POST", "/pickup", order());
-  await pay("sess-1", "PAY1");
-  clover.storePayments = [
-    { id: "PAY1", amount: 7145, taxAmount: 545, tipAmount: 1188, result: "SUCCESS" }, // the website's: left out
-    { id: "S1", amount: 5413, taxAmount: 413, tipAmount: 800, result: "SUCCESS" },
-    { id: "S2", amount: 2165, taxAmount: 165, tipAmount: 0, result: "SUCCESS" },
-    { id: "S3", amount: 9999, taxAmount: 0, tipAmount: 0, result: "FAIL" },
-  ];
-  clover.storeRefunds = [{ id: "R1", amount: 2165, payment: { id: "S2" } }];
-  const owner = await login();
-  const [code, h] = await call("GET", "/kitchen/history?from=2026-12-01&to=2026-12-01", null, owner);
-  assert.equal(code, 200, JSON.stringify(h));
-  assert.deepEqual(h.store.online, { orders: 1, total: 83.33 });
-  assert.deepEqual(h.store.clover, { payments: 2, sales: 70, tax: 5.78, tips: 8, refunds: 21.65, total: 62.13, partial: false });
-  assert.equal(h.store.combined, 145.46);
-  const q = calls.find((x) => x.path === `/v3/merchants/${MID}/payments`);
-  assert.match(decodeURIComponent(q.search), /filter=createdTime>=1796112000000&filter=createdTime<1796198400000/, "from midnight to midnight in Tehachapi");
-
-  const [, long] = await call("GET", "/kitchen/history?from=2026-01-01&to=2026-12-01", null, owner);
-  assert.match(long.store.error, /up to 3 months/);
-  delete env.CLOVER_API_TOKEN;
-  const [, none] = await call("GET", "/kitchen/history?from=2026-12-01&to=2026-12-01", null, owner);
-  assert.equal(none.store, null);
-});
+/* ---------- the owners' check ---------- */
 
 test("the owners can check the Clover connection without charging anyone; staff can't", async () => {
   const owner = await login();

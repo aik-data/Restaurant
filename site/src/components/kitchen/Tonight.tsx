@@ -26,6 +26,7 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut }:
   const { live, slots } = state;
   const owner = state.role === "owner";
   const [view, setView] = useState<"todo" | "done">("todo");
+  const [rushSeen, setRushSeen] = useState<number | null>(null); // "Not now" hides it until the number of checks changes
   const todo = state.orders.filter((o) => o.status === "new" || o.status === "ready");
   const done = state.orders.filter((o) => o.status === "picked_up" || o.status === "cancelled");
   const shown = view === "todo" ? todo : done;
@@ -72,6 +73,18 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut }:
           />
         </div>
       </Card>
+
+      {state.rush && !live.busyMinutes && rushSeen !== state.rush.checks && (
+        <section aria-label="Busy in the restaurant" className="rounded-xl border border-gold-ink/30 bg-[#FBF3E2] px-5 py-4">
+          <p className="m-0 font-semibold text-ink">Busy in the restaurant</p>
+          <p className="mt-1 mb-3 text-[0.95rem] text-ink">{state.rush.checks} checks rung up in Clover in the last {state.rush.minutes} minutes. Give online orders more time tonight?</p>
+          <div className="flex flex-wrap gap-2">
+            <Btn kind="dark" disabled={busy} onClick={() => run({ action: "busy", minutes: 45 })}>45 minutes</Btn>
+            <Btn kind="dark" disabled={busy} onClick={() => run({ action: "busy", minutes: 60 })}>60 minutes</Btn>
+            <Btn kind="ghost" onClick={() => setRushSeen(state.rush!.checks)}>Not now</Btn>
+          </div>
+        </section>
+      )}
 
       <section aria-labelledby="orders-title">
         <div className="mt-2 mb-3 flex items-end justify-between gap-3 px-1">

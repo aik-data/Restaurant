@@ -1,16 +1,18 @@
 /*
- * History: past online pickup orders, by pickup date. Totals for the dates
- * chosen (food, tax, tips), what sold most, each day's orders and totals,
- * a search by name, phone, email or order number, and a spreadsheet file
- * (CSV) of the orders for the books. Cancelled orders are listed but not
- * counted. Everything comes from the backend's /kitchen/history.
+ * The Sales tab. The dates chosen at the top apply to everything below:
+ *   - the whole restaurant, in store and online (SalesOverview, /kitchen/sales)
+ *   - online orders: totals (food, tax, tips), each day's orders, a search by
+ *     name, phone, email or order number, and a spreadsheet file (CSV) of the
+ *     orders for the books. Cancelled orders are listed but not counted.
+ *     From the backend's /kitchen/history.
  */
 import { useEffect, useMemo, useState } from "react";
 import { IconChevronDown, IconDownload, IconLoader2, IconSearch } from "@tabler/icons-react";
 import { addDays, optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { fetchHistory, SignedOut, type History, type StoreSales, type FullOrder as Order } from "./api";
+import { fetchHistory, SignedOut, type History, type FullOrder as Order } from "./api";
+import SalesOverview from "./SalesOverview";
 import { Btn, Card, fieldClass, Label, shortDate } from "./ui";
 import { EmailFlags, PayFlags } from "./Tonight";
 
@@ -72,8 +74,7 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
   return (
     <div className="grid gap-4">
       <div className="mt-2 flex items-end justify-between gap-3 px-1">
-        <h2 className="m-0 font-display text-[1.8rem] text-ink">Order history</h2>
-        {loading && <IconLoader2 className="mb-2 animate-spin text-ink-soft" size={20} aria-label="Loading" />}
+        <h2 className="m-0 font-display text-[1.8rem] text-ink">Sales</h2>
       </div>
 
       <Card>
@@ -101,18 +102,25 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
             <input id="h-to" type="date" max={today} className={fieldClass} value={range.to} onChange={(e) => e.target.value && setRange((r) => ({ ...r, to: e.target.value }))} />
           </div>
         </div>
-        <div className="relative mt-3">
-          <label htmlFor="h-q" className="sr-only">Search orders</label>
-          <IconSearch size={18} stroke={1.75} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
-          <input id="h-q" type="search" className={cn(fieldClass, "pl-10")} placeholder="Name, phone, email or order number" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
       </Card>
+
+      <SalesOverview token={token} from={range.from} to={range.to} onSignedOut={onSignedOut} />
+
+      <div className="mt-4 flex items-end justify-between gap-3 px-1">
+        <h2 className="m-0 font-display text-[1.6rem] text-ink">Online orders</h2>
+        {loading && <IconLoader2 className="mb-2 animate-spin text-ink-soft" size={20} aria-label="Loading" />}
+      </div>
+      <div className="relative">
+        <label htmlFor="h-q" className="sr-only">Search online orders</label>
+        <IconSearch size={18} stroke={1.75} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
+        <input id="h-q" type="search" className={cn(fieldClass, "pl-10")} placeholder="Name, phone, email or order number" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
 
       {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
 
       {data && t && (
         <>
-          <section aria-label="Totals" className="grid grid-cols-2 gap-3">
+          <section aria-label="Online totals" className="grid grid-cols-2 gap-3">
             <Stat label="Orders" value={String(t.orders)} />
             <Stat label="Total taken" value={cash(t.total)} big />
             <Stat label="Food" value={cash(t.subtotal)} />
@@ -126,21 +134,6 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
             {t.test > 0 && ` Includes ${t.test === t.orders ? "only " : ""}${t.test} test order${t.test === 1 ? "" : "s"} (no card charged).`}
             {data.more && " Showing the newest 3,000 orders: choose fewer days to see them all."}
           </p>
-
-          {data.store && <InStore s={data.store} />}
-
-          {data.dishes.length > 0 && (
-            <Card title="Most ordered">
-              <ol className="m-0 grid list-none gap-1 p-0">
-                {data.dishes.map((d, i) => (
-                  <li key={d.name} className="flex justify-between gap-3 py-1 text-[0.95rem]">
-                    <span><span className="inline-block w-6 text-ink-soft tabular-nums">{i + 1}.</span>{d.name}</span>
-                    <span className="text-ink-soft tabular-nums">{d.qty} · {cash(d.amount)}</span>
-                  </li>
-                ))}
-              </ol>
-            </Card>
-          )}
 
           <div className="flex items-center justify-between gap-3 px-1">
             <h3 className="m-0 font-sans text-[1.06rem] font-semibold text-ink">By day</h3>
@@ -158,37 +151,6 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
         </>
       )}
     </div>
-  );
-}
-
-/** The website's paid orders next to what Clover took at the restaurant */
-function InStore({ s }: { s: NonNullable<StoreSales> }) {
-  const row = (label: string, value: string, strong = false) => (
-    <div className={cn("flex justify-between gap-3 py-1", strong && "mt-1 border-t border-ink/10 pt-2 font-semibold text-ink")}>
-      <dt className="m-0">{label}</dt><dd className="m-0 tabular-nums">{value}</dd>
-    </div>
-  );
-  return (
-    <Card title="In store and online">
-      <dl className="m-0 text-[0.95rem] text-ink-soft">
-        {row(`Online, paid (${s.online.orders} order${s.online.orders === 1 ? "" : "s"})`, cash(s.online.total))}
-        {s.clover && (
-          <>
-            {row(`In store, Clover (${s.clover.payments} payment${s.clover.payments === 1 ? "" : "s"})`, cash(s.clover.total))}
-            <div className="pl-4 text-[0.88rem]">
-              {row("Sales", cash(s.clover.sales))}
-              {row("Tax", cash(s.clover.tax))}
-              {row("Tips", cash(s.clover.tips))}
-              {s.clover.refunds > 0 && row("Refunds", "−" + cash(s.clover.refunds))}
-            </div>
-            {row("Combined", cash(s.combined ?? 0), true)}
-          </>
-        )}
-      </dl>
-      {s.error && <p className="mt-2 mb-0 text-[0.88rem] text-ink-soft">{s.error}</p>}
-      {s.clover?.partial && <p className="mt-2 mb-0 text-[0.88rem] text-ink-soft">Clover had more payments than this adds up: choose fewer days.</p>}
-      {s.clover && <p className="mt-2 mb-0 text-[0.84rem] text-ink-soft">In store is everything Clover took at the restaurant (cards and cash), less refunds, leaving out the website's orders. Test orders aren't counted.</p>}
-    </Card>
   );
 }
 

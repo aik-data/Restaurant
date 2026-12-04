@@ -38,16 +38,29 @@ export type Request = {
   emailed?: boolean; confirmation_sent?: boolean;
 };
 export type Totals = { orders: number; subtotal: number; discount?: number; tax: number; tip: number; total: number };
-/** Sales taken in Clover at the restaurant, next to the website's (null without the Clover keys) */
-export type StoreSales = {
-  online: { orders: number; total: number };
-  clover?: { payments: number; sales: number; tax: number; tips: number; refunds: number; total: number; partial: boolean };
-  combined?: number;
-  error?: string;
-} | null;
+/** One stretch's totals for the whole restaurant (GET kitchen/sales), in dollars */
+export type SalesTotals = {
+  sales: number; checks: number; average: number; tax: number; tips: number; refunds: number; taken: number;
+  store: { sales: number; checks: number; tax: number; tips: number; refunds: number };
+  online: { sales: number; orders: number; tax: number; tips: number; discounts: number };
+};
+export type Sales = {
+  from: string; to: string; today: string;
+  compare: { from: string; to: string };
+  clover: boolean; // are the Clover keys saved?
+  pending: number; // days still to read from Clover: ask again
+  error: string;
+  unread: number; // days in this stretch not read from Clover yet
+  partialDays: number;
+  now: SalesTotals; before: SalesTotals;
+  days: { date: string; store: number; online: number; checks: number; read: boolean }[];
+  hours: { hour: number; store: number; online: number }[];
+  weekdays: { day: number; average: number; days: number }[];
+  tenders: { name: string; count: number; amount: number }[];
+  dishes: { name: string; store: number; online: number; amount: number }[];
+};
 export type History = {
   from: string; to: string; q: string; orders: FullOrder[]; more: boolean;
-  store?: StoreSales;
   days: (Totals & { date: string })[];
   totals: Totals & { cancelled: number; test: number };
   dishes: { name: string; qty: number; amount: number }[];
@@ -73,6 +86,8 @@ export type State = {
   done?: string; // after a change: what was saved, in words
   ownerPin?: boolean; // owners only: is an owner PIN set, so the staff PIN opens only the kitchen view?
   staffPinChanged?: boolean;
+  nightly?: { on: boolean; ready: boolean; sent: string | null }; // owners only: the nightly sales email
+  rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
 };
 
 /* ---------- the owners' Promos tab (worker/src/promos.js) ---------- */
@@ -166,6 +181,8 @@ export const fetchState = (token: string) => call<State>("GET", "kitchen/state",
 export const act = (token: string, action: Record<string, unknown>) => call<State>("POST", "kitchen/action", action, token);
 export const fetchHistory = (token: string, from: string, to: string, q: string) =>
   call<History>("GET", `kitchen/history?${new URLSearchParams({ from, to, q })}`, undefined, token);
+export const fetchSales = (token: string, from: string, to: string) =>
+  call<Sales>("GET", `kitchen/sales?${new URLSearchParams({ from, to })}`, undefined, token);
 
 export const fetchPromos = (token: string, q = "") => call<Promos>("GET", `kitchen/promos?${new URLSearchParams({ q })}`, undefined, token);
 export const fetchCustomers = (token: string, q: string, filter: string) =>

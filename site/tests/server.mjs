@@ -50,7 +50,35 @@ const MENU = () => ({
     { id: "G-EGGPLANT", name: "Eggplant extras", modifiers: { elements: [{ id: "M-PASTA", name: "Pasta", price: 500 }] } },
   ],
 });
-const freshClover = () => ({ sessions: {}, n: 0, payments: {}, calls: [], menu: MENU() });
+/* In-store sales at the restaurant: two checks on Tuesday Dec 1 (a card at lunch, cash before 3 p.m.,
+   the test clock's time) and one the Tuesday before, for the comparison */
+const at = (iso) => Date.parse(iso);
+const CARD = { id: "T-CARD", labelKey: "com.clover.tender.credit_card", label: "Credit Card" };
+const CASH = { id: "T-CASH", labelKey: "com.clover.tender.cash", label: "Cash" };
+const line = (id, name, price) => ({ id: "L-" + Math.random().toString(36).slice(2, 8), name, price, ...(id ? { item: { id } } : {}) });
+const STORE = () => ({
+  payments: [
+    { id: "STORE1", amount: 5413, taxAmount: 413, tipAmount: 800, result: "SUCCESS", createdTime: at("2026-12-01T20:30:00Z"), tender: CARD, order: { id: "SO-1" } },
+    { id: "STORE2", amount: 2165, taxAmount: 165, tipAmount: 0, result: "SUCCESS", createdTime: at("2026-12-01T21:45:00Z"), tender: CASH, order: { id: "SO-2" } },
+    { id: "STORE3", amount: 4330, taxAmount: 330, tipAmount: 600, result: "SUCCESS", createdTime: at("2026-11-25T03:00:00Z"), tender: CARD, order: { id: "SO-3" } },
+  ],
+  orders: [
+    { id: "SO-1", createdTime: at("2026-12-01T19:50:00Z"), lineItems: { elements: [line("I-MARSALA", "Chicken Marsala", 2800), line("I-CAESAR", "Caesar Salad", 1400), line("I-GARLIC", "Garlic Bread", 600), line(null, "Soda", 200)] } },
+    { id: "SO-2", createdTime: at("2026-12-01T21:20:00Z"), lineItems: { elements: [line("I-KIDS", "Kids Spaghetti", 1000), line("I-KIDS", "Kids Spaghetti", 1000)] } },
+    { id: "SO-3", createdTime: at("2026-11-25T02:10:00Z"), lineItems: { elements: [line("I-MARSALA", "Chicken Marsala", 2800), line("I-TIRA", "Tiramisu", 900), line(null, "Coffee", 300)] } },
+  ],
+});
+/** Clover's list filters: createdTime>=from and createdTime<to */
+function created(u, list) {
+  let from = -Infinity, to = Infinity;
+  for (const f of u.searchParams.getAll("filter")) {
+    const m = /^createdTime(>=|<)(\d+)$/.exec(f);
+    if (m && m[1] === ">=") from = Number(m[2]);
+    if (m && m[1] === "<") to = Number(m[2]);
+  }
+  return Number(u.searchParams.get("offset")) ? [] : list.filter((x) => x.createdTime >= from && x.createdTime < to);
+}
+const freshClover = () => ({ sessions: {}, n: 0, payments: {}, calls: [], menu: MENU(), store: STORE() });
 clover = freshClover();
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 function fakeClover(u, opts) {
@@ -68,13 +96,13 @@ function fakeClover(u, opts) {
     const p = clover.payments[u.pathname.slice(m.length + 10)];
     return p ? json(p) : json({ message: "Not found" }, 404);
   }
-  if (u.pathname === m + "/payments") {
-    return json({ elements: Number(u.searchParams.get("offset")) ? [] : [{ id: "STORE1", amount: 5413, taxAmount: 413, tipAmount: 800, result: "SUCCESS" }, ...Object.values(clover.payments)] });
-  }
+  if (u.pathname === m + "/payments") return json({ elements: created(u, [...clover.store.payments, ...Object.values(clover.payments)]) });
   if (u.pathname === m + "/refunds") return json({ elements: [] });
+  if (u.pathname === m + "/orders") return json({ elements: created(u, clover.store.orders) });
   if (u.pathname === m + "/items") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.items });
   if (u.pathname === m + "/modifier_groups") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.groups });
   if (u.pathname.startsWith(m + "/orders/")) return json({ id: u.pathname.slice(m.length + 8), ...body });
+  if (u.pathname.startsWith(m + "/order_types")) return (opts.method || "GET") === "POST" ? json({ id: "OT-ONLINE", ...body }) : json({ elements: [{ id: "OT-DINE", label: "Dine In" }] });
   if (u.pathname === m + "/print_event") return json({ id: "PE1", state: "CREATED" });
   if (u.pathname === "/v1/refunds") return json({ id: "REF1", charge: body.charge, status: "succeeded" });
   return json({ message: "Unknown" }, 404);
@@ -86,7 +114,7 @@ async function cloverPays(id) {
   const items = c.shoppingCart.lineItems;
   const tax = Math.round(items.filter((l) => l.taxRates).reduce((n, l) => n + l.price * l.unitQty, 0) * 0.0825);
   const paymentId = `PAY${Object.keys(clover.payments).length + 1}`;
-  clover.payments[paymentId] = { id: paymentId, amount: items.reduce((n, l) => n + l.price * l.unitQty, 0) + tax, taxAmount: tax, tipAmount: 0, result: "SUCCESS", order: { id: `ORDER-${paymentId}` } };
+  clover.payments[paymentId] = { id: paymentId, amount: items.reduce((n, l) => n + l.price * l.unitQty, 0) + tax, taxAmount: tax, tipAmount: 0, result: "SUCCESS", order: { id: `ORDER-${paymentId}` }, createdTime: env.TEST_NOW ? Date.parse(env.TEST_NOW) : Date.now(), tender: CARD };
   const raw = JSON.stringify({ createdTime: Date.now(), message: "Approved", status: "APPROVED", type: "PAYMENT", id: paymentId, merchantId: "TESTMERCHANT", data: id });
   const t = Math.floor(Date.now() / 1000);
   const sig = crypto.createHmac("sha256", CLOVER_SECRET).update(`${t}.${raw}`).digest("hex");

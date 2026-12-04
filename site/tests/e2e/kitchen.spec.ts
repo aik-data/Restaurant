@@ -177,7 +177,7 @@ test("history: past orders with daily totals, search, and a spreadsheet file", a
 
   await tab(page, "Sales").click();
   await expect(page.getByRole("radio", { name: "Last 7 days" })).toHaveAttribute("aria-checked", "true");
-  const totals = page.getByRole("region", { name: "Totals" });
+  const totals = page.getByRole("region", { name: "Online totals" });
   await expect(totals).toContainText("Orders3");
   await expect(page.getByText("Includes only 3 test orders")).toBeVisible();
   await expect(page.getByRole("button", { name: /Tue, Dec 1/ })).toContainText("1 order");
@@ -186,7 +186,7 @@ test("history: past orders with daily totals, search, and a spreadsheet file", a
   await sat.click();
   await expect(page.getByText("2 × Chicken Marsala (House salad · add shrimp)")).toBeVisible();
 
-  await page.getByRole("searchbox", { name: "Search orders" }).fill("5550177");
+  await page.getByRole("searchbox", { name: "Search online orders" }).fill("5550177");
   await expect(totals).toContainText("Orders1");
   await expect(page.getByRole("button", { name: /Tue, Dec 1/ })).toHaveCount(0);
 
