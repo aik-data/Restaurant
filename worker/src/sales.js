@@ -15,8 +15,8 @@
  *
  * GET /kitchen/sales?from&to (kitchen.js) answers with what has been read so far
  * and `pending`, the days still to read from Clover; the app asks again until it's 0.
- * The Worker's schedule reads ahead too (today, and older days a few at a time), so
- * the tab is usually ready at once.
+ * The Worker's schedule reads ahead too (older days, a week at a time), so the tab is
+ * usually ready at once.
  *
  * Money is added up in cents and sent in dollars.
  *   sales   food and drink before tax and tips (in store: what Clover took less tax;
@@ -27,12 +27,12 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { normName, slug, withMenu } from "../../site/src/lib/menu-live.js";
 import { addDays, toMinutes } from "../../site/src/lib/pickup.js";
 import { storeWindow, startOfDay } from "./clover.js";
-import { cloverDays, getSettings, menuLinks, onlineSalesRows, paidPayLinks, saveCloverDays, websiteCloverIds } from "./store.js";
+import { cloverDayStatus, cloverDays, getSettings, menuLinks, onlineSalesRows, paidPayLinks, saveCloverDays, setSetting, websiteCloverIds } from "./store.js";
 import { TIME_ZONE, isDate } from "./shared.js";
 
 const MAX_DAYS = 400; // the longest stretch the tab shows at once
 const READ_AHEAD_DAYS = 400; // how far back the schedule fills in
-const CHUNK_DAYS = 7; // days read from Clover in one go
+const CHUNK_DAYS = 7; // the most days read from Clover in one go
 const TODAY_FRESH_MS = 2 * 60e3;
 const LATE_TIPS_MS = 3 * 3600e3; // a day is final once read after 3 a.m. the next morning
 
@@ -159,6 +159,7 @@ export function addUp({ payments, refunds, orders }, website, dates) {
 
 const cloverOn = (env) => !!(env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN);
 const finalAt = (date) => startOfDay(addDays(date, 1)) + LATE_TIPS_MS;
+const MAX_FAILS = 4; // reads that may fail in one go while narrowing down a day Clover can't send
 
 /** Of these days, the ones to read from Clover (again) */
 function toRead(dates, have, nowMs, today) {
@@ -172,74 +173,99 @@ function toRead(dates, have, nowMs, today) {
   });
 }
 
-/** Consecutive days, at most CHUNK_DAYS long */
-function chunks(dates) {
+/** Runs of consecutive days, at most `size` long, newest run first (each run oldest day first) */
+function chunks(dates, size) {
   const out = [];
-  for (const d of [...dates].sort()) {
-    const last = out.at(-1);
-    if (last && last.length < CHUNK_DAYS && addDays(last.at(-1), 1) === d) last.push(d);
+  for (const d of [...dates].sort().reverse()) {
+    const run = out.at(-1);
+    if (run && run.length < size && addDays(run[0], -1) === d) run.unshift(d);
     else out.push([d]);
   }
   return out;
 }
 
-/** Reads a run of days and saves them; splits it if Clover had more than one read can hold */
+/**
+ * Reads a run of days and saves them. Splits it, newer half first, if Clover had more
+ * than one read can hold, or if reading or adding it up failed: a day that can't be
+ * read doesn't hold up the days around it.
+ */
 async function readChunk(env, dates, nowMs, budget) {
-  if (budget.calls <= 0) return false;
-  const website = await websiteCloverIds(env, addDays(dates[0], -1), addDays(dates.at(-1), 1));
-  const w = await storeWindow(env, startOfDay(dates[0]), startOfDay(addDays(dates.at(-1), 1)));
-  budget.calls -= w.calls;
-  if (w.partial && dates.length > 1) {
+  if (dates.length > budget.days) return false;
+  const halves = async () => {
     const half = Math.ceil(dates.length / 2);
-    const a = await readChunk(env, dates.slice(0, half), nowMs, budget);
-    return a && readChunk(env, dates.slice(half), nowMs, budget);
+    return (await readChunk(env, dates.slice(half), nowMs, budget)) && readChunk(env, dates.slice(0, half), nowMs, budget);
+  };
+  const website = await websiteCloverIds(env, addDays(dates[0], -1), addDays(dates.at(-1), 1));
+  let w = null, days = null;
+  try {
+    w = await storeWindow(env, startOfDay(dates[0]), startOfDay(addDays(dates.at(-1), 1)));
+    if (!w.partial || dates.length === 1) days = addUp(w, website, dates);
+  } catch (err) {
+    // Not when Clover is busy ("Too Many Requests" twice) or won't let the app read: asking more won't help
+    if (dates.length === 1 || err.status === 401 || err.status === 403 || err.status === 429 || ++budget.fails > MAX_FAILS) throw Object.assign(err, { days: dates });
+    return halves();
   }
-  const days = addUp(w, website, dates);
+  if (!days) return halves();
   await saveCloverDays(env, dates.map((d) => ({ date: d, data: { ...days.get(d), ...(w.partial ? { partial: true } : {}) }, done: w.partial || nowMs >= finalAt(d) })), new Date(nowMs));
+  budget.days -= dates.length;
+  budget.saved += dates.length;
   return true;
 }
 
 /**
- * Reads the days that need it, newest first, until Clover has been asked `calls` times.
- * Returns { pending (days still to read), error }.
+ * Reads up to `size` of the days that need it, newest first. Returns { pending (days still
+ * to read), error }. Reading a week takes a few milliseconds of computing time, and a
+ * request or a run of the schedule only gets about 10 on Cloudflare's free plan: so a week
+ * at a time, and the Sales tab asks again until everything's read.
  */
-export async function readDays(env, dates, now, calls = 30) {
+export async function readDays(env, dates, now, { size = CHUNK_DAYS } = {}) {
   if (!cloverOn(env) || !dates.length) return { pending: 0, error: "" };
   const nowMs = now.getTime();
   const today = localDay(nowMs).date;
   const sorted = [...dates].sort();
-  const have = await cloverDays(env, sorted[0], sorted.at(-1));
-  const need = toRead(sorted, have, nowMs, today);
-  const runs = chunks(need).reverse();
-  const budget = { calls };
-  let left = need.length;
+  const need = toRead(sorted, await cloverDayStatus(env, sorted[0], sorted.at(-1)), nowMs, today);
+  const most = Math.min(CHUNK_DAYS, Math.max(1, Math.floor(size) || CHUNK_DAYS));
+  const budget = { days: most, fails: 0, saved: 0 };
   try {
-    for (const run of runs) {
-      if (budget.calls < 3) break;
+    for (const run of chunks(need, most)) {
       if (!(await readChunk(env, run, nowMs, budget))) break;
-      left -= run.length;
     }
   } catch (err) {
-    console.error("Couldn't read sales from Clover:", err.message);
+    const days = err.days ? ` (${err.days[0]}${err.days.length > 1 ? " to " + err.days.at(-1) : ""})` : "";
+    console.error(`Couldn't read sales from Clover${days}:`, err.message);
     const error = err.status === 401 || err.status === 403
       ? "Clover didn't let the app read in-store sales. In Clover, give the website's API token Payments (read) and Orders (read)."
       : "Clover's in-store sales couldn't be read just now.";
-    return { pending: left, error };
+    // Kept for a look later: what Clover said, and for which days
+    await setSetting(env, "salesReadError", { at: new Date(nowMs).toISOString(), days: err.days || null, error: String(err.message || err).slice(0, 300) }).catch(() => {});
+    return { pending: need.length - budget.saved, error };
   }
-  return { pending: left, error: "" };
+  return { pending: need.length - budget.saved, error: "" };
 }
 
-/** The Worker's schedule: today, then days not read yet (newest first) within the last 400 */
-export async function readAhead(env, now = new Date(), calls = 15) {
+/**
+ * The Worker's schedule: days not read yet within the last 400, newest first, a week at a
+ * time (today is read when the Sales tab or the nightly email asks for it).
+ * A run that Cloudflare stopped part way (out of computing time) still says it's reading:
+ * after one, half as many days at a time, then a day more after each run that finishes.
+ * The Sales tab reads as many at a time.
+ */
+export async function readAhead(env, now = new Date()) {
   const today = localDay(now.getTime()).date;
-  return readDays(env, daysFrom(addDays(today, -READ_AHEAD_DAYS), today), now, calls);
+  const at = now.toISOString();
+  const last = (await getSettings(env)).salesReadAhead || {};
+  const was = Math.min(CHUNK_DAYS, Math.max(1, Math.floor(last.size) || CHUNK_DAYS));
+  const size = last.reading ? Math.max(1, Math.floor(was / 2)) : Math.min(CHUNK_DAYS, was + 1);
+  await setSetting(env, "salesReadAhead", { at, size, reading: true });
+  const r = await readDays(env, daysFrom(addDays(today, -READ_AHEAD_DAYS), addDays(today, -1)), now, { size });
+  await setSetting(env, "salesReadAhead", { at, size, pending: r.pending, error: r.error });
+  return r;
 }
 
 /* ---------- the report ---------- */
 
 /** Which website dish a Clover item is, by the Menu tab's links: Clover ref -> dish id */
-async function dishNames(env) {
-  const s = await getSettings(env);
+async function dishNames(env, s) {
   const menu = withMenu(DATA, s.menuOverlay || null);
   const name = new Map();
   for (const sec of menu.menu) for (const it of sec.items) name.set(it.id, it.name);
@@ -359,11 +385,12 @@ export async function salesReport(env, from, to, now) {
   if (daysFrom(from, to).length > MAX_DAYS) throw new RangeError("Look at up to a year at a time.");
   const cmp = compareRange(from, to);
   const dates = daysFrom(from, to), before = daysFrom(cmp.from, cmp.to);
-  const read = await readDays(env, [...dates, ...before], now);
+  const s = await getSettings(env);
+  const read = await readDays(env, [...dates, ...before], now, { size: s.salesReadAhead?.size });
   const [store, storeBefore, online, onlineBefore, catering, cateringBefore, names] = await Promise.all([
     cloverDays(env, from, to), cloverDays(env, cmp.from, cmp.to),
     onlineSalesRows(env, from, to), onlineSalesRows(env, cmp.from, cmp.to),
-    paidPayLinks(env, from, to), paidPayLinks(env, cmp.from, cmp.to), dishNames(env),
+    paidPayLinks(env, from, to), paidPayLinks(env, cmp.from, cmp.to), dishNames(env, s),
   ]);
   const nowSum = summarize(dates, store, online, catering, names, true);
   const beforeSum = summarize(before, storeBefore, onlineBefore, cateringBefore, names, false);

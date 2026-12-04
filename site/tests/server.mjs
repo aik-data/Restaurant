@@ -5,7 +5,8 @@
  *   :8787  the real email Worker (worker/src/index.js) with a fake email service
  *          and an in-memory database: emails are kept instead of sent.
  *          GET /__sent lists them (GET /__pushes the notifications), POST /__reset clears them and the database,
- *          POST /__cron runs the Worker's 15-minute schedule (promo emails that are due),
+ *          POST /__cron {"at": ISO time} runs the Worker's 15-minute schedule (promo emails that are due;
+ *          the Clover menu at the top of the hour, sales the other quarter hours),
  *          POST /__now {"now": ISO time} sets the Worker's clock (the browser
  *          tests set the page's clock to match). The kitchen app's staff PIN is 246810, the owner PIN 975310.
  *          POST /__mode {"mode": "live"} switches online ordering to live (Clover payments; /__reset goes back to test).
@@ -187,8 +188,10 @@ http
       return res.end();
     }
     if (req.url === "/__cron") {
+      // { at }: the time the schedule runs (the top of the hour reads the Clover menu; other quarter hours, sales)
       const waiting = [];
-      await worker.scheduled({}, env, { waitUntil: (p) => waiting.push(p) });
+      const at = JSON.parse(body || "{}").at;
+      await worker.scheduled({ scheduledTime: at ? Date.parse(at) : Date.now() }, env, { waitUntil: (p) => waiting.push(p) });
       await Promise.all(waiting);
       res.writeHead(204);
       return res.end();

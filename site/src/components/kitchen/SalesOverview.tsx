@@ -51,8 +51,8 @@ export default function SalesOverview({ token, from, to, onSignedOut }: { token:
         .then((s) => {
           if (!alive) return;
           setData(s);
-          // Clover's days come in a few at a time: ask again until they're all read
-          if (s.pending > 0 && !s.error && round < 60) timer = window.setTimeout(() => load(round + 1), 250);
+          // Clover's days come in a week at a time: ask again until they're all read
+          if (s.pending > 0 && !s.error && round < 200) timer = window.setTimeout(() => load(round + 1), 250);
           else setLoading(false);
         })
         .catch((e) => {

@@ -52,13 +52,23 @@ async function errorText(res) {
   return `Clover ${res.status}${msg ? `: ${String(msg).replace(/\s+/g, " ").slice(0, 160)}` : ""}`;
 }
 
+const RETRY_MS = 1000; // Clover asks apps to wait a second after "Too Many Requests"
+
 /** The merchant API (orders, payments, tax rates, printing), with the merchant API token */
 async function rest(env, method, path, body) {
-  const res = await fetch(`${api(env)}/v3/merchants/${encodeURIComponent(env.CLOVER_MERCHANT_ID)}${path}`, {
+  const send = () => fetch(`${api(env)}/v3/merchants/${encodeURIComponent(env.CLOVER_MERCHANT_ID)}${path}`, {
     method,
     headers: { Authorization: `Bearer ${env.CLOVER_API_TOKEN}`, Accept: "application/json", "User-Agent": AGENT, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
+  let res = await send();
+  // Clover limits how fast an app may ask ("Too Many Requests"): a read waits a moment and tries once more
+  if (method === "GET" && (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504)) {
+    const wait = Math.min(Number(res.headers.get("Retry-After")) * 1000 || RETRY_MS, 3000);
+    await res.text().catch(() => "");
+    await new Promise((r) => setTimeout(r, wait));
+    res = await send();
+  }
   if (!res.ok) throw new CloverError(await errorText(res), res.status);
   return res.status === 204 ? {} : res.json();
 }

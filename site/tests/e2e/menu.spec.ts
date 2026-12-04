@@ -73,9 +73,9 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await expect(panel).toContainText("Add chicken $7 or shrimp $8");
   await expect(panel.getByRole("listitem").filter({ hasText: "Chicken Marsala" }).first()).toContainText("$28");
 
-  // A price changed in Clover reaches the website after the next read
+  // A price changed in Clover reaches the website after the next read, at the top of the hour
   await fetch(WORKER + "/__clover/menu", { method: "POST", body: JSON.stringify({ price: { "Chicken Marsala": 2950 } }) });
-  await fetch(WORKER + "/__cron");
+  await fetch(WORKER + "/__cron", { method: "POST", body: JSON.stringify({ at: "2026-12-01T20:00:00Z" }) });
   await page.goto("pickup");
   await page.getByRole("tab", { name: /^Entrées/ }).click();
   await expect(page.locator("p", { hasText: "Chicken Marsala" }).first()).toContainText("$29.50");

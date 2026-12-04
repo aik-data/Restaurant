@@ -372,6 +372,13 @@ export async function cloverDays(env, from, to) {
   return out;
 }
 
+/** When each day was read from Clover, and whether it's final, without the numbers: date -> { readAt, done } */
+export async function cloverDayStatus(env, from, to) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT date, read_at, done FROM clover_days WHERE date >= ?1 AND date <= ?2").bind(from, to).all();
+  return new Map(results.map((r) => [r.date, { readAt: r.read_at, done: !!r.done }]));
+}
+
 /** Saves days read from Clover: [{ date, data, done }] */
 export async function saveCloverDays(env, days, now = new Date()) {
   const d = await db(env);

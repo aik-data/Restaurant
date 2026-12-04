@@ -2,7 +2,7 @@
  * One menu: Clover runs the prices, the website runs how the menu looks.
  * (site/src/lib/menu-live.js explains the idea and lays the result over the menu.)
  *
- * Every 15 minutes, and when the owners tap "Refresh from Clover", the menu
+ * Every hour, and when the owners tap "Refresh from Clover", the menu
  * in Clover is copied into clover_items. Each website price (a dish, a wine's
  * glass or bottle price, an add-on) can be linked to a Clover item or
  * modifier in menu_links: by the owners in the kitchen app's Menu tab, or by
@@ -20,7 +20,7 @@
  * that's $0 or set at the register (variable) is never used.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { menuSlots, sameName, slug } from "../../site/src/lib/menu-live.js";
+import { bareName, menuSlots, slug } from "../../site/src/lib/menu-live.js";
 import { cloverMenu } from "./clover.js";
 import { addLog, cloverItems, getSettings, menuEdits, menuLinks, saveCloverItems, setMenuEdit, setMenuLink, setSetting } from "./store.js";
 import { clean, money } from "./shared.js";
@@ -91,11 +91,20 @@ export async function saveOverlay(env) {
  */
 export async function autoLink(env, clover) {
   const links = await menuLinks(env);
-  const live = clover.filter((c) => !c.gone);
+  // Clover's items by name, worked out once (comparing every price with every item
+  // takes more computing time than a run of the schedule has)
+  const byName = new Map();
+  for (const c of clover) {
+    if (c.gone) continue;
+    for (const name of new Set([c.name, c.altName].filter(Boolean).map(bareName))) {
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name).push(c);
+    }
+  }
   let n = 0;
   for (const s of SLOTS) {
     if (links.has(s.slot)) continue;
-    const same = live.filter((c) => sameName(s, c.name) || (c.altName && sameName(s, c.altName)));
+    const same = [...new Set(s.names.flatMap((name) => byName.get(bareName(name)) || []))];
     const addOn = s.kind === "addOn" || s.kind === "dishAddOn";
     const mods = same.filter((c) => c.kind === "modifier"), items = same.filter((c) => c.kind === "item");
     const pick = addOn ? (mods.length === 1 ? mods[0] : !mods.length && items.length === 1 ? items[0] : null) : items.length === 1 ? items[0] : null;
@@ -105,7 +114,7 @@ export async function autoLink(env, clover) {
 }
 
 /**
- * Copies the Clover menu (every 15 minutes, and from the Menu tab), links what
+ * Copies the Clover menu (every hour, and from the Menu tab), links what
  * matches by name, and saves the overlay. If Clover sends back far fewer items
  * than last time, nothing changes: better old prices than a menu with holes.
  */

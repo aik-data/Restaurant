@@ -9,10 +9,11 @@ import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import worker from "../../../worker/src/index.js";
-import { _clearTaxCache } from "../../../worker/src/clover.js";
+import { _clearTaxCache, startOfDay } from "../../../worker/src/clover.js";
 import { addUp, compareRange, localDay, tenderName } from "../../../worker/src/sales.js";
 import { needsALook } from "../../../worker/src/nightly.js";
-import { insertRequest, setMenuLink } from "../../../worker/src/store.js";
+import { getSettings, insertRequest, setMenuLink, setSetting } from "../../../worker/src/store.js";
+import { addDays } from "../../src/lib/pickup.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
 const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
@@ -113,6 +114,8 @@ globalThis.fetch = async (url, opts = {}) => {
   if (u.origin === API && u.pathname.startsWith(`/v3/merchants/${MID}`)) {
     if (auth !== "Bearer api-token") return json({ message: "Unauthorized" }, 401);
     const rest = u.pathname.slice(`/v3/merchants/${MID}`.length);
+    const failed = clover.fail?.(u, rest);
+    if (failed) return failed;
     if (rest === "/tax_rates") return json({ elements: [{ id: "TAX825", name: "Sales Tax", rate: 825000, isDefault: true }] });
     if (rest.startsWith("/payments/")) return json(clover.payments[decodeURIComponent(rest.slice(10))]);
     if (rest === "/payments") return json({ elements: created(u, [...clover.store.payments, ...Object.values(clover.payments)]) });
@@ -241,15 +244,17 @@ test("the whole restaurant: in store and online together, next to the same day l
   assert.equal(calls.filter((c) => c.path.endsWith("/payments")).length, 1, "today is read again after a couple of minutes");
 });
 
-test("a long stretch is read a few days at a time, newest first, then kept", async () => {
+test("a long stretch is read a week at a time, newest first, then kept", async () => {
   const owner = await login();
   const [, a] = await sales(owner, "2026-01-01", "2026-12-01");
-  assert.ok(a.pending > 300, `still to read: ${a.pending}`);
-  assert.ok(calls.filter((c) => c.path.startsWith("/v3/")).length <= 30, "a few Clover reads per visit");
-  assert.equal(a.days.at(-1).read, true, "today first");
+  assert.ok(a.pending > 600, `still to read: ${a.pending}`);
+  assert.equal(calls.filter((c) => c.path.startsWith("/v3/")).length, 3, "one week per visit: payments, refunds and checks");
+  assert.equal(a.days.at(-1).read, true, "this week first");
+  assert.equal(a.days.at(-7).read, true);
+  assert.equal(a.days.at(-8).read, false);
   assert.equal(a.days[0].read, false);
   let r = a, rounds = 0;
-  while (r.pending > 0 && rounds++ < 60) [, r] = await sales(owner, "2026-01-01", "2026-12-01");
+  while (r.pending > 0 && rounds++ < 120) [, r] = await sales(owner, "2026-01-01", "2026-12-01");
   assert.equal(r.pending, 0);
   assert.equal(r.unread, 0);
   assert.equal(r.now.store.sales, 120, "Nov 24 and Dec 1");
@@ -260,16 +265,106 @@ test("a long stretch is read a few days at a time, newest first, then kept", asy
   assert.equal(calls.length, 0, "nothing to read again");
 });
 
-test("the schedule reads ahead, so the Sales tab is ready", async () => {
+const cronAt = async (iso) => {
   const waiting = [];
-  await worker.scheduled({}, env, { waitUntil: (p) => waiting.push(p) });
+  await worker.scheduled({ scheduledTime: Date.parse(iso) }, env, { waitUntil: (p) => waiting.push(p) });
   await Promise.all(waiting);
-  assert.ok(calls.some((c) => c.path.endsWith("/payments") && c.search.includes("createdTime<1796198400000")), "today");
+};
+const salesReads = () => calls.filter((c) => c.path.endsWith("/payments")).map((c) => c.search);
+const reads = (search, from, to) => search.includes(`createdTime>=${startOfDay(from)}`) && search.includes(`createdTime<${startOfDay(addDays(to, 1))}`);
+
+test("the schedule takes turns: the Clover menu at the top of the hour, older sales a week at a time the other quarter hours", async () => {
+  await cronAt("2026-12-01T23:00:00Z");
+  assert.ok(calls.some((c) => c.path.endsWith("/items")), "the menu");
+  assert.deepEqual(salesReads(), [], "not sales");
+  calls = [];
+  await cronAt("2026-12-01T23:15:00Z");
+  await cronAt("2026-12-01T23:30:00Z");
+  assert.ok(!calls.some((c) => c.path.endsWith("/items")), "not the menu");
+  const [first, second, ...more] = salesReads();
+  assert.ok(reads(first, "2026-11-24", "2026-11-30"), `the week before today: ${first}`);
+  assert.ok(reads(second, "2026-11-17", "2026-11-23"), `then the week before that: ${second}`);
+  assert.deepEqual(more, []);
+  const s = await getSettings(env);
+  assert.equal(s.salesReadAhead.error, "");
+  assert.equal(s.salesReadAhead.reading, undefined, "finished");
+  assert.equal(s.salesReadAhead.pending, 400 - 14);
+
+  // The Sales tab then only reads today
   const owner = await login();
   calls = [];
   const [, r] = await sales(owner, "2026-11-25", "2026-12-01");
-  assert.equal(calls.filter((c) => c.path.startsWith("/v3/")).length, 0, "already read");
+  assert.equal(salesReads().length, 1);
+  assert.ok(reads(salesReads()[0], "2026-12-01", "2026-12-01"), "today");
+  assert.equal(r.pending, 0);
   assert.equal(r.now.store.sales, 80);
+
+  // At 10 p.m. the nightly email goes out instead
+  env.TEST_NOW = "2026-12-02T06:15:00Z";
+  calls = [];
+  await cronAt("2026-12-02T06:15:00Z");
+  assert.equal(sent.filter((m) => /in sales$/.test(m.subject)).length, 1);
+  assert.ok(!calls.some((c) => c.path.endsWith("/items")));
+  assert.ok(salesReads().every((x) => reads(x, "2026-12-01", "2026-12-01")), "only the day for the email");
+});
+
+test("after a run Cloudflare stopped part way, the schedule reads fewer days at a time, then more again; so does the Sales tab", async () => {
+  await setSetting(env, "salesReadAhead", { at: "2026-12-01T22:45:00.000Z", size: 7, reading: true }); // stopped reading a week
+  await cronAt("2026-12-01T23:15:00Z");
+  assert.ok(reads(salesReads()[0], "2026-11-28", "2026-11-30"), "three days");
+  assert.equal((await getSettings(env)).salesReadAhead.size, 3);
+  calls = [];
+  await cronAt("2026-12-01T23:30:00Z");
+  assert.ok(reads(salesReads()[0], "2026-11-24", "2026-11-27"), "four days");
+  const s = (await getSettings(env)).salesReadAhead;
+  assert.equal(s.size, 4);
+  assert.equal(s.pending, 400 - 7);
+  const owner = await login();
+  calls = [];
+  const [, r] = await sales(owner, "2026-11-01", "2026-11-23");
+  assert.ok(reads(salesReads()[0], "2026-11-20", "2026-11-23"), "four days");
+  assert.equal(salesReads().length, 1);
+  assert.ok(r.pending > 0);
+});
+
+test("Clover's \"too many requests\" is waited out; a stretch Clover can't send is narrowed down to the day, and the days after it still read", async () => {
+  // Clover turns the first read of checks away once, then answers
+  let tooMany = 1;
+  clover.fail = (u, rest) => (rest === "/orders" && tooMany-- > 0 ? new Response("{}", { status: 429, headers: { "Retry-After": "0" } }) : null);
+  const owner = await login();
+  const [, a] = await sales(owner, "2026-12-01", "2026-12-01");
+  assert.equal(a.error, "");
+  assert.equal(a.now.store.sales, 80);
+  assert.equal(calls.filter((c) => c.path.endsWith("/orders")).length, 3, "turned away, asked again a second later, and last week's");
+  // Busy twice in a row: the app says so, and asks no more this time
+  clover.fail = (u, rest) => (rest === "/orders" ? new Response("{}", { status: 429 }) : null);
+  env.TEST_NOW = "2026-12-01T23:03:00Z"; // today is read again
+  calls = [];
+  const [, busy] = await sales(owner, "2026-12-01", "2026-12-01");
+  assert.equal(busy.error, "Clover's in-store sales couldn't be read just now.");
+  assert.equal(calls.filter((c) => c.path.endsWith("/orders")).length, 2);
+
+  // Clover can't send anything that includes Nov 20
+  const bad = startOfDay("2026-11-20");
+  clover.fail = (u) => {
+    const f = u.searchParams.getAll("filter").map((x) => Number(/\d+$/.exec(x)[0]));
+    return f[0] <= bad && bad < f[1] ? new Response(JSON.stringify({ message: "Internal error" }), { status: 500 }) : null;
+  };
+  let r, rounds = 0;
+  do [, r] = await sales(owner, "2026-11-18", "2026-11-24"); while (!r.error && r.pending > 0 && rounds++ < 20);
+  assert.equal(r.error, "Clover's in-store sales couldn't be read just now.");
+  const read = Object.fromEntries(r.days.map((d) => [d.date, d.read]));
+  assert.deepEqual(read, { "2026-11-18": false, "2026-11-19": false, "2026-11-20": false, "2026-11-21": true, "2026-11-22": true, "2026-11-23": true, "2026-11-24": true });
+  assert.equal(r.now.store.sales, 40, "Nov 24's check");
+  const s = await getSettings(env);
+  assert.deepEqual(s.salesReadError.days, ["2026-11-20"]);
+  assert.match(s.salesReadError.error, /Clover 500: Internal error/);
+  // Once Clover can send it, the rest is read
+  clover.fail = null;
+  rounds = 0;
+  do [, r] = await sales(owner, "2026-11-18", "2026-11-24"); while (r.pending > 0 && rounds++ < 20);
+  assert.equal(r.error, "");
+  assert.ok(r.days.every((d) => d.read));
 });
 
 test("without Clover, or when Clover refuses, the online numbers still show", async () => {

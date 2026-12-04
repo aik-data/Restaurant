@@ -111,7 +111,7 @@ export default function WebsiteMenu({ token, onSignedOut }: { token: string; onS
     <>
       <Card
         title="Prices from Clover"
-        hint="Link each website price to its item in Clover once. With this on, the website charges Clover's price, so a price changed in Clover shows on the website within 15 minutes."
+        hint="Link each website price to its item in Clover once. With this on, the website charges Clover's price, so a price changed in Clover shows on the website within the hour (or right away with Refresh from Clover)."
       >
         {!data.ready && <p className="m-0 mb-3 rounded-lg bg-tomato/10 px-3.5 py-3 text-[0.92rem] text-ink">The Clover merchant ID and API token aren't saved in Cloudflare yet, so the menu can't be read from Clover.</p>}
         <div className="flex flex-wrap items-center justify-between gap-3">

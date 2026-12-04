@@ -154,10 +154,13 @@ export function nameScore(a, b) {
   return (2 * shared) / (x.length + y.length);
 }
 
+/** A name as sameName() compares it: "Add Chicken!" -> "chicken" */
+export const bareName = (s) => normName(s).replace(/^add /, "");
+
 /** Exactly the same name, ignoring case, punctuation, accents and a leading "Add" */
 export function sameName(slot, name) {
-  const n = normName(name).replace(/^add /, "");
-  return slot.names.some((s) => normName(s).replace(/^add /, "") === n);
+  const n = bareName(name);
+  return slot.names.some((s) => bareName(s) === n);
 }
 
 /**
