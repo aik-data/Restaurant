@@ -1,5 +1,5 @@
 /* Step 2 of the catering order: pick a package, then build it (dishes, boxes, upgrades). */
-import { type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { IconCheck } from "@tabler/icons-react";
 import { D, type Choice } from "@/lib/data";
@@ -18,6 +18,13 @@ export const checkboxClass = "size-[18px] border-ink/40 bg-white data-[state=che
 
 export default function PackagePicker({ o, incomplete, onChoose }: { o: CateringOrder; incomplete: Set<string>; onChoose: (id: string) => void }) {
   const { pkg, packageId, picks, upgrades, boxes, billed, boxCount } = o;
+  // Boxed lunches: one box per guest, so the boxes stop at the guest count (or the package minimum)
+  const boxesLeft = billed - boxCount;
+  const [boxNote, setBoxNote] = useState("");
+  const fullNote = () =>
+    setBoxNote(pkg && o.r.guests < pkg.min
+      ? `That's all ${billed} boxes (the ${pkg.name} minimum is ${pkg.min}). To add more, raise the number of guests.`
+      : `That's all ${billed} boxes, one per guest. To add this one, take one off another box or raise the number of guests.`);
   const options = [{ id: "", name: "No package", note: "Trays and extras only" }, ...D.packages.map((p) => ({ id: p.id, name: p.name, note: `${money(p.perPerson)}/person · min ${p.min}` }))];
 
   return (
@@ -51,14 +58,28 @@ export default function PackagePicker({ o, incomplete, onChoose }: { o: Catering
               <p className="mb-5 font-display text-[1.7rem] font-light">Build your {pkg.name}</p>
 
               {pkg.boxed && (
-                <PickGroup group="boxes" title="How many of each box?" count={`${boxCount} of ${billed} boxes`} complete={billed > 0 && boxCount === billed} incomplete={incomplete.has("boxes")}>
+                <PickGroup group="boxes" title="How many of each box?" count={`${boxCount} of ${billed} boxes`} complete={billed > 0 && boxCount === billed} incomplete={incomplete.has("boxes") || boxesLeft < 0}>
                   <p className="-mt-1 mb-2 text-[0.88rem] text-ink-soft">One box per guest. Each box comes labeled.</p>
-                  {(pkg.boxOptions ?? []).map((b) => (
-                    <div key={b} className="flex items-center justify-between gap-4 border-t border-border py-2 text-[0.97rem]">
-                      <span>{b}</span>
-                      <Stepper label={`${b} boxes`} value={boxes[b] ?? 0} max={MAX_GUESTS} onChange={(v) => o.setBoxes((s) => ({ ...s, [b]: v }))} />
-                    </div>
-                  ))}
+                  {(pkg.boxOptions ?? []).map((b) => {
+                    const n = boxes[b] ?? 0;
+                    return (
+                      <div key={b} className="flex items-center justify-between gap-4 border-t border-border py-2 text-[0.97rem]">
+                        <span>{b}</span>
+                        <Stepper
+                          label={`${b} boxes`}
+                          value={n}
+                          max={Math.min(MAX_GUESTS, Math.max(n, n + boxesLeft))}
+                          onOverMax={fullNote}
+                          onChange={(v) => { o.setBoxes((s) => ({ ...s, [b]: v })); if (v < n) setBoxNote(""); }}
+                        />
+                      </div>
+                    );
+                  })}
+                  <p aria-live="polite" className={cn("m-0 text-[0.9rem] leading-snug font-medium text-tomato", (boxNote || boxesLeft < 0) && "mt-2")}>
+                    {boxesLeft < 0
+                      ? `That's ${boxCount} boxes, but the order is for ${billed}. Take ${-boxesLeft} off, or raise the number of guests.`
+                      : boxesLeft > 0 ? "" : boxNote}
+                  </p>
                 </PickGroup>
               )}
 

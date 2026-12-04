@@ -17,6 +17,8 @@
  *   campaigns       promo emails the owners sent from the kitchen app
  *   outbox          promo emails waiting to go out (thank-you offers a day after a first
  *                   order, campaigns), sent a few at a time by the Worker's schedule
+ *   checkouts       online orders waiting for the customer to pay on Clover's payment page
+ *                   (live mode): one becomes an order only once Clover confirms the payment
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -48,6 +50,13 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS outbox_by_campaign ON outbox (campaign_id)",
   // One thank-you offer per first order, however many times it's queued
   "CREATE UNIQUE INDEX IF NOT EXISTS outbox_one_thanks ON outbox (order_id) WHERE kind = 'thanks'",
+  // status: 'open' (on Clover's payment page), 'paying' (a payment notice is being handled),
+  // 'paid' (order_id is the order), 'cancelled' (the customer came back without paying),
+  // 'replaced' (they started again), 'expired' (not paid in time), 'failed' (Clover's page didn't open).
+  // order: what the order will be (the fields insertOrder takes, the tip's label, the specials box)
+  "CREATE TABLE IF NOT EXISTS checkouts (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, pickup_date TEXT NOT NULL, pickup_time TEXT NOT NULL, email TEXT NOT NULL, total REAL NOT NULL, promo_code TEXT, session_id TEXT, status TEXT NOT NULL DEFAULT 'open', order_json TEXT NOT NULL, order_id INTEGER, payment_id TEXT, note TEXT NOT NULL DEFAULT '')",
+  "CREATE INDEX IF NOT EXISTS checkouts_by_session ON checkouts (session_id)",
+  "CREATE INDEX IF NOT EXISTS checkouts_open ON checkouts (status, pickup_date)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there
@@ -61,6 +70,15 @@ const ADDED_COLUMNS = [
   "ALTER TABLE orders ADD COLUMN discount REAL NOT NULL DEFAULT 0",
   // The phone number's last 10 digits, to tell a first order from a returning customer's
   "ALTER TABLE orders ADD COLUMN phone_key TEXT",
+  // Paid online through Clover (live mode): the payment, what it came to, Clover's order,
+  // whether it printed, and the refund if the order was cancelled
+  "ALTER TABLE orders ADD COLUMN payment_id TEXT",
+  "ALTER TABLE orders ADD COLUMN paid REAL",
+  "ALTER TABLE orders ADD COLUMN clover_order_id TEXT",
+  "ALTER TABLE orders ADD COLUMN printed TEXT",
+  "ALTER TABLE orders ADD COLUMN refund_id TEXT",
+  "ALTER TABLE orders ADD COLUMN refund_error TEXT",
+  "ALTER TABLE orders ADD COLUMN pay_note TEXT",
 ];
 
 /** "(661) 555-0100" and "+1 661 555 0100" -> "6615550100" */
@@ -122,17 +140,110 @@ function readOrderRow(r) {
   try { items = JSON.parse(r.items); } catch { /* keep empty */ }
   const flag = (v) => (v == null ? null : !!v);
   const { phone_key: _k, ...row } = r;
-  return { ...row, number: orderNumber(r.id), items, test: !!r.test, asap: !!r.asap, discount: Number(r.discount) || 0, promo_code: r.promo_code || null, emailed: flag(r.emailed), confirmation_sent: flag(r.confirmation_sent) };
+  return {
+    ...row, number: orderNumber(r.id), items, test: !!r.test, asap: !!r.asap, discount: Number(r.discount) || 0, promo_code: r.promo_code || null,
+    emailed: flag(r.emailed), confirmation_sent: flag(r.confirmation_sent),
+    payment_id: r.payment_id || null, paid: r.paid == null ? null : Number(r.paid), clover_order_id: r.clover_order_id || null,
+    printed: r.printed || null, refund_id: r.refund_id || null, refund_error: r.refund_error || null, pay_note: r.pay_note || null,
+  };
 }
 
 /** Saves a pickup order; returns it with its id and number ("P-1047") */
 export async function insertOrder(env, o) {
   const d = await db(env);
   const res = await d.prepare(
-    "INSERT INTO orders (created_at, pickup_date, pickup_time, name, phone, email, items, subtotal, tax, tip, total, notes, status, test, asap, promo_code, discount, phone_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14, ?15, ?16, ?17)"
-  ).bind(nowIso(), o.pickup_date, o.pickup_time, o.name, o.phone, o.email, JSON.stringify(o.items), o.subtotal, o.tax, o.tip, o.total, o.notes || "", o.test ? 1 : 0, o.asap ? 1 : 0, o.promo_code || null, o.discount || 0, phoneKey(o.phone)).run();
+    "INSERT INTO orders (created_at, pickup_date, pickup_time, name, phone, email, items, subtotal, tax, tip, total, notes, status, test, asap, promo_code, discount, phone_key, checkout_id, payment_id, paid, clover_order_id, pay_note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"
+  ).bind(nowIso(), o.pickup_date, o.pickup_time, o.name, o.phone, o.email, JSON.stringify(o.items), o.subtotal, o.tax, o.tip, o.total, o.notes || "", o.test ? 1 : 0, o.asap ? 1 : 0, o.promo_code || null, o.discount || 0, phoneKey(o.phone),
+    o.checkout_id || null, o.payment_id || null, o.paid ?? null, o.clover_order_id || null, o.pay_note || null).run();
   const id = Number(res.meta.last_row_id);
-  return { ...o, discount: o.discount || 0, promo_code: o.promo_code || null, id, number: orderNumber(id), status: "new" };
+  return {
+    ...o, discount: o.discount || 0, promo_code: o.promo_code || null, id, number: orderNumber(id), status: "new",
+    payment_id: o.payment_id || null, paid: o.paid ?? null, clover_order_id: o.clover_order_id || null, printed: null, refund_id: null, refund_error: null, pay_note: o.pay_note || null,
+  };
+}
+
+// Order columns that change after the order is saved (Clover's part: printing, refunds)
+const ORDER_FIELDS = new Set(["clover_order_id", "printed", "refund_id", "refund_error", "pay_note"]);
+
+/** Notes Clover's part of an order. Never fails: the order is saved either way. */
+export async function setOrderFields(env, id, fields) {
+  const keys = Object.keys(fields).filter((k) => ORDER_FIELDS.has(k));
+  if (!keys.length) return;
+  try {
+    const d = await db(env);
+    await d.prepare(`UPDATE orders SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")} WHERE id = ?1`).bind(id, ...keys.map((k) => fields[k] ?? null)).run();
+  } catch (err) {
+    console.error("Couldn't note the order's Clover details:", err.message);
+  }
+}
+
+/** Payment ids of the website's own orders with pickup dates from..to, to tell them apart in Clover */
+export async function onlinePaymentIds(env, from, to) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT payment_id FROM orders WHERE payment_id IS NOT NULL AND pickup_date >= ?1 AND pickup_date <= ?2").bind(from, to).all();
+  return new Set(results.map((r) => r.payment_id));
+}
+
+/* ---------- orders waiting for payment (live mode) ---------- */
+
+// An unpaid checkout holds its pickup time this long; Clover's payment page itself lasts 15 minutes
+export const HOLD_MINUTES = 30;
+
+function readCheckout(r) {
+  if (!r) return null;
+  let order = {};
+  try { order = JSON.parse(r.order_json); } catch { /* keep empty */ }
+  const { order_json: _o, ...row } = r;
+  return { ...row, total: Number(r.total), order };
+}
+
+/** Saves an order that's waiting for payment; id is a long random key (it's also in the link back from Clover) */
+export async function insertCheckout(env, c, now) {
+  const d = await db(env);
+  await d.prepare("INSERT INTO checkouts (id, created_at, pickup_date, pickup_time, email, total, promo_code, status, order_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8)")
+    .bind(c.id, now.toISOString(), c.order.pickup_date, c.order.pickup_time, c.order.email.toLowerCase(), c.order.total, c.order.promo_code || null, JSON.stringify(c.order)).run();
+}
+
+export async function getCheckout(env, id) {
+  const d = await db(env);
+  return readCheckout(await d.prepare("SELECT * FROM checkouts WHERE id = ?1").bind(String(id)).first());
+}
+
+export async function checkoutBySession(env, sessionId) {
+  const d = await db(env);
+  return readCheckout(await d.prepare("SELECT * FROM checkouts WHERE session_id = ?1").bind(String(sessionId)).first());
+}
+
+export async function setCheckoutSession(env, id, sessionId) {
+  const d = await db(env);
+  await d.prepare("UPDATE checkouts SET session_id = ?2 WHERE id = ?1").bind(id, sessionId).run();
+}
+
+/**
+ * Moves a checkout from one status to another, only if it's still in one of `from`;
+ * true if this call did it (so two payment notices can't both make the order).
+ */
+export async function moveCheckout(env, id, from, to, extra = {}) {
+  const d = await db(env);
+  const marks = from.map((_, i) => `?${i + 6}`).join(", ");
+  const r = await d.prepare(`UPDATE checkouts SET status = ?2, order_id = COALESCE(?3, order_id), payment_id = COALESCE(?4, payment_id), note = COALESCE(?5, note) WHERE id = ?1 AND status IN (${marks})`)
+    .bind(id, to, extra.order_id ?? null, extra.payment_id ?? null, extra.note ?? null, ...from).run();
+  return Number(r.meta?.changes) === 1;
+}
+
+/** Open checkouts holding this promo code (the customer started again before paying) */
+export async function checkoutsHolding(env, code) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT * FROM checkouts WHERE promo_code = ?1 AND status = 'open'").bind(code).all();
+  return results.map(readCheckout);
+}
+
+/** Open checkouts older than the hold, which are given up on; returns them */
+export async function staleCheckouts(env, now) {
+  const d = await db(env);
+  const before = new Date(now.getTime() - HOLD_MINUTES * 60000).toISOString();
+  const { results } = await d.prepare("SELECT * FROM checkouts WHERE status = 'open' AND created_at < ?1 LIMIT 200").bind(before).all();
+  return results.map(readCheckout);
 }
 
 /** A day's pickup orders, earliest pickup first */
@@ -175,11 +286,17 @@ export async function setOrderStatus(env, id, status) {
   await d.prepare("UPDATE orders SET status = ?1 WHERE id = ?2").bind(status, id).run();
 }
 
-/** How many orders are already due at each pickup time on a date, { "17:15": 2 } */
-export async function slotCounts(env, date) {
+/**
+ * How many orders are already due at each pickup time on a date, { "17:15": 2 }, counting
+ * orders still on Clover's payment page (for HOLD_MINUTES), so a time can't fill up twice
+ */
+export async function slotCounts(env, date, now = new Date()) {
   const d = await db(env);
   if (!d) return {};
-  const { results } = await d.prepare("SELECT pickup_time AS t, COUNT(*) AS n FROM orders WHERE pickup_date = ?1 AND status != 'cancelled' GROUP BY pickup_time").bind(date).all();
+  const since = new Date(now.getTime() - HOLD_MINUTES * 60000).toISOString();
+  const { results } = await d.prepare(
+    "SELECT t, SUM(n) AS n FROM (SELECT pickup_time AS t, COUNT(*) AS n FROM orders WHERE pickup_date = ?1 AND status != 'cancelled' GROUP BY pickup_time UNION ALL SELECT pickup_time AS t, COUNT(*) AS n FROM checkouts WHERE pickup_date = ?1 AND status IN ('open', 'paying') AND created_at >= ?2 GROUP BY pickup_time) GROUP BY t"
+  ).bind(date, since).all();
   return Object.fromEntries(results.map((r) => [r.t, Number(r.n)]));
 }
 

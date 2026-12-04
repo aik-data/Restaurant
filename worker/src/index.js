@@ -44,7 +44,7 @@ import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, details
 import { liveStatus } from "./live.js";
 import { recentSends, recordSend, insertRequest } from "./store.js";
 import { notify, inBackground } from "./push.js";
-import { handlePickup } from "./pickup-orders.js";
+import { handlePickup, handleCheckout, handleCloverWebhook, expireCheckouts } from "./pickup-orders.js";
 import { handleKitchen } from "./kitchen.js";
 import { handlePromos, sendPromoEmails } from "./promos.js";
 
@@ -411,12 +411,17 @@ async function handleRequest(request, env, origin, ctx) {
 /*
  * Routes
  *   POST /           catering order or private event inquiry
- *   POST /pickup     online pickup order (pickup-orders.js)
+ *   POST /pickup     online pickup order (pickup-orders.js); in live mode it opens
+ *                    Clover's payment page, and the order waits for Clover's notice:
+ *   POST /clover/webhook  Clover's notice that a customer paid (clover.js, pickup-orders.js)
+ *   GET  /pickup/checkout, POST /pickup/checkout/cancel
+ *                    the page back from Clover: has the payment come through?
  *   GET  /status     what the kitchen app controls, for the website (live.js)
  *   POST /pickup/promo, /list/join, /list/confirm, /list/unsubscribe
  *                    promo codes at checkout and the email list (promos.js)
  *   /kitchen/...     the Perfetto Kitchen app (kitchen.js)
- * And every 15 minutes (wrangler.toml, [triggers]): promo emails that are due go out (promos.js).
+ * And every 15 minutes (wrangler.toml, [triggers]): promo emails that are due go out (promos.js),
+ * and orders nobody paid for give back their pickup times.
  */
 export default {
   async fetch(request, env, ctx) {
@@ -444,6 +449,8 @@ export default {
     // One-click unsubscribe: the email service (Gmail, Yahoo) posts it from its own servers, with
     // no website behind it. The signed link is the permission, so it doesn't need a listed website.
     if (path === "/list/unsubscribe") return handlePromos(request, env, origin, path);
+    // Clover's payment notices come from Clover's servers; the signature and a check with Clover are the permission
+    if (path === "/clover/webhook") return handleCloverWebhook(request, env, ctx);
     if (!origin) return respond(403, { error: "Not allowed." }, "");
     const promos = await handlePromos(request, env, origin, path);
     if (promos) return promos;
@@ -451,15 +458,18 @@ export default {
       if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
       return handlePickup(request, env, origin, ctx);
     }
+    if (path === "/pickup/checkout" || path === "/pickup/checkout/cancel") return handleCheckout(request, env, origin, path);
     if (path.startsWith("/kitchen/")) return handleKitchen(request, env, origin, path, ctx);
     if (path !== "/") return respond(404, { error: "Not found" }, origin);
     if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
     return handleRequest(request, env, origin, ctx);
   },
 
-  // Every 15 minutes: promo emails that are due (thank-you offers, scheduled promo emails)
+  // Every 15 minutes: promo emails that are due (thank-you offers, scheduled promo emails),
+  // and unpaid checkouts that ran out
   async scheduled(event, env, ctx) {
     ctx.waitUntil(sendPromoEmails(env).catch((err) => console.error("Promo emails failed:", err.message)));
+    ctx.waitUntil(expireCheckouts(env).catch((err) => console.error("Expiring unpaid checkouts failed:", err.message)));
   },
 };
 

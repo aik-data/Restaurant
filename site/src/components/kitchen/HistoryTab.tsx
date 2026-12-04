@@ -10,9 +10,9 @@ import { IconChevronDown, IconDownload, IconLoader2, IconSearch } from "@tabler/
 import { addDays, optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { fetchHistory, SignedOut, type History, type FullOrder as Order } from "./api";
+import { fetchHistory, SignedOut, type History, type StoreSales, type FullOrder as Order } from "./api";
 import { Btn, Card, fieldClass, Label, shortDate } from "./ui";
-import { EmailFlags } from "./Tonight";
+import { EmailFlags, PayFlags } from "./Tonight";
 
 type Range = { id: string; label: string; from: string; to: string };
 
@@ -127,6 +127,8 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
             {data.more && " Showing the newest 3,000 orders: choose fewer days to see them all."}
           </p>
 
+          {data.store && <InStore s={data.store} />}
+
           {data.dishes.length > 0 && (
             <Card title="Most ordered">
               <ol className="m-0 grid list-none gap-1 p-0">
@@ -156,6 +158,37 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
         </>
       )}
     </div>
+  );
+}
+
+/** The website's paid orders next to what Clover took at the restaurant */
+function InStore({ s }: { s: NonNullable<StoreSales> }) {
+  const row = (label: string, value: string, strong = false) => (
+    <div className={cn("flex justify-between gap-3 py-1", strong && "mt-1 border-t border-ink/10 pt-2 font-semibold text-ink")}>
+      <dt className="m-0">{label}</dt><dd className="m-0 tabular-nums">{value}</dd>
+    </div>
+  );
+  return (
+    <Card title="In store and online">
+      <dl className="m-0 text-[0.95rem] text-ink-soft">
+        {row(`Online, paid (${s.online.orders} order${s.online.orders === 1 ? "" : "s"})`, cash(s.online.total))}
+        {s.clover && (
+          <>
+            {row(`In store, Clover (${s.clover.payments} payment${s.clover.payments === 1 ? "" : "s"})`, cash(s.clover.total))}
+            <div className="pl-4 text-[0.88rem]">
+              {row("Sales", cash(s.clover.sales))}
+              {row("Tax", cash(s.clover.tax))}
+              {row("Tips", cash(s.clover.tips))}
+              {s.clover.refunds > 0 && row("Refunds", "−" + cash(s.clover.refunds))}
+            </div>
+            {row("Combined", cash(s.combined ?? 0), true)}
+          </>
+        )}
+      </dl>
+      {s.error && <p className="mt-2 mb-0 text-[0.88rem] text-ink-soft">{s.error}</p>}
+      {s.clover?.partial && <p className="mt-2 mb-0 text-[0.88rem] text-ink-soft">Clover had more payments than this adds up: choose fewer days.</p>}
+      {s.clover && <p className="mt-2 mb-0 text-[0.84rem] text-ink-soft">In store is everything Clover took at the restaurant (cards and cash), less refunds, leaving out the website's orders. Test orders aren't counted.</p>}
+    </Card>
   );
 }
 
@@ -202,7 +235,7 @@ function PastOrder({ o }: { o: Order }) {
             {o.asap ? "ASAP ~" : ""}{timeLabel(toMinutes(o.pickup_time))} · {o.name}
           </p>
           <p className="m-0 text-[0.84rem] text-ink-soft">
-            {o.number}{o.test ? " · TEST" : ""}{cancelled ? " · cancelled" : ""} · <a className="underline-offset-2 hover:underline" href={"tel:" + o.phone.replace(/[^\d+]/g, "")}>{o.phone}</a>
+            {o.number}{o.test ? " · TEST" : ""}{cancelled ? (o.refund_id ? " · cancelled and refunded" : " · cancelled") : ""} · <a className="underline-offset-2 hover:underline" href={"tel:" + o.phone.replace(/[^\d+]/g, "")}>{o.phone}</a>
           </p>
         </div>
         <strong className={cn("text-ink tabular-nums", cancelled && "text-ink-soft line-through")}>{cash(o.total)}</strong>
@@ -214,6 +247,7 @@ function PastOrder({ o }: { o: Order }) {
       </ul>
       {o.notes && <p className="mt-1 mb-0 text-[0.88rem] text-ink-soft">Note: {o.notes}</p>}
       <EmailFlags emailed={o.emailed} confirmation={o.confirmation_sent} />
+      <PayFlags o={o} />
       <button type="button" aria-expanded={ticket} onClick={() => setTicket((t) => !t)} className="mt-1 min-h-9 cursor-pointer text-[0.86rem] text-ink-soft underline underline-offset-2">
         {ticket ? "Hide ticket" : "Ticket"}
       </button>

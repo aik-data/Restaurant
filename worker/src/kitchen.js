@@ -22,7 +22,9 @@
  *   POST /kitchen/login   { pin, name, unlock? } -> { token, name, role, expires }
  *   GET  /kitchen/state                     -> everything the app shows
  *   POST /kitchen/action  { action, ... }   -> the new state
- *   GET  /kitchen/history?from&to&q         -> past pickup orders with daily totals (owner)
+ *   GET  /kitchen/history?from&to&q         -> past pickup orders with daily totals, and
+ *                                              in-store sales from Clover (owner)
+ *   GET  /kitchen/clover                    -> are the Clover keys saved, and do they work? (owner)
  *   GET  /kitchen/customers?q&filter        -> customers and the email list (owner, promos.js)
  *   GET  /kitchen/customer?id               -> one customer's orders, codes and emails (owner)
  *   GET  /kitchen/promos?q                  -> the thank-you offer, promo emails and codes (owner)
@@ -34,9 +36,10 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, pickupMenu, pickupSlots, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, ownerSoldOut, tonightSoldOut } from "./live.js";
-import { getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet } from "./store.js";
+import { getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, onlinePaymentIds, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet } from "./store.js";
 import { notify, readSubscription, vapidKeys } from "./push.js";
-import { clean, oneLine, respond, nowFor, readJson, isDate } from "./shared.js";
+import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shared.js";
+import { refundPayment, storeSales, checkClover } from "./clover.js";
 import { ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 
@@ -103,7 +106,7 @@ async function checkPass(env, request) {
 
 /** An order as kitchen staff see it: what to cook and who it's for, no money and no email address */
 function forKitchen(o) {
-  const { subtotal, tax, tip, total, email, discount, promo_code, ...rest } = o;
+  const { subtotal, tax, tip, total, email, discount, promo_code, payment_id, paid, clover_order_id, refund_id, refund_error, pay_note, ...rest } = o;
   return {
     ...rest,
     items: (o.items || []).map(({ price, amount, ...l }) => (l.addOns ? { ...l, addOns: l.addOns.map(({ price: _p, ...a }) => a) } : l)),
@@ -304,11 +307,26 @@ async function apply(env, { who, role }, a, today) {
       if (!order) refuse("That order wasn't found.");
       if (role !== "owner" && order.status === "cancelled") throw new NotAllowed("Only the owners can bring back a cancelled order.");
       if (!["new", "ready", "picked_up", "cancelled"].includes(a.status)) refuse("Unknown order status.");
+      if (order.refund_id && a.status !== "cancelled") refuse(`${order.number} was refunded, so it can't be brought back. If the customer still wants it, take the order by phone.`);
+      // Cancelling an order paid online refunds the card through Clover
+      let refunded = "";
+      if (a.status === "cancelled" && order.status !== "cancelled" && order.payment_id && !order.refund_id) {
+        const r = await refundPayment(env, { paymentId: order.payment_id, cloverOrderId: order.clover_order_id, key: `refund-${order.payment_id}` });
+        const amount = money(order.paid ?? order.total);
+        if (r.ok) {
+          await setOrderFields(env, order.id, { refund_id: r.id || "refunded", refund_error: null });
+          refunded = ` and refunded ${amount} to the customer's card`;
+        } else {
+          console.error(`Refund of ${order.number} failed:`, r.error);
+          await setOrderFields(env, order.id, { refund_error: r.error.slice(0, 300) });
+          refunded = `. The ${amount} refund didn't go through, so refund it on the Clover device (Transactions)`;
+        }
+      }
       await setOrderStatus(env, order.id, a.status);
       // A cancelled order gives its promo code back; bringing it back uses the code again
       if ((a.status === "cancelled") !== (order.status === "cancelled")) await promoForCancelled(env, order, a.status === "cancelled", nowFor(env));
       const words = { new: "back to new", ready: order.status === "new" ? "ready" : "back to ready", picked_up: "picked up", cancelled: "cancelled" };
-      return log(`Marked ${order.number} ${words[a.status] || a.status}`);
+      return log(`Marked ${order.number} ${words[a.status] || a.status}${refunded}`);
     }
     case "staffPin": {
       const pin = String(a.pin ?? "").trim();
@@ -368,6 +386,7 @@ async function history(env, url, today) {
   const list = orders.filter(matches);
 
   const blank = () => ({ orders: 0, subtotal: 0, discount: 0, tax: 0, tip: 0, total: 0 });
+  const paidOnline = blank();
   const add = (t, o) => { t.orders++; t.subtotal += cents(o.subtotal); t.discount += cents(o.discount || 0); t.tax += cents(o.tax); t.tip += cents(o.tip); t.total += cents(o.total); };
   const asDollars = (t) => ({ ...t, subtotal: t.subtotal / 100, discount: t.discount / 100, tax: t.tax / 100, tip: t.tip / 100, total: t.total / 100 });
   const all = blank();
@@ -377,6 +396,7 @@ async function history(env, url, today) {
   for (const o of list) {
     if (o.status === "cancelled") { cancelled++; continue; }
     if (o.test) test++;
+    else add(paidOnline, o);
     add(all, o);
     if (!byDay.has(o.pickup_date)) byDay.set(o.pickup_date, { date: o.pickup_date, ...blank() });
     add(byDay.get(o.pickup_date), o);
@@ -389,12 +409,27 @@ async function history(env, url, today) {
   }
   return {
     from, to, q,
+    store: q ? null : await inStore(env, from, to, paidOnline),
     orders: list.map((o) => ({ ...o, ticket: ticketLines(o) })),
     more,
     days: [...byDay.values()].map(asDollars),
     totals: { ...asDollars(all), cancelled, test },
     dishes: [...dishes.values()].sort((a, b) => b.qty - a.qty || b.amount - a.amount).slice(0, 10).map((d) => ({ ...d, amount: d.amount / 100 })),
   };
+}
+
+/** Clover's in-store sales for the same dates, next to the website's (up to 3 months at a time) */
+async function inStore(env, from, to, online) {
+  if (!env.CLOVER_API_TOKEN || !env.CLOVER_MERCHANT_ID) return null;
+  const web = { orders: online.orders, total: online.total / 100 };
+  if ((Date.parse(to) - Date.parse(from)) / 864e5 > 92) return { online: web, error: "Clover's in-store sales show for up to 3 months at a time." };
+  try {
+    const shop = await storeSales(env, from, to, await onlinePaymentIds(env, addDays(from, -1), addDays(to, 1)));
+    return { online: web, clover: shop, combined: Math.round(online.total + shop.total * 100) / 100 };
+  } catch (err) {
+    console.error("Couldn't read sales from Clover:", err.message);
+    return { online: web, error: err.status === 401 || err.status === 403 ? "Clover didn't accept the merchant API token, so in-store sales can't show." : "Clover's in-store sales couldn't be read just now." };
+  }
 }
 
 /* ---------- routes ---------- */
@@ -430,6 +465,11 @@ export async function handleKitchen(request, env, origin, path, ctx) {
   const who = user.who;
 
   if (path === "/kitchen/state" && request.method === "GET") return respond(200, await state(env, user), origin);
+
+  if (path === "/kitchen/clover" && request.method === "GET") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can see the Clover settings." }, origin);
+    return respond(200, { mode: env.PICKUP_MODE === "live" ? "live" : "test", ...(await checkClover(env, DATA.pickup.taxRate)) }, origin);
+  }
 
   if (path === "/kitchen/history" && request.method === "GET") {
     if (user.role !== "owner") return respond(403, { error: "Only the owners can see sales." }, origin);

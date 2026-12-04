@@ -1,11 +1,12 @@
 /*
  * Settings (owners only): the notice above the home page headline, the staff
- * PIN, who changed what (activity log), and this phone's sign-in.
+ * PIN, card payments (Clover), who changed what (activity log), and this
+ * phone's sign-in.
  */
 import { useEffect, useState, type FormEvent } from "react";
-import { IconAlertTriangle, IconArrowRight, IconDeviceMobile, IconLock, IconLogout } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowRight, IconCircleCheck, IconCircleX, IconDeviceMobile, IconLoader2, IconLock, IconLogout } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import type { State } from "./api";
+import { checkClover, SignedOut, type CloverCheck, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, fieldClass, Label, shortDate } from "./ui";
 
@@ -22,11 +23,14 @@ const MAX = 90;
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut }: { state: State; run: Run; busy: boolean; who: string; unlocked: boolean; onSignOut: () => void }) {
+export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut, token, onSignedOut }: {
+  state: State; run: Run; busy: boolean; who: string; unlocked: boolean; onSignOut: () => void; token: string; onSignedOut: (why: string) => void;
+}) {
   return (
     <div className="grid gap-4">
       <Notice state={state} run={run} busy={busy} />
       <StaffAccess state={state} run={run} busy={busy} />
+      <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
 
       <Card title="Recent changes" hint="Every change made in this app, newest first.">
         {state.log.length ? (
@@ -68,6 +72,59 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut 
  * prices, upcoming catering) once there's an owner PIN. Changing the staff
  * PIN signs every kitchen device out.
  */
+/** Card payments: are the Clover keys saved in Cloudflare, and do they work? */
+function Payments({ token, live, onSignedOut }: { token: string; live: boolean; onSignedOut: (why: string) => void }) {
+  const [res, setRes] = useState<CloverCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [err, setErr] = useState("");
+  const check = async () => {
+    setChecking(true);
+    setErr("");
+    try {
+      setRes(await checkClover(token));
+    } catch (e) {
+      if (e instanceof SignedOut) onSignedOut(e.message);
+      else setErr(e instanceof Error && e.message ? e.message : "Couldn't check just now. Try again.");
+    } finally {
+      setChecking(false);
+    }
+  };
+  const line = (ok: boolean, text: string) => (
+    <li className="flex items-start gap-2 py-1">
+      {ok ? <IconCircleCheck size={20} stroke={1.75} className="mt-px shrink-0 text-[#2F7A47]" aria-label="Working" /> : <IconCircleX size={20} stroke={1.75} className="mt-px shrink-0 text-tomato" aria-label="Not working" />}
+      <span>{text}</span>
+    </li>
+  );
+  return (
+    <Card
+      title="Card payments (Clover)"
+      hint={live
+        ? "Online orders are paid on Clover's secure page before they reach the kitchen. Cancelling a paid order refunds the card."
+        : "Online ordering is in test mode: orders come in marked TEST and no card is charged."}
+    >
+      <Btn kind="light" disabled={checking} onClick={check}>
+        {checking && <IconLoader2 className="animate-spin" size={18} />} Check the Clover connection
+      </Btn>
+      {err && <p role="alert" className="mt-3 mb-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
+      {res && (
+        <div role="status" className="mt-3">
+          <ul className="m-0 list-none p-0 text-[0.95rem] text-ink">
+            {line(!!res.merchant, res.merchant ? `Connected to ${res.merchant}` : "Not connected to the Clover account")}
+            {line(!!res.tax, res.tax ? `Tax rate: ${res.tax}` : "The 8.25% tax rate wasn't found")}
+            {line(res.payments === "ok", res.payments === "ok" ? "The payment page opens (nothing was charged)" : "The payment page didn't open")}
+            {line(res.webhookSecret, res.webhookSecret ? "Payment notices are signed" : "The payment notice secret isn't saved yet")}
+          </ul>
+          {res.problems.length > 0 && (
+            <ul className="mt-2 mb-0 list-disc pl-5 text-[0.9rem] text-ink-soft">
+              {res.problems.map((p) => <li key={p}>{p}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function StaffAccess({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
   const [pin, setPin] = useState("");
   if (!state.ownerPin) {

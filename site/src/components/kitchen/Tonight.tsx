@@ -245,6 +245,25 @@ export function EmailFlags({ emailed, confirmation }: { emailed?: boolean | null
   );
 }
 
+/** A paid order that didn't print in Clover, was charged a different amount, or was refunded */
+export function PayFlags({ o }: { o: Order }) {
+  const notes: string[] = [];
+  if (o.printed && o.printed !== "sent") notes.push("It didn't print on the Clover printer: use Ticket, then Print.");
+  if (o.pay_note) notes.push(o.pay_note);
+  if (o.status === "cancelled" && o.refund_error) notes.push("The refund didn't go through. Refund it on the Clover device (Transactions).");
+  return (
+    <>
+      {notes.length > 0 && (
+        <p className="mt-2 mb-0 flex gap-2 rounded-lg bg-tomato/10 px-3 py-2 text-[0.9rem] leading-snug text-ink">
+          <IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-tomato" aria-hidden="true" />
+          <span>{notes.join(" ")}</span>
+        </p>
+      )}
+      {o.status === "cancelled" && o.refund_id && <p className="mt-2 mb-0 text-[0.9rem] text-ink-soft">Refunded to the customer's card.</p>}
+    </>
+  );
+}
+
 function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean; run: Run; busy: boolean; onPrint: (lines: string[]) => void }) {
   const [ticket, setTicket] = useState(false);
   const st = STATUS[o.status];
@@ -278,6 +297,7 @@ function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean;
       </ul>
       {o.notes && <p className="mt-2 mb-0 rounded-lg bg-gold/18 px-3 py-2 text-[0.95rem] text-ink"><strong>Note:</strong> {o.notes}</p>}
       <EmailFlags emailed={o.emailed} confirmation={o.confirmation_sent} />
+      <PayFlags o={o} />
       <p className="mt-3 mb-0 flex justify-between border-t border-ink/10 pt-2 text-[0.95rem] text-ink-soft">
         <span>{o.test ? "Test: not charged" : <><strong className="font-semibold text-[#2F7A47]">Paid online</strong>{!owner && " · nothing to collect"}</>}{(o.tip ?? 0) > 0 ? ` · tip ${cash(o.tip!)}` : ""}</span>
         {o.total != null && <strong className="text-ink tabular-nums">{cash(o.total)}</strong>}
@@ -295,7 +315,7 @@ function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean;
           <div className="mt-2 flex flex-wrap justify-between gap-2">
             <Btn kind="light" onClick={() => onPrint(o.ticket)}><IconPrinter size={18} stroke={1.6} /> Print</Btn>
             {owner && o.status !== "cancelled" && o.status !== "picked_up" && (
-              <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Cancel order ${o.number} for ${o.name}? Call the customer to let them know.`)) set("cancelled"); }}>Cancel order</Btn>
+              <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(o.payment_id ? `Cancel order ${o.number} for ${o.name} and refund ${cash(o.paid ?? o.total ?? 0)} to their card? Call the customer to let them know.` : `Cancel order ${o.number} for ${o.name}? Call the customer to let them know.`)) set("cancelled"); }}>{o.payment_id ? "Cancel and refund" : "Cancel order"}</Btn>
             )}
           </div>
         </div>

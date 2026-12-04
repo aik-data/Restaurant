@@ -123,3 +123,45 @@ test("trays-only order, and dates too soon are refused", async ({ page }) => {
   const mail = await sentEmails();
   expect(mail[0].text).toContain("Bolognese Lasagna");
 });
+
+test("boxed lunches: no more boxes than guests, and trying to add one more says why", async ({ page }) => {
+  await page.goto("order.html?package=boxed");
+  await expect(page.locator("#pkg-boxed")).toHaveAttribute("aria-checked", "true");
+  const group = page.locator('[data-group="boxes"]');
+  const more = (box: string) => page.getByRole("button", { name: `More: ${box} boxes` });
+  const count = (box: string) => page.getByRole("spinbutton", { name: `${box} boxes` });
+
+  // Fewer guests than the package minimum (8): up to 8 boxes
+  await page.locator("#f-guests").fill("6");
+  await count("Fettuccine Alfredo").fill("8");
+  await expect(group).toContainText("8 of 8 boxes");
+  await more("Pasta Bolognese").click();
+  await expect(count("Pasta Bolognese")).toHaveValue("0");
+  await expect(group).toContainText("That's all 8 boxes (the Boxed Lunches minimum is 8). To add more, raise the number of guests.");
+
+  // 10 guests: room for 2 more, then the note again
+  await page.locator("#f-guests").fill("10");
+  await expect(group).toContainText("8 of 10 boxes");
+  await expect(group).not.toContainText("That's all");
+  await more("Pasta Bolognese").click();
+  await more("Pasta Bolognese").click();
+  await expect(group).toContainText("10 of 10 boxes");
+  await more("Pasta Bolognese").click();
+  await more("Fettuccine Alfredo").click();
+  await expect(count("Pasta Bolognese")).toHaveValue("2");
+  await expect(count("Fettuccine Alfredo")).toHaveValue("8");
+  await expect(group).toContainText("That's all 10 boxes, one per guest.");
+  // Typing a bigger number stops at what's left
+  await count("Veggie Lasagna").fill("5");
+  await expect(count("Veggie Lasagna")).toHaveValue("0");
+  // Taking one off clears the note
+  await page.getByRole("button", { name: "Fewer: Fettuccine Alfredo boxes" }).click();
+  await expect(group).toContainText("9 of 10 boxes");
+  await expect(group).not.toContainText("That's all");
+
+  // Fewer guests than boxes already chosen: it says how many to take off
+  await page.locator("#f-guests").fill("8");
+  await expect(group).toContainText("9 of 8 boxes");
+  await expect(group).toContainText("That's 9 boxes, but the order is for 8. Take 1 off, or raise the number of guests.");
+  await expect(group).toHaveClass(/border-l-tomato/);
+});

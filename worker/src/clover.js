@@ -1,0 +1,346 @@
+/*
+ * Clover: card payments for online pickup orders, and the restaurant's in-store sales.
+ * ------------------------------------------------------------
+ * Secrets, set in the Cloudflare dashboard (perfetto-catering → Settings →
+ * Variables and Secrets), never in this repo:
+ *   CLOVER_MERCHANT_ID     the restaurant's Clover merchant ID
+ *   CLOVER_ECOMM_KEY       the private Ecommerce API token ("Hosted Checkout" type):
+ *                          opens Clover's payment page and refunds a payment
+ *   CLOVER_API_TOKEN       a merchant API token: reads the tax rate and payments,
+ *                          names the order in Clover and prints it
+ *   CLOVER_WEBHOOK_SECRET  the signing secret from Clover's Hosted Checkout settings,
+ *                          which proves a payment notice came from Clover
+ *
+ * How a payment goes (pickup-orders.js):
+ *   1. "Place order" asks Clover for a payment page (Hosted Checkout) with the
+ *      dishes, the 8.25% tax and the tip; the customer pays there.
+ *   2. Clover posts a payment notice to /clover/webhook. The Worker checks its
+ *      signature and asks Clover about the payment itself, and only then saves
+ *      the order, emails it and prints it on the restaurant's order printer.
+ *   3. Cancelling a paid order in the kitchen app refunds it.
+ *
+ * Clover's addresses (CLOVER_API_BASE and CLOVER_ECOMM_BASE are only set by the tests).
+ * Docs: docs.clover.com → Hosted Checkout, Ecommerce refunds, Print orders with the REST API.
+ */
+import { TIME_ZONE } from "./shared.js";
+import { optionsText } from "../../site/src/lib/pickup.js";
+
+const api = (env) => env.CLOVER_API_BASE || "https://api.clover.com";
+const ecomm = (env) => env.CLOVER_ECOMM_BASE || "https://scl.clover.com";
+const AGENT = "PerfettoWebsite/1.0";
+
+/** Can the website take card payments? (The webhook secret is checked separately.) */
+export const cloverReady = (env) => !!(env.CLOVER_MERCHANT_ID && env.CLOVER_ECOMM_KEY && env.CLOVER_API_TOKEN);
+
+export class CloverError extends Error {
+  constructor(message, status = 0) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const cents = (n) => Math.round(Number(n || 0) * 100);
+
+/** Clover's error text, short enough for a log line or the owners' screen */
+async function errorText(res) {
+  const raw = await res.text().catch(() => "");
+  let msg = raw;
+  try {
+    const j = JSON.parse(raw);
+    msg = j?.error?.message || j?.message || j?.error?.code || (typeof j?.error === "string" ? j.error : "") || raw;
+  } catch { /* not JSON */ }
+  return `Clover ${res.status}${msg ? `: ${String(msg).replace(/\s+/g, " ").slice(0, 160)}` : ""}`;
+}
+
+/** The merchant API (orders, payments, tax rates, printing), with the merchant API token */
+async function rest(env, method, path, body) {
+  const res = await fetch(`${api(env)}/v3/merchants/${encodeURIComponent(env.CLOVER_MERCHANT_ID)}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${env.CLOVER_API_TOKEN}`, Accept: "application/json", "User-Agent": AGENT, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new CloverError(await errorText(res), res.status);
+  return res.status === 204 ? {} : res.json();
+}
+
+/* ---------- the tax rate ---------- */
+
+let taxCache = null; // { key, at, value }: Clover's tax rate, looked up once an hour
+export const _clearTaxCache = () => { taxCache = null; }; // for the tests
+
+/**
+ * Clover's own tax rate matching the website's (8.25%): Hosted Checkout needs its
+ * id on every taxed line. rate is a fraction (0.0825); Clover writes 8.25% as 825000.
+ */
+export async function taxRateFor(env, rate, now = Date.now()) {
+  const want = Math.round(rate * 1e7);
+  const key = `${env.CLOVER_MERCHANT_ID}:${want}`;
+  if (taxCache && taxCache.key === key && now - taxCache.at < 3600e3) return taxCache.value;
+  const list = (await rest(env, "GET", "/tax_rates?limit=100")).elements || [];
+  const same = list.filter((t) => Number(t.rate) === want && !t.deletedTime);
+  const t = same.find((x) => x.isDefault) || same[0];
+  if (!t) throw new CloverError(`Clover has no ${(rate * 100).toFixed(2).replace(/\.?0+$/, "")}% tax rate. Add it in Clover under Setup, Taxes & Fees.`);
+  const value = { id: t.id, name: t.name || "Sales tax", rate: want };
+  taxCache = { key, at: now, value };
+  return value;
+}
+
+/* ---------- the payment page ---------- */
+
+/**
+ * The order as Clover's payment page lists it. A promo discount comes off the dishes'
+ * prices (Hosted Checkout has no discount line), shared out by price, so the food adds
+ * up to exactly the discounted amount; the tax is worked out on that, as on the website.
+ * The tip is its own line, untaxed.
+ */
+export function checkoutLines(totals, tax) {
+  const sub = cents(totals.subtotal);
+  const off = Math.min(cents(totals.discount), sub);
+  const lines = totals.lines || totals.items; // pickupTotals' lines, or a saved order's items
+  const out = [];
+  let given = 0;
+  lines.forEach((l, i) => {
+    const amount = cents(l.amount);
+    const share = !off ? 0 : i === lines.length - 1 ? off - given : Math.min(amount, Math.round((off * amount) / sub));
+    given += share;
+    const pay = amount - share;
+    // Some of the dishes cost a cent more so the line adds up exactly
+    const each = Math.floor(pay / l.qty);
+    const extra = pay - each * l.qty;
+    const note = [optionsText(l), off ? "promo price" : ""].filter(Boolean).join(" · ").slice(0, 120);
+    const item = (price, qty) => ({ name: String(l.name).slice(0, 120), price, unitQty: qty, ...(note ? { note } : {}), taxRates: [{ id: tax.id, name: tax.name, rate: tax.rate }] });
+    if (extra) out.push(item(each + 1, extra));
+    if (l.qty - extra) out.push(item(each, l.qty - extra));
+  });
+  if (cents(totals.tip) > 0) out.push({ name: "Tip", price: cents(totals.tip), unitQty: 1, note: "Thank you!" });
+  return out;
+}
+
+/**
+ * Opens a Clover payment page for an order. Returns { href, sessionId, expires }.
+ * redirect: { success, failure, cancel } links back to the website.
+ */
+export async function createCheckout(env, { name, email, phone }, lineItems, redirect) {
+  const [first, ...rest] = String(name).trim().split(/\s+/);
+  const res = await fetch(`${api(env)}/invoicingcheckoutservice/v1/checkouts`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.CLOVER_ECOMM_KEY}`,
+      "X-Clover-Merchant-Id": env.CLOVER_MERCHANT_ID,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "User-Agent": AGENT,
+    },
+    body: JSON.stringify({
+      customer: { firstName: first.slice(0, 60), lastName: (rest.join(" ") || "-").slice(0, 60), email, phoneNumber: String(phone).replace(/\D/g, "").slice(-10) },
+      shoppingCart: { lineItems },
+      redirectUrls: redirect,
+    }),
+  });
+  if (!res.ok) throw new CloverError(await errorText(res), res.status);
+  const j = await res.json();
+  if (!j.href || !j.checkoutSessionId) throw new CloverError("Clover didn't send a payment page.");
+  return { href: j.href, sessionId: j.checkoutSessionId, expires: j.expirationTime || null };
+}
+
+/* ---------- payment notices ---------- */
+
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+async function hmacHex(keyBytes, text) {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
+}
+
+function sameText(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * Checks the Clover-Signature header ("t=1642599079,v1=<hex>"): an HMAC-SHA256 of
+ * "<t>.<raw body>" with the signing secret. The secret is used as written (and, in
+ * case Clover means it as base64, decoded too).
+ */
+export async function signatureOk(secret, header, raw) {
+  if (!secret || !header) return false;
+  const parts = Object.create(null);
+  const sigs = [];
+  for (const p of String(header).split(",")) {
+    const i = p.indexOf("=");
+    if (i < 0) continue;
+    const k = p.slice(0, i).trim(), v = p.slice(i + 1).trim();
+    if (k === "v1") sigs.push(v.toLowerCase());
+    else parts[k] = v;
+  }
+  if (!parts.t || !sigs.length) return false;
+  const text = `${parts.t}.${raw}`;
+  const keys = [new TextEncoder().encode(secret)];
+  if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(secret) && secret.length % 4 === 0) {
+    try { keys.push(Uint8Array.from(atob(secret.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))); } catch { /* not base64 */ }
+  }
+  for (const k of keys) {
+    const mac = await hmacHex(k, text);
+    if (sigs.some((s) => sameText(s, mac))) return true;
+  }
+  return false;
+}
+
+/**
+ * The notice's fields, whatever their capitals: { type, status, paymentId, sessionId, merchantId }.
+ * Clover's example: Type PAYMENT, Status APPROVED, Id (the payment), MerchantId, Data (the checkout session).
+ */
+export function readNotice(body) {
+  const get = (k) => {
+    for (const [key, v] of Object.entries(body || {})) if (key.toLowerCase() === k) return v == null ? "" : String(v);
+    return "";
+  };
+  return { type: get("type").toUpperCase(), status: get("status").toUpperCase(), paymentId: get("id"), sessionId: get("data"), merchantId: get("merchantid") };
+}
+
+/** A payment, with its Clover order, or null if Clover has no such payment */
+export async function getPayment(env, id) {
+  try {
+    return await rest(env, "GET", `/payments/${encodeURIComponent(id)}?expand=order`);
+  } catch (err) {
+    if (err.status === 404) return null;
+    throw err;
+  }
+}
+
+/** A payment that went through (not declined, voided or refunded away) */
+export const paymentWentThrough = (p) => !!p && !["FAIL", "VOIDED", "VOIDING", "VOID_REJECTED"].includes(String(p.result || "").toUpperCase());
+
+/** What the customer paid, in cents, tip included */
+export const paidCents = (p) => (Number(p?.amount) || 0) + (Number(p?.tipAmount) || 0);
+
+/* ---------- the order in Clover: its name and the printer ---------- */
+
+/** Names the Clover order (the order number, pickup time and customer show on its ticket) */
+export async function nameOrder(env, cloverOrderId, { title, note }) {
+  return rest(env, "POST", `/orders/${encodeURIComponent(cloverOrderId)}`, { title: title.slice(0, 127), note: note.slice(0, 500) });
+}
+
+/** Prints the order on the restaurant's order printer (set in Clover under Setup, Printers) */
+export async function printOrder(env, cloverOrderId) {
+  return rest(env, "POST", "/print_event", { orderRef: { id: cloverOrderId } });
+}
+
+/* ---------- refunds ---------- */
+
+/**
+ * Refunds a payment in full. Returns { ok: true, id } or { ok: false, error }.
+ * The same order is never refunded twice (Clover's Idempotency-Key). If Clover won't
+ * refund it as a charge, it's refunded through its order.
+ */
+export async function refundPayment(env, { paymentId, cloverOrderId, key }) {
+  const headers = { Authorization: `Bearer ${env.CLOVER_ECOMM_KEY}`, "Content-Type": "application/json", Accept: "application/json", "User-Agent": AGENT, "Idempotency-Key": key };
+  let error = "";
+  try {
+    const res = await fetch(`${ecomm(env)}/v1/refunds`, { method: "POST", headers, body: JSON.stringify({ charge: paymentId }) });
+    if (res.ok) {
+      const j = await res.json();
+      if (String(j.status || "").toLowerCase() !== "failed") return { ok: true, id: String(j.id || "") };
+      error = `Clover: ${j.failure_message || j.failure_code || "the refund failed"}`;
+    } else error = await errorText(res);
+    if (cloverOrderId) {
+      const res2 = await fetch(`${ecomm(env)}/v1/orders/${encodeURIComponent(cloverOrderId)}/returns`, { method: "POST", headers: { ...headers, "Idempotency-Key": key + "-order" }, body: "{}" });
+      if (res2.ok) {
+        const j = await res2.json();
+        return { ok: true, id: String(j.id || j.refund?.id || "") };
+      }
+      error += ` / ${await errorText(res2)}`;
+    }
+  } catch (err) {
+    error = error || `Couldn't reach Clover (${err.message})`;
+  }
+  return { ok: false, error };
+}
+
+/* ---------- in-store sales, for the Sales tab ---------- */
+
+/** Midnight at the start of a date in Tehachapi, as a timestamp */
+export function startOfDay(date) {
+  const noon = Date.parse(date + "T12:00:00Z");
+  const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hour: "numeric", hourCycle: "h23" }).format(noon));
+  return Date.parse(date + "T00:00:00Z") + (12 - h) * 3600e3;
+}
+
+const PAGE = 1000;
+const MAX_PAGES = 25;
+
+async function everything(env, what, from, to) {
+  const out = [];
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const q = `filter=${encodeURIComponent(`createdTime>=${from}`)}&filter=${encodeURIComponent(`createdTime<${to}`)}&limit=${PAGE}&offset=${page * PAGE}`;
+    const list = (await rest(env, "GET", `/${what}?${q}`)).elements || [];
+    out.push(...list);
+    if (list.length < PAGE) return { list: out, partial: false };
+  }
+  return { list: out, partial: true };
+}
+
+/**
+ * Card and cash payments taken in Clover between two dates (Tehachapi, both included),
+ * leaving out the website's own payments (online: their payment ids). Amounts in dollars.
+ */
+export async function storeSales(env, from, to, online) {
+  const start = startOfDay(from);
+  const end = startOfDay(new Date(Date.parse(to + "T12:00:00Z") + 864e5).toISOString().slice(0, 10));
+  const [pay, ref] = await Promise.all([everything(env, "payments", start, end), everything(env, "refunds", start, end)]);
+  const t = { payments: 0, sales: 0, tax: 0, tips: 0, refunds: 0, total: 0 };
+  for (const p of pay.list) {
+    if (online.has(p.id) || String(p.result || "SUCCESS").toUpperCase() !== "SUCCESS") continue;
+    t.payments++;
+    t.sales += (Number(p.amount) || 0) - (Number(p.taxAmount) || 0);
+    t.tax += Number(p.taxAmount) || 0;
+    t.tips += Number(p.tipAmount) || 0;
+  }
+  for (const r of ref.list) {
+    if (online.has(r.payment?.id)) continue;
+    t.refunds += (Number(r.amount) || 0) + (Number(r.tipAmount) || 0);
+  }
+  t.total = t.sales + t.tax + t.tips - t.refunds;
+  const d = (n) => Math.round(n) / 100;
+  return { payments: t.payments, sales: d(t.sales), tax: d(t.tax), tips: d(t.tips), refunds: d(t.refunds), total: d(t.total), partial: pay.partial || ref.partial };
+}
+
+/**
+ * For the owners' settings: are the Clover keys saved, and do they work? Opens a
+ * payment page for $1 that nobody pays (it expires in 15 minutes), which proves the
+ * payment key, the merchant ID and the tax rate together.
+ */
+export async function checkClover(env, rate) {
+  const out = {
+    merchantId: !!env.CLOVER_MERCHANT_ID, ecommKey: !!env.CLOVER_ECOMM_KEY, apiToken: !!env.CLOVER_API_TOKEN, webhookSecret: !!env.CLOVER_WEBHOOK_SECRET,
+    merchant: "", tax: "", payments: "", problems: [],
+  };
+  if (!out.merchantId) out.problems.push("The merchant ID (CLOVER_MERCHANT_ID) isn't saved in Cloudflare.");
+  if (!out.apiToken) out.problems.push("The merchant API token (CLOVER_API_TOKEN) isn't saved in Cloudflare.");
+  if (!out.ecommKey) out.problems.push("The payment key (CLOVER_ECOMM_KEY) isn't saved in Cloudflare.");
+  if (!out.webhookSecret) out.problems.push("The payment notice secret (CLOVER_WEBHOOK_SECRET) isn't saved yet. Payments still work without it; save it once Clover gives it to you.");
+  if (!out.merchantId) return out;
+  let tax = null;
+  if (out.apiToken) {
+    try {
+      const m = await rest(env, "GET", "");
+      out.merchant = String(m.name || "");
+      taxCache = null;
+      tax = await taxRateFor(env, rate);
+      out.tax = `${tax.name} (${(tax.rate / 1e5).toFixed(2)}%)`;
+    } catch (err) {
+      out.problems.push(err.status === 401 || err.status === 403 ? "Clover didn't accept the merchant API token or merchant ID." : err.message);
+    }
+  }
+  if (out.ecommKey && tax) {
+    try {
+      await createCheckout(env, { name: "Connection Check", email: "check@perfettotehachapi.com", phone: "" }, [{ name: "Connection check (not charged)", price: 100, unitQty: 1, taxRates: [{ id: tax.id, name: tax.name, rate: tax.rate }] }], undefined);
+      out.payments = "ok";
+    } catch (err) {
+      out.problems.push(err.status === 401 || err.status === 403 ? "Clover didn't accept the payment key (CLOVER_ECOMM_KEY)." : `The payment page didn't open: ${err.message}`);
+    }
+  }
+  return out;
+}

@@ -182,7 +182,10 @@ export async function findPromo(env, raw, email, pickupDate) {
   const row = await d.prepare("SELECT * FROM promo_codes WHERE code = ?1").bind(code).first();
   if (!row) return { error: "That promo code isn't right. Check it against the email we sent you.", unknown: true };
   if (row.void_at) return { error: "That promo code was cancelled. Please call us if that's a mistake." };
-  if (row.used_at) return { error: "That promo code has already been used." };
+  // A code held by the customer's own unpaid checkout (they left Clover's payment page) still works for them
+  if (row.used_at && (row.order_id || !(await d.prepare("SELECT 1 AS x FROM checkouts WHERE promo_code = ?1 AND status = 'open'").bind(code).first()))) {
+    return { error: "That promo code has already been used." };
+  }
   const e = String(email || "").trim().toLowerCase();
   if (!isEmail(e)) return { error: "Enter your email address first: the code works with the email address it was sent to." };
   if (row.email !== e) return { error: "That code works only with the email address it was sent to. Please use that email address on your order.", wrongEmail: true };
@@ -199,9 +202,16 @@ export async function claimPromo(env, code, now) {
   return Number(r.meta?.changes) === 1;
 }
 
-export async function attachPromo(env, code, orderId) {
+export async function attachPromo(env, code, orderId, now = new Date()) {
   const d = await database(env);
-  await d.prepare("UPDATE promo_codes SET order_id = ?2 WHERE code = ?1").bind(code, orderId).run();
+  // used_at stays as it was claimed, or is set now (a payment that came in after its checkout ran out)
+  await d.prepare("UPDATE promo_codes SET order_id = ?2, used_at = COALESCE(used_at, ?3) WHERE code = ?1").bind(code, orderId, now.toISOString()).run();
+}
+
+/** An unpaid checkout gave up its code: it works again, unless an order has it */
+export async function releasePromo(env, code) {
+  const d = await database(env);
+  await d.prepare("UPDATE promo_codes SET used_at = NULL WHERE code = ?1 AND order_id IS NULL AND NOT EXISTS (SELECT 1 FROM checkouts WHERE promo_code = ?1 AND status IN ('open', 'paying'))").bind(code).run();
 }
 
 /** The order wasn't saved after all: the code works again */

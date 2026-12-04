@@ -14,7 +14,11 @@ compatibility_date = "2025-11-01"
 # the restaurant's domain, with and without www.
 ALLOWED_ORIGINS = "https://perfettotehachapi.com,https://www.perfettotehachapi.com"
 # Online pickup orders: "test" takes no payment and marks orders TEST.
-# Switch to "live" only once Clover payment is connected.
+# "live": customers pay on Clover's payment page first (src/clover.js). That
+# needs the secrets CLOVER_MERCHANT_ID, CLOVER_ECOMM_KEY and CLOVER_API_TOKEN,
+# and CLOVER_WEBHOOK_SECRET for Clover's payment notices
+# (https://perfettotehachapi.com/api/clover/webhook). The kitchen app's
+# Settings → "Check the Clover connection" tests them without charging anyone.
 PICKUP_MODE = "test"
 # Who pickup order emails come from, so they stand out from "Perfetto Catering"
 # in the inbox. Any address at the verified domain works; replies go to the
@@ -30,7 +34,8 @@ SITE_URL = "https://perfettotehachapi.com"
 # limit, set this to "0".
 EMAILS_PER_DAY = "100"
 
-# Every 15 minutes the Worker sends promo emails that are due (src/promos.js)
+# Every 15 minutes the Worker sends promo emails that are due (src/promos.js),
+# and unpaid checkouts give back their pickup times (src/pickup-orders.js)
 [triggers]
 crons = ["*/15 * * * *"]
 

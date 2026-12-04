@@ -23,6 +23,9 @@ export type Order = {
   discount?: number; promo_code?: string | null; // owners only: a personal promo code used on the order
   status: "new" | "ready" | "picked_up" | "cancelled"; test: boolean; asap: boolean; ticket: string[];
   emailed?: boolean | null; confirmation_sent?: boolean | null; // null: from before these were noted
+  printed?: string | null; // paid online: "sent" once it went to the Clover printer, else why not
+  // Owners only, for orders paid online through Clover
+  payment_id?: string | null; paid?: number | null; refund_id?: string | null; refund_error?: string | null; pay_note?: string | null;
 };
 /** An order with everything (the owners' History tab) */
 export type FullOrder = Order & { email: string; subtotal: number; tax: number; tip: number; total: number; emailed: boolean | null; confirmation_sent: boolean | null; items: (Line & { price: number; amount: number })[] };
@@ -35,8 +38,16 @@ export type Request = {
   emailed?: boolean; confirmation_sent?: boolean;
 };
 export type Totals = { orders: number; subtotal: number; discount?: number; tax: number; tip: number; total: number };
+/** Sales taken in Clover at the restaurant, next to the website's (null without the Clover keys) */
+export type StoreSales = {
+  online: { orders: number; total: number };
+  clover?: { payments: number; sales: number; tax: number; tips: number; refunds: number; total: number; partial: boolean };
+  combined?: number;
+  error?: string;
+} | null;
 export type History = {
   from: string; to: string; q: string; orders: FullOrder[]; more: boolean;
+  store?: StoreSales;
   days: (Totals & { date: string })[];
   totals: Totals & { cancelled: number; test: number };
   dishes: { name: string; qty: number; amount: number }[];
@@ -160,6 +171,12 @@ export const fetchPromos = (token: string, q = "") => call<Promos>("GET", `kitch
 export const fetchCustomers = (token: string, q: string, filter: string) =>
   call<Customers>("GET", `kitchen/customers?${new URLSearchParams({ q, filter })}`, undefined, token);
 export const fetchCustomer = (token: string, id: number) => call<CustomerDetail>("GET", `kitchen/customer?id=${id}`, undefined, token);
+/** Are the Clover keys saved in Cloudflare, and do they work? (Opens a $1 payment page nobody pays.) */
+export type CloverCheck = {
+  mode: "test" | "live"; merchantId: boolean; ecommKey: boolean; apiToken: boolean; webhookSecret: boolean;
+  merchant: string; tax: string; payments: string; problems: string[];
+};
+export const checkClover = (token: string) => call<CloverCheck>("GET", "kitchen/clover", undefined, token);
 
 // Notifications on this phone
 export const pushKey = (token: string) => call<{ key: string }>("GET", "kitchen/push/key", undefined, token);

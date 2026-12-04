@@ -8,8 +8,14 @@
  *          POST /__cron runs the Worker's 15-minute schedule (promo emails that are due),
  *          POST /__now {"now": ISO time} sets the Worker's clock (the browser
  *          tests set the page's clock to match). The kitchen app's staff PIN is 246810, the owner PIN 975310.
+ *          POST /__mode {"mode": "live"} switches online ordering to live (Clover payments; /__reset goes back to test).
+ *          A fake Clover answers the Worker's Clover requests, and its payment page is
+ *          GET /__clover/pay/<session>: "Pay" sends the Worker Clover's signed payment
+ *          notice and returns to the website; "Cancel" returns without paying.
+ *          GET /__clover lists what the Worker asked Clover for (checkouts, prints, refunds).
  */
 import http from "node:http";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +26,57 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sent = [];
 const pushes = [];
 
+/* A fake Clover: payment pages, payments, the order printer, refunds and in-store sales */
+const CLOVER_SECRET = "test-webhook-secret";
+let clover;
+const freshClover = () => ({ sessions: {}, n: 0, payments: {}, calls: [] });
+clover = freshClover();
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+function fakeClover(u, opts) {
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  clover.calls.push({ method: opts.method || "GET", path: u.pathname, body });
+  const m = "/v3/merchants/TESTMERCHANT";
+  if (u.pathname === "/invoicingcheckoutservice/v1/checkouts") {
+    const id = `sess-${++clover.n}`;
+    clover.sessions[id] = body;
+    return json({ href: `http://localhost:8787/__clover/pay/${id}`, checkoutSessionId: id, createdTime: Date.now(), expirationTime: Date.now() + 9e5 });
+  }
+  if (u.pathname === m) return json({ id: "TESTMERCHANT", name: "Perfetto Italian Restaurant" });
+  if (u.pathname === m + "/tax_rates") return json({ elements: [{ id: "TAX825", name: "Sales Tax", rate: 825000, isDefault: true }] });
+  if (u.pathname.startsWith(m + "/payments/")) {
+    const p = clover.payments[u.pathname.slice(m.length + 10)];
+    return p ? json(p) : json({ message: "Not found" }, 404);
+  }
+  if (u.pathname === m + "/payments") {
+    return json({ elements: Number(u.searchParams.get("offset")) ? [] : [{ id: "STORE1", amount: 5413, taxAmount: 413, tipAmount: 800, result: "SUCCESS" }, ...Object.values(clover.payments)] });
+  }
+  if (u.pathname === m + "/refunds") return json({ elements: [] });
+  if (u.pathname.startsWith(m + "/orders/")) return json({ id: u.pathname.slice(m.length + 8), ...body });
+  if (u.pathname === m + "/print_event") return json({ id: "PE1", state: "CREATED" });
+  if (u.pathname === "/v1/refunds") return json({ id: "REF1", charge: body.charge, status: "succeeded" });
+  return json({ message: "Unknown" }, 404);
+}
+
+/** The fake payment page's "Pay": Clover has the payment, sends its signed notice, and returns to the website */
+async function cloverPays(id) {
+  const c = clover.sessions[id];
+  const items = c.shoppingCart.lineItems;
+  const tax = Math.round(items.filter((l) => l.taxRates).reduce((n, l) => n + l.price * l.unitQty, 0) * 0.0825);
+  const paymentId = `PAY${Object.keys(clover.payments).length + 1}`;
+  clover.payments[paymentId] = { id: paymentId, amount: items.reduce((n, l) => n + l.price * l.unitQty, 0) + tax, taxAmount: tax, tipAmount: 0, result: "SUCCESS", order: { id: `ORDER-${paymentId}` } };
+  const raw = JSON.stringify({ createdTime: Date.now(), message: "Approved", status: "APPROVED", type: "PAYMENT", id: paymentId, merchantId: "TESTMERCHANT", data: id });
+  const t = Math.floor(Date.now() / 1000);
+  const sig = crypto.createHmac("sha256", CLOVER_SECRET).update(`${t}.${raw}`).digest("hex");
+  const waiting = [];
+  await worker.fetch(new Request("http://localhost:8787/clover/webhook", { method: "POST", headers: { "Content-Type": "application/json", "Clover-Signature": `t=${t},v1=${sig}` }, body: raw }), env, { waitUntil: (p) => waiting.push(p) });
+  await Promise.all(waiting);
+  return c.redirectUrls.success;
+}
+
 // The Worker sends email (Resend) and notifications (push services) with fetch(); keep them instead
-globalThis.fetch = async (url, opts) => {
+globalThis.fetch = async (url, opts = {}) => {
+  const u = new URL(String(url));
+  if (u.host === "clover.test" || u.host === "scl.clover.test") return fakeClover(u, opts);
   if (!String(url).startsWith("https://api.resend.com")) {
     pushes.push({ url: String(url), bytes: opts.body?.length || 0 });
     return new Response("", { status: 201 });
@@ -49,6 +104,13 @@ const env = {
   // Links in emails point at the test site; no daily email limit (so promo emails don't wait out "dinner")
   SITE_URL: "http://localhost:8788",
   EMAILS_PER_DAY: "0",
+  // Clover (used once /__mode switches to live): the fake Clover above
+  CLOVER_MERCHANT_ID: "TESTMERCHANT",
+  CLOVER_ECOMM_KEY: "test-ecomm-key",
+  CLOVER_API_TOKEN: "test-api-token",
+  CLOVER_WEBHOOK_SECRET: CLOVER_SECRET,
+  CLOVER_API_BASE: "https://clover.test",
+  CLOVER_ECOMM_BASE: "https://scl.clover.test",
 };
 
 http
@@ -68,6 +130,8 @@ http
       pushes.length = 0;
       env.DB = fakeD1();
       delete env.TEST_NOW;
+      env.PICKUP_MODE = "test";
+      clover = freshClover();
       res.writeHead(204);
       return res.end();
     }
@@ -77,6 +141,29 @@ http
       await Promise.all(waiting);
       res.writeHead(204);
       return res.end();
+    }
+    if (req.url === "/__mode") {
+      env.PICKUP_MODE = JSON.parse(body || "{}").mode === "live" ? "live" : "test";
+      res.writeHead(204);
+      return res.end();
+    }
+    if (req.url === "/__clover") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify(clover));
+    }
+    // The fake Clover payment page
+    const pay = /^\/__clover\/(pay|paid|cancel)\/(sess-\d+)$/.exec(req.url);
+    if (pay && clover.sessions[pay[2]]) {
+      const c = clover.sessions[pay[2]];
+      if (pay[1] === "paid") { res.writeHead(303, { Location: await cloverPays(pay[2]) }); return res.end(); }
+      if (pay[1] === "cancel") { res.writeHead(303, { Location: c.redirectUrls.cancel }); return res.end(); }
+      const total = (c.shoppingCart.lineItems.reduce((n, l) => n + l.price * l.unitQty, 0) / 100).toFixed(2);
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      return res.end(`<!doctype html><html lang="en"><title>Fake Clover checkout</title><main><h1>Fake Clover checkout</h1>
+        <ul>${c.shoppingCart.lineItems.map((l) => `<li>${l.unitQty} × ${l.name}: $${(l.price / 100).toFixed(2)}</li>`).join("")}</ul>
+        <p>Before tax: $${total}</p>
+        <form method="post" action="/__clover/paid/${pay[2]}"><button>Pay</button></form>
+        <form method="post" action="/__clover/cancel/${pay[2]}"><button>Cancel</button></form></main></html>`);
     }
     if (req.url === "/__now") {
       env.TEST_NOW = JSON.parse(body || "{}").now;

@@ -10,16 +10,23 @@
  * customer goes on the customer list (and the email list if they ticked the
  * box), and a first order queues the thank-you offer for the next day.
  *
- * TEST MODE (PICKUP_MODE = "test" in wrangler.toml, for now): no payment is
- * taken; orders are marked TEST everywhere. When Clover is connected, live mode
- * will send the customer to Clover's payment page first, save the order as
- * waiting for payment, and do the rest (print, emails) when Clover confirms.
+ * TEST MODE (PICKUP_MODE = "test" in wrangler.toml): no payment is taken;
+ * orders are marked TEST everywhere.
+ * LIVE MODE (PICKUP_MODE = "live"): the customer pays on Clover's payment page
+ * first (clover.js). Until Clover confirms the payment the order waits in the
+ * checkouts table, holding its pickup time; then it becomes an order, shows in
+ * the kitchen app, is emailed and prints in Clover. Unpaid ones lapse after
+ * half an hour, and cancelling a paid order in the kitchen app refunds it.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { pickupSlots, pickupTotals, toMinutes, timeLabel, optionsText } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
-import { insertOrder, hasDatabase, recentSends, recordSend, setOrderEmails } from "./store.js";
-import { findPromo, claimPromo, attachPromo, unclaimPromo, prettyCode, saveCustomer, queueThanks } from "./promos.js";
+import {
+  insertOrder, getOrder, hasDatabase, database, recentSends, recordSend, setOrderEmails, setOrderFields,
+  insertCheckout, getCheckout, checkoutBySession, setCheckoutSession, moveCheckout, checkoutsHolding, staleCheckouts,
+} from "./store.js";
+import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyCode, saveCustomer, queueThanks } from "./promos.js";
+import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder } from "./clover.js";
 import { notify, inBackground } from "./push.js";
 import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
 
@@ -60,7 +67,7 @@ export function ticketLines(order, { prices = true } = {}) {
     if (order.discount) out.push(pad(`Promo ${prettyCode(order.promo_code)}`.slice(0, WIDTH - 9), "-" + money(order.discount)));
     out.push(pad("Tax", money(order.tax)), pad("Tip", money(order.tip)), pad("TOTAL", money(order.total)));
   }
-  out.push(order.test ? "TEST ORDER: NOT CHARGED" : "PAID ONLINE");
+  out.push(order.test ? "TEST ORDER: NOT CHARGED" : order.payment_id ? "PAID ONLINE" : "NOTHING TO PAY");
   return out;
 }
 
@@ -71,7 +78,7 @@ function itemsTableHtml(order) {
     row("Subtotal", money(order.subtotal), "color:#6b5e57;") +
     (order.discount ? row(`Promo code ${escapeHtml(prettyCode(order.promo_code))}`, "-" + money(order.discount), "color:#6b5e57;") : "") +
     row("Tax", money(order.tax), "color:#6b5e57;") + row(escapeHtml(order.tipLabel || "Tip"), money(order.tip), "color:#6b5e57;") +
-    row("<strong>Total</strong>", `<strong>${money(order.total)}</strong>`, "border-top:2px solid #2b211c;") +
+    row(`<strong>${order.payment_id ? "Total paid" : "Total"}</strong>`, `<strong>${money(order.total)}</strong>`, "border-top:2px solid #2b211c;") +
     `</table>`;
 }
 
@@ -126,13 +133,102 @@ const inbox = (env) => String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "
 // the kitchen app with fake orders or send confirmation emails to strangers
 export const ORDERS_PER_HOUR = 10;
 
+/** A long random key for an order waiting for payment (it's also in the link back from Clover) */
+function randomKey() {
+  const b = crypto.getRandomValues(new Uint8Array(18));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** What the pickup page shows once the order is in */
+function doneBody(order) {
+  return {
+    ok: true, test: order.test, number: order.number, asap: order.asap, pickupTime: order.pickup_time, pickupLabel: timeLabel(toMinutes(order.pickup_time)),
+    lines: order.items, subtotal: order.subtotal, discount: order.discount, promoCode: order.promo_code ? prettyCode(order.promo_code) : null,
+    tax: order.tax, tip: order.tip, tipLabel: order.tipLabel || (order.tip ? "Tip" : "No tip"), total: order.total,
+    ticket: ticketLines(order), emailed: order.emailed !== false, confirmationSent: order.confirmation_sent !== false,
+  };
+}
+
+/**
+ * Everything after an order is saved: the customer list and the thank-you offer, a
+ * notification on the owners' phones, the two emails. Never fails: the order is in either way.
+ * Returns the thank-you offer if this first order queued one.
+ */
+async function afterOrder(env, ctx, order, specials, now) {
+  let thanks = null;
+  try {
+    const contact = await saveCustomer(env, { name: order.name, email: order.email, phone: order.phone }, specials === true, now);
+    thanks = await queueThanks(env, order, contact, now);
+  } catch (err) {
+    console.error("Couldn't save the customer or the thank-you offer:", err.message);
+  }
+  const pushed = notify(env, {
+    title: `New pickup order ${order.number}${order.test ? " (test)" : ""}`,
+    body: `${whenText(order)} · ${order.name} · ${itemCount(order)}`,
+    tag: order.number,
+  });
+  // Emails: the order is already saved (and in the kitchen app) if these fail
+  let emailed = false, confirmationSent = false;
+  const from = fromFor(env);
+  if (env.RESEND_API_KEY && from) {
+    try {
+      const m = restaurantPickupEmail(order);
+      await sendEmail(env.RESEND_API_KEY, { from, to: inbox(env), reply_to: order.email, ...m });
+      emailed = true;
+    } catch (err) { console.error("Pickup email to the restaurant failed:", err.message); }
+    try {
+      const m = customerPickupEmail(order);
+      await sendEmail(env.RESEND_API_KEY, { from, to: [order.email], reply_to: inbox(env), ...m });
+      confirmationSent = true;
+    } catch (err) { console.error("Pickup confirmation failed:", err.message); }
+  }
+  // The kitchen app flags an order whose emails didn't go out
+  await setOrderEmails(env, order.id, emailed, confirmationSent);
+  order.emailed = emailed;
+  order.confirmation_sent = confirmationSent;
+  await inBackground(ctx, pushed);
+  return thanks;
+}
+
+/**
+ * Names a paid order in Clover (its number, pickup time and customer) and prints it on
+ * the restaurant's order printer. Never fails; the kitchen app shows whether it printed.
+ */
+async function printInClover(env, order) {
+  if (!env.CLOVER_API_TOKEN || !env.CLOVER_MERCHANT_ID || !order.payment_id) return;
+  let cloverId = order.clover_order_id;
+  let printed = "";
+  try {
+    if (!cloverId) cloverId = (await getPayment(env, order.payment_id))?.order?.id || null;
+    if (!cloverId) printed = "Clover didn't say which order the payment was for";
+    else {
+      const when = (order.asap ? "ASAP ~" : "") + timeLabel(toMinutes(order.pickup_time));
+      try {
+        await nameOrder(env, cloverId, {
+          title: `${order.number} PICKUP ${when}`,
+          note: `Online pickup ${when} · ${order.name} · ${order.phone}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
+        });
+      } catch (err) { console.error(`Couldn't name ${order.number} in Clover:`, err.message); }
+      await printOrder(env, cloverId);
+      printed = "sent";
+    }
+  } catch (err) {
+    console.error(`Couldn't print ${order.number} in Clover:`, err.message);
+    printed = err.message.slice(0, 160);
+  }
+  await setOrderFields(env, order.id, { clover_order_id: cloverId, printed });
+  order.clover_order_id = cloverId;
+  order.printed = printed;
+}
+
 export async function handlePickup(request, env, origin, ctx) {
   const body = await readJson(request);
   if (!body || typeof body !== "object") return respond(400, { error: "Invalid request." }, origin);
   if (clean(body.website, 200)) return respond(200, { ok: true }, origin); // spam trap
 
   if (!hasDatabase(env)) return respond(503, { error: "Online ordering isn't set up yet. Please call us to order." }, origin);
-  if (env.PICKUP_MODE === "live") return respond(503, { error: "Online payment isn't connected yet. Please call us to order." }, origin);
+  const liveMode = env.PICKUP_MODE === "live";
+  if (liveMode && !cloverReady(env)) return respond(503, { error: "Online payment isn't connected yet. Please call us to order." }, origin);
 
   const now = nowFor(env);
   const live = await liveStatus(env, now);
@@ -170,62 +266,207 @@ export async function handlePickup(request, env, origin, ctx) {
     return respond(429, { error: `You've placed several orders in the last hour. To order more, please call us at ${DATA.info.phone}.` }, origin);
   }
 
+  const record = {
+    pickup_date: live.date, pickup_time: slot.time, asap, name, phone, email, notes,
+    items: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, total: totals.total,
+    promo_code: promo?.code || null, discount: totals.discount, tipLabel: totals.tipLabel,
+  };
+  // Live: the customer pays on Clover's page first; the order is made when Clover confirms it
+  if (liveMode && Math.round(totals.total * 100) > 0) {
+    if (who) await recordSend(env, "pickup", who);
+    return startCheckout(env, origin, { ...record, specials: body.specials === true }, promo, now);
+  }
+
+  // Test mode (or nothing to pay): the order goes straight in.
   // The code is marked used before the order is saved, so two orders can't both use it
   if (promo && !(await claimPromo(env, promo.code, now))) return respond(400, { error: "That promo code has already been used.", promo: true }, origin);
   let order;
   try {
-    order = await insertOrder(env, {
-      pickup_date: live.date, pickup_time: slot.time, asap, name, phone, email, notes,
-      items: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, total: totals.total, test: true,
-      promo_code: promo?.code || null, discount: totals.discount,
-    });
+    order = await insertOrder(env, { ...record, test: !liveMode, pay_note: liveMode ? "Nothing to pay" : null });
   } catch (err) {
     if (promo) await unclaimPromo(env, promo.code);
     throw err;
   }
-  if (promo) await attachPromo(env, promo.code, order.id);
-  order.tipLabel = totals.tipLabel;
+  if (promo) await attachPromo(env, promo.code, order.id, now);
   if (who) await recordSend(env, "pickup", who);
+  const thanks = await afterOrder(env, ctx, order, body.specials === true, now);
+  // (The thank-you offer isn't shown on the website: it just arrives by email.)
+  return respond(200, { ...doneBody(order), thanks: thanks ? { amount: thanks.amount, min: thanks.min, days: thanks.days, hours: thanks.hours } : null }, origin);
+}
 
-  // The customer list, and the thank-you offer after a first order. Never stops the order.
-  let thanks = null;
+/** Live mode: holds the pickup time and the promo code, and opens Clover's payment page */
+async function startCheckout(env, origin, record, promo, now) {
+  if (promo && !(await claimPromo(env, promo.code, now))) {
+    // The customer's own earlier checkout, never paid, has the code: this one takes it over
+    const held = await checkoutsHolding(env, promo.code);
+    if (!held.length) return respond(400, { error: "That promo code has already been used.", promo: true }, origin);
+    for (const h of held) await moveCheckout(env, h.id, ["open"], "replaced");
+  }
+  const id = randomKey();
+  await insertCheckout(env, { id, order: record }, now);
+  let page;
   try {
-    const contact = await saveCustomer(env, { name, email, phone }, body.specials === true, now);
-    thanks = await queueThanks(env, order, contact, now);
+    const tax = await taxRateFor(env, DATA.pickup.taxRate);
+    const site = String(env.SITE_URL || "https://perfettotehachapi.com").replace(/\/+$/, "");
+    page = await createCheckout(env, record, checkoutLines(record, tax), {
+      success: `${site}/pickup?paid=${id}`,
+      failure: `${site}/pickup?unpaid=${id}`,
+      cancel: `${site}/pickup?unpaid=${id}`,
+    });
   } catch (err) {
-    console.error("Couldn't save the customer or the thank-you offer:", err.message);
+    console.error("Clover's payment page didn't open:", err.message);
+    await moveCheckout(env, id, ["open"], "failed", { note: err.message.slice(0, 200) });
+    if (promo) await releasePromo(env, promo.code);
+    return respond(502, { error: `We couldn't open the payment page. Please try again, or call us at ${DATA.info.phone} to order.` }, origin);
   }
-  // A notification on the owners' phones, sent while the emails go out
-  const pushed = notify(env, {
-    title: `New pickup order ${order.number}${order.test ? " (test)" : ""}`,
-    body: `${whenText(order)} · ${name} · ${itemCount(order)}`,
-    tag: order.number,
+  await setCheckoutSession(env, id, page.sessionId);
+  return respond(200, { ok: true, pay: page.href, checkout: id, total: record.total }, origin);
+}
+
+/**
+ * GET /pickup/checkout?id=...: has the customer's payment come through? The page they
+ * come back to from Clover asks until it has.
+ *   { status: "waiting" } still on Clover's side; { status: "paid", order } the order is in;
+ *   { status: "unpaid" } they left without paying (or took too long).
+ * POST /pickup/checkout/cancel { id }: they came back without paying, so the pickup
+ * time and promo code are free again.
+ */
+export async function handleCheckout(request, env, origin, path) {
+  if (!hasDatabase(env)) return respond(503, { error: "Online ordering isn't set up yet." }, origin);
+  if (path === "/pickup/checkout/cancel") {
+    if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
+    const body = (await readJson(request, 2000)) || {};
+    const c = await getCheckout(env, clean(body.id, 64));
+    if (c && (await moveCheckout(env, c.id, ["open"], "cancelled")) && c.promo_code) await releasePromo(env, c.promo_code);
+    return respond(200, { ok: true }, origin);
+  }
+  if (request.method !== "GET") return respond(405, { error: "Method not allowed" }, origin);
+  const c = await getCheckout(env, clean(new URL(request.url).searchParams.get("id"), 64));
+  if (!c) return respond(404, { error: "We couldn't find that order." }, origin);
+  if (c.status === "paid" && c.order_id) {
+    const order = await getOrder(env, c.order_id);
+    order.tipLabel = c.order.tipLabel;
+    return respond(200, { status: "paid", order: { ...doneBody(order), email: order.email } }, origin);
+  }
+  if (c.status === "open" || c.status === "paying") return respond(200, { status: "waiting" }, origin);
+  return respond(200, { status: "unpaid" }, origin);
+}
+
+/** Every 15 minutes: checkouts nobody paid for give back their pickup time and promo code */
+export async function expireCheckouts(env) {
+  if (!hasDatabase(env)) return 0;
+  let n = 0;
+  for (const c of await staleCheckouts(env, nowFor(env))) {
+    if (!(await moveCheckout(env, c.id, ["open"], "expired"))) continue;
+    n++;
+    if (c.promo_code) await releasePromo(env, c.promo_code);
+  }
+  return n;
+}
+
+const plain = (status, text) => new Response(text, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+
+/**
+ * POST /clover/webhook: Clover's notice that a customer paid on its payment page (set in
+ * Clover: Hosted Checkout settings → Webhook URL https://perfettotehachapi.com/api/clover/webhook).
+ * Clover's servers send it, so there's no website to check; instead:
+ *   - the signature must match CLOVER_WEBHOOK_SECRET (once it's saved), and
+ *   - the Worker asks Clover about the payment itself (with the merchant API token).
+ * Then the waiting checkout becomes an order: it shows in the kitchen app, the emails
+ * go out, and it prints on the restaurant's order printer. A repeat notice does nothing.
+ */
+export async function handleCloverWebhook(request, env, ctx) {
+  if (request.method !== "POST") return plain(405, "Method not allowed");
+  const raw = await request.text();
+  if (raw.length > 20000) return plain(413, "Too large");
+  let body;
+  try { body = JSON.parse(raw); } catch { return plain(400, "Not JSON"); }
+  const secret = env.CLOVER_WEBHOOK_SECRET;
+  const signed = !!secret && (await signatureOk(secret, request.headers.get("Clover-Signature"), raw));
+  if (secret && !signed) {
+    console.error("A Clover payment notice had the wrong signature. Check CLOVER_WEBHOOK_SECRET.");
+    return plain(401, "Bad signature");
+  }
+  if (!hasDatabase(env)) return plain(503, "Not set up");
+  const n = readNotice(body);
+  if (n.merchantId && env.CLOVER_MERCHANT_ID && n.merchantId !== env.CLOVER_MERCHANT_ID) return plain(200, "Another merchant");
+  if (n.type && n.type !== "PAYMENT") return plain(200, "Not a payment");
+  if (n.status !== "APPROVED") {
+    if (n.status) console.log(`Clover: a payment was ${n.status.toLowerCase()} (checkout ${n.sessionId || "?"})`);
+    return plain(200, "Not approved");
+  }
+  const c = n.sessionId ? await checkoutBySession(env, n.sessionId) : null;
+  if (!c) {
+    console.error(`Clover: a payment notice for a checkout the website doesn't know (${n.sessionId || "none"})`);
+    return plain(200, "Unknown checkout");
+  }
+  if (c.status === "paid") return plain(200, "Already done");
+  if (!n.paymentId) return plain(400, "No payment");
+  if (await orderForPayment(env, n.paymentId)) return plain(200, "Payment already used");
+
+  // Clover's own word on the payment
+  let payment = null;
+  if (env.CLOVER_API_TOKEN && env.CLOVER_MERCHANT_ID) {
+    try {
+      payment = await getPayment(env, n.paymentId);
+      if (payment === null && !signed) return plain(400, "No such payment");
+    } catch (err) {
+      console.error("Couldn't check the payment with Clover:", err.message);
+      if (!signed) return plain(503, "Couldn't check the payment");
+    }
+  } else if (!signed) {
+    return plain(503, "Can't check the payment");
+  }
+  if (payment && !paymentWentThrough(payment)) return plain(200, "Payment didn't go through");
+
+  // Only one notice makes the order
+  const before = c.status;
+  if (!(await moveCheckout(env, c.id, [before], "paying"))) return plain(200, "Already being handled");
+  const now = nowFor(env);
+  let order;
+  try {
+    order = await orderFromCheckout(env, c, n.paymentId, payment, now);
+  } catch (err) {
+    await moveCheckout(env, c.id, ["paying"], before);
+    throw err;
+  }
+  await moveCheckout(env, c.id, ["paying"], "paid", { order_id: order.id, payment_id: n.paymentId });
+  await inBackground(ctx, Promise.all([afterOrder(env, ctx, order, c.order.specials, now), printInClover(env, order)]));
+  return plain(200, "OK");
+}
+
+/** An order that already has this payment (the same payment can't pay for two orders) */
+async function orderForPayment(env, paymentId) {
+  return (await database(env)).prepare("SELECT id FROM orders WHERE payment_id = ?1").bind(paymentId).first();
+}
+
+/** Saves a paid checkout as an order */
+async function orderFromCheckout(env, c, paymentId, payment, now) {
+  const o = c.order;
+  let pickupTime = o.pickup_time;
+  // As soon as possible: worked out again from when the payment came in, never earlier than promised
+  if (o.asap) {
+    const s = pickupSlots(DATA, await liveStatus(env, now), now);
+    if (s.open && s.asap && s.asap.time > pickupTime) pickupTime = s.asap.time;
+  }
+  // What Clover charged. Clover works the tax out line by line, so it can differ by a cent or two
+  const want = Math.round(o.total * 100);
+  const got = payment ? paidCents(payment) : want;
+  let { tax, total } = o;
+  let note = null;
+  if (Math.abs(got - want) <= 3) {
+    tax = Math.round(o.tax * 100 + got - want) / 100;
+    total = got / 100;
+  } else {
+    note = `Clover charged ${money(got / 100)}; the order came to ${money(o.total)}.`;
+    console.error(`Clover: ${note} (checkout ${c.id})`);
+  }
+  const { specials: _s, tipLabel, ...fields } = o;
+  const order = await insertOrder(env, {
+    ...fields, pickup_time: pickupTime, tax, total, test: false,
+    checkout_id: c.id, payment_id: paymentId, paid: got / 100, clover_order_id: payment?.order?.id || null, pay_note: note,
   });
-
-  // Emails: the order is already saved (and in the kitchen app) if these fail
-  let emailed = false, confirmationSent = false;
-  const from = fromFor(env);
-  if (env.RESEND_API_KEY && from) {
-    try {
-      const m = restaurantPickupEmail(order);
-      await sendEmail(env.RESEND_API_KEY, { from, to: inbox(env), reply_to: email, ...m });
-      emailed = true;
-    } catch (err) { console.error("Pickup email to the restaurant failed:", err.message); }
-    try {
-      const m = customerPickupEmail(order);
-      await sendEmail(env.RESEND_API_KEY, { from, to: [email], reply_to: inbox(env), ...m });
-      confirmationSent = true;
-    } catch (err) { console.error("Pickup confirmation failed:", err.message); }
-  }
-  // The kitchen app flags an order whose emails didn't go out
-  await setOrderEmails(env, order.id, emailed, confirmationSent);
-  await inBackground(ctx, pushed);
-
-  return respond(200, {
-    ok: true, test: true, number: order.number, asap, pickupTime: slot.time, pickupLabel: slot.label,
-    lines: totals.lines, subtotal: totals.subtotal, discount: totals.discount, promoCode: promo ? prettyCode(promo.code) : null,
-    tax: totals.tax, tip: totals.tip, tipLabel: totals.tipLabel, total: totals.total,
-    ticket: ticketLines(order), emailed, confirmationSent,
-    thanks: thanks ? { amount: thanks.amount, min: thanks.min, days: thanks.days, hours: thanks.hours } : null,
-  }, origin);
+  order.tipLabel = tipLabel;
+  if (o.promo_code) await attachPromo(env, o.promo_code, order.id, now);
+  return order;
 }

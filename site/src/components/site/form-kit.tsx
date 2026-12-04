@@ -78,9 +78,15 @@ export function Field({ id, label, invalid, optional, className, children }: { i
 }
 
 /** − [ 2 ] +  quantity control */
-export function Stepper({ label, value, max, min = 0, onChange }: { label: string; value: number; max: number; min?: number; onChange: (v: number) => void }) {
+/**
+ * A number with − and + buttons. onOverMax (optional): + stays tappable at the
+ * limit and calls it instead of adding, so the page can say why (typing a bigger
+ * number does the same); without it + just turns off at the limit.
+ */
+export function Stepper({ label, value, max, min = 0, onChange, onOverMax }: { label: string; value: number; max: number; min?: number; onChange: (v: number) => void; onOverMax?: () => void }) {
   const id = useId();
   const clamp = (v: number) => Math.max(min, Math.min(max, Number.isFinite(v) ? Math.floor(v) : min));
+  const more = () => (value >= max && onOverMax ? onOverMax() : onChange(clamp(value + 1)));
   const btn =
     "grid size-9 cursor-pointer place-items-center rounded-full text-ink transition-colors hover:bg-paper-2 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
   return (
@@ -96,14 +102,18 @@ export function Stepper({ label, value, max, min = 0, onChange }: { label: strin
         max={max}
         value={value}
         aria-label={label}
-        onChange={(e) => onChange(clamp(parseInt(e.target.value, 10)))}
+        onChange={(e) => {
+          const typed = parseInt(e.target.value, 10);
+          if (onOverMax && typed > max) onOverMax();
+          onChange(clamp(typed));
+        }}
         onFocus={(e) => e.target.select()}
         className={cn(
           "w-9 [appearance:textfield] border-0 bg-transparent p-0 text-center text-[0.98rem] font-semibold tabular-nums outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
           value === 0 && "font-normal text-faint"
         )}
       />
-      <button type="button" className={btn} onClick={() => onChange(clamp(value + 1))} disabled={value >= max} aria-label={`More: ${label}`} aria-controls={id}>
+      <button type="button" className={btn} onClick={more} disabled={value >= max && !onOverMax} aria-label={`More: ${label}`} aria-controls={id}>
         <IconPlus size={15} stroke={1.75} />
       </button>
     </div>

@@ -16,6 +16,9 @@ import { Field, FormMessage, Section, Stepper, SummaryCard, fieldInvalid, header
 import { MobileTotal } from "./order/EstimateCard";
 
 const DRAFT_KEY = "perfetto-pickup-draft";
+// While the customer is on Clover's payment page: which checkout, and what to put back if they return without paying
+const PAYING_KEY = "perfetto-pickup-paying";
+type Paying = { id: string; promo: string; tip: Tip; customTip: string; specials: boolean };
 const ASAP = "asap";
 type Tip = { kind: "percent" | "amount" | "none"; value: number };
 type Msg = { kind: "ok" | "err"; body: ReactNode; cause?: string } | null;
@@ -59,8 +62,10 @@ function saveMe(m: Me | null) {
  * tap the tabs), a pickup time (as soon as possible, or later tonight) and a
  * tip, and send. Sold-out dishes, paused nights, busy mode and tonight's
  * special come from the kitchen app (lib/live.ts). The backend checks every
- * order again. In test mode no card is charged; with Clover connected, "Pay"
- * will go to Clover's payment page.
+ * order again. In test mode no card is charged. In live mode "Pay" goes to
+ * Clover's secure payment page; Clover sends the customer back here
+ * (/pickup?paid=… or ?unpaid=…), and this page waits until the backend has
+ * Clover's word that the payment went through, then shows the order.
  */
 export default function PickupOrder() {
   const [live, setLive] = useState<Live | null>(null);
@@ -82,6 +87,10 @@ export default function PickupOrder() {
   const [msg, setMsg] = useState<Msg>(null);
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
+  // Back from Clover's payment page: the checkout being confirmed, and whether it's taking a while
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [confirmSlow, setConfirmSlow] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   // "Email me Perfetto specials" (never ticked for them)
   const [specials, setSpecials] = useState(false);
   // A personal promo code: what's typed, and the code once the server says it works for this email address
@@ -114,6 +123,76 @@ export default function PickupOrder() {
       promoFromLink.current = true;
     }
   }, []);
+
+  // Back from Clover's payment page: paid (wait for the payment to be confirmed), or not
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const paid = q.get("paid");
+    const unpaid = q.get("unpaid");
+    if (paid) { setConfirming(paid.slice(0, 64)); return; }
+    if (!unpaid) return;
+    history.replaceState(null, "", location.pathname);
+    // The pickup time and promo code are freed for the next try
+    fetch(backendUrl("pickup/checkout/cancel"), { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ id: unpaid }) }).catch(() => {});
+    let was: Paying | null = null;
+    try { was = JSON.parse(sessionStorage.getItem(PAYING_KEY) || "null"); sessionStorage.removeItem(PAYING_KEY); } catch { /* nothing kept */ }
+    if (was && was.id === unpaid) {
+      if (was.tip) setTip(was.tip);
+      if (was.customTip) setCustomTip(was.customTip);
+      setSpecials(!!was.specials);
+      if (was.promo) { setPromoInput(was.promo); setPromoOpen(true); promoFromLink.current = true; }
+    }
+    setMsg({ kind: "err", body: "Your payment wasn't finished, so your order wasn't placed. Everything is still here: place it again when you're ready." });
+  }, []);
+
+  // The browser's Back button from Clover's page brings this page back as it was left: the
+  // order button works again, and the unpaid checkout gives back its pickup time and promo code
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      setLeaving(false);
+      setSending(false);
+      try {
+        const was: Paying | null = JSON.parse(sessionStorage.getItem(PAYING_KEY) || "null");
+        sessionStorage.removeItem(PAYING_KEY);
+        if (was?.id) fetch(backendUrl("pickup/checkout/cancel"), { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ id: was.id }) }).catch(() => {});
+      } catch { /* nothing kept */ }
+    };
+    window.addEventListener("pageshow", back);
+    return () => window.removeEventListener("pageshow", back);
+  }, []);
+
+  // Asks the backend every few seconds until Clover's word on the payment is in
+  useEffect(() => {
+    if (!confirming) return;
+    let alive = true;
+    let tries = 0;
+    let timer = 0;
+    const check = async () => {
+      tries++;
+      try {
+        const res = await fetch(backendUrl(`pickup/checkout?id=${encodeURIComponent(confirming)}`), { headers: { Accept: "application/json" }, cache: "no-store" });
+        const body = await res.json().catch(() => ({}));
+        if (!alive) return;
+        if (res.ok && body.status === "paid" && body.order) {
+          try { sessionStorage.removeItem(PAYING_KEY); } catch { /* fine */ }
+          history.replaceState(null, "", location.pathname);
+          clearDraft(DRAFT_KEY);
+          setCart({});
+          setDone(body.order);
+          setConfirming(null);
+          loadLive(true).then(setLive);
+          return;
+        }
+        if (res.status === 404) { setConfirmSlow(true); return; }
+      } catch { /* try again */ }
+      if (!alive) return;
+      if (tries >= 15) setConfirmSlow(true); // about 30 seconds
+      if (tries < 120) timer = window.setTimeout(check, tries < 15 ? 2000 : 10_000);
+    };
+    check();
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [confirming]);
 
   // A cart and details from earlier on this device
   useEffect(() => {
@@ -302,6 +381,15 @@ export default function PickupOrder() {
         body: JSON.stringify({ items, pickupTime: time, tip, ...f, specials, promo: promo?.code || "" }),
       });
       const body = await res.json().catch(() => ({}));
+      if (res.ok && body.pay) {
+        // Live: on to Clover's payment page. The cart is saved now (not in a moment) in case they come back without paying.
+        saveDraft(DRAFT_KEY, { cart, f: { ...f, website: "" } });
+        saveMe({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() });
+        try { sessionStorage.setItem(PAYING_KEY, JSON.stringify({ id: body.checkout, promo: promo?.code || "", tip, customTip, specials } satisfies Paying)); } catch { /* fine */ }
+        setLeaving(true);
+        window.location.assign(body.pay);
+        return;
+      }
       if (res.ok && body.number) {
         saveMe({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() });
         setRemembered(true);
@@ -330,6 +418,7 @@ export default function PickupOrder() {
   }
 
   if (done) return <Confirmation done={done} onAgain={() => setDone(null)} />;
+  if (confirming) return <ConfirmingPayment slow={confirmSlow} onAgain={() => { history.replaceState(null, "", location.pathname); setConfirming(null); }} />;
 
   const closedNotice = loaded && !slots.open;
 
@@ -481,9 +570,12 @@ export default function PickupOrder() {
               <strong className="font-semibold text-gold-2">Test mode:</strong> online payment isn't connected yet, so no card is charged. Orders go to the restaurant marked TEST.
             </p>
           )}
-          <Button type="submit" className="w-full" disabled={sending || closedNotice}>
-            {sending ? (<><IconLoader2 className="animate-spin" size={18} /> Placing your order…</>) : (<>{testMode ? "Place test order" : "Pay and place order"} <IconArrowRight size={18} stroke={1.5} /></>)}
+          <Button type="submit" className="w-full" disabled={sending || leaving || closedNotice}>
+            {leaving ? (<><IconLoader2 className="animate-spin" size={18} /> Opening secure payment…</>)
+              : sending ? (<><IconLoader2 className="animate-spin" size={18} /> {testMode ? "Placing your order…" : "One moment…"}</>)
+              : (<>{testMode ? "Place test order" : `Pay ${cash(totals.total)}`} <IconArrowRight size={18} stroke={1.5} /></>)}
           </Button>
+          {!testMode && <p className="mt-3 mb-0 text-[0.8rem] text-faint">You'll pay on Clover's secure page, then come back here to see your order.</p>}
           <p className="mt-3 mb-0 text-[0.8rem] text-faint">
             {itemCount ? `${itemCount} item${itemCount === 1 ? "" : "s"} · ` : ""}Prefer to order by phone? Call <a className="whitespace-nowrap text-cream underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>
           </p>
@@ -1003,7 +1095,7 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
       ref={top}
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      className="mx-auto grid max-w-[900px] grid-cols-[minmax(0,1fr)_320px] gap-10 max-[860px]:grid-cols-1"
+      className={cn("mx-auto grid gap-10", done.test ? "max-w-[900px] grid-cols-[minmax(0,1fr)_320px] max-[860px]:grid-cols-1" : "max-w-[620px] grid-cols-1")}
     >
       <div role="status">
         <p className="mb-2 flex items-center gap-2 text-[0.85rem] font-semibold tracking-[0.14em] text-gold-ink uppercase"><IconCheck size={18} stroke={2.5} /> Pickup order placed{done.test ? " (test)" : ""}</p>
@@ -1015,6 +1107,7 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
           {done.confirmationSent && done.email ? <> We emailed your confirmation to {done.email}.</> : null}
         </p>
         {done.test && <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft"><strong className="text-ink">Test order:</strong> no card was charged. The restaurant got it marked TEST.</p>}
+        {!done.test && done.total > 0 && <p className="mt-0 mb-6 text-ink-soft">Paid {cash(done.total)} by card. Clover emails your receipt.</p>}
         <ul className="m-0 mb-4 list-none border-t border-border p-0">
           {done.lines.map((l, i) => (
             <li key={i} className="flex justify-between gap-4 border-b border-border py-2.5">
@@ -1035,10 +1128,43 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
           <a href={D.info.phoneHref} className="inline-flex min-h-11 items-center rounded-full border border-ink/25 px-5 text-ink no-underline hover:border-ink">Call {D.info.phone}</a>
         </div>
       </div>
-      <aside aria-label="Kitchen ticket">
-        <p className="mb-2 text-[0.78rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">What prints in the kitchen</p>
-        <pre className="m-0 overflow-x-auto rounded-md bg-white p-4 font-mono text-[0.78rem] leading-relaxed text-ink shadow-[0_20px_40px_-30px_rgb(28_22_18/.45)]">{done.ticket.join("\n")}</pre>
-      </aside>
+      {done.test && (
+        <aside aria-label="Kitchen ticket">
+          <p className="mb-2 text-[0.78rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">What prints in the kitchen</p>
+          <pre className="m-0 overflow-x-auto rounded-md bg-white p-4 font-mono text-[0.78rem] leading-relaxed text-ink shadow-[0_20px_40px_-30px_rgb(28_22_18/.45)]">{done.ticket.join("\n")}</pre>
+        </aside>
+      )}
     </motion.div>
+  );
+}
+
+/** Back from Clover's payment page, while the backend waits for Clover's word on the payment */
+function ConfirmingPayment({ slow, onAgain }: { slow: boolean; onAgain: () => void }) {
+  const top = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (top.current) scrollUnderHeader(top.current, 24);
+  }, []);
+  return (
+    <div ref={top} role="status" className="mx-auto max-w-[620px]">
+      {!slow ? (
+        <>
+          <p className="mb-2 flex items-center gap-2 text-[0.85rem] font-semibold tracking-[0.14em] text-gold-ink uppercase"><IconLoader2 className="animate-spin" size={18} /> One moment</p>
+          <h2 className="mb-3 text-[clamp(2rem,4vw,2.6rem)]">Confirming your payment…</h2>
+          <p className="m-0 text-[1.05rem] text-ink-soft">This usually takes a few seconds. Please keep this page open.</p>
+        </>
+      ) : (
+        <>
+          <h2 className="mb-3 text-[clamp(2rem,4vw,2.6rem)]">Your payment is taking longer to confirm</h2>
+          <p className="mt-0 mb-6 text-[1.05rem] text-ink-soft">
+            If your card was charged, your order is in: we'll email your confirmation as soon as Clover confirms it, and this page will show it too.
+            If you have any doubt, call us at <a href={D.info.phoneHref} className="text-ink underline underline-offset-2">{D.info.phone}</a> and we'll check.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <a href={D.info.phoneHref} className="inline-flex min-h-11 items-center rounded-full border border-ink/25 px-5 text-ink no-underline hover:border-ink">Call {D.info.phone}</a>
+            <Button type="button" variant="ghost" onClick={onAgain}>Back to the menu</Button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }

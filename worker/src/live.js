@@ -56,7 +56,7 @@ export async function liveStatus(env, now = new Date()) {
     blackout: (s.blackout || []).filter((d) => d >= today).sort(),
     notice: noticeFrom(s, today),
     slotLimit: s.slotLimit || 0,
-    counts: await slotCounts(env, today),
+    counts: await slotCounts(env, today, now),
     pickupMode: env.PICKUP_MODE === "live" ? "live" : "test",
   };
 }
