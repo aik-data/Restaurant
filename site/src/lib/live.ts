@@ -20,7 +20,6 @@ export type Live = {
   counts: Record<string, number>;
   pickupMode: "test" | "live";
   /** The thank-you offer after a first online order (null when the owners turned it off) */
-  thanks?: { amount: number; min: number; days: number; hours: number } | null;
 };
 
 let pending: Promise<Live | null> | null = null;

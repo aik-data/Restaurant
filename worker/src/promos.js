@@ -341,14 +341,14 @@ export function confirmEmail({ name, url }) {
 <div style="max-width:600px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;font-size:15px;color:#2b211c;line-height:1.55;">
   <p style="margin:0 0 18px;font-family:Georgia,serif;font-style:italic;font-size:20px;color:#7a1f1f;">Perfetto</p>
   <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
-  <p style="margin:0 0 14px;">Tap the button to join the Perfetto email list. We send specials and seasonal dishes, about twice a month, and every email has a link to stop them.</p>
+  <p style="margin:0 0 14px;">Tap the button to join the Perfetto email list. We send specials and seasonal dishes, and every email has a link to stop them.</p>
   ${button(url, "Yes, add me to the list")}
   <p style="margin:0 0 14px;font-size:13px;color:#6b5e57;">Didn't sign up? Just ignore this email and you won't hear from us.</p>
   <p style="margin:28px 0 0;padding-top:12px;border-top:1px solid #eee3d1;font-size:12px;color:#6b5e57;">
     ${escapeHtml(DATA.info.name)} · ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)} · ${escapeHtml(DATA.info.phone)}
   </p>
 </div></body></html>`;
-  const text = `Hi${first ? ` ${first}` : ""},\n\nTo join the Perfetto email list, open this link:\n${url}\n\nWe send specials and seasonal dishes, about twice a month. Didn't sign up? Just ignore this email.\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city}`;
+  const text = `Hi${first ? ` ${first}` : ""},\n\nTo join the Perfetto email list, open this link:\n${url}\n\nWe send specials and seasonal dishes. Didn't sign up? Just ignore this email.\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city}`;
   return { subject, html, text };
 }
 

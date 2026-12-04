@@ -107,14 +107,13 @@ test("as soon as possible is the default pickup time, and the confirmation and e
   expect(mail[1].html).not.toMatch(/email you when/i);
 });
 
-test("remember my details: only when ticked, filled in next time, forgotten when unticked", async ({ page }) => {
+test("details are remembered after an order and filled in next time; \"Not you?\" forgets them", async ({ page }) => {
   await resetEmails();
   await setNow(page, "2026-12-02T01:07:00Z");
   await page.goto("pickup");
-  const remember = page.getByRole("checkbox", { name: /Remember my name, phone and email/ });
-  await expect(remember).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /Remember/ })).toHaveCount(0); // nothing to tick
+  await expect(page.getByText("Filled in from your last order")).toHaveCount(0);
 
-  // Not ticked: nothing is kept after ordering
   await page.getByRole("tab", { name: "Entrées" }).click();
   await addDish(page, "Eggplant Parmesan");
   await page.locator("#p-name").fill("Maria Lopez");
@@ -122,28 +121,22 @@ test("remember my details: only when ticked, filled in next time, forgotten when
   await page.locator("#p-email").fill("maria@example.com");
   await place(page);
   await expect(page.getByRole("heading", { name: /Order P-1001 is in/ })).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("perfetto-pickup-me"))).toBeNull();
-  await page.goto("pickup");
-  await expect(page.locator("#p-name")).toHaveValue("");
 
-  // Ticked: the next visit starts with them filled in
-  await page.getByRole("tab", { name: "Entrées" }).click();
-  await addDish(page, "Eggplant Parmesan");
-  await page.locator("#p-name").fill("Maria Lopez");
-  await page.locator("#p-phone").fill("(661) 555-0100");
-  await page.locator("#p-email").fill("maria@example.com");
-  await remember.check();
-  await place(page);
-  await expect(page.getByRole("heading", { name: /Order P-1002 is in/ })).toBeVisible();
+  // The next visit starts with them filled in
   await page.goto("pickup");
   await expect(page.locator("#p-name")).toHaveValue("Maria Lopez");
   await expect(page.locator("#p-phone")).toHaveValue("(661) 555-0100");
   await expect(page.locator("#p-email")).toHaveValue("maria@example.com");
-  await expect(remember).toBeChecked();
+  await expect(page.getByText("Filled in from your last order on this device.")).toBeVisible();
 
-  // Unticking forgets them right away
-  await remember.uncheck();
+  // Someone else on this device: "Not you?" empties them and forgets them
+  await page.getByRole("button", { name: "Not you? Clear these" }).click();
+  await expect(page.locator("#p-name")).toHaveValue("");
+  await expect(page.locator("#p-email")).toHaveValue("");
+  await expect(page.locator("#p-name")).toBeFocused();
   expect(await page.evaluate(() => localStorage.getItem("perfetto-pickup-me"))).toBeNull();
+  await page.reload();
+  await expect(page.locator("#p-name")).toHaveValue("");
 });
 
 test("a chosen time that passes before sending goes back to as soon as possible, and the page says so", async ({ page }) => {

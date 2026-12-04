@@ -346,7 +346,7 @@ function OfferView({ data, run, busy }: { data: Promos; run: Run; busy: boolean 
           </div>
           <Btn type="submit" kind="dark" disabled={busy || !changed}>Save</Btn>
         </form>
-        <p className="mt-4 mb-0 text-[0.86rem] text-ink-soft">The checkout page tells first-time customers about it, and the email says the exact last day it works. Codes already sent keep their amount and date.</p>
+        <p className="mt-4 mb-0 text-[0.86rem] text-ink-soft">It isn't advertised: it just arrives by email, and the email says the exact last day it works. Codes already sent keep their amount and date.</p>
       </Card>
       <Card title="How it's doing">
         <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-4">

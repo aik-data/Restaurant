@@ -63,6 +63,7 @@ test("a first order gets a thank-you code a day later; it takes $5 off the next 
 
   // The link in the email fills in the code; it's checked once the email address is in
   await page.goto(`pickup?code=${code}`);
+  await expect(page.getByText(/first online order|\$5 off your next/i)).toHaveCount(0); // the offer isn't advertised
   await expect(page.locator("#p-promo")).toHaveValue(code);
   await page.getByRole("tab", { name: "Pasta" }).click();
   await addDish(page, "Bolognese Lasagna");
@@ -213,8 +214,6 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await toggle.click();
   await saved(page, /thank-you/i);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
-  const live = await (await fetch(WORKER + "/status", { headers: ORIGIN })).json();
-  expect(live.thanks).toBeNull(); // the checkout page stops mentioning it
   await toggle.click();
   await saved(page, /thank-you/i);
 

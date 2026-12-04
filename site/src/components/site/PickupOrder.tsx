@@ -30,15 +30,12 @@ type MenuSection = { id: string; title: string; items: MenuItem[] };
 type Done = {
   number: string; asap: boolean; pickupLabel: string; test: boolean; confirmationSent: boolean; email: string;
   lines: Line[]; subtotal: number; discount?: number; promoCode?: string | null; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
-  thanks?: { amount: number; min: number; days: number; hours: number } | null;
 };
 /** A personal promo code the server checked (it belongs to the email address on the order) */
 type Promo = { code: string; type: "dollars" | "percent"; value: number; min: number; label: string; text: string; expiresText: string };
-/** "$5 off your next order of $30 or more" */
-const thanksText = (t: { amount: number; min: number }) => `$${t.amount} off your next order${t.min ? ` of $${t.min} or more` : ""}`;
 const blank = { name: "", phone: "", email: "", notes: "", website: "" };
 
-// "Remember my details": name, phone and email kept on this device (only when the box is ticked)
+// Name, phone and email kept on this device after an order, so they're filled in next time ("Not you?" forgets them)
 const ME_KEY = "perfetto-pickup-me";
 type Me = { name: string; phone: string; email: string };
 function loadMe(): Me | null {
@@ -77,7 +74,8 @@ export default function PickupOrder() {
   // Set when a time the customer chose stops being available and goes back to "as soon as possible"
   const [timeNote, setTimeNote] = useState("");
   const [f, setF] = useState(blank);
-  const [remember, setRemember] = useState(false);
+  // The name, phone and email came from an earlier order on this device
+  const [remembered, setRemembered] = useState(false);
   const [tip, setTip] = useState<Tip>({ kind: "percent", value: 15 });
   const [customTip, setCustomTip] = useState("");
   const [invalid, setInvalid] = useState<Set<string>>(new Set());
@@ -121,7 +119,7 @@ export default function PickupOrder() {
   useEffect(() => {
     const me = loadMe();
     if (me) {
-      setRemember(true);
+      setRemembered(true);
       setF((x) => ({ ...x, ...me }));
     }
     const d = loadDraft<{ cart: Record<string, number>; f: typeof blank }>(DRAFT_KEY);
@@ -230,6 +228,14 @@ export default function PickupOrder() {
     }
   }
   const removePromo = () => { setPromo(null); setPromoInput(""); setPromoMsg(""); };
+  /** "Not you?": forgets the remembered name, phone and email on this device and empties them */
+  const forgetMe = () => {
+    saveMe(null);
+    setRemembered(false);
+    setF((x) => ({ ...x, name: "", phone: "", email: "" }));
+    if (promo) removePromo();
+    document.getElementById("p-name")?.focus();
+  };
 
   // A code from an email link: checked once there's an email address (remembered, or typed and left
   // alone for a moment, so it isn't checked halfway through typing). Until it works with an address,
@@ -297,7 +303,8 @@ export default function PickupOrder() {
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.number) {
-        saveMe(remember ? { name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() } : null);
+        saveMe({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() });
+        setRemembered(true);
         setDone({ ...body, email: f.email.trim() });
         setCart({});
         setPromo(null);
@@ -395,15 +402,12 @@ export default function PickupOrder() {
               <Field id="p-email" label="Email" invalid={invalid.has("email")} className="col-span-full">
                 <Input id="p-email" type="email" autoComplete="email" value={f.email} onChange={(e) => set("email")(e.target.value)} aria-invalid={invalid.has("email") || undefined} className={inputClass} />
               </Field>
-              <label className="col-span-full -mt-1 flex cursor-pointer items-start gap-3 text-[0.92rem] leading-snug text-ink-soft">
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  onChange={(e) => { setRemember(e.target.checked); if (!e.target.checked) saveMe(null); }}
-                  className="mt-0.5 size-[18px] shrink-0 accent-[var(--ink)]"
-                />
-                <span>Remember my name, phone and email on this device for next time</span>
-              </label>
+              {remembered && (f.name || f.phone || f.email) && (
+                <p className="col-span-full -mt-2 mb-0 text-[0.88rem] text-ink-soft">
+                  Filled in from your last order on this device.{" "}
+                  <button type="button" onClick={forgetMe} className="border-0 bg-transparent p-0 text-ink underline underline-offset-2 hover:text-gold-ink">Not you? Clear these</button>
+                </p>
+              )}
               <label className="col-span-full -mt-1 flex cursor-pointer items-start gap-3 text-[0.92rem] leading-snug text-ink-soft">
                 <input
                   type="checkbox"
@@ -411,13 +415,8 @@ export default function PickupOrder() {
                   onChange={(e) => setSpecials(e.target.checked)}
                   className="mt-0.5 size-[18px] shrink-0 accent-[var(--ink)]"
                 />
-                <span>Email me Perfetto specials and seasonal dishes (about twice a month, unsubscribe anytime)</span>
+                <span>Email me Perfetto specials and seasonal dishes (unsubscribe anytime)</span>
               </label>
-              {live?.thanks && (
-                <p className="col-span-full m-0 rounded-md border border-gold-ink/25 bg-white px-4 py-3 text-[0.92rem] leading-snug text-ink-soft">
-                  <strong className="font-semibold text-ink">First online order?</strong> We'll email you {thanksText(live.thanks)} the next day, good for {live.thanks.days} days.
-                </p>
-              )}
               <Field id="p-notes" label="Notes for the kitchen" optional className="col-span-full">
                 <Textarea id="p-notes" rows={2} value={f.notes} onChange={(e) => set("notes")(e.target.value)} placeholder="e.g. dressing on the side, no onions" className={cn(inputClass, "min-h-20 py-3")} />
               </Field>
@@ -1016,11 +1015,6 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
           {done.confirmationSent && done.email ? <> We emailed your confirmation to {done.email}.</> : null}
         </p>
         {done.test && <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft"><strong className="text-ink">Test order:</strong> no card was charged. The restaurant got it marked TEST.</p>}
-        {done.thanks && (
-          <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft">
-            <strong className="text-ink">Thanks for your first online order!</strong> Look for {thanksText(done.thanks)} in your email {done.thanks.hours >= 20 && done.thanks.hours <= 30 ? "tomorrow" : `in about ${done.thanks.hours} hours`}.
-          </p>
-        )}
         <ul className="m-0 mb-4 list-none border-t border-border p-0">
           {done.lines.map((l, i) => (
             <li key={i} className="flex justify-between gap-4 border-b border-border py-2.5">

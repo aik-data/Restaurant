@@ -63,7 +63,7 @@ export default function EmailLink() {
     return (
       <div role="status">
         <h1 className="display-2 mb-4 flex items-center gap-3"><IconCircleCheck size={40} stroke={1.4} className="text-gold-ink" aria-hidden="true" /> You're on the list{state.text ? `, ${state.text}` : ""}!</h1>
-        <p>Thanks for joining. We'll email you our specials and seasonal dishes, about twice a month, and every email has a link to stop them.</p>
+        <p>Thanks for joining. We'll email you our specials and seasonal dishes, and every email has a link to stop them.</p>
         <p><a href={asset("pickup")}>Order pickup tonight</a> or <a href={asset("")}>see the menu</a>.</p>
       </div>
     );

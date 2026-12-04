@@ -112,6 +112,8 @@ test("a first order queues the thank-you offer; a day later it goes out with a p
   const [c, body] = await call("POST", "/pickup", order());
   assert.equal(c, 200, JSON.stringify(body));
   assert.deepEqual(body.thanks, { amount: 5, min: 30, days: 14, hours: 24 });
+  const [, st] = await call("GET", "/status");
+  assert.equal(st.thanks, undefined, "the website doesn't advertise it");
   assert.equal(sent.length, 2, "only the two order emails right away");
 
   at("2026-12-02T22:00:00Z"); // 23 hours later: not yet
@@ -370,8 +372,6 @@ test("the owners can make a code for one customer, cancel and extend codes, and 
   assert.equal(bad, 400);
   const [, off] = await act(owner, { action: "offer.set", on: false, amount: 5, min: 30, days: 14, hours: 24 });
   assert.match(off.done, /Turned off the thank-you offer/);
-  const [, st] = await call("GET", "/status");
-  assert.equal(st.thanks, null, "checkout stops mentioning it");
   const [, next] = await call("POST", "/pickup", order({ name: "Tom", email: "tom@example.com", phone: "6615550111", pickupTime: "17:30" }));
   assert.equal(next.thanks, null);
 });
