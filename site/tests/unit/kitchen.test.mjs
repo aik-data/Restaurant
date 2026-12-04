@@ -7,6 +7,7 @@
 import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../../../worker/src/index.js";
+import { saveCloverItems } from "../../../worker/src/store.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
 // Skipped (not failed) where Node is too old for its built-in SQLite
@@ -42,6 +43,9 @@ const call = async (method, path, body, token, ip = "1.2.3.4") => {
 };
 const status = async () => (await call("GET", "/status"))[1];
 const login = async () => (await call("POST", "/kitchen/login", { pin: "246810", name: "Mom" }))[1].token;
+// Tonight's special is priced by its item in Clover
+const cloverItem = (id, name, cents, priceType = "FIXED") => ({ ref: "item:" + id, kind: "item", name, altName: "", price: cents, priceType, hidden: false, category: "Specials", group: "" });
+const specials = () => saveCloverItems(env, [cloverItem("OSSO", "Osso Buco", 3200), cloverItem("SALT", "Veal Saltimbocca", 3000), cloverItem("MKT", "Market Fish", 0, "VARIABLE")]);
 const act = async (token, body) => call("POST", "/kitchen/action", body, token);
 const order = (extra = {}) => ({
   items: [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }],
@@ -133,22 +137,48 @@ test("sold out tonight, pause and busy mode change what can be ordered, and all 
 
 test("a new special starts out available, even if yesterday's sold out", async () => {
   const token = await login();
-  await act(token, { action: "special", name: "Osso Buco", price: 32 });
+  await specials();
+  await act(token, { action: "special", name: "Osso Buco", ref: "item:OSSO" });
   let [, st] = await act(token, { action: "soldOut.tonight", id: "special", value: true });
   assert.ok(st.menu[0].items[0].soldOut);
   assert.equal((await act(token, { action: "stock", id: "special", stock: "out" }))[0], 400, "the special can only be sold out tonight");
   env.TEST_NOW = "2026-12-02T23:00:00Z";
-  [, st] = await act(token, { action: "special", name: "Veal Saltimbocca", price: 30 });
+  [, st] = await act(token, { action: "special", name: "Veal Saltimbocca", ref: "item:SALT" });
   assert.equal(st.menu[0].items[0].name, "Veal Saltimbocca");
   assert.equal(st.menu[0].items[0].soldOut, false);
 });
 
 test("tonight's special, the home page notice, holiday hours, catering blackout and the slot limit", async () => {
   const token = await login();
-  let [code, st] = await act(token, { action: "special", name: "Osso Buco", desc: "Braised veal shank", price: 32 });
+  await specials();
+  // Its price comes from Clover: an item with a set price has to be chosen
+  let [code, st] = await act(token, { action: "special", name: "Osso Buco", price: 32 });
+  assert.equal(code, 400);
+  assert.match(st.error, /item in Clover/);
+  [code, st] = await act(token, { action: "special", name: "Market Fish", ref: "item:MKT" });
+  assert.equal(code, 400);
+  assert.match(st.error, /no set price in Clover/);
+  // Like an entrée: a house salad or soup, and add-ons
+  [code, st] = await act(token, { action: "special", name: "Osso Buco", desc: "Braised veal shank", ref: "item:OSSO", sides: true, addOns: ["chicken", "nope"] });
   assert.equal(code, 200);
-  assert.equal(st.menu[0].items[0].name, "Osso Buco");
-  assert.equal((await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1 }] })))[0], 200);
+  assert.equal(st.live.special.ref, "item:OSSO", "the kitchen app sees which Clover item it is");
+  const sp = st.menu[0].items[0];
+  assert.deepEqual([sp.name, sp.price, sp.sides, sp.addOns], ["Osso Buco", 32, ["House salad", "Soup"], [{ id: "chicken", name: "Chicken", price: 6 }]]);
+  assert.deepEqual((await status()).special, { name: "Osso Buco", desc: "Braised veal shank", price: 32, sides: true, addOns: ["chicken"] });
+  assert.equal((await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1 }] })))[0], 400, "a side has to be chosen");
+  const [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1, side: "House salad", addOns: ["chicken"] }] }));
+  assert.equal(oc, 200, JSON.stringify(ob));
+  assert.equal(ob.subtotal, 38, "32 + 6");
+  // A new price in Clover is the special's price
+  await saveCloverItems(env, [cloverItem("OSSO", "Osso Buco", 3400), cloverItem("SALT", "Veal Saltimbocca", 3000), cloverItem("MKT", "Market Fish", 0, "VARIABLE")]);
+  assert.equal((await status()).special.price, 34);
+  // On its own: no side to choose, no add-ons
+  [, st] = await act(token, { action: "special", name: "Osso Buco", ref: "item:OSSO" });
+  assert.deepEqual([st.menu[0].items[0].sides, st.menu[0].items[0].addOns], [undefined, undefined]);
+  // One saved before specials came from Clover has no price, so it isn't on the pickup page
+  await env.DB.prepare("UPDATE settings SET value = ?1 WHERE key = 'special'").bind(JSON.stringify({ date: "2026-12-01", name: "Old Special", desc: "", price: 30 })).run();
+  assert.equal((await status()).special.price, null);
+  assert.ok(!(await act(token, { action: "pause", value: false }))[1].menu.some((x) => x.id === "special"));
 
   [, st] = await act(token, { action: "notice", text: "Closed Christmas Day", href: "#visit", until: "2026-12-26" });
   assert.deepEqual((await status()).notice, { text: "Closed Christmas Day", href: "#visit", until: "2026-12-26" });

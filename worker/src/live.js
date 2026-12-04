@@ -2,6 +2,8 @@
  * What the kitchen app controls, as the website sees it (GET /status).
  * Day-only settings (pause, busy mode, tonight's special) count only on the
  * day they were set, so they reset themselves the next morning.
+ * Tonight's special is priced by its Clover item, like a dish, and can come
+ * with a house salad or soup and have add-ons.
  * What's in stock (set in the kitchen app's Menu tab):
  *   soldOutTonight  dishes sold out for the rest of tonight, marked by the
  *                   kitchen or the owners: marked sold out on the pickup page (the
@@ -13,7 +15,7 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { tehachapiNow } from "../../site/src/lib/pickup.js";
 import { menuOverlay } from "./menu.js";
-import { getSettings, slotCounts } from "./store.js";
+import { cloverItem, getSettings, slotCounts } from "./store.js";
 
 /** The home page notice: the kitchen app's once it has set one, else menu-data.js's */
 function noticeFrom(settings, today) {
@@ -38,6 +40,17 @@ export function outOfStock(settings) {
 export const THANKS_DEFAULT = { on: true, amount: 5, min: 30, days: 14, hours: 24 };
 export const thanksOffer = (settings) => ({ ...THANKS_DEFAULT, ...(settings.thanksOffer || {}) });
 
+/**
+ * Tonight's special as the website sees it: { name, desc, price, sides, addOns }.
+ * price: its Clover item's, or null (none: it can't be ordered online), as for a dish.
+ * sides: comes with a house salad or soup; addOns: the add-ons it can have (ids).
+ */
+async function specialFor(env, sp) {
+  const c = sp.ref ? await cloverItem(env, sp.ref) : null;
+  const price = c && !c.gone && c.priceType === "FIXED" && c.price > 0 ? c.price / 100 : null;
+  return { name: sp.name, desc: sp.desc || "", price, sides: !!sp.sides, addOns: Array.isArray(sp.addOns) ? sp.addOns.map(String) : [] };
+}
+
 export async function liveStatus(env, now = new Date()) {
   const today = tehachapiNow(now).date;
   const s = await getSettings(env);
@@ -48,7 +61,7 @@ export async function liveStatus(env, now = new Date()) {
     outOfStock: outOfStock(s),
     paused: !!forToday(s.paused),
     busyMinutes: forToday(s.busy) ? s.busy.minutes : 0,
-    special: forToday(s.special) ? { name: s.special.name, desc: s.special.desc || "", price: s.special.price } : null,
+    special: forToday(s.special) ? await specialFor(env, s.special) : null,
     closures: (s.closures || []).filter((c) => (c.end || c.start) >= today).sort((a, b) => a.start.localeCompare(b.start)),
     blackout: (s.blackout || []).filter((d) => d >= today).sort(),
     notice: noticeFrom(s, today),

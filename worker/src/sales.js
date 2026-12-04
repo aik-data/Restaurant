@@ -272,7 +272,7 @@ async function dishNames(env, s) {
   const byRef = new Map();
   const links = await menuLinks(env);
   for (const [slot, l] of links) {
-    if (!l.ref || slot.startsWith("addon:") || slot.includes("+")) continue;
+    if (!l.ref || slot.startsWith("addon:")) continue;
     const id = slot.split("|")[0];
     if (name.has(id) && !byRef.has(l.ref)) byRef.set(l.ref, id);
   }

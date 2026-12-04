@@ -92,11 +92,12 @@ const orderable = (it) => typeof it.price === "number" && !it.alcohol;
  * The dishes that can be ordered for pickup, by menu section: everything with
  * a price except alcohol, unless the owners keep it off the pickup page or
  * it's out of stock (sold-out-tonight dishes stay listed, marked).
- * Tonight's special from the kitchen app comes first when there is one.
+ * Tonight's special from the kitchen app comes first when there is one (and
+ * has a price from Clover).
  * A dish served with a side has `sides` (pick one: house salad or soup), and
  * `addOns` lists the extras it can have ({ id: "chicken", name, price }).
- * Prices and wording come from live.menu when there is one (Clover's prices,
- * the owners' changes), laid over menu-data.js by withMenu().
+ * Prices, add-ons and wording come from live.menu when there is one (Clover's
+ * prices, the owners' changes), laid over menu-data.js by withMenu().
  */
 export function pickupMenu(data, live) {
   data = withMenu(data, live?.menu || null, "pickup");
@@ -112,19 +113,23 @@ export function pickupMenu(data, live) {
         items: s.items
           .filter((it) => orderable(it) && !out.has(it.id || slug(it.name)))
           .map((it) => {
-            const extras = [...(withSides ? served.addOns || [] : []), ...(it.pickupAddOns || [])];
             const id = it.id || slug(it.name);
             const item = { id, name: it.name, desc: it.desc || "", price: it.price, veg: !!it.veg, soldOut: soldOut.has(id) };
             if (withSides && served.sides?.length) item.sides = [...served.sides];
-            if (extras.length) item.addOns = extras.map((a) => ({ id: slug(a.name), name: a.name, price: a.price }));
+            if (it.addOns?.length) item.addOns = it.addOns.map((a) => ({ id: a.id, name: a.name, price: a.price }));
             return item;
           }),
       };
     })
     .filter((s) => s.items.length);
+  // The special can come with a side and have add-ons, as the owners set it
   const sp = live?.special;
   if (sp && sp.name && typeof sp.price === "number") {
-    sections.unshift({ id: "special", title: "Tonight's special", items: [{ id: "special", name: sp.name, desc: sp.desc || "", price: sp.price, veg: false, soldOut: soldOut.has("special"), special: true }] });
+    const item = { id: "special", name: sp.name, desc: sp.desc || "", price: sp.price, veg: false, soldOut: soldOut.has("special"), special: true };
+    if (sp.sides && served?.sides?.length) item.sides = [...served.sides];
+    const extras = data.addOns.filter((a) => (sp.addOns || []).includes(a.id));
+    if (extras.length) item.addOns = extras;
+    sections.unshift({ id: "special", title: "Tonight's special", items: [item] });
   }
   return sections;
 }

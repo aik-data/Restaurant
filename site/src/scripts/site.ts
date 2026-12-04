@@ -238,7 +238,7 @@ function showSpecial(sp: Live["special"]) {
   specialEl.hidden = !sp;
   if (!sp) return;
   specialEl.querySelector("[data-special-name]")!.textContent = sp.name;
-  specialEl.querySelector("[data-special-price]")!.textContent = money(sp.price);
+  specialEl.querySelector("[data-special-price]")!.textContent = sp.price == null ? "" : money(sp.price);
   specialEl.querySelector("[data-special-desc]")!.textContent = sp.desc;
 }
 

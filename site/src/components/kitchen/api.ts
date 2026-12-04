@@ -203,10 +203,15 @@ export const fetchCustomers = (token: string, q: string, filter: string) =>
 export const fetchCustomer = (token: string, id: number) => call<CustomerDetail>("GET", `kitchen/customer?id=${id}`, undefined, token);
 /* ---------- the website menu and Clover's prices (worker/src/menu.js) ---------- */
 export type CloverItem = { ref: string; kind: "item" | "modifier"; name: string; altName: string; price: number; priceType: string; hidden: boolean; category: string; group: string; gone: boolean };
-export type MenuSlot = { slot: string; kind: "dish" | "size" | "dishAddOn" | "addOn"; dish: string; label: string; names: string[]; link: { ref: string; auto: boolean } | null };
+export type MenuSlot = { slot: string; kind: "dish" | "size" | "addOn"; dish: string; label: string; names: string[]; link: { ref: string; auto: boolean } | null };
 export type MenuDishEdit = { name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean };
 export type MenuDish = { id: string; section: string; name: string; desc: string; veg: boolean; favorite: boolean; alcohol: boolean; edit: MenuDishEdit | null };
 export type AddedDish = { ref: string; id: string; section: string; name: string; desc: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean };
+/**
+ * An add-on and the dishes it goes with: one in menu-data.js (builtIn: priced by
+ * its link, slot "addon:<id>") or one made from a Clover item (priced by it, ref)
+ */
+export type MenuAddOn = { id: string; name: string; dishes: string[]; builtIn: boolean; slot?: string; ref?: string };
 export type MenuScreen = {
   ready: boolean;
   sync: { ok: boolean; error: string; at?: string; tried?: string; items?: number; modifiers?: number } | null;
@@ -214,6 +219,7 @@ export type MenuScreen = {
   dishes: MenuDish[];
   slots: MenuSlot[];
   added: AddedDish[];
+  addOns: MenuAddOn[];
   ignored: string[];
   clover: CloverItem[];
   done?: string;

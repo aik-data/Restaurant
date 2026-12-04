@@ -63,7 +63,11 @@ export type SiteData = {
     googleReviews: string;
   };
   notice: { text: string; href?: string; until?: string } | null;
-  pickup: { leadMinutes: number; readyText: string; slotMinutes: number; lastPickup: number; taxRate: number; tipPercents: number[]; maxQty: number };
+  pickup: {
+    leadMinutes: number; readyText: string; slotMinutes: number; lastPickup: number; taxRate: number; tipPercents: number[]; maxQty: number;
+    servedWith: { sections: string[]; sides: string[] }; // entrées and pasta come with one of the sides
+    addOns: { id?: string; name: string; sections?: string[]; dishes?: string[] }[]; // until the owners choose in the kitchen app
+  };
   menu: MenuSection[];
   media: {
     hero: (Photo & { alt: string })[];

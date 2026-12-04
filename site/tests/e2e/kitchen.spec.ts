@@ -82,12 +82,20 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   const soldOutCard = page.locator("section").filter({ has: page.getByRole("heading", { name: "Menu", exact: true }) });
   await expect(soldOutCard).toContainText("Sold out tonight: Bolognese Lasagna");
   await expect(soldOutCard).toContainText("Out of stock: Caesar Salad");
+  // Tonight's special is priced by its item in Clover, comes with a salad or soup, and can have add-ons
+  await page.getByRole("button", { name: "Refresh from Clover" }).click();
+  await saved(page, /Refreshed the menu from Clover/);
   await page.getByRole("button", { name: "Add tonight's special" }).click();
-  await page.getByLabel("Dish", { exact: true }).fill("Osso Buco");
-  await page.getByLabel(/Description/).fill("Braised veal shank, saffron risotto");
-  await page.getByLabel(/Price/).fill("32");
-  await page.getByRole("button", { name: "Save special" }).click();
-  await saved(page, "Set tonight's special: Osso Buco");
+  const special = page.locator("section").filter({ has: page.getByRole("heading", { name: "Tonight's special", exact: true }) });
+  await special.getByLabel("Dish", { exact: true }).fill("Osso Buco");
+  await special.getByLabel(/Description/).fill("Braised veal shank, saffron risotto");
+  await special.getByRole("button", { name: /^Osso Buco · Specials \$32/ }).click();
+  await expect(special).toContainText("$32 from Clover (Osso Buco)");
+  await expect(special.getByRole("switch", { name: "Comes with house salad or soup" })).toHaveAttribute("aria-checked", "true");
+  await special.getByRole("switch", { name: /^Add chicken/ }).click();
+  await special.getByRole("button", { name: "Save special" }).click();
+  await saved(page, "Set tonight's special: Osso Buco, $32 from Clover");
+  await expect(special).toContainText("Comes with house salad or soup · add chicken");
 
   // Hours: closed on Christmas
   await tab(page, "Hours").click();
@@ -130,10 +138,17 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   // The pickup page follows
   await page.goto("pickup");
   await expect(page.locator("#pm-special")).toContainText("Osso Buco");
+  // Like an entrée: choose the salad or soup, and add chicken
+  await page.getByRole("button", { name: "Add Osso Buco" }).click();
+  const options = page.getByRole("dialog");
+  await options.getByRole("radio", { name: "House salad" }).check();
+  await options.getByRole("checkbox", { name: /Add chicken/ }).check();
+  await options.getByRole("button", { name: /Add to order · \$39/ }).click();
+  await expect(page.locator("aside").filter({ hasText: "Your order" })).toContainText("House salad");
   await page.getByRole("tab", { name: /^Pasta/ }).click();
   await expect(page.getByRole("button", { name: "Add Bolognese Lasagna" })).toHaveCount(0);
   await expect(page.locator("#pm-pasta").getByText("Sold out", { exact: true })).toBeVisible();
-  await expect(page.locator("#pm-salads")).not.toContainText("Caesar Salad");
+  await expect(page.locator("[id^=pm-]").filter({ hasText: "Caesar Salad" })).toHaveCount(0); // out of stock
 
   // Pause online orders: the pickup page says to call
   await page.goto("kitchen");

@@ -4,10 +4,17 @@
  * saves them as the "menuOverlay" setting, the way the Worker does after
  * reading Clover; pure tests pass them as live.menu.
  * Tiramisu, Homemade Cannoli and Prosecco have no price here, like dishes
- * not linked to Clover yet.
+ * not linked to Clover yet. The add-ons are menu-data.js's, with the dishes
+ * it gives them (chicken and shrimp with the entrées and pasta, pasta with
+ * Eggplant Parmesan).
  */
+import { PERFETTO } from "../src/lib/menu-data.js";
+import { builtInAddOns } from "../src/lib/menu-live.js";
+
+const ADD_ON_PRICES = { chicken: 6, shrimp: 8, pasta: 5 };
+
 export const CLOVER_PRICES = {
-  v: 2, // worker/src/menu.js OVERLAY_VERSION
+  v: 3, // worker/src/menu.js OVERLAY_VERSION
   dishes: {
     "zucchini-sticks": {price: 13},
     "breaded-cheese-ravioli": {price: 12},
@@ -18,7 +25,7 @@ export const CLOVER_PRICES = {
     "salad-caprese": {price: 16},
     "fig-and-gorgonzola-salad": {price: 17},
     "house-salad": {price: 14},
-    "eggplant-parmesan": {price: 25, addOns: {pasta: 5}},
+    "eggplant-parmesan": {price: 25},
     "lamb-marsala": {price: 28},
     "lamb-piccata": {price: 28},
     "ravioli": {price: 24},
@@ -58,7 +65,7 @@ export const CLOVER_PRICES = {
     "bottled-water": {price: 2},
     "coffee": {price: 4},
   },
-  addOns: {chicken: 6, shrimp: 8},
+  addOns: builtInAddOns(PERFETTO).map((a) => ({ ...a, price: ADD_ON_PRICES[a.id] })),
   added: [],
 };
 

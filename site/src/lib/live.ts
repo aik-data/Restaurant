@@ -6,8 +6,9 @@
 import { backendUrl } from "./endpoint";
 
 export type MenuOverlay = {
-  dishes?: Record<string, { price?: number; prices?: Record<string, number>; addOns?: Record<string, number>; name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean }>;
-  addOns?: Record<string, number>;
+  v?: number;
+  dishes?: Record<string, { price?: number; prices?: Record<string, number>; name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean }>;
+  addOns?: { id: string; name: string; price: number; dishes: string[] }[];
   added?: { id: string; section: string; name: string; desc: string; price: number; veg?: boolean; favorite?: boolean; offMenu?: boolean; offPickup?: boolean }[];
 };
 export type Closure = { id: string; start: string; end?: string; type: "closed" | "hours"; open?: string; close?: string; note?: string };
@@ -17,7 +18,9 @@ export type Live = {
   outOfStock: string[]; // off the menu and pickup pages until the owners put them back
   paused: boolean;
   busyMinutes: number;
-  special: { name: string; desc: string; price: number } | null;
+  /** price: from its Clover item (null: none, so it can't be ordered online); sides: comes with a house salad or soup;
+   * addOns: the add-ons it can have; ref: its Clover item (the kitchen app only) */
+  special: { name: string; desc: string; price: number | null; sides: boolean; addOns: string[]; ref?: string } | null;
   closures: Closure[];
   blackout: string[];
   notice: { text: string; href: string; until: string } | null;

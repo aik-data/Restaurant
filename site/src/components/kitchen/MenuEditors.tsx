@@ -1,0 +1,384 @@
+/*
+ * The Menu tab's editors, beside the list on a computer or sliding up over it
+ * on a phone or tablet (MenuManager.tsx places them):
+ *   DishEditor   a dish: name, description, section, its price from Clover,
+ *                its add-ons, tags, which pages, and stock; or a Clover item
+ *                going on the website as a dish
+ *   AddOnEditor  an add-on: name, its price from Clover, and the dishes it
+ *                goes with; or a Clover item going on the website as an add-on
+ * A Clover item can go on as either, and switch: a dish added from Clover can
+ * become an add-on, and an add-on made from Clover a dish.
+ */
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { IconChevronDown, IconX } from "@tabler/icons-react";
+import { SheetTitle } from "@/components/ui/sheet";
+import { money } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { CloverItem, MenuScreen, Stock } from "./api";
+import type { Run } from "./KitchenApp";
+import { PriceLine, SlotLine, SlotPicker } from "./MenuClover";
+import { addOnStatus, cloverStatus, guessSection, isHidden, keyOf, STOCK, usable, type Act, type Editing, type Row, type Status } from "./menu-model";
+import { Btn, Choice, fieldClass, Label, Toggle } from "./ui";
+
+export type EditorProps = {
+  target: Editing; rows: Row[]; data: MenuScreen; byRef: Map<string, CloverItem>; status: Map<string, Status>;
+  act: Act; run: Run; working: boolean;
+  /** beside the list on a computer, rather than in the sheet that slides up */
+  inline: boolean;
+  onClose: () => void;
+  /** opens another editor in this one's place (a Clover item switching between dish and add-on) */
+  onOpen: (t: Editing) => void;
+};
+
+/* ---------- the frame both editors share ---------- */
+
+function Shell({ id, title, sub, inline, onClose, onSubmit, err, footer, children }: {
+  id: string; title: string; sub?: ReactNode; inline: boolean; onClose: () => void; onSubmit: (e: FormEvent) => void; err: string; footer: ReactNode; children: ReactNode;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Beside the list, what was just chosen gets the focus, so a keyboard or screen reader follows along
+  useEffect(() => { if (inline) heading.current?.focus({ preventScroll: true }); }, [inline]);
+  return (
+    <form onSubmit={onSubmit} noValidate data-dish-editor="" aria-labelledby={id + "-title"} className={cn("flex min-h-0 flex-col", inline ? "flex-1" : "max-h-[92dvh]")}>
+      <div className="flex items-start justify-between gap-3 border-b border-ink/10 px-5 pt-4 pb-3">
+        <div className="min-w-0">
+          {inline ? (
+            <h2 ref={heading} id={id + "-title"} tabIndex={-1} className="m-0 font-sans text-[1.12rem] leading-snug font-semibold text-ink outline-none">{title}</h2>
+          ) : (
+            <SheetTitle id={id + "-title"} className="m-0 font-sans text-[1.12rem] leading-snug font-semibold text-ink">{title}</SheetTitle>
+          )}
+          {sub && <p className="m-0 text-[0.86rem] text-ink-soft">{sub}</p>}
+        </div>
+        <button type="button" onClick={onClose} className="-mt-1 -mr-2 grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper" aria-label="Close">
+          <IconX size={20} stroke={1.8} />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-ink/10 px-5 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))]">
+        {err && <p role="alert" className="m-0 mb-1 w-full text-[0.92rem] text-tomato">{err}</p>}
+        {footer}
+      </div>
+    </form>
+  );
+}
+
+export function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section>
+      <h3 className="m-0 mb-1.5 font-sans text-[0.76rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+const Hint = ({ children }: { children: ReactNode }) => <p className="m-0 mt-2 text-[0.84rem] leading-snug text-ink-soft">{children}</p>;
+
+/** A Clover item going on the website: as a dish or as an add-on */
+function AsChoice({ target, onOpen }: { target: Extract<Editing, { kind: "new" }>; onOpen: (t: Editing) => void }) {
+  return (
+    <div>
+      <p className="m-0 mb-1.5 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">Put it on the website as</p>
+      <Choice label="Put it on the website as" options={[{ value: "dish", label: "A dish" }, { value: "addon", label: "An add-on" }]} value={target.as} onChange={(as) => as !== target.as && onOpen({ ...target, as })} />
+    </div>
+  );
+}
+
+const idOf = (t: Editing) => "ed-" + keyOf(t).replace(/[^a-z0-9]/gi, "-");
+
+/* ---------- a dish ---------- */
+
+type Words = { name: string; desc: string; section: string; veg: boolean; favorite: boolean; menu: boolean; pickup: boolean };
+
+export function DishEditor({ target, rows, data, byRef, status, act, run, working, inline, onClose, onOpen }: EditorProps) {
+  const row = target.kind === "new" ? undefined : rows.find((r) => (target.kind === "dish" ? r.kind === "dish" && r.id === target.id : r.kind === "added" && r.key === (target as { ref: string }).ref));
+  const ref = target.kind === "new" || target.kind === "added" ? target.ref : "";
+  const clover = ref ? byRef.get(ref) : undefined;
+  // The add-ons most of a section's dishes have: where a new dish starts
+  const sectionAddOns = (sec: string) => {
+    const ids = rows.filter((r) => r.section === sec && !r.alcohol).map((r) => r.id);
+    return ids.length ? data.addOns.filter((a) => ids.filter((id) => a.dishes.includes(id)).length * 2 > ids.length).map((a) => a.id) : [];
+  };
+  const init: Words = row
+    ? { name: row.name, desc: row.desc, section: row.section, veg: row.veg, favorite: row.favorite, ...row.pages }
+    : { name: clover?.name ?? "", desc: "", section: clover ? guessSection(clover, data.sections) : data.sections[0]?.id ?? "", veg: false, favorite: false, menu: true, pickup: true };
+  const [w, setW] = useState<Words>(init);
+  const [addOns, setAddOns] = useState<string[]>(() => (row ? data.addOns.filter((a) => a.dishes.includes(row.id)).map((a) => a.id) : sectionAddOns(init.section)));
+  const [touched, setTouched] = useState(!!row);
+  const [stock, setStock] = useState<Stock | undefined>(row?.stock?.stock);
+  const [err, setErr] = useState("");
+  // The toasts sit under the sheet, so what goes wrong in here is said in here
+  const actHere: Act = async (action) => { setErr(""); const m = await act(action, true); if (m) setErr(m); return m; };
+  const slots = row?.kind === "dish" ? data.slots.filter((s) => s.dish === row.id) : [];
+  const alcohol = !!row?.alcohol;
+  const one = slots.length === 1 ? slots[0] : undefined;
+  const oneSt = one ? status.get(one.slot) : undefined;
+  // No price from Clover: it can't be ordered online yet
+  const noPrice = (!!one && one.kind === "dish" && oneSt?.kind !== "ok") || (!!clover && !usable(clover));
+  const id = idOf(target);
+  const missing = !row && target.kind !== "new";
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setErr("");
+    if (!w.name.trim()) return setErr("Give the dish a name.");
+    const words = { name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, menu: w.menu, pickup: alcohol || w.pickup, ...(alcohol ? {} : { addOns }) };
+    const problem = await actHere(target.kind === "dish" ? { action: "edit", id: target.id, ...words } : { action: "add", ref, ...words });
+    if (problem) return;
+    if (row?.stock && stock && stock !== row.stock.stock && !(await run({ action: "stock", id: row.id, stock }))) {
+      return setErr("The dish is saved, but what's in stock didn't change. Try again.");
+    }
+    onClose();
+  }
+
+  return (
+    <Shell
+      id={id}
+      title={target.kind === "new" ? `Put ${clover?.name ?? "it"} on the website` : row?.name ?? "Dish"}
+      sub={row?.kind === "added" ? "Added from Clover" : undefined}
+      inline={inline}
+      onClose={onClose}
+      onSubmit={save}
+      err={err}
+      footer={<>
+        <Btn type="submit" kind="dark" disabled={working || missing}>{target.kind === "new" ? "Put it on the website" : "Save"}</Btn>
+        <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
+      </>}
+    >
+      {missing ? (
+        <p className="m-0 text-ink-soft">This dish isn't on the menu anymore.</p>
+      ) : (
+        <div className="grid gap-5">
+          {target.kind === "new" && <AsChoice target={target} onOpen={onOpen} />}
+          <div className="grid gap-3">
+            <div>
+              <Label htmlFor={id + "-name"}>Name on the menu</Label>
+              <input id={id + "-name"} className={fieldClass} maxLength={80} value={w.name} onChange={(e) => setW({ ...w, name: e.target.value })} />
+            </div>
+            <div>
+              <Label htmlFor={id + "-desc"} extra={`${w.desc.length}/300`}>Description</Label>
+              <textarea id={id + "-desc"} className={cn(fieldClass, "h-auto min-h-24 py-3 leading-snug")} maxLength={300} value={w.desc} onChange={(e) => setW({ ...w, desc: e.target.value })} placeholder="What's in it, how it's made" />
+            </div>
+            <div>
+              <Label htmlFor={id + "-sec"}>Section</Label>
+              <select id={id + "-sec"} className={fieldClass} value={w.section} onChange={(e) => { setW({ ...w, section: e.target.value }); if (!touched) setAddOns(sectionAddOns(e.target.value)); }}>
+                {data.sections.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <Group title="Price">
+            {clover ? (
+              <PriceLine st={cloverStatus(clover)} />
+            ) : (
+              <div className="grid gap-2">
+                {slots.map((s) => (
+                  <div key={s.slot}>
+                    <SlotLine slot={s} st={status.get(s.slot)!} label={slots.length === 1 ? "" : s.kind === "size" ? s.slot.split("|")[1] : s.label} />
+                    <SlotPicker slot={s} clover={data.clover} byRef={byRef} act={actHere} busy={working} />
+                  </div>
+                ))}
+              </div>
+            )}
+            <Hint>Every price comes from Clover. To change one, change it in Clover: the website follows within the hour, or right away with Refresh from Clover.</Hint>
+          </Group>
+
+          {!alcohol && (
+            <Group title="Add-ons">
+              {data.addOns.length ? (
+                <div className="divide-y divide-ink/10">
+                  {data.addOns.map((a) => {
+                    const st = addOnStatus(a, status, byRef);
+                    return (
+                      <Toggle
+                        key={a.id}
+                        label={a.name}
+                        detail={st.kind === "ok" ? `+${money(st.cp)}` : "No price in Clover yet, so it isn't offered"}
+                        on={addOns.includes(a.id)}
+                        onChange={(v) => { setTouched(true); setAddOns(v ? [...addOns, a.id] : addOns.filter((x) => x !== a.id)); }}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="m-0 text-[0.92rem] text-ink-soft">No add-ons yet. Choose Add-ons above the menu to make one from a Clover item.</p>
+              )}
+              <Hint>What customers can add to it when they order online. The menu says “Add white sauce +$4.” Change an add-on itself (its name, all its dishes) under Add-ons.</Hint>
+            </Group>
+          )}
+
+          <Group title="Tags">
+            <div className="divide-y divide-ink/10">
+              <Toggle label="Vegetarian" detail="Shows a leaf next to the dish." on={w.veg} onChange={(v) => setW({ ...w, veg: v })} />
+              <Toggle label="House favorite" detail="Shows a House favorite tag." on={w.favorite} onChange={(v) => setW({ ...w, favorite: v })} />
+            </div>
+          </Group>
+
+          <Group title="Where it shows">
+            <div className="divide-y divide-ink/10">
+              <Toggle label="On the menu page" detail={w.menu ? "Shows on the menu on the home page, and on the printed menu." : "Not on the menu page or the printed menu."} on={w.menu} onChange={(v) => setW({ ...w, menu: v })} />
+              {alcohol ? (
+                <p className="m-0 py-2 text-[0.86rem] text-ink-soft">Wine and beer aren't sold online, so this is never on the pickup page.</p>
+              ) : (
+                <Toggle
+                  label="On the pickup page"
+                  detail={!w.pickup ? "Can't be ordered online." : noPrice ? "Can't be ordered until it has a price: link it to its Clover item under Price." : "Can be ordered online for pickup."}
+                  on={w.pickup}
+                  onChange={(v) => setW({ ...w, pickup: v })}
+                />
+              )}
+            </div>
+          </Group>
+
+          {row?.stock && stock && (
+            <Group title="In stock">
+              <Choice label="In stock" options={STOCK} value={stock} onChange={setStock} />
+              <Hint>
+                {stock === "tonight" ? "Marked sold out on the pickup page for the rest of tonight; the menu page still shows it. Back by itself tomorrow morning."
+                  : stock === "out" ? "Off the menu page and the pickup page until you set it back to available."
+                  : "On the menu as usual."}
+              </Hint>
+            </Group>
+          )}
+
+          {row?.kind === "added" && (
+            <div className="flex flex-wrap gap-2">
+              <Btn kind="light" disabled={working} onClick={() => onOpen({ kind: "new", ref: row.key, as: "addon" })}>Make it an add-on instead</Btn>
+              <Btn kind="danger" disabled={working} onClick={async () => { if (confirm(`Take ${row.name} off the website menu? It stays in Clover.`) && !(await actHere({ action: "remove", ref: row.key }))) onClose(); }}>
+                Take it off the website
+              </Btn>
+            </div>
+          )}
+        </div>
+      )}
+    </Shell>
+  );
+}
+
+/* ---------- an add-on ---------- */
+
+export function AddOnEditor({ target, rows, data, byRef, status, act, working, inline, onClose, onOpen }: EditorProps) {
+  const a = target.kind === "addon" ? data.addOns.find((x) => x.id === target.id) : undefined;
+  const ref = target.kind === "new" ? target.ref : a?.ref ?? "";
+  const clover = ref ? byRef.get(ref) : undefined;
+  const [name, setName] = useState(a?.name ?? clover?.name.slice(0, 40) ?? "");
+  const [dishes, setDishes] = useState<string[]>(a?.dishes ?? []);
+  const [err, setErr] = useState("");
+  const actHere: Act = async (action) => { setErr(""); const m = await act(action, true); if (m) setErr(m); return m; };
+  const slot = a?.builtIn ? data.slots.find((s) => s.slot === a.slot) : undefined;
+  const st = a ? addOnStatus(a, status, byRef) : cloverStatus(clover);
+  const id = idOf(target);
+  const missing = target.kind === "addon" && !a;
+  const shown = `Add ${(name.trim() || "it").toLowerCase()}${st.kind === "ok" ? ` +${money(st.cp)}` : ""}`;
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setErr("");
+    if (!name.trim()) return setErr("Give the add-on a name.");
+    const problem = await actHere(target.kind === "new" ? { action: "addAddon", ref, name, dishes } : { action: "addon", id: a!.id, name, dishes });
+    if (!problem) onClose();
+  }
+
+  return (
+    <Shell
+      id={id}
+      title={target.kind === "new" ? `Put ${clover?.name ?? "it"} on the website` : a?.name ?? "Add-on"}
+      sub={a ? (a.builtIn ? "Add-on" : "Add-on from Clover") : undefined}
+      inline={inline}
+      onClose={onClose}
+      onSubmit={save}
+      err={err}
+      footer={<>
+        <Btn type="submit" kind="dark" disabled={working || missing}>{target.kind === "new" ? "Make it an add-on" : "Save"}</Btn>
+        <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
+      </>}
+    >
+      {missing ? (
+        <p className="m-0 text-ink-soft">This add-on isn't on the website anymore.</p>
+      ) : (
+        <div className="grid gap-5">
+          {target.kind === "new" && <AsChoice target={target} onOpen={onOpen} />}
+          <div>
+            <Label htmlFor={id + "-name"}>Name on the menu</Label>
+            <input id={id + "-name"} className={fieldClass} maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+            <Hint>Shows as “{shown}” on the menu, and as an extra customers can tick when they order one of its dishes online.</Hint>
+          </div>
+
+          <Group title="Price">
+            {slot ? (
+              <>
+                <SlotLine slot={slot} st={st} label="" />
+                <SlotPicker slot={slot} clover={data.clover} byRef={byRef} act={actHere} busy={working} />
+              </>
+            ) : (
+              <PriceLine st={st} orderable={false} />
+            )}
+            <Hint>The price comes from Clover. An add-on without one isn't offered.</Hint>
+          </Group>
+
+          <Group title="Offered with">
+            <DishPicker id={id} rows={rows} sections={data.sections} value={dishes} onChange={setDishes} />
+            <Hint>{dishes.length ? `Offered with ${dishes.length} dish${dishes.length === 1 ? "" : "es"}.` : "Not offered with any dish yet."} You can also switch it on and off in each dish's editor.</Hint>
+          </Group>
+
+          {a && !a.builtIn && (
+            <div className="flex flex-wrap gap-2">
+              <Btn kind="light" disabled={working} onClick={() => onOpen({ kind: "new", ref, as: "dish" })}>Make it a dish instead</Btn>
+              <Btn kind="danger" disabled={working} onClick={async () => { if (confirm(`Take the ${a.name} add-on off the website? It stays in Clover.`) && !(await actHere({ action: "removeAddon", id: a.id }))) onClose(); }}>
+                Take it off the website
+              </Btn>
+            </div>
+          )}
+        </div>
+      )}
+    </Shell>
+  );
+}
+
+/** Which dishes an add-on goes with: a section at a time, each with All and None */
+function DishPicker({ id, rows, sections, value, onChange }: { id: string; rows: Row[]; sections: MenuScreen["sections"]; value: string[]; onChange: (ids: string[]) => void }) {
+  const on = new Set(value);
+  // The sections with a dish chosen start open; the rest open with a tap
+  const [opened] = useState(() => new Set(rows.filter((r) => on.has(r.id)).map((r) => r.section)));
+  const set = (ids: string[], v: boolean) => {
+    const next = new Set(on);
+    for (const x of ids) if (v) next.add(x); else next.delete(x);
+    onChange([...next]);
+  };
+  return (
+    <div className="grid gap-2">
+      {sections.map((s) => {
+        const list = rows.filter((r) => r.section === s.id && !r.alcohol);
+        if (!list.length) return null;
+        const ids = list.map((r) => r.id);
+        const n = ids.filter((x) => on.has(x)).length;
+        return (
+          <details key={s.id} open={opened.has(s.id)} className="group rounded-lg border border-ink/15">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-3 text-[0.95rem] [&::-webkit-details-marker]:hidden">
+              <span className="font-semibold text-ink">{s.title}</span>
+              <span className="flex items-center gap-2 text-[0.88rem] text-ink-soft tabular-nums">
+                {n} of {list.length}
+                <IconChevronDown size={16} stroke={2} aria-hidden="true" className="transition-transform group-open:rotate-180" />
+              </span>
+            </summary>
+            <div className="border-t border-ink/10 px-3 pb-1.5">
+              <div className="flex gap-2 py-2">
+                <Btn kind="light" className="min-h-9 px-3.5 text-[0.84rem]" disabled={n === list.length} onClick={() => set(ids, true)} aria-label={`All of ${s.title}`}>All</Btn>
+                <Btn kind="ghost" className="min-h-9 px-3 text-[0.84rem]" disabled={!n} onClick={() => set(ids, false)} aria-label={`None of ${s.title}`}>None</Btn>
+              </div>
+              <ul className="m-0 list-none p-0">
+                {list.map((r) => (
+                  <li key={r.key}>
+                    <label htmlFor={`${id}-d-${r.id}`} className="flex min-h-11 cursor-pointer items-center gap-3 text-[0.95rem] text-ink">
+                      <input id={`${id}-d-${r.id}`} type="checkbox" checked={on.has(r.id)} onChange={(e) => set([r.id], e.target.checked)} className="size-5 shrink-0 cursor-pointer accent-ink" />
+                      <span className="min-w-0">{r.name}{isHidden(r) && <span className="text-ink-soft"> · hidden</span>}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </details>
+        );
+      })}
+    </div>
+  );
+}

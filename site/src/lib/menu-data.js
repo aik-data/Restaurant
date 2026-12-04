@@ -81,14 +81,20 @@ export const PERFETTO = {
     // ahead); the rest of the time it leads with catering and private parties.
     focusLeadMinutes: 60,
     // Entrées and pasta come with a house salad or soup (the customer picks one
-    // when they add the dish) and can add chicken or shrimp. A single dish can
-    // have its own extras too: pickupAddOns on the dish (Eggplant Parmesan's pasta).
-    // An extra is only offered once it has a price in Clover.
+    // when they add the dish); tonight's special can too (set in the kitchen app).
     servedWith: {
       sections: ["entrees", "pasta"],
       sides: ["House salad", "Soup"],
-      addOns: [{ name: "Chicken" }, { name: "Shrimp" }],
     },
+    // The extras a dish can have, until the owners choose in the kitchen app's
+    // Menu tab (Add-ons): which dishes each goes with, and more add-ons made
+    // from Clover items. sections: every dish there; dishes: these dishes.
+    // An add-on is only offered once it has a price in Clover.
+    addOns: [
+      { name: "Chicken", sections: ["entrees", "pasta"] },
+      { name: "Shrimp", sections: ["entrees", "pasta"] },
+      { name: "Pasta", dishes: ["eggplant-parmesan"] },
+    ],
   },
 
   /* ---------------- RESTAURANT MENU ----------------
@@ -131,7 +137,7 @@ export const PERFETTO = {
       title: "Entrées",
       subtitle: "Served with a house salad or soup",
       items: [
-        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella.", favorite: true, veg: true, pickupAddOns: [{ name: "Pasta" }] },
+        { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella.", favorite: true, veg: true },
         { name: "Lamb Marsala", desc: "Chunks of lamb with fresh mushrooms, onion and Marsala wine." },
         { name: "Lamb Piccata", desc: "Chunks of lamb in a lemony garlic white wine sauce over pasta." },
         { name: "Ravioli", desc: "Homemade meat or four-cheese ravioli with marinara or meat sauce." },

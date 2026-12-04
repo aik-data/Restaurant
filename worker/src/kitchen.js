@@ -40,14 +40,14 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, pickupMenu, pickupSlots, stockList, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, outOfStock, tonightSoldOut } from "./live.js";
-import { getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
+import { cloverItem, menuEdits, getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
 import { MAX_LINK, emailPayLink, linkForOwners, linkWords, makePayLink } from "./paylinks.js";
 import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shared.js";
 import { refundPayment, checkClover, recentOrders, cloverReady } from "./clover.js";
 import { ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
-import { menuScreen, menuChange } from "./menu.js";
+import { addOnList, menuScreen, menuChange } from "./menu.js";
 import { salesReport } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 
@@ -174,7 +174,8 @@ async function state(env, { who, role }) {
     who,
     role,
     today: live.date,
-    live,
+    // Which Clover item tonight's special is (its editor shows it)
+    live: live.special ? { ...live, special: { ...live.special, ref: settings.special?.ref || "" } } : live,
     menu: pickupMenu(DATA, live),
     // Every dish on the menu or pickup page, with whether it's in stock (the Menu tab's stock picker)
     stock: stockList(DATA, live),
@@ -299,13 +300,18 @@ async function apply(env, { who, role }, a, today) {
       }
       const name = oneLine(clean(a.name, 60));
       const desc = oneLine(clean(a.desc, 160));
-      const price = Math.round(Number(a.price) * 100) / 100;
       if (!name) refuse("Give the special a name.");
-      if (!(price >= 1 && price <= 500)) refuse("Enter a price between $1 and $500.");
+      // Priced by its item in Clover, like every dish (live.js)
+      const c = await cloverItem(env, String(a.ref || ""));
+      if (!c || c.gone) refuse("Choose the special's item in Clover: its price comes from there.");
+      if (!(c.priceType === "FIXED" && c.price > 0)) refuse(`${c.name} has no set price in Clover. Give it a price in Clover first.`);
+      // Comes with a house salad or soup (as entrées do), and the add-ons it can have
+      const known = new Set(addOnList(await menuEdits(env)).map((x) => x.id));
+      const addOns = [...new Set((Array.isArray(a.addOns) ? a.addOns : []).map(String))].filter((id) => known.has(id));
       // A new special starts out available (yesterday's may have sold out)
       if (s.special?.date !== today || s.special?.name !== name) await clearSpecialSoldOut(env, s, today);
-      await setSetting(env, "special", { date: today, name, desc, price });
-      return log(`Set tonight's special: ${name}, $${price}`);
+      await setSetting(env, "special", { date: today, name, desc, ref: c.ref, sides: a.sides === true, addOns });
+      return log(`Set tonight's special: ${name}, ${money(c.price / 100)} from Clover`);
     }
     case "notice": {
       if (a.clear) { await setSetting(env, "notice", { text: "" }); return log("Removed the home page notice"); }

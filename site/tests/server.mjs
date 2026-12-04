@@ -32,8 +32,9 @@ const pushes = [];
 const CLOVER_SECRET = "test-webhook-secret";
 let clover;
 /* The fake Clover menu: exact names, near names ("Chicken Cacciatore", "Fett Alfredo"), add-ons as
-   modifiers, an item priced at the register, and items that aren't on the website. Every website
-   price comes from here once the menu is read; dishes with no item here have none */
+   modifiers, an item priced at the register, items that aren't on the website (two in an Add On
+   category, to make add-ons from, and a special). Every website price comes from here once the
+   menu is read; dishes with no item here have none */
 const MENU = () => ({
   items: [
     { id: "I-MARSALA", name: "Chicken Marsala", price: 2800, priceType: "FIXED", categories: { elements: [{ name: "Entrees" }] } },
@@ -46,6 +47,9 @@ const MENU = () => ({
     { id: "I-KIDS", name: "Kids Spaghetti", price: 1000, priceType: "FIXED", categories: { elements: [{ name: "Kids" }] } },
     { id: "I-PESTO", name: "Pesto Pasta", price: 2200, priceType: "FIXED", categories: { elements: [{ name: "Pasta" }] } },
     { id: "I-OPEN", name: "Open Item", price: 0, priceType: "VARIABLE", categories: { elements: [] } },
+    { id: "I-WSAUCE", name: "White Sauce", price: 400, priceType: "FIXED", categories: { elements: [{ name: "Add On" }] } },
+    { id: "I-MEATBALL", name: "Meat Ball", price: 1000, priceType: "FIXED", categories: { elements: [{ name: "Add On" }] } },
+    { id: "I-OSSO", name: "Osso Buco", price: 3200, priceType: "FIXED", categories: { elements: [{ name: "Specials" }] } },
   ],
   groups: [
     { id: "G-PROTEIN", name: "Add protein", modifiers: { elements: [{ id: "M-CHICKEN", name: "Chicken", price: 700 }, { id: "M-SHRIMP", name: "Shrimp", price: 800 }] } },

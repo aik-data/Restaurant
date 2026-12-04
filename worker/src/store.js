@@ -69,7 +69,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS clover_items (ref TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, alt_name TEXT NOT NULL DEFAULT '', price INTEGER NOT NULL DEFAULT 0, price_type TEXT NOT NULL DEFAULT 'FIXED', hidden INTEGER NOT NULL DEFAULT 0, category TEXT NOT NULL DEFAULT '', grp TEXT NOT NULL DEFAULT '', seen_at TEXT NOT NULL, gone_at TEXT)",
   // slot: a website price (lib/menu-live.js menuSlots); ref "" (left from before every price came from Clover) counts as not linked; auto: linked by name
   "CREATE TABLE IF NOT EXISTS menu_links (slot TEXT PRIMARY KEY, ref TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)",
-  // key: a dish id, "new:<ref>" (a dish added from Clover) or "ignore:<ref>" (a Clover item that isn't for the website)
+  // key: a dish id, "new:<ref>" (a dish added from Clover), "addon:<id>" / "newaddon:<ref>" (an add-on) or "ignore:<ref>" (a Clover item that isn't for the website)
   "CREATE TABLE IF NOT EXISTS menu_edits (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)",
   // date: a day in Tehachapi; data: that day's in-store totals (sales.js); done: read after the day was over
   "CREATE TABLE IF NOT EXISTS clover_days (date TEXT PRIMARY KEY, data TEXT NOT NULL, read_at TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
@@ -103,6 +103,13 @@ const ADDED_COLUMNS = [
   "ALTER TABLE promo_codes ADD COLUMN max_off REAL NOT NULL DEFAULT 0",
 ];
 
+// Prices that moved to another slot (lib/menu-live.js menuSlots): [from, to]. Each moves
+// once; if the new slot is linked already, the old link is left alone (and unused).
+const MOVED_LINKS = [
+  // Eggplant Parmesan's pasta became an add-on like chicken and shrimp (Dec 2026)
+  ["eggplant-parmesan+pasta", "addon:pasta"],
+];
+
 /** "(661) 555-0100" and "+1 661 555 0100" -> "6615550100" */
 export const phoneKey = (phone) => String(phone || "").replace(/\D/g, "").slice(-10);
 
@@ -112,6 +119,9 @@ async function setUp(DB) {
   await DB.batch(SCHEMA.map((q) => DB.prepare(q)));
   for (const q of ADDED_COLUMNS) {
     try { await DB.prepare(q).run(); } catch { /* already added */ }
+  }
+  for (const [from, to] of MOVED_LINKS) {
+    await DB.prepare("UPDATE OR IGNORE menu_links SET slot = ?2 WHERE slot = ?1").bind(from, to).run();
   }
 }
 
@@ -187,6 +197,14 @@ export async function saveCloverItems(env, list, now = new Date()) {
   }
   for (let i = 0; i < writes.length; i += 50) await d.batch(writes.slice(i, i + 50));
   return { added, changed, gone };
+}
+
+/** One Clover item or modifier (gone or not), or null */
+export async function cloverItem(env, ref) {
+  const d = await db(env);
+  if (!d || !ref) return null;
+  const r = await d.prepare("SELECT * FROM clover_items WHERE ref = ?1").bind(String(ref)).first();
+  return r ? itemRow(r) : null;
 }
 
 /** slot -> { ref, auto } */

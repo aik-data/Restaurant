@@ -4,8 +4,10 @@
  * only ever come from Clover, so there's no unlinking), put a Clover item on
  * the website, and the pickup page and the home page menu show Clover's
  * prices. Each dish's editor (a sheet over the Menu tab on a phone, beside
- * the list on a computer) sets its words and pages; Print menu makes the
- * 11 × 17 page.
+ * the list on a computer) sets its words, pages and add-ons; Print menu makes
+ * the 11 × 17 page. The list narrows to one section, and the add-ons are a
+ * section of their own: made from Clover items, each with the dishes it goes
+ * with, and offered and charged on the pickup page.
  */
 import type { Page } from "@playwright/test";
 import { test, expect, resetEmails, setNow, WORKER } from "./helpers";
@@ -32,7 +34,7 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   const prices = card(page, "Prices from Clover");
   await expect(prices).toContainText("Not read from Clover yet.");
   await prices.getByRole("button", { name: "Refresh from Clover" }).click();
-  await saved(page, "Refreshed the menu from Clover (10 items)");
+  await saved(page, "Refreshed the menu from Clover (13 items)");
   await expect(prices.getByRole("switch")).toHaveCount(0); // no switch: Clover's prices are always the ones
 
   // Exact names linked themselves, with Clover's price; a near name is linked by hand from the suggestions, in the dish's editor
@@ -149,4 +151,91 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await page.goto("pickup");
   await page.getByRole("tab", { name: /^Entrées/ }).click();
   await expect(page.locator("p", { hasText: "Chicken Marsala" }).first()).toContainText("$29.50");
+});
+
+test("one section at a time, and add-ons made from Clover items, switched on per dish, offered and charged", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await tab(page, "Menu").click();
+  await card(page, "Prices from Clover").getByRole("button", { name: "Refresh from Clover" }).click();
+  await saved(page, "Refreshed the menu from Clover (13 items)");
+  const menu = card(page, "Menu");
+  const editor = page.locator("[data-dish-editor]");
+  const sections = menu.getByRole("radiogroup", { name: "Section" });
+
+  // One section at a time; on a phone the row scrolls sideways inside the card, not the page
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await sections.getByRole("radio", { name: /^Drinks/ }).click();
+  await expect(menu.getByRole("heading", { name: "Drinks" })).toBeVisible();
+  await expect(menu.getByRole("button", { name: /^Coffee/ })).toBeVisible();
+  await expect(menu.getByRole("button", { name: /^Chicken Marsala/ })).toHaveCount(0);
+  await sections.getByRole("radio", { name: /^Add-ons/ }).click();
+  await expect(menu.getByRole("heading", { name: "Add-ons" })).toBeVisible();
+  await expect(menu.getByRole("button", { name: /^Chicken\s*\+\$7 · with \d+ dishes/ })).toBeVisible();
+  await expect(menu.getByRole("button", { name: /^Pasta\s*\+\$5 · with 1 dish$/ })).toBeVisible();
+  await expect(menu.getByRole("button", { name: /^Coffee/ })).toHaveCount(0);
+
+  // An item in Clover's Add On category goes on as an add-on, not a dish
+  const extra = card(page, "In Clover, not on the website");
+  await extra.getByRole("listitem").filter({ hasText: "White Sauce" }).getByRole("button", { name: "Put on the website" }).click();
+  await expect(editor.getByRole("radio", { name: "An add-on" })).toHaveAttribute("aria-checked", "true");
+  await expect(editor).toContainText("$4 from Clover (White Sauce)");
+  await expect(editor.getByLabel("Name on the menu")).toHaveValue("White Sauce");
+  await editor.locator("summary").filter({ hasText: "Pasta" }).click();
+  await editor.getByLabel("Bolognese Lasagna").check();
+  await editor.getByRole("button", { name: "Make it an add-on" }).click();
+  await saved(page, "Made White Sauce an add-on ($4, from Clover): with 1 dish");
+  await expect(menu.getByRole("button", { name: /^White Sauce\s*From Clover\s*\+\$4 · with 1 dish/ })).toBeVisible();
+  // ...or from the Add-ons section
+  await menu.getByRole("button", { name: "New add-on from Clover" }).click();
+  await menu.getByRole("button", { name: /^Meat Ball · Add On \$10/ }).click();
+  await expect(editor.getByRole("radio", { name: "An add-on" })).toHaveAttribute("aria-checked", "true");
+  await editor.getByRole("button", { name: "Make it an add-on" }).click();
+  await saved(page, "Made Meat Ball an add-on ($10, from Clover): not offered with any dish");
+  await expect(menu.getByRole("listitem").filter({ hasText: "Meat Ball" })).toContainText("Not offered with any dish");
+
+  // Tuscan Pasta's editor: white sauce on, shrimp off
+  await sections.getByRole("radio", { name: /^Pasta/ }).click();
+  await menu.getByRole("button", { name: /^Tuscan Pasta/ }).click();
+  const addOns = editor.locator("section").filter({ has: page.getByRole("heading", { name: "Add-ons" }) });
+  await expect(addOns.getByRole("switch", { name: /^Chicken/ })).toHaveAttribute("aria-checked", "true");
+  await expect(addOns.getByRole("switch", { name: /^White Sauce/ })).toHaveAttribute("aria-checked", "false");
+  await addOns.getByRole("switch", { name: /^White Sauce/ }).click();
+  await addOns.getByRole("switch", { name: /^Shrimp/ }).click();
+  await editor.getByRole("button", { name: "Save" }).click();
+  await saved(page, "Saved Tuscan Pasta on the website menu");
+  await expect(editor).toHaveCount(0);
+  // The add-on's own editor shows it, and the dishes it goes with
+  await sections.getByRole("radio", { name: /^Add-ons/ }).click();
+  await expect(menu.getByRole("button", { name: /^White Sauce.*with 2 dishes/ })).toBeVisible();
+  await menu.getByRole("button", { name: /^White Sauce/ }).click();
+  await expect(editor.getByLabel("Tuscan Pasta")).toBeChecked();
+  await expect(editor.getByLabel("Bolognese Lasagna")).toBeChecked();
+  await expect(editor.getByLabel("Chicken Marsala")).not.toBeChecked();
+  await editor.getByRole("button", { name: "Never mind" }).click();
+
+  // The pickup page offers it with its dishes, and charges for it
+  await page.goto("pickup");
+  await page.getByRole("tab", { name: /^Pasta/ }).click();
+  await page.getByRole("button", { name: "Add Bolognese Lasagna" }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("radio", { name: "Soup" }).check();
+  await sheet.getByRole("checkbox", { name: /Add white sauce/ }).check();
+  await expect(sheet.getByRole("checkbox", { name: /Add meat ball/ })).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: /Add to order · \$30/ })).toBeVisible();
+  await sheet.getByRole("button", { name: /Add to order/ }).click();
+  const summary = page.locator("aside").filter({ hasText: "Your order" });
+  await expect(summary).toContainText("white sauce");
+  await expect(summary).toContainText("$30");
+
+  // The home page menu says so: not every pasta has shrimp now, so each that does says it
+  await page.goto("");
+  await page.locator("#menu").scrollIntoViewIfNeeded();
+  await expect(page.locator('astro-island[component-url*="MenuBoard"]')).not.toHaveAttribute("ssr", /.*/);
+  await page.getByRole("tab", { name: "Pasta" }).click();
+  const panel = page.getByRole("tabpanel");
+  await expect(panel.getByRole("listitem").filter({ hasText: "Tuscan Pasta" })).toContainText("Add white sauce +$4.");
+  await expect(panel.getByRole("listitem").filter({ hasText: "Bolognese Lasagna" })).toContainText("Add shrimp +$8 or white sauce +$4.");
+  await expect(panel).toContainText("Add chicken $7");
 });

@@ -4,14 +4,17 @@
  *
  * Every hour, and when the owners tap "Refresh from Clover", the menu
  * in Clover is copied into clover_items. Each price on the menu (a dish, a
- * wine's glass or bottle, an add-on) is linked to a Clover item or
+ * wine's glass or bottle, an add-on in menu-data.js) is linked to a Clover item or
  * modifier in menu_links: by the owners in the kitchen app's Menu tab, or by
  * itself when the names are exactly the same. The owners' other changes are
  * in menu_edits:
- *   "<dish id>"     { name, desc, section, veg, favorite, hidden | offMenu | offPickup }: only what differs from menu-data.js
- *   "new:<ref>"     a dish added from Clover: { section, name, desc, veg, favorite, hidden, offMenu?, offPickup? }
+ *   "<dish id>"       { name, desc, section, veg, favorite, hidden | offMenu | offPickup }: only what differs from menu-data.js
+ *   "new:<ref>"       a dish added from Clover: { section, name, desc, veg, favorite, hidden, offMenu?, offPickup? }
  * hidden: on neither page; offMenu: on the pickup page only; offPickup: on the menu page only.
- *   "ignore:<ref>"  a Clover item that isn't for the website (an open item, a server's button)
+ *   "addon:<id>"      an add-on in menu-data.js: { name?, dishes? } (dishes: the dish ids it goes with,
+ *                     once the owners chose; until then menu-data.js's)
+ *   "newaddon:<ref>"  an add-on made from a Clover item (White Sauce): { name, dishes }; its price is the item's
+ *   "ignore:<ref>"    a Clover item that isn't for the website (an open item, a server's button)
  * Each time any of it changes, the overlay is worked out again and saved as
  * the "menuOverlay" setting, which GET /status sends to the website (live.menu).
  *
@@ -22,7 +25,7 @@
  * website. The Menu tab flags all three.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { bareName, menuSlots, slug } from "../../site/src/lib/menu-live.js";
+import { bareName, builtInAddOns, menuSlots, slug } from "../../site/src/lib/menu-live.js";
 import { cloverMenu } from "./clover.js";
 import { addLog, cloverItems, getSettings, hasDatabase, menuEdits, menuLinks, saveCloverItems, setMenuEdit, setMenuLink, setSetting } from "./store.js";
 import { clean, money } from "./shared.js";
@@ -34,13 +37,39 @@ const DISH_BY_ID = new Map(DISHES.map((d) => [d.id, d]));
 const SECTIONS = DATA.menu.map((s) => ({ id: s.id, title: s.title }));
 const SECTION_IDS = new Set(SECTIONS.map((s) => s.id));
 
+const ADDONS = builtInAddOns(DATA);
+
 /** A dish added from Clover gets an id from its Clover id, so carts and sold-out lists keep working */
 export const addedId = (ref) => "c-" + slug(String(ref).split(":")[1] || ref);
+/** And so does an add-on made from a Clover item */
+export const addOnId = (ref) => "x-" + slug(String(ref).split(":")[1] || ref);
 const usable = (c) => !!c && !c.gone && c.priceType === "FIXED" && c.price > 0;
 const cloverReadable = (env) => !!(env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN);
 
 /** How the overlay is worked out; a saved one from an older way is worked out again (menuOverlay) */
-export const OVERLAY_VERSION = 2; // 2: every price from Clover (1, unnumbered: only with "Prices from Clover" on)
+export const OVERLAY_VERSION = 3; // 3: add-ons as a list, each with its dishes; 2: every price from Clover; 1 (unnumbered): only with "Prices from Clover" on
+
+/**
+ * Every add-on: the ones in menu-data.js (priced by their link, slot "addon:<id>")
+ * and the ones the owners made from Clover items (priced by that item, ref), each
+ * with the dishes it goes with. menu-data.js's first, then the others by name.
+ *   [{ id, name, dishes: [dish ids], builtIn, slot? , ref?, baseName? }]
+ */
+export function addOnList(edits) {
+  const builtIn = ADDONS.map((a) => {
+    const e = edits.get("addon:" + a.id) || {};
+    const name = typeof e.name === "string" && e.name.trim() ? e.name.trim() : a.name;
+    return { id: a.id, name, baseName: a.name, dishes: Array.isArray(e.dishes) ? e.dishes.map(String) : a.dishes, builtIn: true, slot: "addon:" + a.id };
+  });
+  const made = [...edits]
+    .filter(([k]) => k.startsWith("newaddon:"))
+    .map(([k, e]) => ({ id: addOnId(k.slice(9)), name: String(e.name || ""), dishes: Array.isArray(e.dishes) ? e.dishes.map(String) : [], builtIn: false, ref: k.slice(9) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return [...builtIn, ...made];
+}
+
+/** Every dish id an add-on can go with: menu-data.js's and the ones added from Clover */
+const dishIdsOf = (edits) => new Set([...DISH_BY_ID.keys(), ...[...edits.keys()].filter((k) => k.startsWith("new:")).map((k) => addedId(k.slice(4)))]);
 
 /**
  * The overlay the website lays over menu-data.js (lib/menu-live.js withMenu).
@@ -48,7 +77,7 @@ export const OVERLAY_VERSION = 2; // 2: every price from Clover (1, unnumbered: 
  */
 export function overlayFrom({ links, clover, edits }) {
   const byRef = new Map(clover.map((c) => [c.ref, c]));
-  const dishes = {}, addOns = {}, added = [];
+  const dishes = {}, added = [], addOnPrice = new Map();
   const dish = (id) => (dishes[id] ||= {});
   for (const [key, e] of edits) {
     if (key.includes(":") || !DISH_BY_ID.has(key)) continue;
@@ -67,14 +96,23 @@ export function overlayFrom({ links, clover, edits }) {
     const p = c.price / 100;
     if (s.kind === "dish") dish(s.dish).price = p;
     else if (s.kind === "size") (dish(s.dish).prices ||= {})[s.slot.split("|")[1]] = p;
-    else if (s.kind === "dishAddOn") (dish(s.dish).addOns ||= {})[s.slot.split("+")[1]] = p;
-    else if (s.kind === "addOn") addOns[s.slot.slice("addon:".length)] = p;
+    else if (s.kind === "addOn") addOnPrice.set(s.slot, p);
   }
   for (const [key, e] of edits) {
     if (!key.startsWith("new:") || e.hidden) continue;
     const c = byRef.get(key.slice(4));
     if (!usable(c) || !SECTION_IDS.has(e.section)) continue;
     added.push({ id: addedId(c.ref), section: e.section, name: e.name || c.name, desc: e.desc || "", price: c.price / 100, veg: !!e.veg, favorite: !!e.favorite, ...pageFlags(e) });
+  }
+  // Each add-on with a price and at least one dish
+  const known = dishIdsOf(edits);
+  const addOns = [];
+  for (const a of addOnList(edits)) {
+    const c = a.ref ? byRef.get(a.ref) : null;
+    const price = a.builtIn ? addOnPrice.get(a.slot) : usable(c) ? c.price / 100 : undefined;
+    const list = [...new Set(a.dishes)].filter((id) => known.has(id));
+    if (price === undefined || !a.name || !list.length) continue;
+    addOns.push({ id: a.id, name: a.name, price, dishes: list });
   }
   return { v: OVERLAY_VERSION, dishes, addOns, added };
 }
@@ -114,7 +152,7 @@ export async function autoLink(env, clover) {
   for (const s of SLOTS) {
     if (links.get(s.slot)?.ref) continue;
     const same = [...new Set(s.names.flatMap((name) => byName.get(bareName(name)) || []))];
-    const addOn = s.kind === "addOn" || s.kind === "dishAddOn";
+    const addOn = s.kind === "addOn";
     const mods = same.filter((c) => c.kind === "modifier"), items = same.filter((c) => c.kind === "item");
     const pick = addOn ? (mods.length === 1 ? mods[0] : !mods.length && items.length === 1 ? items[0] : null) : items.length === 1 ? items[0] : null;
     if (pick) { await setMenuLink(env, s.slot, pick.ref, true); n++; }
@@ -167,12 +205,13 @@ export async function menuScreen(env) {
     dishes: DISHES.map((d) => ({ id: d.id, section: d.section, name: d.name, desc: d.desc || "", veg: !!d.veg, favorite: !!d.favorite, alcohol: !!d.alcohol, edit: edits.get(d.id) || null })),
     slots: SLOTS.map((x) => ({ slot: x.slot, kind: x.kind, dish: x.dish, label: x.label, names: x.names, link: links.get(x.slot)?.ref ? links.get(x.slot) : null })),
     added: [...edits].filter(([k]) => k.startsWith("new:")).map(([k, e]) => ({ ref: k.slice(4), id: addedId(k.slice(4)), ...e })),
+    addOns: addOnList(edits).map(({ baseName: _b, ...a }) => a),
     ignored: [...edits.keys()].filter((k) => k.startsWith("ignore:")).map((k) => k.slice(7)),
     clover,
   };
 }
 
-const TEXT = { name: 80, desc: 300 };
+const TEXT = { name: 80, desc: 300, addOn: 40 };
 
 /** Only the flags that are set: { offMenu: true } and/or { offPickup: true } */
 const pageFlags = (e) => ({ ...(e.offMenu ? { offMenu: true } : {}), ...(e.offPickup ? { offPickup: true } : {}) });
@@ -191,12 +230,34 @@ const pagesWords = (name, p) => p.hidden ? `Took ${name} off the website menu`
   : p.offMenu ? `${name}: on the pickup page only`
   : p.offPickup ? `${name}: on the menu page only` : "";
 
+/** The dish ids sent for an add-on, without any that aren't on the menu */
+const dishList = (ids, edits) => {
+  const known = dishIdsOf(edits);
+  return [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter((id) => known.has(id)).slice(0, 300);
+};
+const dishCount = (n) => (n ? `with ${n} dish${n === 1 ? "" : "es"}` : "not offered with any dish");
+
+/** Saves an add-on's name and dishes (only the name if it differs from menu-data.js's) */
+async function saveAddOn(env, edits, a, name, dishes) {
+  if (a.builtIn) await setMenuEdit(env, "addon:" + a.id, { ...(name !== a.baseName ? { name } : {}), dishes });
+  else await setMenuEdit(env, "newaddon:" + a.ref, { ...(edits.get("newaddon:" + a.ref) || {}), name, dishes });
+}
+
+/** The add-ons a dish has, from its editor: each add-on in ids gets the dish, the others lose it */
+async function setDishAddOns(env, edits, dishId, ids) {
+  const want = new Set(ids.map(String));
+  for (const a of addOnList(edits)) {
+    if (a.dishes.includes(dishId) === want.has(a.id)) continue;
+    await saveAddOn(env, edits, a, a.name, want.has(a.id) ? [...a.dishes, dishId] : a.dishes.filter((d) => d !== dishId));
+  }
+}
+
 /**
  * A change from the Menu tab. Returns the words for the kitchen log
  * ("Linked Chicken Marsala to Clover's Chicken Marsala ($27)"); refuse() throws.
  */
 export async function menuChange(env, who, a, refuse) {
-  const clover = await cloverItems(env);
+  const [clover, edits] = await Promise.all([cloverItems(env), menuEdits(env)]);
   const byRef = new Map(clover.map((c) => [c.ref, c]));
   let words;
   switch (a.action) {
@@ -234,6 +295,7 @@ export async function menuChange(env, who, a, refuse) {
       const pages = pagesFrom(a);
       Object.assign(e, pages);
       await setMenuEdit(env, d.id, Object.keys(e).length ? e : null);
+      if (Array.isArray(a.addOns)) await setDishAddOns(env, edits, d.id, a.addOns);
       words = pagesWords(name, pages) || `Saved ${name} on the website menu`;
       break;
     }
@@ -248,15 +310,51 @@ export async function menuChange(env, who, a, refuse) {
       const pages = pagesFrom(a);
       await setMenuEdit(env, "new:" + ref, { section, name, desc: clean(a.desc, TEXT.desc), veg: a.veg === true, favorite: a.favorite === true, hidden: !!pages.hidden, ...pageFlags(pages) });
       await setMenuEdit(env, "ignore:" + ref, null);
+      // An add-on made from this item is a dish now
+      await setMenuEdit(env, "newaddon:" + ref, null);
+      edits.delete("newaddon:" + ref);
+      if (Array.isArray(a.addOns)) await setDishAddOns(env, edits, addedId(ref), a.addOns);
       words = pagesWords(name, pages) || `Put ${name} on the website menu (${money(c.price / 100)}, from Clover)`;
       break;
     }
     case "remove": {
       const ref = String(a.ref || "");
-      const had = (await menuEdits(env)).get("new:" + ref);
+      const had = edits.get("new:" + ref);
       if (!had) refuse("That dish isn't on the website menu.");
       await setMenuEdit(env, "new:" + ref, null);
       words = `Took ${had.name || byRef.get(ref)?.name || "a dish"} off the website menu`;
+      break;
+    }
+    case "addon": {
+      const x = addOnList(edits).find((o) => o.id === String(a.id || ""));
+      if (!x) refuse("That add-on isn't on the website anymore.");
+      const name = clean(a.name, TEXT.addOn);
+      if (!name) refuse("Give the add-on a name.");
+      const dishes = dishList(a.dishes, edits);
+      await saveAddOn(env, edits, x, name, dishes);
+      words = `Saved the ${name} add-on: ${dishCount(dishes.length)}`;
+      break;
+    }
+    case "addAddon": {
+      const ref = String(a.ref || "");
+      const c = byRef.get(ref);
+      if (!c || c.gone) refuse("That item isn't on the Clover menu anymore. Tap Refresh from Clover.");
+      if (!usable(c)) refuse(`Clover doesn't have a set price for ${c.name}, so it can't be an add-on yet. Give it a price in Clover first.`);
+      const name = clean(a.name, TEXT.addOn) || c.name.slice(0, TEXT.addOn);
+      edits.delete("new:" + ref); // not a dish anymore, so not a dish it can go with
+      const dishes = dishList(a.dishes, edits);
+      await setMenuEdit(env, "newaddon:" + ref, { name, dishes });
+      // A dish added from this item is an add-on now
+      await setMenuEdit(env, "new:" + ref, null);
+      await setMenuEdit(env, "ignore:" + ref, null);
+      words = `Made ${name} an add-on (${money(c.price / 100)}, from Clover): ${dishCount(dishes.length)}`;
+      break;
+    }
+    case "removeAddon": {
+      const x = addOnList(edits).find((o) => o.id === String(a.id || "") && !o.builtIn);
+      if (!x) refuse("That add-on isn't on the website anymore.");
+      await setMenuEdit(env, "newaddon:" + x.ref, null);
+      words = `Took the ${x.name} add-on off the website`;
       break;
     }
     case "ignore": {
