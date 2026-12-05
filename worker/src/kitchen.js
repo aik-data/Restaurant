@@ -29,7 +29,7 @@
  *   GET  /kitchen/clover                    -> are the Clover keys saved, and do they work? (owner)
  *   GET  /kitchen/customers?q&filter        -> customers and the email list (owner, promos.js)
  *   GET  /kitchen/customer?id               -> one customer's orders, codes and emails (owner)
- *   GET  /kitchen/promos?q                  -> the thank-you offer, promo emails and codes (owner)
+ *   GET  /kitchen/promos?q&status&from    -> the welcome and thank-you offers, promo emails and codes (owner)
  *   GET  /kitchen/reservations?date         -> a night's reservations and tables held (reservations.js)
  *   POST /kitchen/reservations { action, ... } -> add, edit, seat, cancel, confirm or decline one;
  *                                              the settings, a night's tables and Got it in the
@@ -507,7 +507,7 @@ async function apply(env, { who, role }, a, today) {
       return log(`Emailed the payment link for ${linkWords(l)} to ${r.name}`);
     }
     default: {
-      // The Customers tab: the thank-you offer, promo emails, codes (promos.js)
+      // The Promos tab: the welcome and thank-you offers, promo emails, codes (promos.js)
       const words = await promoAction(env, who, a, today, refuse);
       if (words === null) refuse("Unknown change.");
       return log(words);

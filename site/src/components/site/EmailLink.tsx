@@ -1,15 +1,18 @@
 import { useEffect, useState } from "react";
-import { IconCircleCheck, IconLoader2 } from "@tabler/icons-react";
+import { IconCircleCheck, IconLoader2, IconTicket } from "@tabler/icons-react";
 import { backendUrl } from "@/lib/endpoint";
 import { D } from "@/lib/data";
 import { asset } from "@/lib/utils";
 
-type State = { kind: "loading" | "ask" | "working" | "done" | "error"; text?: string };
+/** The welcome code a confirmed sign-up gets (worker/src/promos.js giveWelcome) */
+type WelcomeCode = { code: string; label: string; text: string; expires: string; expiresText: string };
+type State = { kind: "loading" | "ask" | "working" | "done" | "error"; text?: string; welcome?: WelcomeCode | null };
 
 /**
  * The links in our emails (/email?a=confirm|unsubscribe&c=…&t=…): confirming
- * a sign-up happens right away; unsubscribing asks first, so a mail program
- * that opens links to check them can't unsubscribe anyone by accident.
+ * a sign-up happens right away, and shows the welcome code if they get one;
+ * unsubscribing asks first, so a mail program that opens links to check them
+ * can't unsubscribe anyone by accident.
  */
 export default function EmailLink() {
   const [action, setAction] = useState<"confirm" | "unsubscribe" | "">("");
@@ -23,7 +26,7 @@ export default function EmailLink() {
     try {
       const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(p) });
       const body = await res.json().catch(() => ({}));
-      if (res.ok) setState({ kind: "done", text: body.name || "" });
+      if (res.ok) setState({ kind: "done", text: body.name || "", welcome: body.welcome ?? null });
       else setState({ kind: "error", text: body.error || "Something went wrong. Please try again." });
     } catch {
       setState({ kind: "error", text: "We couldn't reach our email list just now. Please try again in a minute." });
@@ -60,11 +63,31 @@ export default function EmailLink() {
     );
   }
   if (action === "confirm") {
+    const w = state.welcome;
     return (
       <div role="status">
         <h1 className="display-2 mb-4 flex items-center gap-3"><IconCircleCheck size={40} stroke={1.4} className="text-gold-ink" aria-hidden="true" /> You're on the list{state.text ? `, ${state.text}` : ""}!</h1>
-        <p>Thanks for joining. We'll email you our specials and seasonal dishes, and every email has a link to stop them.</p>
-        <p><a href={asset("pickup")}>Order pickup tonight</a> or <a href={asset("")}>see the menu</a>.</p>
+        {w ? (
+          <>
+            <p>Thanks for joining. Here's your welcome code for your first online pickup order:</p>
+            <div className="my-6 rounded-xl border border-dashed border-tomato/60 bg-white px-5 py-5 text-center" aria-label="Your welcome code">
+              <p className="m-0 flex items-center justify-center gap-2 text-[0.78rem] font-semibold tracking-[0.14em] text-ink-soft uppercase"><IconTicket size={18} stroke={1.6} aria-hidden="true" /> Your code</p>
+              <p className="m-0 my-1.5 font-mono text-[1.7rem] font-bold tracking-[0.06em] text-ink">{w.code}</p>
+              <p className="m-0 text-[1rem] text-ink">{w.text}</p>
+              <p className="m-0 mt-1 text-[1rem] font-semibold text-ink">Good through {w.expiresText}</p>
+            </div>
+            <p>It's in your email too. It works on an order placed with the email address you signed up with.</p>
+            <p>
+              <a href={`${asset("pickup")}?code=${encodeURIComponent(w.code)}`} className="inline-flex h-12 items-center gap-2 rounded-full bg-ink px-6 font-semibold text-cream no-underline transition-colors hover:bg-ink/85">Order pickup with your code</a>
+            </p>
+            <p>We'll also email you our specials and seasonal dishes now and then, and every email has a link to stop them.</p>
+          </>
+        ) : (
+          <>
+            <p>Thanks for joining. We'll email you our specials and seasonal dishes, and every email has a link to stop them.</p>
+            <p><a href={asset("pickup")}>Order pickup tonight</a> or <a href={asset("")}>see the menu</a>.</p>
+          </>
+        )}
       </div>
     );
   }

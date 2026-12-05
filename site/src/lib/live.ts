@@ -35,10 +35,18 @@ export type Live = {
   pickupMode: "test" | "live";
   /** Clover's prices and the owners' menu changes, laid over the menu by lib/menu-live.js (null: none yet) */
   menu?: MenuOverlay | null;
-  /** The thank-you offer after a first online order (null when the owners turned it off) */
   /** Online reservations are on (the owners turn them on in the kitchen app) */
   reservations?: boolean;
+  /** The welcome code for joining the email list, for a first online order (null: the owners turned it off) */
+  welcome?: Welcome | null;
 };
+export type Welcome = { amount: number; min: number; days: number };
+
+const dollars = (n: number) => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
+/** "$5 off" */
+export const welcomeLabel = (w: Welcome) => `${dollars(w.amount)} off`;
+/** "$5 off your first pickup order of $30 or more" */
+export const welcomeText = (w: Welcome) => `${welcomeLabel(w)} your first pickup order${w.min > 0 ? ` of ${dollars(w.min)} or more` : ""}`;
 
 let pending: Promise<Live | null> | null = null;
 

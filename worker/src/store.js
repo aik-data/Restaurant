@@ -16,7 +16,8 @@
  *   promo_codes     personal promo codes: each belongs to one email address and works once
  *   campaigns       promo emails the owners sent from the kitchen app
  *   outbox          promo emails waiting to go out (thank-you offers a day after a first
- *                   order, campaigns), sent a few at a time by the Worker's schedule
+ *                   order, campaigns), sent a few at a time by the Worker's schedule, and the
+ *                   list emails sent right away (links to confirm, welcome codes)
  *   checkouts       online orders waiting for the customer to pay on Clover's payment page
  *                   (live mode): one becomes an order only once Clover confirms the payment
  *   clover_items    the items and modifiers on the restaurant's Clover menu, copied every
@@ -130,6 +131,8 @@ const ADDED_COLUMNS = [
   // and who (null: new to them; a guest cancelling online makes it new again)
   "ALTER TABLE reservations ADD COLUMN seen_at TEXT",
   "ALTER TABLE reservations ADD COLUMN seen_by TEXT NOT NULL DEFAULT ''",
+  // One welcome code per email address, ever (promos.js), even if the link to confirm is tapped twice at once
+  "CREATE UNIQUE INDEX IF NOT EXISTS promo_codes_one_welcome ON promo_codes (email) WHERE kind = 'welcome'",
 ];
 
 // Prices that moved to another slot (lib/menu-live.js menuSlots): [from, to]. Each moves

@@ -129,7 +129,7 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await page.keyboard.press("Escape");
   // Promos, on each of its views
   await nav("Promos").click();
-  for (const view of ["Emails", "Thank-you", "Codes", "Customers"]) {
+  for (const view of ["Emails", "Offers", "Codes", "Customers"]) {
     await page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: view }).click();
     await page.waitForTimeout(400);
     await check();

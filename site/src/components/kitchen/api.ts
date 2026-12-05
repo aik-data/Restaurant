@@ -164,25 +164,36 @@ export type OverInfo = { text: string; peak: number; limit: number; from: string
 /** max: the most a percent-off code takes off, in dollars (none or 0: no limit) */
 export type Offer = { type: "dollars" | "percent"; value: number; min: number; max?: number; validDays?: number | null; until?: string | null; days?: number[] };
 export type ThanksOffer = { on: boolean; amount: number; min: number; days: number; hours: number };
+/** The welcome code for joining the email list: for a first online order */
+export type WelcomeOffer = { on: boolean; amount: number; min: number; days: number };
 export type Campaign = {
   id: number; created_at: string; created_by: string; subject: string; message: string; audience: string; audienceLabel: string;
   offer: Offer | null; status: "sending" | "sent" | "stopped"; total: number; next_at: string | null;
   sent: number; queued: number; failed: number; skipped: number; used: number; revenue: number;
 };
 export type Code = {
-  code: string; email: string; name?: string | null; kind: "thanks" | "email" | "gift"; campaign: string | null;
+  code: string; email: string; name?: string | null; kind: "welcome" | "thanks" | "email" | "gift"; campaign: string | null;
   type: "dollars" | "percent"; value: number; min: number; max: number; days: number[]; label: string;
   expires: string; created_at: string; created_by: string; note: string;
   used_at: string | null; order: string | null; void_at: string | null; test: boolean;
+  /** The order it was used on: its total, what the code took off, and its pickup day (null: not used) */
+  orderTotal: number | null; discount: number | null; orderDate: string | null;
 };
+/** The Codes list: whether they were used, and where they came from (welcome, thanks, gift, email, or c<campaign id>) */
+export type CodeStatus = "all" | "unused" | "used" | "expired";
 export type Stats = { sent: number; queued: number; used: number; revenue: number };
 export type Promos = {
   offer: ThanksOffer;
+  welcome: WelcomeOffer;
   nextClosed: { at: string; day: string; text: string };
   thanks: Stats;
   gifts: Stats;
+  welcomes: Stats;
   campaigns: Campaign[];
   codes: Code[];
+  /** How many codes match the search and "From", by status (expired includes cancelled) */
+  codeCounts: Record<CodeStatus, number>;
+  codeFilter: { status: CodeStatus; from: string };
   audiences: Record<string, { label: string; count: number }>;
   sending: { limit: number; used: number; left: number; hold: "dinner" | "limit" | null; queued: number; reserve: number };
 };
@@ -263,7 +274,8 @@ export const fetchHistory = (token: string, from: string, to: string, q: string)
 export const fetchSales = (token: string, from: string, to: string, refresh = false) =>
   call<Sales>("GET", `kitchen/sales?${new URLSearchParams({ from, to, ...(refresh ? { refresh: "1" } : {}) })}`, undefined, token);
 
-export const fetchPromos = (token: string, q = "") => call<Promos>("GET", `kitchen/promos?${new URLSearchParams({ q })}`, undefined, token);
+export const fetchPromos = (token: string, q = "", status: CodeStatus = "all", from = "all") =>
+  call<Promos>("GET", `kitchen/promos?${new URLSearchParams({ q, status, from })}`, undefined, token);
 export const fetchCustomers = (token: string, q: string, filter: string) =>
   call<Customers>("GET", `kitchen/customers?${new URLSearchParams({ q, filter })}`, undefined, token);
 export const fetchCustomer = (token: string, id: number) => call<CustomerDetail>("GET", `kitchen/customer?id=${id}`, undefined, token);

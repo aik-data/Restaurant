@@ -264,8 +264,9 @@ test("joining the list takes a confirmed email; the checkout box puts a customer
   const [okc, ok] = await call("POST", "/list/confirm", { c, t });
   assert.equal(okc, 200);
   assert.equal(ok.name, "Ann");
+  assert.equal(sent.length, 2, "and the welcome code");
   await call("POST", "/list/join", { email: "ann@example.com" });
-  assert.equal(sent.length, 1, "already on the list: no second email");
+  assert.equal(sent.length, 2, "already on the list: no more emails");
 
   await call("POST", "/pickup", order({ specials: true }));
   const owner = await login();
@@ -275,6 +276,153 @@ test("joining the list takes a confirmed email; the checkout box puts a customer
   const maria = people.customers.find((p) => p.email === "maria@example.com");
   assert.equal(maria.orders, 1);
   assert.equal(maria.spent, 83.33);
+});
+
+/** Joins the list with the form and taps the link in the email: [status, body] of the confirm */
+async function joinAndConfirm(email, name = "") {
+  const [, joined] = await call("POST", "/list/join", { email, name });
+  const link = new URL(/https:\/\/\S+\/email\?a=confirm[^\s"]+/.exec(sent.findLast((m) => m.to[0] === email.toLowerCase()).text)[0]);
+  const [code, body] = await call("POST", "/list/confirm", { c: link.searchParams.get("c"), t: link.searchParams.get("t") });
+  return { joined, code, body, link };
+}
+
+test("confirming the email list sends a welcome code for a first online order: $5 off $30 or more, good for 30 days", async () => {
+  const [, st] = await call("GET", "/status");
+  assert.deepEqual(st.welcome, { amount: 5, min: 30, days: 30 }, "the website can say so");
+  const { joined, code: cc, body: ok, link } = await joinAndConfirm("Ann@Example.com", "Ann");
+  assert.deepEqual(joined.welcome, { amount: 5, min: 30, days: 30 });
+  assert.equal(cc, 200);
+  assert.match(ok.welcome.code, /^PF-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.equal(ok.welcome.text, "$5 off a pickup order of $30 or more");
+  assert.equal(ok.welcome.expiresText, "Thursday, December 31");
+
+  assert.equal(sent.length, 2, "the link to confirm, then the welcome code right away");
+  const m = sent[1];
+  assert.equal(m.to[0], "ann@example.com");
+  assert.equal(m.from, "Perfetto <specials@example.com>");
+  assert.equal(m.subject, "Welcome to Perfetto, Ann! Here's $5 off your first order");
+  assert.equal(codeIn(m), ok.welcome.code, "the same code as on the page");
+  assert.match(m.text, /\$5 off a pickup order of \$30 or more\.\nGood through Thursday, December 31/);
+  assert.match(m.text, /works on your first online pickup order, placed with this email address \(ann@example\.com\)/);
+  assert.match(m.html, new RegExp(`/pickup\\?code=${ok.welcome.code}`));
+  assert.match(m.headers["List-Unsubscribe"], /^<https:\/\/perfettotehachapi\.com\/api\/list\/unsubscribe\?c=\d+&t=[\w-]+>$/);
+
+  // Tapping the link again: the same code, no second email
+  const [, again] = await call("POST", "/list/confirm", { c: link.searchParams.get("c"), t: link.searchParams.get("t") });
+  assert.equal(again.welcome.code, ok.welcome.code);
+  assert.equal(sent.length, 2);
+
+  // It works on Ann's first order, once
+  const code = ok.welcome.code;
+  const ann = { name: "Ann Smith", email: "ann@example.com", phone: "(661) 555-0123" };
+  const [small, sm] = await call("POST", "/pickup", order({ ...ann, promo: code, items: [{ id: "caesar-salad", qty: 1 }] }));
+  assert.equal(small, 400);
+  assert.match(sm.error, /orders of \$30 or more/);
+  const [placed, p] = await call("POST", "/pickup", order({ ...ann, promo: code }));
+  assert.equal(placed, 200, JSON.stringify(p));
+  assert.equal(p.discount, 5);
+
+  // The owners see it was used, and on which order
+  const owner = await login();
+  await act(owner, { action: "code.gift", email: "bob@example.com", offer: { type: "dollars", value: 10, min: 0, validDays: 30 } });
+  const [, made] = await act(owner, { action: "code.gift", email: "cy@example.com", offer: { type: "dollars", value: 10, min: 0, validDays: 30 } });
+  await act(owner, { action: "code.void", code: /PF-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(made.done)[0] });
+  const promos = async (q = "") => (await call("GET", "/kitchen/promos" + q, null, owner))[1];
+  const all = await promos();
+  assert.deepEqual(all.welcome, { on: true, amount: 5, min: 30, days: 30 });
+  assert.equal(all.welcomes.sent, 1);
+  assert.equal(all.welcomes.used, 1);
+  assert.equal(all.welcomes.revenue, p.total);
+  assert.deepEqual(all.codeCounts, { all: 3, unused: 1, used: 1, expired: 1 });
+  assert.deepEqual(all.codeFilter, { status: "all", from: "all" });
+  const used = await promos("?status=used");
+  assert.deepEqual(used.codes.map((c) => c.code), [code]);
+  const u = used.codes[0];
+  assert.equal(u.kind, "welcome");
+  assert.equal(u.order, p.number);
+  assert.equal(u.orderTotal, p.total);
+  assert.equal(u.discount, 5);
+  assert.equal(u.orderDate, "2026-12-01");
+  assert.deepEqual((await promos("?status=unused")).codes.map((c) => c.email), ["bob@example.com"]);
+  assert.deepEqual((await promos("?status=expired")).codes.map((c) => c.email), ["cy@example.com"], "cancelled counts as no longer good");
+  const welcome = await promos("?from=welcome");
+  assert.deepEqual(welcome.codes.map((c) => c.code), [code]);
+  assert.deepEqual(welcome.codeCounts, { all: 1, unused: 0, used: 1, expired: 0 });
+  assert.equal((await promos("?from=gift&status=used")).codes.length, 0);
+  assert.equal((await promos("?q=bob&status=unused")).codes.length, 1);
+  const [, cust] = await call("GET", "/kitchen/customers?q=ann", null, owner);
+  const [, one] = await call("GET", `/kitchen/customer?id=${cust.customers[0].id}`, null, owner);
+  assert.equal(one.codes[0].orderTotal, p.total, "and in the customer's own codes");
+});
+
+test("no welcome code after an online order: it's for a first order, one per email address", async () => {
+  // Maria ordered before she joined: no welcome code, just the link to confirm
+  await call("POST", "/pickup", order());
+  sent = [];
+  const maria = await joinAndConfirm("maria@example.com");
+  assert.equal(maria.body.welcome, null);
+  assert.equal(sent.length, 1);
+
+  // Tom got one, then ordered without it: it doesn't work after that
+  const tom = await joinAndConfirm("tom@example.com", "Tom");
+  const code = tom.body.welcome.code;
+  const t = { name: "Tom", email: "tom@example.com", phone: "6615550111", pickupTime: "17:30" };
+  const [, first] = await call("POST", "/pickup", order(t));
+  const [late, l] = await call("POST", "/pickup/promo", { code, email: "tom@example.com", items: order().items });
+  assert.equal(late, 400);
+  assert.match(l.error, /for a first online order/);
+  const [refused, r] = await call("POST", "/pickup", order({ ...t, promo: code, pickupTime: "18:00" }));
+  assert.equal(refused, 400);
+  assert.match(r.error, /for a first online order/);
+  // ...unless that order was cancelled
+  const owner = await login();
+  await act(owner, { action: "order.status", id: first.number.replace("P-", "") - 1000, status: "cancelled" });
+  const [back] = await call("POST", "/pickup/promo", { code, email: "tom@example.com", items: order().items });
+  assert.equal(back, 200);
+
+  // Unsubscribing and joining again doesn't make a second one
+  await act(owner, { action: "contact.unsubscribe", id: Number(tom.link.searchParams.get("c")) });
+  at("2026-12-01T23:15:00Z"); // a new link to confirm goes out after 10 minutes
+  const again = await joinAndConfirm("tom@example.com");
+  assert.equal(again.body.welcome.code, code, "the same code");
+  const [, promos] = await call("GET", "/kitchen/promos?from=welcome", null, owner);
+  assert.equal(promos.codes.length, 1);
+});
+
+test("the owners change the welcome code or turn it off; one that didn't send goes out later", async () => {
+  const owner = await login();
+  const [bad, b] = await act(owner, { action: "welcome.set", on: true, amount: 0, min: 30, days: 30 });
+  assert.equal(bad, 400);
+  assert.match(b.error, /welcome discount is \$1 to \$50/);
+  const [setc, set] = await act(owner, { action: "welcome.set", on: true, amount: 10, min: 40, days: 14 });
+  assert.equal(setc, 200, JSON.stringify(set));
+  assert.match(set.done, /\$10 off a pickup order of \$40 or more on a first online order, good for 14 days/);
+  assert.deepEqual((await call("GET", "/status"))[1].welcome, { amount: 10, min: 40, days: 14 });
+
+  // The email service is down for a moment: the page still shows the code, and the email waits for the schedule
+  await call("POST", "/list/join", { email: "ann@example.com", name: "Ann" });
+  const link = new URL(/https:\/\/\S+\/email\?a=confirm[^\s"]+/.exec(sent[0].text)[0]);
+  failNext = 1;
+  const [, ok] = await call("POST", "/list/confirm", { c: link.searchParams.get("c"), t: link.searchParams.get("t") });
+  assert.equal(ok.welcome.text, "$10 off a pickup order of $40 or more");
+  assert.equal(ok.welcome.expiresText, "Tuesday, December 15");
+  assert.equal(sent.length, 1);
+  await cron();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].subject, "Welcome to Perfetto, Ann! Here's $10 off your first order");
+  assert.equal(codeIn(sent[1]), ok.welcome.code);
+  await cron();
+  assert.equal(sent.length, 2, "sent once");
+
+  // Turned off: the website stops offering it, and nobody new gets one
+  await act(owner, { action: "welcome.set", on: false, amount: 10, min: 40, days: 14 });
+  assert.equal((await call("GET", "/status"))[1].welcome, null);
+  const sam = await joinAndConfirm("sam@example.com");
+  assert.equal(sam.joined.welcome, null);
+  assert.equal(sam.body.welcome, null);
+  const [, promos] = await call("GET", "/kitchen/promos", null, owner);
+  assert.equal(promos.welcome.on, false);
+  assert.equal(promos.welcomes.sent, 1);
 });
 
 test("a promo email goes out the next closed day, each person with their own code", async () => {

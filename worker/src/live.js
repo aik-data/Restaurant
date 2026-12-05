@@ -52,6 +52,10 @@ export function soupsFrom(settings, today) {
 export const THANKS_DEFAULT = { on: true, amount: 5, min: 30, days: 14, hours: 24 };
 export const thanksOffer = (settings) => ({ ...THANKS_DEFAULT, ...(settings.thanksOffer || {}) });
 
+/** The welcome code for joining the email list (promos.js): $5 off a first online order of $30 or more, good for 30 days */
+export const WELCOME_DEFAULT = { on: true, amount: 5, min: 30, days: 30 };
+export const welcomeOffer = (settings) => ({ ...WELCOME_DEFAULT, ...(settings.welcomeOffer || {}) });
+
 /**
  * Tonight's special as the website sees it: { name, desc, price, sides, addOns }.
  * price: its Clover item's, or null (none: it can't be ordered online), as for a dish.
@@ -61,6 +65,12 @@ async function specialFor(env, sp) {
   const c = sp.ref ? await cloverItem(env, sp.ref) : null;
   const price = c && !c.gone && c.priceType === "FIXED" && c.price > 0 ? c.price / 100 : null;
   return { name: sp.name, desc: sp.desc || "", price, sides: !!sp.sides, addOns: Array.isArray(sp.addOns) ? sp.addOns.map(String) : [] };
+}
+
+/** The welcome code as the website's sign-up forms describe it: { amount, min, days }, or null when it's off */
+export function welcomeFor(settings) {
+  const w = welcomeOffer(settings);
+  return w.on ? { amount: w.amount, min: w.min, days: w.days } : null;
 }
 
 export async function liveStatus(env, now = new Date()) {
@@ -83,6 +93,8 @@ export async function liveStatus(env, now = new Date()) {
     pickupMode: env.PICKUP_MODE === "live" ? "live" : "test",
     // Online reservations are on (the owners turn them on in the kitchen app; reservations.js)
     reservations: reservationSettings(s.reservations).on,
+    // The welcome code for joining the email list, for the sign-up forms to mention (null: turned off)
+    welcome: welcomeFor(s),
     // Clover's prices and the owners' menu changes, laid over menu-data.js by lib/menu-live.js (menu.js)
     menu: await menuOverlay(env, s),
   };

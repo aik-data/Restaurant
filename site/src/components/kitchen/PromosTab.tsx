@@ -1,17 +1,18 @@
 /*
  * Promos (owners only): promo emails to the email list, each person with their
- * own code; the thank-you code after a customer's first online order; every
- * code there is; and the customers, with who's on the list. Everything comes
+ * own code; the welcome code for joining the list and the thank-you code after a
+ * customer's first online order; every code there is, used or not; and the
+ * customers, with who's on the list. Everything comes
  * from the backend's /kitchen/promos, /kitchen/customers and /kitchen/customer
  * (worker/src/promos.js), and changes go through the app's usual actions.
  */
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { IconChevronDown, IconDownload, IconLoader2, IconMail, IconSearch, IconSend } from "@tabler/icons-react";
+import { IconBan, IconCalendarX, IconChevronDown, IconCircleCheck, IconClock, IconDownload, IconLoader2, IconMail, IconSearch, IconSend, IconTicket } from "@tabler/icons-react";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   fetchCustomer, fetchCustomers, fetchPromos, SignedOut,
-  type Campaign, type Code, type Customer, type CustomerDetail, type Customers, type Offer, type Promos, type ThanksOffer,
+  type Campaign, type Code, type CodeStatus, type Customer, type CustomerDetail, type Customers, type Offer, type Promos, type ThanksOffer, type WelcomeOffer,
 } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, Label, shortDate, Toggle } from "./ui";
@@ -19,7 +20,7 @@ import { Btn, Card, Choice, fieldClass, Label, shortDate, Toggle } from "./ui";
 type View = "emails" | "offer" | "codes" | "people";
 const VIEWS: { value: View; label: string }[] = [
   { value: "emails", label: "Emails" },
-  { value: "offer", label: "Thank-you" },
+  { value: "offer", label: "Offers" },
   { value: "codes", label: "Codes" },
   { value: "people", label: "Customers" },
 ];
@@ -53,6 +54,8 @@ export default function PromosTab({ token, today, openDays, run, busy, onSignedO
   const [data, setData] = useState<Promos | null>(null);
   const [codeQ, setCodeQ] = useState("");
   const [codeQuery, setCodeQuery] = useState("");
+  const [codeStatus, setCodeStatus] = useState<CodeStatus>("all");
+  const [codeFrom, setCodeFrom] = useState("all");
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -64,7 +67,7 @@ export default function PromosTab({ token, today, openDays, run, busy, onSignedO
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      setData(await fetchPromos(token, codeQuery));
+      setData(await fetchPromos(token, codeQuery, codeStatus, codeFrom));
       setErr("");
     } catch (e) {
       if (e instanceof SignedOut) onSignedOut(e.message);
@@ -72,8 +75,17 @@ export default function PromosTab({ token, today, openDays, run, busy, onSignedO
     } finally {
       setLoading(false);
     }
-  }, [token, codeQuery, onSignedOut]);
+  }, [token, codeQuery, codeStatus, codeFrom, onSignedOut]);
   useEffect(() => { reload(); }, [reload]);
+
+  /** "See the codes" from an offer or a promo email: the Codes list, showing just those */
+  const seeCodes = useCallback((from: string) => {
+    setCodeFrom(from);
+    setCodeStatus("all");
+    setCodeQ("");
+    setView("codes");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
 
   /** A change, then fresh numbers */
   const change: Run = useCallback(async (action) => {
@@ -95,11 +107,11 @@ export default function PromosTab({ token, today, openDays, run, busy, onSignedO
       ) : !data ? (
         <p className="mt-10 text-center text-ink-soft">{err ? "" : "Loading…"}</p>
       ) : view === "emails" ? (
-        <EmailsView data={data} today={today} openDays={openDays} run={change} busy={busy} />
+        <EmailsView data={data} today={today} openDays={openDays} run={change} busy={busy} seeCodes={seeCodes} />
       ) : view === "offer" ? (
-        <OfferView data={data} run={change} busy={busy} />
+        <OfferView data={data} run={change} busy={busy} seeCodes={seeCodes} />
       ) : (
-        <CodesView data={data} today={today} q={codeQ} setQ={setCodeQ} run={change} busy={busy} />
+        <CodesView data={data} today={today} q={codeQ} setQ={setCodeQ} status={codeStatus} setStatus={setCodeStatus} from={codeFrom} setFrom={setCodeFrom} run={change} busy={busy} />
       )}
     </div>
   );
@@ -184,7 +196,7 @@ const toOffer = (o: OfferDraft, openDays: number[]): Offer | null =>
 type Draft = { subject: string; message: string; audience: string; when: "closed" | "now"; offer: OfferDraft };
 const blankDraft = (openDays: number[]): Draft => ({ subject: "", message: "", audience: "all", when: "closed", offer: { type: "dollars", value: "5", min: "30", validDays: "14", days: openDays } });
 
-function EmailsView({ data, openDays, run, busy }: { data: Promos; today: string; openDays: number[]; run: Run; busy: boolean }) {
+function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; today: string; openDays: number[]; run: Run; busy: boolean; seeCodes: (from: string) => void }) {
   const [d, setD] = useState<Draft>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
@@ -291,7 +303,7 @@ function EmailsView({ data, openDays, run, busy }: { data: Promos; today: string
             <p className="m-0 text-ink-soft">No promo emails yet.</p>
           ) : (
             <ul className="m-0 grid list-none gap-0 p-0">
-              {data.campaigns.map((c) => <CampaignRow key={c.id} c={c} run={run} busy={busy} onReuse={() => reuse(c)} />)}
+              {data.campaigns.map((c) => <CampaignRow key={c.id} c={c} run={run} busy={busy} onReuse={() => reuse(c)} onCodes={() => seeCodes(`c${c.id}`)} />)}
             </ul>
           )}
         </Card>
@@ -311,7 +323,7 @@ function SendingNote({ data }: { data: Promos }) {
   );
 }
 
-function CampaignRow({ c, run, busy, onReuse }: { c: Campaign; run: Run; busy: boolean; onReuse: () => void }) {
+function CampaignRow({ c, run, busy, onReuse, onCodes }: { c: Campaign; run: Run; busy: boolean; onReuse: () => void; onCodes: () => void }) {
   const [open, setOpen] = useState(false);
   const scheduled = c.queued > 0 && c.next_at && new Date(c.next_at) > new Date();
   const status = c.status === "stopped" ? `Stopped after ${c.sent}` : scheduled ? `Scheduled for ${when(c.next_at!)}` : c.queued > 0 ? `Sending: ${c.sent} of ${c.total} sent` : `Sent to ${c.sent}`;
@@ -335,6 +347,7 @@ function CampaignRow({ c, run, busy, onReuse }: { c: Campaign; run: Run; busy: b
           <p className="m-0 text-[0.84rem] text-ink-soft">By {c.created_by}, {when(c.created_at)}{c.skipped ? ` · ${c.skipped} skipped (unsubscribed or stopped)` : ""}</p>
           <div className="flex flex-wrap gap-2">
             <Btn kind="light" onClick={onReuse}>Use again</Btn>
+            {c.offer && <Btn kind="light" onClick={onCodes}><IconTicket size={18} stroke={1.6} aria-hidden="true" /> See its codes</Btn>}
             {c.queued > 0 && c.status !== "stopped" && (
               <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Stop "${c.subject}"? The ${c.queued} not sent yet won't go out.`)) run({ action: "campaign.stop", id: c.id }); }}>Stop sending</Btn>
             )}
@@ -345,41 +358,80 @@ function CampaignRow({ c, run, busy, onReuse }: { c: Campaign; run: Run; busy: b
   );
 }
 
-/* ---------- the thank-you code after a first order ---------- */
+/* ---------- the welcome code and the thank-you code ---------- */
 
-function OfferView({ data, run, busy }: { data: Promos; run: Run; busy: boolean }) {
+function OfferView({ data, run, busy, seeCodes }: { data: Promos; run: Run; busy: boolean; seeCodes: (from: string) => void }) {
+  return (
+    <div className="grid items-start gap-4 xl:grid-cols-2">
+      <WelcomeCard data={data} run={run} busy={busy} onCodes={() => seeCodes("welcome")} />
+      <ThanksCard data={data} run={run} busy={busy} onCodes={() => seeCodes("thanks")} />
+    </div>
+  );
+}
+
+/** What a code did: sent, used, and the orders it brought in */
+function OfferStats({ s, onCodes, label }: { s: Promos["thanks"]; onCodes: () => void; label: string }) {
+  return (
+    <div className="mt-5 border-t border-ink/10 pt-4">
+      <h3 className="m-0 mb-2 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">How it's doing</h3>
+      <dl className="m-0 grid grid-cols-3 gap-3">
+        <Stat label={s.queued ? `Sent (${s.queued} waiting)` : "Sent"} value={s.sent} />
+        <Stat label="Used" value={s.used} />
+        <Stat label="In orders" value={cash(s.revenue)} />
+      </dl>
+      <Btn kind="light" className="mt-3" onClick={onCodes}><IconTicket size={18} stroke={1.6} aria-hidden="true" /> {label}</Btn>
+    </div>
+  );
+}
+
+function WelcomeCard({ data, run, busy, onCodes }: { data: Promos; run: Run; busy: boolean; onCodes: () => void }) {
+  const o = data.welcome;
+  const fromOffer = (x: WelcomeOffer) => ({ amount: String(x.amount), min: String(x.min), days: String(x.days) });
+  const [f, setF] = useState(fromOffer(o));
+  useEffect(() => { setF(fromOffer(o)); }, [o.amount, o.min, o.days]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changed = f.amount !== String(o.amount) || f.min !== String(o.min) || f.days !== String(o.days);
+  const save = (on: boolean) => run({ action: "welcome.set", on, amount: Number(f.amount), min: Number(f.min), days: Number(f.days) });
+  const num = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value.replace(/[^\d.]/g, "") });
+  return (
+    <Card title="Welcome code for joining the email list" hint="When someone signs up on the website (the pop-up, the footer or the Join page) and confirms their email, they get their own code for their first online order, right away. The website says what it's worth. Someone who has ordered online before doesn't get one, and nobody gets two.">
+      <Toggle label="Send the welcome code" detail={o.on ? `On: ${offerLabel({ type: "dollars", value: o.amount })} a first order${o.min > 0 ? ` of ${dollars(o.min)}+` : ""}, good for ${o.days} days` : "Off: the website doesn't offer a code for joining"} on={o.on} disabled={busy} onChange={(v) => save(v)} />
+      <form onSubmit={(e) => { e.preventDefault(); save(o.on); }} className="mt-4 grid gap-4" noValidate aria-label="Welcome code">
+        <div className="grid grid-cols-3 gap-3 max-[520px]:grid-cols-1">
+          <div><Label htmlFor="wo-amount">Dollars off</Label><input id="wo-amount" className={fieldClass} inputMode="decimal" value={f.amount} onChange={num("amount")} /></div>
+          <div><Label htmlFor="wo-min">Order minimum ($)</Label><input id="wo-min" className={fieldClass} inputMode="decimal" value={f.min} onChange={num("min")} /></div>
+          <div><Label htmlFor="wo-days">Good for (days)</Label><input id="wo-days" className={fieldClass} inputMode="numeric" value={f.days} onChange={num("days")} /></div>
+        </div>
+        <Btn type="submit" kind="dark" disabled={busy || !changed}>Save</Btn>
+      </form>
+      <p className="mt-4 mb-0 text-[0.86rem] text-ink-soft">Codes already sent keep their amount and last day. Each sign-up uses two emails from your daily limit: the link to confirm, then the code.</p>
+      <OfferStats s={data.welcomes} onCodes={onCodes} label="See welcome codes" />
+    </Card>
+  );
+}
+
+function ThanksCard({ data, run, busy, onCodes }: { data: Promos; run: Run; busy: boolean; onCodes: () => void }) {
   const o = data.offer;
   const fromOffer = (x: ThanksOffer) => ({ amount: String(x.amount), min: String(x.min), days: String(x.days), hours: String(x.hours) });
   const [f, setF] = useState(fromOffer(o));
   useEffect(() => { setF(fromOffer(o)); }, [o.amount, o.min, o.days, o.hours]); // eslint-disable-line react-hooks/exhaustive-deps
   const changed = f.amount !== String(o.amount) || f.min !== String(o.min) || f.days !== String(o.days) || f.hours !== String(o.hours);
   const save = (on: boolean) => run({ action: "offer.set", on, amount: Number(f.amount), min: Number(f.min), days: Number(f.days), hours: Number(f.hours) });
-  const t = data.thanks;
   const num = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value.replace(/[^\d.]/g, "") });
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-2">
-      <Card title="Thank-you code after a first order" hint="A day after someone's first online order, they get their own code for their next one. It's how a first order turns into a second. A returning customer (same email or phone) doesn't get another.">
-        <Toggle label="Send the thank-you code" detail={o.on ? `On: ${offerLabel({ type: "dollars", value: o.amount })} orders of ${dollars(o.min)}+, good for ${o.days} days, sent ${o.hours} hours after the order` : "Off: no thank-you codes go out"} on={o.on} disabled={busy} onChange={(v) => save(v)} />
-        <form onSubmit={(e) => { e.preventDefault(); save(o.on); }} className="mt-4 grid gap-4" noValidate>
-          <div className="grid grid-cols-2 gap-3">
-            <div><Label htmlFor="to-amount">Dollars off</Label><input id="to-amount" className={fieldClass} inputMode="decimal" value={f.amount} onChange={num("amount")} /></div>
-            <div><Label htmlFor="to-min">Order minimum ($)</Label><input id="to-min" className={fieldClass} inputMode="decimal" value={f.min} onChange={num("min")} /></div>
-            <div><Label htmlFor="to-days">Good for (days)</Label><input id="to-days" className={fieldClass} inputMode="numeric" value={f.days} onChange={num("days")} /></div>
-            <div><Label htmlFor="to-hours">Send after (hours)</Label><input id="to-hours" className={fieldClass} inputMode="numeric" value={f.hours} onChange={num("hours")} /></div>
-          </div>
-          <Btn type="submit" kind="dark" disabled={busy || !changed}>Save</Btn>
-        </form>
-        <p className="mt-4 mb-0 text-[0.86rem] text-ink-soft">It isn't advertised: it just arrives by email, and the email says the exact last day it works. Codes already sent keep their amount and date.</p>
-      </Card>
-      <Card title="How it's doing">
-        <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat label="Sent" value={t.sent} />
-          <Stat label="Waiting to send" value={t.queued} />
-          <Stat label="Used" value={t.used} />
-          <Stat label="In orders" value={cash(t.revenue)} />
-        </dl>
-      </Card>
-    </div>
+    <Card title="Thank-you code after a first order" hint="A day after someone's first online order, they get their own code for their next one. It's how a first order turns into a second. A returning customer (same email or phone) doesn't get another.">
+      <Toggle label="Send the thank-you code" detail={o.on ? `On: ${offerLabel({ type: "dollars", value: o.amount })} orders of ${dollars(o.min)}+, good for ${o.days} days, sent ${o.hours} hours after the order` : "Off: no thank-you codes go out"} on={o.on} disabled={busy} onChange={(v) => save(v)} />
+      <form onSubmit={(e) => { e.preventDefault(); save(o.on); }} className="mt-4 grid gap-4" noValidate aria-label="Thank-you code">
+        <div className="grid grid-cols-2 gap-3">
+          <div><Label htmlFor="to-amount">Dollars off</Label><input id="to-amount" className={fieldClass} inputMode="decimal" value={f.amount} onChange={num("amount")} /></div>
+          <div><Label htmlFor="to-min">Order minimum ($)</Label><input id="to-min" className={fieldClass} inputMode="decimal" value={f.min} onChange={num("min")} /></div>
+          <div><Label htmlFor="to-days">Good for (days)</Label><input id="to-days" className={fieldClass} inputMode="numeric" value={f.days} onChange={num("days")} /></div>
+          <div><Label htmlFor="to-hours">Send after (hours)</Label><input id="to-hours" className={fieldClass} inputMode="numeric" value={f.hours} onChange={num("hours")} /></div>
+        </div>
+        <Btn type="submit" kind="dark" disabled={busy || !changed}>Save</Btn>
+      </form>
+      <p className="mt-4 mb-0 text-[0.86rem] text-ink-soft">It isn't advertised: it just arrives by email, and the email says the exact last day it works. Codes already sent keep their amount and date.</p>
+      <OfferStats s={data.thanks} onCodes={onCodes} label="See thank-you codes" />
+    </Card>
   );
 }
 
@@ -394,27 +446,53 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
 
 /* ---------- every code ---------- */
 
-function codeStatus(c: Code, today: string): { text: string; active: boolean } {
-  if (c.void_at) return { text: "Cancelled", active: false };
-  if (c.used_at) return { text: `Used on ${c.order ?? "an order"}, ${dayOf(c.used_at)}`, active: false };
-  if (c.expires < today) return { text: `Expired ${shortDate(c.expires)}`, active: false };
-  return { text: `Good through ${shortDate(c.expires)}`, active: true };
+type CodeState = "unused" | "used" | "expired" | "cancelled";
+const stateOf = (c: Code, today: string): CodeState => (c.void_at ? "cancelled" : c.used_at ? "used" : c.expires < today ? "expired" : "unused");
+/** Each status with its own icon and words, so it never rests on color alone */
+const BADGES: Record<CodeState, { label: string; icon: typeof IconClock; className: string }> = {
+  used: { label: "Used", icon: IconCircleCheck, className: "bg-open/15 text-ink [&>svg]:text-open" },
+  unused: { label: "Not used yet", icon: IconClock, className: "bg-gold/25 text-ink" },
+  expired: { label: "Expired", icon: IconCalendarX, className: "bg-ink/8 text-ink-soft" },
+  cancelled: { label: "Cancelled", icon: IconBan, className: "bg-tomato/12 text-tomato-ink" },
+};
+
+function CodeBadge({ state }: { state: CodeState }) {
+  const b = BADGES[state];
+  const Icon = b.icon;
+  return (
+    <span className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[0.8rem] font-semibold", b.className)}>
+      <Icon size={15} stroke={2} aria-hidden="true" /> {b.label}
+    </span>
+  );
 }
-const kindText = (c: Code) => (c.kind === "thanks" ? "Thank-you" : c.kind === "email" ? `Email: ${c.campaign ?? ""}` : `Made by ${c.created_by}`);
+
+/** "Used on P-1003 (pickup Fri, Dec 4): $5 off a $42.50 order"; "Good through Wed, Dec 16" */
+function codeDetail(c: Code, state: CodeState) {
+  if (state === "cancelled") return `Cancelled ${dayOf(c.void_at)}`;
+  if (state === "used") {
+    if (!c.order) return `In a checkout since ${dayOf(c.used_at)}: the customer is paying on Clover's page`;
+    const when = c.orderDate ? ` (pickup ${shortDate(c.orderDate)})` : "";
+    const what = c.discount != null && c.orderTotal != null ? `: ${cash(c.discount)} off a ${cash(c.orderTotal)} order` : "";
+    return `Used on ${c.order}${when}${what}`;
+  }
+  if (state === "expired") return `Expired ${shortDate(c.expires)}, not used`;
+  return `Good through ${shortDate(c.expires)}`;
+}
+const kindText = (c: Code) => (c.kind === "welcome" ? "Welcome" : c.kind === "thanks" ? "Thank-you" : c.kind === "email" ? `Email: ${c.campaign ?? ""}` : `Made by ${c.created_by}`);
 
 function CodeRow({ c, today, run, busy, showWho = true }: { c: Code; today: string; run: Run; busy: boolean; showWho?: boolean }) {
-  const s = codeStatus(c, today);
+  const state = stateOf(c, today);
   return (
     <li className="border-b border-ink/10 py-3 last:border-0">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <span className="font-mono text-[1rem] font-semibold tracking-wider text-ink">{c.code}</span>
-        <span className="text-[0.82rem] text-ink-soft">{kindText(c)}{c.test ? " · test" : ""}</span>
+        <CodeBadge state={state} />
       </div>
-      {showWho && <p className="m-0 text-[0.9rem] text-ink">{c.name || c.email}{c.name ? <span className="text-ink-soft"> · {c.email}</span> : null}</p>}
-      <p className="m-0 text-[0.9rem] text-ink-soft">{c.label}{c.days.length ? `, ${listOf(c.days.map((d) => DAY_PLURAL[d]))}` : ""}</p>
-      <p className={cn("m-0 text-[0.9rem]", s.active ? "text-ink" : "text-ink-soft")}>{s.text}</p>
+      {showWho && <p className="m-0 mt-0.5 text-[0.9rem] text-ink">{c.name || c.email}{c.name ? <span className="text-ink-soft"> · {c.email}</span> : null}</p>}
+      <p className="m-0 text-[0.9rem] text-ink-soft">{c.label}{c.days.length ? `, ${listOf(c.days.map((d) => DAY_PLURAL[d]))}` : ""} · {kindText(c)}{c.test ? " · test" : ""}</p>
+      <p className={cn("m-0 text-[0.9rem]", state === "used" || state === "unused" ? "text-ink" : "text-ink-soft")}>{codeDetail(c, state)}</p>
       {c.note && <p className="m-0 text-[0.86rem] text-ink-soft italic">"{c.note}"</p>}
-      {s.active && (
+      {state === "unused" && (
         <div className="mt-2 flex flex-wrap gap-2">
           <Btn kind="light" disabled={busy} onClick={() => run({ action: "code.extend", code: c.code, days: 7 })}>Extend 7 days</Btn>
           <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Cancel ${c.code}? It stops working right away.`)) run({ action: "code.void", code: c.code }); }}>Cancel code</Btn>
@@ -424,17 +502,56 @@ function CodeRow({ c, today, run, busy, showWho = true }: { c: Code; today: stri
   );
 }
 
-function CodesView({ data, today, q, setQ, run, busy }: { data: Promos; today: string; q: string; setQ: (v: string) => void; run: Run; busy: boolean }) {
-  const active = data.codes.filter((c) => codeStatus(c, today).active).length;
+const STATUS_FILTERS: { value: CodeStatus; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "unused", label: "Not used yet" },
+  { value: "used", label: "Used" },
+  { value: "expired", label: "Expired or cancelled" },
+];
+
+function CodesView({ data, today, q, setQ, status, setStatus, from, setFrom, run, busy }: {
+  data: Promos; today: string; q: string; setQ: (v: string) => void; status: CodeStatus; setStatus: (v: CodeStatus) => void;
+  from: string; setFrom: (v: string) => void; run: Run; busy: boolean;
+}) {
+  const n = data.codeCounts;
+  const emails = data.campaigns.filter((c) => c.offer);
+  // A promo email older than the list of 30 still shows by name once it's picked
+  const picked = /^c\d+$/.test(from) && !emails.some((c) => `c${c.id}` === from);
+  const shown = data.codes.length;
   return (
     <Card title="Promo codes" hint="Every personal code: who it's for, what it's worth, and whether it was used. A customer can't find their code? Search their name or email.">
-      <div className="relative mb-2">
+      <div className="relative mb-3">
         <label htmlFor="codes-q" className="sr-only">Search codes</label>
         <IconSearch size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
         <input id="codes-q" className={cn(fieldClass, "pl-10")} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Code, name or email" autoComplete="off" />
       </div>
-      <p className="m-0 mb-1 text-[0.86rem] text-ink-soft">{data.codes.length ? `${data.codes.length} shown${q ? "" : " (newest first)"} · ${active} still good` : q ? "No codes match." : "No codes yet."}</p>
-      <ul className="m-0 list-none p-0">
+      <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+        <div role="radiogroup" aria-label="Which codes" className="flex flex-wrap gap-2">
+          {STATUS_FILTERS.map((f) => (
+            <button key={f.value} type="button" role="radio" aria-checked={status === f.value} onClick={() => setStatus(f.value)}
+              className={cn("inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border border-ink/20 bg-white px-3.5 text-[0.9rem] font-medium text-ink", status === f.value && "border-ink bg-ink text-cream")}>
+              {f.label}
+              <span className={cn("tabular-nums", status === f.value ? "text-cream/75" : "text-ink-soft")}>{n[f.value]}</span>
+            </button>
+          ))}
+        </div>
+        <div className="sm:w-60">
+          <Label htmlFor="codes-from">From</Label>
+          <select id="codes-from" className={fieldClass} value={from} onChange={(e) => setFrom(e.target.value)}>
+            <option value="all">Everywhere</option>
+            <option value="welcome">Welcome codes</option>
+            <option value="thanks">Thank-you codes</option>
+            <option value="gift">Codes you made</option>
+            <option value="email">All promo emails</option>
+            {picked && <option value={from}>That promo email</option>}
+            {emails.map((c) => <option key={c.id} value={`c${c.id}`}>Email: {c.subject}</option>)}
+          </select>
+        </div>
+      </div>
+      <p className="m-0 mb-1 text-[0.86rem] text-ink-soft">
+        {shown ? `${shown} shown${shown < n[status] ? ` of ${n[status]}` : ""}, newest first` : q || from !== "all" || status !== "all" ? "No codes match." : "No codes yet."}
+      </p>
+      <ul className="m-0 list-none p-0" aria-label="Codes">
         {data.codes.map((c) => <CodeRow key={c.code} c={c} today={today} run={run} busy={busy} />)}
       </ul>
     </Card>
@@ -606,7 +723,7 @@ function CustomerRow({ c, open, onToggle, token, today, openDays, run, busy, onS
                   <ul className="m-0 list-none p-0 text-[0.9rem]">
                     {detail.emails.map((e, i) => (
                       <li key={i} className="py-1">
-                        {e.kind === "thanks" ? "Thank-you code" : e.kind === "campaign" ? `"${e.subject}"` : e.kind === "gift" ? "A code from you" : "Sign-up link"}
+                        {e.kind === "welcome" ? "Welcome code" : e.kind === "thanks" ? "Thank-you code" : e.kind === "campaign" ? `"${e.subject}"` : e.kind === "gift" ? "A code from you" : "Sign-up link"}
                         <span className="text-ink-soft"> · {e.status === "sent" ? `sent ${dayOf(e.sent_at)}` : e.status === "queued" ? `goes out ${when(e.send_after)}` : e.note || e.status}</span>
                       </li>
                     ))}

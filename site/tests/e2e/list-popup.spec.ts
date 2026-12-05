@@ -1,12 +1,13 @@
-/* The home page's "Coupons by email" pop-up (components/site/ListPopup.tsx) */
+/* The home page's email list pop-up, "$5 off your first order" (components/site/ListPopup.tsx) */
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { test, expect, resetEmails, sentEmails } from "./helpers";
+import { test, expect, resetEmails, sentEmails, WORKER } from "./helpers";
 
 test.use({ listPopup: true }); // the other tests keep it away
+test.beforeEach(async () => { await resetEmails(); }); // and the owners' welcome code as it starts: $5 off $30+
 
 const START = new Date("2026-12-01T20:00:00Z"); // a Tuesday, noon in Tehachapi
-const popup = (page: Page) => page.getByRole("dialog", { name: "Coupons by email" });
+const popup = (page: Page) => page.getByRole("dialog", { name: "$5 off your first order" });
 
 /** Scrolls below the top of the page (the hero), as a visitor looking around would */
 async function lookAround(page: Page) {
@@ -14,8 +15,7 @@ async function lookAround(page: Page) {
   await page.waitForTimeout(300);
 }
 
-test("the email pop-up waits until they've looked around, then signs them up for coupons", async ({ page }) => {
-  await resetEmails();
+test("the email pop-up waits until they've looked around, then signs them up for the welcome code", async ({ page }) => {
   await page.clock.install({ time: START });
   await page.goto("");
   const pop = popup(page);
@@ -28,7 +28,8 @@ test("the email pop-up waits until they've looked around, then signs them up for
   await expect(pop).toHaveCount(0);
   await page.clock.runFor(3_500);
   await expect(pop).toBeVisible();
-  await expect(pop).toContainText("Promo codes made just for you");
+  await expect(pop).toContainText("Join our email list and get a code for $5 off your first pickup order of $30+.");
+  await expect(pop).toContainText("We'll email you a link to confirm. Code good for 30 days.");
   await expect(pop.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", /\/privacy$/);
   // It doesn't take the focus from what they're doing
   expect(await page.evaluate(() => document.getElementById("list-pop")!.contains(document.activeElement))).toBe(false);
@@ -39,12 +40,12 @@ test("the email pop-up waits until they've looked around, then signs them up for
   await expect(pop.getByRole("alert")).toHaveText("Please enter a valid email address.");
   await pop.getByRole("textbox", { name: "Email" }).fill("new.guest@example.com");
   await pop.getByRole("button", { name: "Join" }).click();
-  await expect(pop.getByRole("status")).toContainText("check your email and tap the link to confirm");
+  await expect(pop.getByRole("status")).toContainText("check your email and tap the link to confirm, and your $5 off code comes right after");
   const mail = (await sentEmails()).filter((m) => m.to[0] === "new.guest@example.com");
   expect(mail.map((m) => m.subject)).toEqual(["Confirm your email for Perfetto specials"]);
 
   // It goes by itself a few seconds later, and doesn't come back
-  await page.clock.runFor(9_000);
+  await page.clock.runFor(11_000);
   await expect(pop).toHaveCount(0);
   await page.reload();
   await lookAround(page);
@@ -96,6 +97,24 @@ test("the pop-up sits at the bottom: above the Call / Catering bar on phones, in
       return !!p && p.x < 40 && p.width <= 420 && p.y + p.height <= height - 16 && p.y + p.height >= height - 40;
     }, { message: "in the bottom left corner" }).toBe(true);
   }
+});
+
+test("with the welcome code turned off, the pop-up offers promo codes by email instead", async ({ page }) => {
+  const headers = { "Content-Type": "application/json", Origin: "http://localhost:8788" };
+  const { token } = await (await fetch(WORKER + "/kitchen/login", { method: "POST", headers, body: JSON.stringify({ pin: "975310", name: "Mom" }) })).json();
+  const off = await fetch(WORKER + "/kitchen/action", {
+    method: "POST", headers: { ...headers, Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ action: "welcome.set", on: false, amount: 5, min: 30, days: 30 }),
+  });
+  expect(off.status).toBe(200);
+  await page.clock.install({ time: START });
+  await page.goto("");
+  await lookAround(page);
+  await page.clock.runFor(6_500);
+  const pop = page.getByRole("dialog", { name: "Coupons by email" });
+  await expect(pop).toBeVisible();
+  await expect(pop).toContainText("Promo codes made just for you, plus our specials.");
+  await expect(pop).not.toContainText("Code good for");
 });
 
 test("the pop-up is only on the home page", async ({ page }) => {
