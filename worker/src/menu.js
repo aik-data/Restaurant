@@ -14,6 +14,8 @@
  *   "addon:<id>"      an add-on in menu-data.js: { name?, dishes? } (dishes: the dish ids it goes with,
  *                     once the owners chose; until then menu-data.js's)
  *   "newaddon:<ref>"  an add-on made from a Clover item (White Sauce): { name, dishes }; its price is the item's
+ *   "dressings:list"  the salad dressings: { list: [{ name, off? }], dishes: [the dish ids that come with a
+ *                     choice of one] } (until the owners change them, menu-data.js's); off: not offered now
  *   "ignore:<ref>"    a Clover item that isn't for the website (an open item, a server's button)
  * Each time any of it changes, the overlay is worked out again and saved as
  * the "menuOverlay" setting, which GET /status sends to the website (live.menu).
@@ -25,10 +27,10 @@
  * website. The Menu tab flags all three.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { bareName, builtInAddOns, menuSlots, slug } from "../../site/src/lib/menu-live.js";
+import { bareName, builtInAddOns, builtInDressings, menuSlots, slug } from "../../site/src/lib/menu-live.js";
 import { cloverMenu } from "./clover.js";
 import { addLog, cloverItems, getSettings, hasDatabase, menuEdits, menuLinks, saveCloverItems, setMenuEdit, setMenuLink, setSetting } from "./store.js";
-import { clean, money } from "./shared.js";
+import { clean, money, oneLine } from "./shared.js";
 
 const SLOTS = menuSlots(DATA);
 const SLOT_BY_ID = new Map(SLOTS.map((s) => [s.slot, s]));
@@ -38,6 +40,9 @@ const SECTIONS = DATA.menu.map((s) => ({ id: s.id, title: s.title }));
 const SECTION_IDS = new Set(SECTIONS.map((s) => s.id));
 
 const ADDONS = builtInAddOns(DATA);
+const DRESSINGS = builtInDressings(DATA);
+const DRESSINGS_KEY = "dressings:list";
+const MAX_DRESSINGS = 20;
 
 /** A dish added from Clover gets an id from its Clover id, so carts and sold-out lists keep working */
 export const addedId = (ref) => "c-" + slug(String(ref).split(":")[1] || ref);
@@ -47,7 +52,7 @@ const usable = (c) => !!c && !c.gone && c.priceType === "FIXED" && c.price > 0;
 const cloverReadable = (env) => !!(env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN);
 
 /** How the overlay is worked out; a saved one from an older way is worked out again (menuOverlay) */
-export const OVERLAY_VERSION = 3; // 3: add-ons as a list, each with its dishes; 2: every price from Clover; 1 (unnumbered): only with "Prices from Clover" on
+export const OVERLAY_VERSION = 4; // 4: salad dressings; 3: add-ons as a list, each with its dishes; 2: every price from Clover; 1 (unnumbered): only with "Prices from Clover" on
 
 /**
  * Every add-on: the ones in menu-data.js (priced by their link, slot "addon:<id>")
@@ -66,6 +71,16 @@ export function addOnList(edits) {
     .map(([k, e]) => ({ id: addOnId(k.slice(9)), name: String(e.name || ""), dishes: Array.isArray(e.dishes) ? e.dishes.map(String) : [], builtIn: false, ref: k.slice(9) }))
     .sort((a, b) => a.name.localeCompare(b.name));
   return [...builtIn, ...made];
+}
+
+/**
+ * The salad dressings: { list: [{ name, off? }], dishes: [dish ids], side }, the owners'
+ * once they've changed them, else menu-data.js's. side: the side that comes with one ("House salad").
+ */
+export function dressingList(edits) {
+  const e = edits.get(DRESSINGS_KEY);
+  const list = Array.isArray(e?.list) ? e.list.map((x) => ({ name: String(x.name || ""), ...(x.off ? { off: true } : {}) })).filter((x) => x.name) : DRESSINGS.names.map((name) => ({ name }));
+  return { list, dishes: Array.isArray(e?.dishes) ? e.dishes.map(String) : DRESSINGS.dishes, side: DRESSINGS.side };
 }
 
 /** Every dish id an add-on can go with: menu-data.js's and the ones added from Clover */
@@ -114,7 +129,10 @@ export function overlayFrom({ links, clover, edits }) {
     if (price === undefined || !a.name || !list.length) continue;
     addOns.push({ id: a.id, name: a.name, price, dishes: list });
   }
-  return { v: OVERLAY_VERSION, dishes, addOns, added };
+  // The dressings offered, and the dishes that come with a choice of one
+  const dr = dressingList(edits);
+  const dressings = { names: dr.list.filter((x) => !x.off).map((x) => x.name), dishes: [...new Set(dr.dishes)].filter((id) => known.has(id)) };
+  return { v: OVERLAY_VERSION, dishes, addOns, added, dressings };
 }
 
 /** The saved overlay (settings: getSettings), worked out again first if it's from an older version; null with no database */
@@ -206,12 +224,13 @@ export async function menuScreen(env) {
     slots: SLOTS.map((x) => ({ slot: x.slot, kind: x.kind, dish: x.dish, label: x.label, names: x.names, link: links.get(x.slot)?.ref ? links.get(x.slot) : null })),
     added: [...edits].filter(([k]) => k.startsWith("new:")).map(([k, e]) => ({ ref: k.slice(4), id: addedId(k.slice(4)), ...e })),
     addOns: addOnList(edits).map(({ baseName: _b, ...a }) => a),
+    dressings: dressingList(edits),
     ignored: [...edits.keys()].filter((k) => k.startsWith("ignore:")).map((k) => k.slice(7)),
     clover,
   };
 }
 
-const TEXT = { name: 80, desc: 300, addOn: 40 };
+const TEXT = { name: 80, desc: 300, addOn: 40, dressing: 30 };
 
 /** Only the flags that are set: { offMenu: true } and/or { offPickup: true } */
 const pageFlags = (e) => ({ ...(e.offMenu ? { offMenu: true } : {}), ...(e.offPickup ? { offPickup: true } : {}) });
@@ -250,6 +269,13 @@ async function setDishAddOns(env, edits, dishId, ids) {
     if (a.dishes.includes(dishId) === want.has(a.id)) continue;
     await saveAddOn(env, edits, a, a.name, want.has(a.id) ? [...a.dishes, dishId] : a.dishes.filter((d) => d !== dishId));
   }
+}
+
+/** Whether a dish comes with a choice of dressing, from its editor */
+async function setDishDressing(env, edits, dishId, on) {
+  const d = dressingList(edits);
+  if (d.dishes.includes(dishId) === on) return;
+  await setMenuEdit(env, DRESSINGS_KEY, { list: d.list, dishes: on ? [...d.dishes, dishId] : d.dishes.filter((x) => x !== dishId) });
 }
 
 /**
@@ -296,6 +322,7 @@ export async function menuChange(env, who, a, refuse) {
       Object.assign(e, pages);
       await setMenuEdit(env, d.id, Object.keys(e).length ? e : null);
       if (Array.isArray(a.addOns)) await setDishAddOns(env, edits, d.id, a.addOns);
+      if (typeof a.dressing === "boolean") await setDishDressing(env, edits, d.id, a.dressing);
       words = pagesWords(name, pages) || `Saved ${name} on the website menu`;
       break;
     }
@@ -314,6 +341,7 @@ export async function menuChange(env, who, a, refuse) {
       await setMenuEdit(env, "newaddon:" + ref, null);
       edits.delete("newaddon:" + ref);
       if (Array.isArray(a.addOns)) await setDishAddOns(env, edits, addedId(ref), a.addOns);
+      if (typeof a.dressing === "boolean") await setDishDressing(env, edits, addedId(ref), a.dressing);
       words = pagesWords(name, pages) || `Put ${name} on the website menu (${money(c.price / 100)}, from Clover)`;
       break;
     }
@@ -355,6 +383,25 @@ export async function menuChange(env, who, a, refuse) {
       if (!x) refuse("That add-on isn't on the website anymore.");
       await setMenuEdit(env, "newaddon:" + x.ref, null);
       words = `Took the ${x.name} add-on off the website`;
+      break;
+    }
+    case "dressings": {
+      // The whole list, in order (each offered or not), and the dishes that come with a choice of one
+      const sent = Array.isArray(a.list) ? a.list : [];
+      if (sent.length > MAX_DRESSINGS) refuse(`That's more than ${MAX_DRESSINGS} dressings. Take some off the list.`);
+      const list = [], seen = new Set();
+      for (const x of sent) {
+        // "~" separates the parts of a cart line (lib/pickup.js lineKey)
+        const name = oneLine(clean(String(x?.name ?? "").replace(/~/g, " "), TEXT.dressing)).trim();
+        if (!name) continue;
+        if (seen.has(name.toLowerCase())) refuse(`${name} is on the list twice.`);
+        seen.add(name.toLowerCase());
+        list.push({ name, ...(x?.off === true ? { off: true } : {}) });
+      }
+      const dishes = dishList(a.dishes, edits);
+      await setMenuEdit(env, DRESSINGS_KEY, { list, dishes });
+      const on = list.filter((x) => !x.off).length;
+      words = `Saved the salad dressings: ${on ? `${on} offered` : "none offered"}, ${dishes.length ? `with ${dishes.length} dish${dishes.length === 1 ? "" : "es"}` : "with no dishes"} and the house salad side`;
       break;
     }
     case "ignore": {

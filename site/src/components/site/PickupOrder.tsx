@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { MotionConfig, motion, useInView, useReducedMotion } from "motion/react";
 import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLeaf, IconLoader2, IconPlus, IconStarFilled, IconX } from "@tabler/icons-react";
 import { D } from "@/lib/data";
-import { lineKey, optionsText, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { lineKey, needsDressing, optionsText, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { loadLive, type Live } from "@/lib/live";
 import { backendUrl } from "@/lib/endpoint";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
@@ -25,10 +25,11 @@ type Msg = { kind: "ok" | "err"; body: ReactNode; cause?: string } | null;
 type Slot = { time: string; label: string; full: boolean };
 type Slots = { open: boolean; reason: string; message: string; asap: { time: string; label: string } | null; slots: Slot[]; busy: boolean };
 type AddOn = { id: string; name: string; price: number };
-type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean; sides?: string[]; addOns?: AddOn[] };
-type Line = { key: string; id: string; name: string; qty: number; price: number; amount: number; side?: string; addOns?: AddOn[] };
-/** Entrées and pasta: the customer picks salad or soup, and any extras, when they add the dish */
-const hasOptions = (it: MenuItem) => !!(it.sides?.length || it.addOns?.length);
+/** dressings: the salad dressings to choose from (only with the side dressingWith, the house salad, when that's set) */
+type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean; sides?: string[]; addOns?: AddOn[]; dressings?: string[]; dressingWith?: string };
+type Line = { key: string; id: string; name: string; qty: number; price: number; amount: number; side?: string; dressing?: string; addOns?: AddOn[] };
+/** Entrées and pasta: the customer picks salad or soup (and the salad's dressing), and any extras, when they add the dish; a salad, its dressing */
+const hasOptions = (it: MenuItem) => !!(it.sides?.length || it.addOns?.length || it.dressings?.length);
 type MenuSection = { id: string; title: string; items: MenuItem[] };
 type Done = {
   number: string; asap: boolean; pickupLabel: string; test: boolean; confirmationSent: boolean; email: string;
@@ -203,12 +204,12 @@ export default function PickupOrder() {
     }
     const d = loadDraft<{ cart: Record<string, number>; f: typeof blank }>(DRAFT_KEY);
     if (d) {
-      // Lines that need salad or soup but don't have one (saved before we asked) are left out
+      // Lines that need salad or soup, or a dressing, but don't have one (saved before we asked) are left out
       const dishes = new Map<string, MenuItem>((pickupMenu(D, null) as MenuSection[]).flatMap((s) => s.items).map((it) => [it.id, it]));
       const kept = Object.fromEntries(Object.entries(d.cart || {}).filter(([k, q]) => {
-        const { id, side } = parseLineKey(k);
+        const { id, side, dressing } = parseLineKey(k);
         const it = dishes.get(id);
-        return typeof q === "number" && q > 0 && !(it?.sides && !it.sides.includes(side));
+        return typeof q === "number" && q > 0 && !(it?.sides && !it.sides.includes(side)) && !(it && needsDressing(it, side) && !dressing);
       }));
       setCart(kept);
       // What was typed in the draft wins over remembered details, but blanks don't wipe them
@@ -231,8 +232,8 @@ export default function PickupOrder() {
   // Why it's closed and when it opens again, in the same words as the box at the top of the page
   const status = useMemo(() => orderingStatus(D, live, now), [live, now]);
   const items = Object.entries(cart).filter(([, q]) => q > 0).map(([key, qty]) => {
-    const { id, side, addOns } = parseLineKey(key);
-    return { id, qty, ...(side ? { side } : {}), ...(addOns.length ? { addOns } : {}) };
+    const { id, side, addOns, dressing } = parseLineKey(key);
+    return { id, qty, ...(side ? { side } : {}), ...(dressing ? { dressing } : {}), ...(addOns.length ? { addOns } : {}) };
   });
   const totals = pickupTotals(D, live, items, tip, promo);
   const itemCount = items.reduce((n, i) => n + i.qty, 0);
@@ -881,12 +882,12 @@ function MenuPager({ menu, cart, onQty, onPick }: { menu: MenuSection[]; cart: R
 function DishRow({ it, cart, onQty, onPick }: { it: MenuItem; cart: Record<string, number>; onQty: (key: string, q: number) => void; onPick: () => void }) {
   const options = hasOptions(it);
   const qty = cart[it.id] ?? 0;
-  // Entrées and pasta: each way it's been added (salad or soup, extras) is its own line under the dish
+  // Entrées and pasta: each way it's been added (salad or soup, dressing, extras) is its own line under the dish
   const ways = options ? Object.entries(cart).filter(([k, q]) => q > 0 && parseLineKey(k).id === it.id) : [];
   const ordered = ways.reduce((n, [, q]) => n + q, 0);
   const wayText = (key: string) => {
-    const { side, addOns } = parseLineKey(key);
-    return optionsText({ side, addOns: addOns.map((id) => it.addOns?.find((a) => a.id === id)?.name || id) });
+    const { side, addOns, dressing } = parseLineKey(key);
+    return optionsText({ side, dressing, addOns: addOns.map((id) => it.addOns?.find((a) => a.id === id)?.name || id) });
   };
   const wayPrice = (key: string) => it.price + parseLineKey(key).addOns.reduce((n, id) => n + (it.addOns?.find((a) => a.id === id)?.price || 0), 0);
   return (
@@ -940,22 +941,27 @@ function DishRow({ it, cart, onQty, onPick }: { it: MenuItem; cart: Record<strin
 }
 
 /**
- * Adding an entrée or pasta: choose the house salad or soup it comes with,
- * any extras (chicken, shrimp), and how many. Slides up from the bottom.
+ * Adding an entrée or pasta: choose the house salad or soup it comes with
+ * (and the salad's dressing), any extras (chicken, shrimp), and how many; a
+ * salad: its dressing. Slides up from the bottom.
  */
 function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart: Record<string, number>; onClose: () => void; onAdd: (key: string, qty: number) => void }) {
   const [shown, setShown] = useState<MenuItem | null>(it); // stays while the sheet slides away
   const [side, setSide] = useState("");
+  const [dressing, setDressing] = useState("");
   const [extras, setExtras] = useState<string[]>([]);
   const [qty, setQty] = useState(1);
   const [missing, setMissing] = useState(false);
+  const [noDressing, setNoDressing] = useState(false);
   useEffect(() => {
     if (!it) return;
     setShown(it);
     setSide("");
+    setDressing("");
     setExtras([]);
     setQty(1);
     setMissing(false);
+    setNoDressing(false);
   }, [it]);
   const dish = it || shown;
   if (!dish) return null;
@@ -963,13 +969,21 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
   const room = Math.max(1, D.pickup.maxQty - already);
   const each = dish.price + extras.reduce((n, id) => n + (dish.addOns?.find((a) => a.id === id)?.price || 0), 0);
   const sides = dish.sides || [];
+  // A salad's dressing, or the house salad's when that's the side chosen
+  const askDressing = needsDressing(dish, side);
+  const dressings = dish.dressings || [];
   const add = () => {
     if (sides.length && !sides.includes(side)) {
       setMissing(true);
       document.getElementById("opt-side-0")?.focus();
       return;
     }
-    onAdd(lineKey(dish.id, side, extras), Math.min(qty, room));
+    if (askDressing && !dressings.includes(dressing)) {
+      setNoDressing(true);
+      document.getElementById("opt-dressing-0")?.focus();
+      return;
+    }
+    onAdd(lineKey(dish.id, side, extras, askDressing ? dressing : ""), Math.min(qty, room));
     onClose();
   };
   const choice = "flex min-h-13 cursor-pointer items-center gap-3 rounded-lg border border-ink/20 bg-white px-4 text-[1rem] text-ink transition-colors hover:border-ink has-[:checked]:border-ink has-[:checked]:ring-1 has-[:checked]:ring-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-gold-ink";
@@ -1007,6 +1021,23 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
               ))}
             </div>
             {missing && <p id="opt-side-err" role="alert" className="mt-2 mb-0 text-[0.9rem] text-tomato">Please choose {sides.map((x) => x.toLowerCase()).join(" or ")}.</p>}
+          </fieldset>
+        )}
+
+        {askDressing && (
+          <fieldset className="m-0 border-0 px-6 pt-1 pb-4" aria-describedby={noDressing ? "opt-dressing-err" : undefined}>
+            <legend className="mb-2 flex w-full items-baseline justify-between p-0 text-[0.8rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">
+              {dish.dressingWith ? `${dish.dressingWith} dressing` : "Dressing"} <span className="text-[0.75rem] font-medium tracking-normal normal-case">Choose one</span>
+            </legend>
+            <div className="grid grid-cols-2 gap-2.5">
+              {dressings.map((x, i) => (
+                <label key={x} className={cn(choice, "min-h-12 text-[0.95rem]", noDressing && "border-tomato")}>
+                  <input id={`opt-dressing-${i}`} type="radio" name="opt-dressing" value={x} checked={dressing === x} onChange={() => { setDressing(x); setNoDressing(false); }} className="size-5 shrink-0 accent-[var(--ink)]" />
+                  {x}
+                </label>
+              ))}
+            </div>
+            {noDressing && <p id="opt-dressing-err" role="alert" className="mt-2 mb-0 text-[0.9rem] text-tomato">Please choose a dressing{dish.dressingWith ? ` for the ${dish.dressingWith.toLowerCase()}` : ""}.</p>}
           </fieldset>
         )}
 

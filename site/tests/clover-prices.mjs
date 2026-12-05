@@ -6,15 +6,15 @@
  * Tiramisu, Homemade Cannoli and Prosecco have no price here, like dishes
  * not linked to Clover yet. The add-ons are menu-data.js's, with the dishes
  * it gives them (chicken and shrimp with the entrées and pasta, pasta with
- * Eggplant Parmesan).
+ * Eggplant Parmesan), and so are the salad dressings.
  */
 import { PERFETTO } from "../src/lib/menu-data.js";
-import { builtInAddOns } from "../src/lib/menu-live.js";
+import { builtInAddOns, builtInDressings } from "../src/lib/menu-live.js";
 
 const ADD_ON_PRICES = { chicken: 6, shrimp: 8, pasta: 5 };
 
 export const CLOVER_PRICES = {
-  v: 3, // worker/src/menu.js OVERLAY_VERSION
+  v: 4, // worker/src/menu.js OVERLAY_VERSION
   dishes: {
     "zucchini-sticks": {price: 13},
     "breaded-cheese-ravioli": {price: 12},
@@ -67,6 +67,7 @@ export const CLOVER_PRICES = {
   },
   addOns: builtInAddOns(PERFETTO).map((a) => ({ ...a, price: ADD_ON_PRICES[a.id] })),
   added: [],
+  dressings: (({ names, dishes }) => ({ names, dishes }))(builtInDressings(PERFETTO)),
 };
 
 /** live.menu with the test prices, for tests that call the menu functions directly */

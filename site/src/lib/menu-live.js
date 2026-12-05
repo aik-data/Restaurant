@@ -11,8 +11,9 @@
  * (name, description, section, vegetarian and favorite tags), chooses which
  * page each dish shows on (the menu page, the pickup page, both or neither),
  * adds dishes that are in Clover but not on the website yet, and runs the
- * add-ons: which dishes each one goes with, and more add-ons made from Clover
- * items (White Sauce, Meat Ball...).
+ * add-ons (which dishes each one goes with, and more add-ons made from Clover
+ * items: White Sauce, Meat Ball...) and the salad dressings (free, so not in
+ * Clover: the list, and which salads come with a choice of one).
  *
  * The backend (worker/src/menu.js) boils all of that down to an "overlay" and
  * sends it with the live settings (GET /status, as live.menu). withMenu() lays
@@ -21,14 +22,17 @@
  * settings load, or with no backend), there are no prices.
  *
  *   overlay = {
- *     v: 3,
+ *     v: 4,
  *     dishes: { "<dish id>": { price?, prices?: { Glass: 9 },
  *                             name?, desc?, section?, veg?, favorite?,
  *                             hidden?, offMenu?, offPickup? } },
  *     addOns: [{ id: "chicken", name: "Chicken", price: 6, dishes: ["chicken-marsala", ...] }],
  *     added: [{ id, section, name, desc, price, veg, favorite, offMenu?, offPickup? }],
+ *     dressings: { names: ["Ranch", ...], dishes: ["house-salad", ...] },
  *   }
  * addOns: only the ones with a price, in the order customers see them.
+ * dressings: the ones offered, in order, and the salads that come with a
+ * choice of one (the house salad an entrée comes with always does).
  * hidden: on neither page; offMenu: not on the menu page (pickup only);
  * offPickup: not on the pickup page (menu page only).
  *
@@ -55,7 +59,16 @@ const orList = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " or " + xs
 const num = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
 /** The menu as menu-data.js has it, before any overlay (data may already have one laid over it) */
-const baseOf = (data) => data.base || { menu: data.menu, addOns: data.pickup?.addOns };
+const baseOf = (data) => data.base || { menu: data.menu, addOns: data.pickup?.addOns, dressings: data.pickup?.dressings };
+
+/**
+ * The salad dressings in menu-data.js, until the owners change them in the Menu tab:
+ * { names, side: the side that comes with one ("House salad"), dishes: the salads that do }
+ */
+export function builtInDressings(data) {
+  const d = baseOf(data).dressings || {};
+  return { names: (d.names || []).map(String), side: String(d.side || ""), dishes: (d.dishes || []).map(String) };
+}
 
 /**
  * The add-ons in menu-data.js, each with the dishes it goes with until the
@@ -79,12 +92,16 @@ const offPage = (e, page) => !!e.hidden || (page === "menu" && !!e.offMenu) || (
  * (addOns: [{ id, name, price }]), and the wording that carries their prices:
  * an add-on every dish in a section has goes under the section's title
  * ("Add chicken $6 or shrimp $8"), the rest after the dish's description
- * ("Add white sauce +$4.").
+ * ("Add white sauce +$4."). A salad that comes with a choice of dressing has
+ * the dressings (dressings: ["Ranch", ...]); a section where most dishes do
+ * says "Dressings: Sweet Italian, Ranch or Caesar" under its title, and a
+ * dish elsewhere says "Choice of dressing.".
  * page: "menu" or "pickup" leaves out the dishes the owners keep off that page;
  * without it, every dish that's on either page is there.
- * Returns the data with `menu` replaced and `addOns` (every add-on with a
- * price); `base` keeps the original, so laying a newer overlay over the
- * result starts from scratch.
+ * Returns the data with `menu` replaced, `addOns` (every add-on with a
+ * price) and `dressings` ({ names, side }: the dressings offered, and the side
+ * that comes with one); `base` keeps the original, so laying a newer overlay
+ * over the result starts from scratch.
  */
 export function withMenu(data, overlay, page) {
   const base = baseOf(data);
@@ -95,6 +112,12 @@ export function withMenu(data, overlay, page) {
     .filter((a) => a && a.id && a.name && num(a.price) && Array.isArray(a.dishes))
     .map((a) => ({ id: String(a.id), name: String(a.name), price: a.price, dishes: new Set(a.dishes.map(String)) }));
   const addOnsOf = (id) => addOns.filter((a) => a.dishes.has(id)).map(({ id, name, price }) => ({ id, name, price }));
+  // The salad dressings: the owners' (the overlay has the ones offered), else menu-data.js's
+  const plain = builtInDressings(data);
+  const od = o.dressings && Array.isArray(o.dressings.names) && Array.isArray(o.dressings.dishes) ? o.dressings : null;
+  const dressings = { names: (od ? od.names : plain.names).map(String).filter(Boolean), side: plain.side };
+  const dressed = new Set((od ? od.dishes : plain.dishes).map(String));
+  const dressingsOf = (id) => (dressings.names.length && dressed.has(id) ? { dressings: [...dressings.names] } : {});
   const sections = base.menu.map((s) => ({ ...s, items: [] }));
   const byId = new Map(sections.map((s) => [s.id, s]));
   for (const s of base.menu) {
@@ -112,6 +135,7 @@ export function withMenu(data, overlay, page) {
       if (it.sizes) item.prices = it.sizes.filter((l) => num(e.prices?.[l])).map((l) => ({ label: l, price: e.prices[l] }));
       const extras = addOnsOf(id);
       if (extras.length) item.addOns = extras;
+      Object.assign(item, dressingsOf(id));
       (byId.get(e.section) || byId.get(s.id)).items.push(item);
     }
   }
@@ -119,11 +143,14 @@ export function withMenu(data, overlay, page) {
     const sec = byId.get(a?.section);
     if (!sec || !a.id || !a.name || !num(a.price) || offPage(a, page) || (!page && a.offMenu && a.offPickup)) continue;
     const extras = addOnsOf(String(a.id));
-    sec.items.push({ id: String(a.id), name: String(a.name), desc: String(a.desc || ""), price: a.price, ...(a.veg ? { veg: true } : {}), ...(a.favorite ? { favorite: true } : {}), ...(extras.length ? { addOns: extras } : {}) });
+    sec.items.push({ id: String(a.id), name: String(a.name), desc: String(a.desc || ""), price: a.price, ...(a.veg ? { veg: true } : {}), ...(a.favorite ? { favorite: true } : {}), ...(extras.length ? { addOns: extras } : {}), ...dressingsOf(String(a.id)) });
   }
-  // The wording that carries the add-ons' prices follows them
+  // The wording that carries the add-ons' prices follows them, and the dressings' follows the list
   const has = (it, a) => !!it.addOns?.some((x) => x.id === a.id);
   for (const s of sections) {
+    const dressedHere = s.items.filter((it) => it.dressings).length * 2 > s.items.length;
+    if (dressedHere) s.subtitle = [s.subtitle, `Dressings: ${orList(dressings.names)}`].filter(Boolean).join(" · ");
+    for (const it of s.items) if (it.dressings && !dressedHere) it.desc = [it.desc, "Choice of dressing."].filter(Boolean).join(" ");
     const common = s.items.length > 1 ? addOns.filter((a) => s.items.every((it) => has(it, a))) : [];
     if (common.length) {
       const t = "Add " + orList(common.map((a) => `${a.name.toLowerCase()} ${priceText(a.price)}`));
@@ -134,7 +161,7 @@ export function withMenu(data, overlay, page) {
       if (own.length) it.desc = [it.desc, `Add ${orList(own.map((a) => `${a.name.toLowerCase()} +${priceText(a.price)}`))}.`].filter(Boolean).join(" ");
     }
   }
-  return { ...data, base, menu: sections, addOns: addOns.map(({ id, name, price }) => ({ id, name, price })) };
+  return { ...data, base, menu: sections, addOns: addOns.map(({ id, name, price }) => ({ id, name, price })), dressings };
 }
 
 /**

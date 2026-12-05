@@ -239,3 +239,83 @@ test("one section at a time, and add-ons made from Clover items, switched on per
   await expect(panel.getByRole("listitem").filter({ hasText: "Bolognese Lasagna" })).toContainText("Add shrimp +$8 or white sauce +$4.");
   await expect(panel).toContainText("Add chicken $7");
 });
+
+test("salad dressings: kept in the Menu tab, chosen with a house salad and with a salad on the pickup page", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await tab(page, "Menu").click();
+  await card(page, "Prices from Clover").getByRole("button", { name: "Refresh from Clover" }).click();
+  await saved(page, "Refreshed the menu from Clover (13 items)");
+  const menu = card(page, "Menu");
+  const editor = page.locator("[data-dish-editor]");
+  const sections = menu.getByRole("radiogroup", { name: "Section" });
+
+  // The dressings are their own section: menu-data.js's to start with
+  await sections.getByRole("radio", { name: /^Dressings 5/ }).click();
+  await expect(menu.getByRole("heading", { name: "Salad dressings" })).toBeVisible();
+  await expect(menu.getByRole("button", { name: /^Chicken Marsala/ })).toHaveCount(0);
+  await menu.getByRole("button", { name: /^Sweet Italian, Ranch, Balsamic vinegar, Caesar, Blue cheese/ }).click();
+  // A new one, one out for now, Ranch first, and the Caesar salad comes with a choice too
+  await editor.getByLabel("New dressing").fill("Honey mustard");
+  await editor.getByLabel("New dressing").press("Enter");
+  await expect(editor.getByLabel("Dressing 6")).toHaveValue("Honey mustard");
+  await editor.getByRole("switch", { name: "Offer Blue cheese" }).click();
+  await expect(editor.getByRole("switch", { name: "Offer Blue cheese" })).toHaveAttribute("aria-checked", "false");
+  await editor.getByRole("button", { name: "Move Ranch up" }).click();
+  await expect(editor.getByLabel("Dressing 1")).toHaveValue("Ranch");
+  // (Salads starts open: it has dishes that come with a choice)
+  await expect(editor.getByLabel("House Salad")).toBeChecked();
+  await editor.getByLabel("Caesar Salad").check();
+  await editor.getByRole("button", { name: "Save" }).click();
+  await saved(page, "Saved the salad dressings: 5 offered, with 5 dishes and the house salad side");
+  await expect(menu.getByRole("button", { name: /^Ranch, Sweet Italian, Balsamic vinegar, Caesar, Honey mustard/ })).toContainText("Not offered now: Blue cheese");
+  // A salad's editor shows it
+  await sections.getByRole("radio", { name: /^Salads/ }).click();
+  await menu.getByRole("button", { name: /^Caesar Salad/ }).click();
+  await expect(editor.getByRole("switch", { name: /^Choice of dressing/ })).toHaveAttribute("aria-checked", "true");
+  await editor.getByRole("button", { name: "Never mind" }).click();
+
+  // The pickup page: chosen with the house salad (not with soup), and with the Caesar
+  await page.goto("pickup");
+  await page.getByRole("tab", { name: /^Entrées/ }).click();
+  await page.getByRole("button", { name: "Add Chicken Marsala" }).click();
+  const sheet = page.getByRole("dialog", { name: "Chicken Marsala" });
+  await sheet.getByRole("radio", { name: "Soup" }).check();
+  await expect(sheet.getByRole("radio", { name: "Ranch" })).toHaveCount(0);
+  await sheet.getByRole("radio", { name: "House salad" }).check();
+  // The ones offered, in the owners' order
+  await expect(sheet.getByRole("group", { name: /House salad dressing/ }).locator("label")).toHaveText(["Ranch", "Sweet Italian", "Balsamic vinegar", "Caesar", "Honey mustard"]);
+  await sheet.getByRole("button", { name: /Add to order/ }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("Please choose a dressing for the house salad.");
+  await sheet.getByRole("radio", { name: "Honey mustard" }).check();
+  await sheet.getByRole("button", { name: /Add to order · \$28/ }).click();
+  await expect(sheet).toBeHidden();
+  await page.getByRole("tab", { name: /^Salads/ }).click();
+  await page.getByRole("button", { name: "Add Caesar Salad" }).click();
+  const salad = page.getByRole("dialog", { name: "Caesar Salad" });
+  await salad.getByRole("button", { name: /Add to order/ }).click();
+  await expect(salad.getByRole("alert")).toHaveText("Please choose a dressing.");
+  await salad.getByRole("radio", { name: "Caesar", exact: true }).check();
+  await salad.getByRole("button", { name: /Add to order · \$14/ }).click();
+  const summary = page.locator("aside").filter({ hasText: "Your order" });
+  await expect(summary).toContainText("House salad · Honey mustard dressing");
+  await expect(summary).toContainText("Caesar dressing");
+  await page.getByRole("button", { name: "No tip", exact: true }).click();
+  await page.locator("#p-name").fill("Maria Lopez");
+  await page.locator("#p-phone").fill("(661) 555-0100");
+  await page.locator("#p-email").fill("maria@example.com");
+  await page.getByRole("button", { name: /Place test order/ }).click();
+  await expect(page.getByRole("heading", { name: "Order P-1001 is in." })).toBeVisible();
+  await expect(page.getByLabel("Kitchen ticket")).toContainText("Dressing: Honey mustard");
+  await expect(page.getByLabel("Kitchen ticket")).toContainText("Dressing: Caesar");
+
+  // The home page menu's Salads line follows the list
+  await page.goto("");
+  await page.locator("#menu").scrollIntoViewIfNeeded();
+  await expect(page.locator('astro-island[component-url*="MenuBoard"]')).not.toHaveAttribute("ssr", /.*/);
+  await page.getByRole("tab", { name: "Salads" }).click();
+  const panel = page.getByRole("tabpanel");
+  await expect(panel).toContainText("Dressings: Ranch, Sweet Italian, Balsamic vinegar, Caesar or Honey mustard");
+  await expect(panel).not.toContainText("Blue cheese");
+});

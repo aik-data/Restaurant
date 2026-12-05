@@ -142,9 +142,10 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await page.getByRole("button", { name: "Add Osso Buco" }).click();
   const options = page.getByRole("dialog");
   await options.getByRole("radio", { name: "House salad" }).check();
+  await options.getByRole("radio", { name: "Caesar", exact: true }).check();
   await options.getByRole("checkbox", { name: /Add chicken/ }).check();
   await options.getByRole("button", { name: /Add to order · \$39/ }).click();
-  await expect(page.locator("aside").filter({ hasText: "Your order" })).toContainText("House salad");
+  await expect(page.locator("aside").filter({ hasText: "Your order" })).toContainText("House salad · Caesar dressing · add chicken");
   await page.getByRole("tab", { name: /^Pasta/ }).click();
   await expect(page.getByRole("button", { name: "Add Bolognese Lasagna" })).toHaveCount(0);
   await expect(page.locator("#pm-pasta").getByText("Sold out", { exact: true })).toBeVisible();
@@ -202,7 +203,7 @@ test("history: past orders with daily totals, search, and a spreadsheet file", a
   await resetEmails();
   // Two orders last Saturday (one cancelled later), one today
   await setNow(page, "2026-11-28T23:00:00Z");
-  await placePickupOrder({ name: "Tom Baker", phone: "661-555-0177", items: [{ id: "chicken-marsala", qty: 2, side: "House salad", addOns: ["shrimp"] }] });
+  await placePickupOrder({ name: "Tom Baker", phone: "661-555-0177", items: [{ id: "chicken-marsala", qty: 2, side: "House salad", dressing: "Ranch", addOns: ["shrimp"] }] });
   await placePickupOrder({ name: "Ann Lee" });
   await setNow(page);
   await placePickupOrder();
@@ -218,7 +219,7 @@ test("history: past orders with daily totals, search, and a spreadsheet file", a
   const sat = page.getByRole("button", { name: /Sat, Nov 28/ });
   await expect(sat).toContainText("2 orders");
   await sat.click();
-  await expect(page.getByText("2 × Chicken Marsala (House salad · add shrimp)")).toBeVisible();
+  await expect(page.getByText("2 × Chicken Marsala (House salad · Ranch dressing · add shrimp)")).toBeVisible();
 
   await page.getByRole("searchbox", { name: "Search online orders" }).fill("5550177");
   await expect(totals).toContainText("Orders1");
@@ -229,7 +230,7 @@ test("history: past orders with daily totals, search, and a spreadsheet file", a
   const csv = await (await import("node:fs/promises")).readFile(await file.path(), "utf8");
   expect(csv.split("\r\n")[0]).toContain("Order,Pickup date,Pickup time");
   expect(csv).toContain("Tom Baker");
-  expect(csv).toContain("2 x Chicken Marsala (House salad · add shrimp)");
+  expect(csv).toContain("2 x Chicken Marsala (House salad · Ranch dressing · add shrimp)");
 });
 
 test("catering: requests from the website show up, move through their steps, and fully booked days live here", async ({ page }) => {

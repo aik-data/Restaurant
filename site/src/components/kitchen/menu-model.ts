@@ -82,17 +82,21 @@ export const STOCK: { value: Stock; label: string }[] = [
   { value: "out", label: "Out of stock" },
 ];
 
-/** The pseudo-section the add-ons are listed under */
+/** The pseudo-sections the add-ons and the salad dressings are listed under */
 export const ADD_ONS = "addons";
+export const DRESSINGS = "dressings";
 
 /**
  * What the editor is open on: a dish in menu-data.js, a dish added from Clover,
- * a Clover item going on the website (as a dish or an add-on), or an add-on
+ * a Clover item going on the website (as a dish or an add-on), an add-on, or
+ * the salad dressings
  */
 export type Editing =
   | { kind: "dish"; id: string }
   | { kind: "added"; ref: string }
   | { kind: "new"; ref: string; as: "dish" | "addon" }
-  | { kind: "addon"; id: string };
-export const keyOf = (e: Editing) => e.kind + ":" + (e.kind === "dish" || e.kind === "addon" ? e.id : e.ref) + (e.kind === "new" ? ":" + e.as : "");
+  | { kind: "addon"; id: string }
+  | { kind: "dressings" };
+export const keyOf = (e: Editing) =>
+  e.kind === "dressings" ? "dressings" : e.kind + ":" + (e.kind === "dish" || e.kind === "addon" ? e.id : e.ref) + (e.kind === "new" ? ":" + e.as : "");
 

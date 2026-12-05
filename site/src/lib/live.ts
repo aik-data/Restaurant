@@ -10,6 +10,8 @@ export type MenuOverlay = {
   dishes?: Record<string, { price?: number; prices?: Record<string, number>; name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean }>;
   addOns?: { id: string; name: string; price: number; dishes: string[] }[];
   added?: { id: string; section: string; name: string; desc: string; price: number; veg?: boolean; favorite?: boolean; offMenu?: boolean; offPickup?: boolean }[];
+  /** The salad dressings offered, and the dishes that come with a choice of one */
+  dressings?: { names: string[]; dishes: string[] };
 };
 export type Closure = { id: string; start: string; end?: string; type: "closed" | "hours"; open?: string; close?: string; note?: string };
 export type Live = {

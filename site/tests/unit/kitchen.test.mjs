@@ -164,11 +164,16 @@ test("tonight's special, the home page notice, holiday hours, catering blackout 
   assert.equal(st.live.special.ref, "item:OSSO", "the kitchen app sees which Clover item it is");
   const sp = st.menu[0].items[0];
   assert.deepEqual([sp.name, sp.price, sp.sides, sp.addOns], ["Osso Buco", 32, ["House salad", "Soup"], [{ id: "chicken", name: "Chicken", price: 6 }]]);
+  assert.equal(sp.dressingWith, "House salad", "the house salad comes with a choice of dressing, as an entrée's does");
   assert.deepEqual((await status()).special, { name: "Osso Buco", desc: "Braised veal shank", price: 32, sides: true, addOns: ["chicken"] });
   assert.equal((await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1 }] })))[0], 400, "a side has to be chosen");
-  const [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1, side: "House salad", addOns: ["chicken"] }] }));
+  const [nc, nb] = await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1, side: "House salad", addOns: ["chicken"] }] }));
+  assert.equal(nc, 400, "the salad's dressing has to be chosen");
+  assert.equal(nb.error, "Please choose a dressing for the house salad with Osso Buco.");
+  const [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1, side: "House salad", dressing: "Ranch", addOns: ["chicken"] }] }));
   assert.equal(oc, 200, JSON.stringify(ob));
   assert.equal(ob.subtotal, 38, "32 + 6");
+  assert.ok(ob.ticket.includes("   Side: House salad") && ob.ticket.includes("   Dressing: Ranch") && ob.ticket.includes("   + Chicken"), "the ticket says what comes with it");
   // A new price in Clover is the special's price
   await saveCloverItems(env, [cloverItem("OSSO", "Osso Buco", 3400), cloverItem("SALT", "Veal Saltimbocca", 3000), cloverItem("MKT", "Market Fish", 0, "VARIABLE")]);
   assert.equal((await status()).special.price, 34);

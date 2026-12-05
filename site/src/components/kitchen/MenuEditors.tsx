@@ -1,16 +1,19 @@
 /*
  * The Menu tab's editors, beside the list on a computer or sliding up over it
  * on a phone or tablet (MenuManager.tsx places them):
- *   DishEditor   a dish: name, description, section, its price from Clover,
- *                its add-ons, tags, which pages, and stock; or a Clover item
- *                going on the website as a dish
- *   AddOnEditor  an add-on: name, its price from Clover, and the dishes it
- *                goes with; or a Clover item going on the website as an add-on
+ *   DishEditor      a dish: name, description, section, its price from Clover,
+ *                   its add-ons, whether it comes with a choice of dressing,
+ *                   tags, which pages, and stock; or a Clover item going on
+ *                   the website as a dish
+ *   AddOnEditor     an add-on: name, its price from Clover, and the dishes it
+ *                   goes with; or a Clover item going on the website as an add-on
+ *   DressingEditor  the salad dressings: the list (each offered or not, in
+ *                   order) and the dishes that come with a choice of one
  * A Clover item can go on as either, and switch: a dish added from Clover can
  * become an add-on, and an add-on made from Clover a dish.
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { IconChevronDown, IconX } from "@tabler/icons-react";
+import { IconArrowUp, IconChevronDown, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
 import { SheetTitle } from "@/components/ui/sheet";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -103,6 +106,13 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
     : { name: clover?.name ?? "", desc: "", section: clover ? guessSection(clover, data.sections) : data.sections[0]?.id ?? "", veg: false, favorite: false, menu: true, pickup: true };
   const [w, setW] = useState<Words>(init);
   const [addOns, setAddOns] = useState<string[]>(() => (row ? data.addOns.filter((a) => a.dishes.includes(row.id)).map((a) => a.id) : sectionAddOns(init.section)));
+  // A choice of dressing: as it is, or for a new dish, as most of its section's dishes have
+  const sectionDressing = (sec: string) => {
+    const ids = rows.filter((r) => r.section === sec && !r.alcohol).map((r) => r.id);
+    return ids.filter((x) => data.dressings.dishes.includes(x)).length * 2 > ids.length;
+  };
+  const [dressing, setDressing] = useState(() => (row ? data.dressings.dishes.includes(row.id) : sectionDressing(init.section)));
+  const offered = data.dressings.list.filter((d) => !d.off).map((d) => d.name);
   const [touched, setTouched] = useState(!!row);
   const [stock, setStock] = useState<Stock | undefined>(row?.stock?.stock);
   const [err, setErr] = useState("");
@@ -121,7 +131,7 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
     e.preventDefault();
     setErr("");
     if (!w.name.trim()) return setErr("Give the dish a name.");
-    const words = { name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, menu: w.menu, pickup: alcohol || w.pickup, ...(alcohol ? {} : { addOns }) };
+    const words = { name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, menu: w.menu, pickup: alcohol || w.pickup, ...(alcohol ? {} : { addOns, dressing }) };
     const problem = await actHere(target.kind === "dish" ? { action: "edit", id: target.id, ...words } : { action: "add", ref, ...words });
     if (problem) return;
     if (row?.stock && stock && stock !== row.stock.stock && !(await run({ action: "stock", id: row.id, stock }))) {
@@ -160,7 +170,7 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
             </div>
             <div>
               <Label htmlFor={id + "-sec"}>Section</Label>
-              <select id={id + "-sec"} className={fieldClass} value={w.section} onChange={(e) => { setW({ ...w, section: e.target.value }); if (!touched) setAddOns(sectionAddOns(e.target.value)); }}>
+              <select id={id + "-sec"} className={fieldClass} value={w.section} onChange={(e) => { setW({ ...w, section: e.target.value }); if (!touched) { setAddOns(sectionAddOns(e.target.value)); setDressing(sectionDressing(e.target.value)); } }}>
                 {data.sections.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
               </select>
             </div>
@@ -203,6 +213,19 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
                 <p className="m-0 text-[0.92rem] text-ink-soft">No add-ons yet. Choose Add-ons above the menu to make one from a Clover item.</p>
               )}
               <Hint>What customers can add to it when they order online. The menu says “Add white sauce +$4.” Change an add-on itself (its name, all its dishes) under Add-ons.</Hint>
+            </Group>
+          )}
+
+          {/* Salads (and any dish that has one already): whether it comes with a choice of dressing */}
+          {!alcohol && (dressing || w.section === "salads") && (
+            <Group title="Salad dressing">
+              <Toggle
+                label="Choice of dressing"
+                detail={!dressing ? "No dressing to choose." : offered.length ? `Customers choose ${offered.length === 1 ? offered[0] : "one"} when they order it online${offered.length > 1 ? `: ${offered.join(", ")}` : ""}.` : "No dressings are offered right now, so there's nothing to choose."}
+                on={dressing}
+                onChange={(v) => { setTouched(true); setDressing(v); }}
+              />
+              <Hint>Change the dressings themselves under Dressings, above the menu.</Hint>
             </Group>
           )}
 
@@ -334,7 +357,123 @@ export function AddOnEditor({ target, rows, data, byRef, status, act, working, i
   );
 }
 
-/** Which dishes an add-on goes with: a section at a time, each with All and None */
+/* ---------- the salad dressings ---------- */
+
+type DressingRow = { key: number; name: string; off: boolean };
+
+export function DressingEditor({ target, rows, data, act, working, inline, onClose }: EditorProps) {
+  const d = data.dressings;
+  const side = (d.side || "House salad").toLowerCase();
+  const next = useRef(d.list.length);
+  const [list, setList] = useState<DressingRow[]>(() => d.list.map((x, i) => ({ key: i, name: x.name, off: !!x.off })));
+  const [dishes, setDishes] = useState<string[]>(d.dishes);
+  const [adding, setAdding] = useState("");
+  const [err, setErr] = useState("");
+  const id = idOf(target);
+  const names = list.filter((x) => !x.off && x.name.trim()).map((x) => x.name.trim());
+  const orList = (xs: string[]) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1] : xs[0] || "");
+
+  const change = (key: number, v: Partial<DressingRow>) => setList((l) => l.map((x) => (x.key === key ? { ...x, ...v } : x)));
+  const up = (i: number) => setList((l) => (i < 1 ? l : [...l.slice(0, i - 1), l[i], l[i - 1], ...l.slice(i + 1)]));
+  const add = () => {
+    const name = adding.trim();
+    if (!name) return;
+    if (list.some((x) => x.name.trim().toLowerCase() === name.toLowerCase())) return setErr(`${name} is on the list already.`);
+    setErr("");
+    setList((l) => [...l, { key: next.current++, name, off: false }]);
+    setAdding("");
+  };
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setErr("");
+    const kept = list.map((x) => ({ name: x.name.trim(), off: x.off })).filter((x) => x.name);
+    const seen = new Set<string>();
+    for (const x of kept) {
+      if (seen.has(x.name.toLowerCase())) return setErr(`${x.name} is on the list twice.`);
+      seen.add(x.name.toLowerCase());
+    }
+    const m = await act({ action: "dressings", list: kept, dishes }, true);
+    if (m) setErr(m); else onClose();
+  }
+
+  return (
+    <Shell
+      id={id}
+      title="Salad dressings"
+      sub="Free, so not in Clover"
+      inline={inline}
+      onClose={onClose}
+      onSubmit={save}
+      err={err}
+      footer={<>
+        <Btn type="submit" kind="dark" disabled={working}>Save</Btn>
+        <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
+      </>}
+    >
+      <div className="grid gap-5">
+        <Group title="Dressings">
+          {list.length ? (
+            <ul className="m-0 grid list-none gap-2 p-0">
+              {list.map((x, i) => (
+                <li key={x.key} className="flex items-center gap-1.5">
+                  <input
+                    className={cn(fieldClass, "min-w-0 flex-1", x.off && "text-ink-soft line-through decoration-ink/30")}
+                    aria-label={`Dressing ${i + 1}`}
+                    maxLength={30}
+                    value={x.name}
+                    onChange={(e) => change(x.key, { name: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!x.off}
+                    aria-label={`Offer ${x.name.trim() || `dressing ${i + 1}`}`}
+                    onClick={() => change(x.key, { off: !x.off })}
+                    className={cn("min-h-11 w-[5.25rem] shrink-0 cursor-pointer rounded-full border text-[0.8rem] font-semibold", x.off ? "border-ink/20 bg-white text-ink-soft" : "border-gold-ink bg-gold/20 text-ink")}
+                  >
+                    {x.off ? "Not offered" : "Offered"}
+                  </button>
+                  <button type="button" onClick={() => up(i)} disabled={i === 0} aria-label={`Move ${x.name.trim() || `dressing ${i + 1}`} up`} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper disabled:cursor-default disabled:opacity-30">
+                    <IconArrowUp size={18} stroke={1.8} aria-hidden="true" />
+                  </button>
+                  <button type="button" onClick={() => setList((l) => l.filter((y) => y.key !== x.key))} aria-label={`Take ${x.name.trim() || `dressing ${i + 1}`} off the list`} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper hover:text-tomato">
+                    <IconTrash size={18} stroke={1.7} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="m-0 text-[0.92rem] text-ink-soft">No dressings yet, so customers aren't asked for one.</p>
+          )}
+          <div className="mt-3 flex gap-2">
+            <input
+              className={cn(fieldClass, "min-w-0 flex-1")}
+              aria-label="New dressing"
+              placeholder="New dressing, e.g. Honey mustard"
+              maxLength={30}
+              value={adding}
+              onChange={(e) => setAdding(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }}
+            />
+            <Btn kind="light" className="shrink-0" disabled={!adding.trim()} onClick={add}><IconPlus size={18} stroke={1.8} aria-hidden="true" /> Add</Btn>
+          </div>
+          <Hint>
+            Customers see them in this order. Out of one tonight? Tap Offered to turn it off; it stays on the list for next time.
+            {names.length ? ` The menu says “Dressings: ${orList(names)}.”` : ""}
+          </Hint>
+        </Group>
+
+        <Group title="Choice of dressing with">
+          <DishPicker id={id} rows={rows} sections={data.sections} value={dishes} onChange={setDishes} />
+          <Hint>The {side} that comes with entrées, pasta and tonight's special always comes with a choice of dressing. You can also switch it on and off in each salad's editor.</Hint>
+        </Group>
+      </div>
+    </Shell>
+  );
+}
+
+/** Which dishes an add-on goes with (or which come with a choice of dressing): a section at a time, each with All and None */
 function DishPicker({ id, rows, sections, value, onChange }: { id: string; rows: Row[]; sections: MenuScreen["sections"]; value: string[]; onChange: (ids: string[]) => void }) {
   const on = new Set(value);
   // The sections with a dish chosen start open; the rest open with a tap

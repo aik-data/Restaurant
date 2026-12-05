@@ -116,7 +116,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
           </div>
 
           <div className="divide-y divide-ink/10">
-            <Toggle label={`Comes with ${SIDES}`} detail={f.sides ? "Customers choose one when they order it online, like an entrée." : "Served on its own."} on={f.sides} onChange={(v) => setF({ ...f, sides: v })} />
+            <Toggle label={`Comes with ${SIDES}`} detail={f.sides ? "Customers choose one when they order it online, like an entrée (and a dressing with the salad)." : "Served on its own."} on={f.sides} onChange={(v) => setF({ ...f, sides: v })} />
             {(menu?.addOns ?? []).map((a) => (
               <Toggle
                 key={a.id}

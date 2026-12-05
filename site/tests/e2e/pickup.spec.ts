@@ -4,11 +4,12 @@ import { test, expect, resetEmails, sentEmails, setNow, status } from "./helpers
 
 const place = (page: Page) => page.getByRole("button", { name: /Place test order/ }).click();
 
-/** An entrée or pasta: Add opens a panel to choose the house salad or soup, any extras, and how many */
-async function addDish(page: Page, name: string, { side = "House salad", extras = [] as string[], qty = 1 } = {}) {
+/** An entrée or pasta: Add opens a panel to choose the house salad (and its dressing) or soup, any extras, and how many */
+async function addDish(page: Page, name: string, { side = "House salad", dressing = "Ranch", extras = [] as string[], qty = 1 } = {}) {
   await page.getByRole("button", { name: `Add ${name}` }).click();
   const sheet = page.getByRole("dialog", { name });
   await sheet.getByRole("radio", { name: side }).check();
+  if (side === "House salad") await sheet.getByRole("radio", { name: dressing, exact: true }).check();
   for (const x of extras) await sheet.getByRole("checkbox", { name: new RegExp(`Add ${x}`, "i") }).check();
   for (let i = 1; i < qty; i++) await sheet.getByRole("button", { name: `More: How many ${name}` }).click();
   await sheet.getByRole("button", { name: /Add to order/ }).click();
@@ -322,18 +323,23 @@ test("entrées and pasta: salad or soup is chosen, chicken or shrimp adds to the
   await sheet.getByRole("button", { name: "Add to order · $70.00" }).click(); // ($27 + $8) x 2
   await expect(sheet).toBeHidden();
 
-  // The same dish another way is its own line
+  // The same dish another way is its own line; the house salad comes with a choice of dressing
   await page.getByRole("button", { name: "Add another Chicken Marsala" }).click();
+  await expect(sheet.getByRole("radio", { name: "Ranch" })).toHaveCount(0);
   await sheet.getByRole("radio", { name: "House salad" }).check();
+  await sheet.getByRole("button", { name: "Add to order · $27.00" }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("Please choose a dressing for the house salad.");
+  await sheet.getByRole("radio", { name: "Balsamic vinegar" }).check();
+  await expect(sheet.getByRole("alert")).toHaveCount(0);
   await sheet.getByRole("button", { name: "Add to order · $27.00" }).click();
   await expect(page.getByRole("tab", { name: /^Entrées/ })).toContainText("3");
   const summary = page.locator("aside").filter({ hasText: "Your order" });
   await expect(summary).toContainText("Soup · add shrimp");
-  await expect(summary).toContainText("House salad");
+  await expect(summary).toContainText("House salad · Balsamic vinegar dressing");
   await expect(summary).toContainText("$97");
 
   // Each way has its own quantity under the dish; down to zero takes it out
-  await page.getByRole("button", { name: "Fewer: Chicken Marsala, House salad, quantity" }).click();
+  await page.getByRole("button", { name: "Fewer: Chicken Marsala, House salad · Balsamic vinegar dressing, quantity" }).click();
   await expect(summary).not.toContainText("House salad");
   await expect(page.getByRole("tab", { name: /^Entrées/ })).toContainText("2");
 

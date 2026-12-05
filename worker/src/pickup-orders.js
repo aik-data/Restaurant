@@ -50,8 +50,9 @@ export function ticketLines(order, { prices = true } = {}) {
   ];
   for (const l of order.items) {
     out.push(prices ? pad(`${l.qty}  ${l.name}`.slice(0, WIDTH - 9), money(l.amount)) : `${l.qty}  ${l.name}`.slice(0, WIDTH));
-    // The side and extras, indented under the dish
+    // The side, dressing and extras, indented under the dish
     if (l.side) out.push(`   Side: ${l.side}`.slice(0, WIDTH));
+    if (l.dressing) out.push(`   Dressing: ${l.dressing}`.slice(0, WIDTH));
     for (const a of l.addOns || []) out.push(`   + ${a.name}`.slice(0, WIDTH));
   }
   out.push(rule);

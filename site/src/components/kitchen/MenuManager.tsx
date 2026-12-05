@@ -1,12 +1,14 @@
 /*
  * The owners' menu, in the Menu tab: every dish as customers see it, by
- * section, and the add-ons, grouped together under Add-ons. Each dish shows
+ * section, the add-ons, grouped together under Add-ons, and the salad
+ * dressings (free, so not in Clover). Each dish shows
  * its price (always Clover's), where it shows (the menu page, the pickup
  * page) and what's in stock (available, sold out tonight, out of stock),
  * which can be changed right there; each add-on shows its price and how many
  * dishes it goes with. The list can be narrowed to one section (Appetizers,
- * Drinks, Add-ons...), to what's sold out or needs a look, and by name.
- * Choosing a dish or an add-on opens its editor (MenuEditors.tsx). "Print
+ * Drinks, Add-ons, Dressings...), to what's sold out or needs a look, and by
+ * name. Choosing a dish, an add-on or the dressings opens its editor
+ * (MenuEditors.tsx). "Print
  * menu" opens the menu as an 11 × 17 page (print-menu.astro). Also: tonight's
  * special (from MenuTab), Prices from Clover (MenuClover.tsx) and the Clover
  * items that aren't on the website yet, which open the same editors.
@@ -25,8 +27,8 @@ import { asset, cn } from "@/lib/utils";
 import { fetchMenu, menuAct, SignedOut, type CloverItem, type MenuAddOn, type MenuScreen, type State, type Stock, type StockDish } from "./api";
 import type { Run } from "./KitchenApp";
 import { CloverCard, CloverSearch } from "./MenuClover";
-import { AddOnEditor, DishEditor } from "./MenuEditors";
-import { ADD_ONS, addOnStatus, cloverStatus, isHidden, keyOf, looksLikeAddOn, pagesOf, problemOf, statusOf, STOCK, usable, type Act, type Editing, type Row, type Say, type Status } from "./menu-model";
+import { AddOnEditor, DishEditor, DressingEditor } from "./MenuEditors";
+import { ADD_ONS, DRESSINGS, addOnStatus, cloverStatus, isHidden, keyOf, looksLikeAddOn, pagesOf, problemOf, statusOf, STOCK, usable, type Act, type Editing, type Row, type Say, type Status } from "./menu-model";
 import { Btn, Card, fieldClass, useWide } from "./ui";
 
 export type { Say };
@@ -139,10 +141,13 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
 
   // What's listed: the section chosen, then sold out / needs a look, then the name typed
   const showAddOns = sec === "all" || sec === ADD_ONS;
+  // The dressings: one row for the whole list, when nothing narrower is asked for (or a dressing's name is typed)
+  const dressings = data.dressings;
+  const showDressings = (sec === "all" || sec === DRESSINGS) && filter === "all" && (!q.trim() || dressings.list.some((d) => match(d.name)));
   const inSec = (r: Row) => sec === "all" || r.section === sec;
   const isOff = (r: Row) => !!r.stock && r.stock.stock !== "in";
   const needsLook = (r: Row) => !!r.problem || isHidden(r);
-  const match = (text: string) => !q.trim() || text.toLowerCase().includes(q.trim().toLowerCase());
+  function match(text: string) { return !q.trim() || text.toLowerCase().includes(q.trim().toLowerCase()); }
   const visible = (r: Row) => inSec(r) && match(r.name) && (filter === "all" || (filter === "off" ? isOff(r) : needsLook(r)));
   const addOnVisible = (x: AddOnRow) => showAddOns && match(x.a.name) && (filter === "all" || (filter === "look" && !!x.problem));
   const scope = rows.filter(inSec), addOnScope = showAddOns ? addOnRows : [];
@@ -160,15 +165,19 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const side = (more = "") => cn("xl:col-start-2", inline && "hidden", more);
   const editor = (t: Editing, here: boolean) => {
     const props = { target: t, rows, data, byRef, status, act, run, working: working || busy, inline: here, onClose: () => setEditing(null), onOpen: setEditing };
+    if (t.kind === "dressings") return <DressingEditor key="dressings" {...props} />;
     return t.kind === "addon" || (t.kind === "new" && t.as === "addon") ? <AddOnEditor key={keyOf(t)} {...props} /> : <DishEditor key={keyOf(t)} {...props} />;
   };
   const listedAddOns = addOnRows.filter(addOnVisible);
-  const anything = rows.some(visible) || listedAddOns.length > 0;
+  const anything = rows.some(visible) || listedAddOns.length > 0 || showDressings;
   const chips: [string, string, number][] = [
     ["all", "All", rows.length + addOnRows.length],
     ...data.sections.map((s): [string, string, number] => [s.id, s.title, rows.filter((r) => r.section === s.id).length]),
     [ADD_ONS, "Add-ons", addOnRows.length],
+    [DRESSINGS, "Dressings", dressings.list.length],
   ];
+  const offered = dressings.list.filter((d) => !d.off);
+  const dressed = new Set(dressings.dishes.filter((id) => dishIds.has(id))).size;
 
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] xl:grid-rows-[auto_auto_auto_1fr] xl:items-start">
@@ -178,7 +187,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
 
       <Card
         title="Menu"
-        hint="Everything on your menu, the way customers see it, and the add-ons. Choose a dish to change its name, description, section, price, add-ons, tags and where it shows; choose an add-on to change which dishes it goes with. Set what's sold out right from the list."
+        hint="Everything on your menu, the way customers see it, the add-ons and the salad dressings. Choose a dish to change its name, description, section, price, add-ons, tags and where it shows; choose an add-on to change which dishes it goes with. Set what's sold out right from the list."
         className="xl:col-start-1 xl:row-span-4 xl:row-start-1"
       >
         <div className="mb-4 flex flex-wrap gap-2">
@@ -221,7 +230,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
 
         <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-3">
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Show">
-            {([["all", "All", scope.length + addOnScope.length], ["off", "Sold out", scope.filter(isOff).length], ["look", "Needs a look", scope.filter(needsLook).length + addOnScope.filter((x) => x.problem).length]] as const).map(([id, label, n]) => (
+            {([["all", "All", scope.length + addOnScope.length + (sec === DRESSINGS ? dressings.list.length : 0)], ["off", "Sold out", scope.filter(isOff).length], ["look", "Needs a look", scope.filter(needsLook).length + addOnScope.filter((x) => x.problem).length]] as const).map(([id, label, n]) => (
               <button key={id} type="button" role="radio" aria-checked={filter === id} onClick={() => setFilter(id)} className={cn("min-h-10 cursor-pointer rounded-full border border-ink/20 bg-white px-4 text-[0.9rem] font-medium text-ink", filter === id && "border-ink bg-ink text-cream")}>
                 {label} <span className={cn("tabular-nums", filter === id ? "text-cream/70" : "text-ink-soft")}>{n}</span>
               </button>
@@ -229,7 +238,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
           </div>
           <div className="relative w-full md:w-auto md:min-w-[220px] md:flex-1">
             <IconSearch size={18} stroke={1.6} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
-            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={sec === ADD_ONS ? "Find an add-on" : "Find a dish"} aria-label={sec === ADD_ONS ? "Find an add-on" : "Find a dish"} className={cn(fieldClass, "pl-10")} />
+            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={findWord(sec)} aria-label={findWord(sec)} className={cn(fieldClass, "pl-10")} />
           </div>
         </div>
 
@@ -267,6 +276,26 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
             ) : (
               <Btn kind="light" className="mt-2" disabled={working} onClick={() => setNewAddOn(true)}><IconPlus size={18} stroke={1.8} aria-hidden="true" /> New add-on from Clover</Btn>
             ))}
+          </div>
+        )}
+
+        {showDressings && (
+          <div className="mt-5" id="dressings">
+            <h3 className="m-0 mb-1 font-sans text-[0.76rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">Salad dressings</h3>
+            <p className="m-0 mb-1 text-[0.86rem] leading-snug text-ink-soft">Free, so not in Clover. Customers choose one with the {dressings.side.toLowerCase() || "house salad"} an entrée comes with, and with the salads that come with a choice.</p>
+            <ul className="m-0 list-none p-0">
+              <li className={cn("py-3", inline && openKey === "dressings" && "-mx-3 rounded-lg bg-gold/15 px-3")}>
+                <button type="button" onClick={() => setEditing({ kind: "dressings" })} aria-current={(inline && openKey === "dressings") || undefined} className="w-full cursor-pointer rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold-ink">
+                  <span className={cn("block text-[1rem] leading-snug font-semibold", offered.length ? "text-ink" : "text-tomato")}>
+                    {offered.length ? offered.map((d) => d.name).join(", ") : "No dressings offered"}
+                  </span>
+                  <span className="mt-0.5 block text-[0.86rem] leading-snug text-ink-soft">
+                    With the {dressings.side.toLowerCase() || "house salad"} side{dressed ? ` and ${dressed} dish${dressed === 1 ? "" : "es"}` : ""}
+                    {offered.length < dressings.list.length && <> · <span className="font-semibold text-gold-ink">Not offered now: {dressings.list.filter((d) => d.off).map((d) => d.name).join(", ")}</span></>}
+                  </span>
+                </button>
+              </li>
+            </ul>
           </div>
         )}
 
@@ -341,6 +370,9 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
     </div>
   );
 }
+
+/** The search box's words for the section chosen */
+const findWord = (sec: string) => (sec === ADD_ONS ? "Find an add-on" : sec === DRESSINGS ? "Find a dressing" : "Find a dish");
 
 function Tags({ veg, favorite, fromClover }: { veg?: boolean; favorite?: boolean; fromClover?: boolean }) {
   return (

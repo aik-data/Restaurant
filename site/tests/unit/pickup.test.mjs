@@ -7,7 +7,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERFETTO as D } from "../../src/lib/menu-data.js";
 import { PRICED } from "../clover-prices.mjs";
-import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, daysText } from "../../src/lib/pickup.js";
+import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, daysText, needsDressing, dressingText } from "../../src/lib/pickup.js";
+import { withMenu } from "../../src/lib/menu-live.js";
+import { CLOVER_PRICES } from "../clover-prices.mjs";
 
 const at = (local) => new Date(local + "-08:00");
 const times = (r) => r.slots.map((s) => s.time);
@@ -126,14 +128,14 @@ test("entrées and pasta: salad or soup is required, chicken and shrimp add to t
 
   const r = pickupTotals(D, PRICED, [
     { id: "chicken-marsala", qty: 2, side: "Soup", addOns: ["shrimp", "chicken", "shrimp"] },
-    { id: "chicken-marsala", qty: 1, side: "House salad" },
+    { id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Ranch" },
     { id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["chicken", "shrimp"] },
     { id: "caesar-salad", qty: 1, side: "Soup", addOns: [] },
   ], { kind: "none" });
   assert.deepEqual(r.problems, []);
   assert.deepEqual(r.lines.map((l) => [l.key, l.qty, l.price, l.amount]), [
     ["chicken-marsala~Soup~chicken,shrimp", 3, 41, 123],
-    ["chicken-marsala~House salad~", 1, 27, 27],
+    ["chicken-marsala~House salad~~Ranch", 1, 27, 27],
     ["caesar-salad", 1, 14, 14],
   ]);
   assert.equal(r.lines[0].side, "Soup");
@@ -144,18 +146,79 @@ test("entrées and pasta: salad or soup is required, chicken and shrimp add to t
   assert.equal(optionsText(r.lines[2]), "");
   assert.equal(optionsText({ name: "Old order line" }), "", "orders from before options still read fine");
 
-  const over = pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 15, side: "Soup" }, { id: "chicken-marsala", qty: 6, side: "House salad" }], null);
+  const over = pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 15, side: "Soup" }, { id: "chicken-marsala", qty: 6, side: "House salad", dressing: "Caesar" }], null);
   assert.deepEqual(over.problems, ["Please choose between 1 and 20 of Chicken Marsala."], "the 20 limit counts every way of ordering a dish, said once");
-  const sold = pickupTotals(D, { ...PRICED, soldOut: ["chicken-marsala"] }, [{ id: "chicken-marsala", qty: 1, side: "Soup" }, { id: "chicken-marsala", qty: 1, side: "House salad" }], null);
+  const sold = pickupTotals(D, { ...PRICED, soldOut: ["chicken-marsala"] }, [{ id: "chicken-marsala", qty: 1, side: "Soup" }, { id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Ranch" }], null);
   assert.equal(sold.problems.length, 1);
 });
 
 test("cart keys: one line per way of ordering a dish", () => {
   assert.equal(lineKey("caesar-salad"), "caesar-salad");
   assert.equal(lineKey("chicken-marsala", "Soup", ["shrimp", "chicken"]), "chicken-marsala~Soup~chicken,shrimp");
-  assert.deepEqual(parseLineKey("chicken-marsala~Soup~chicken,shrimp"), { id: "chicken-marsala", side: "Soup", addOns: ["chicken", "shrimp"] });
-  assert.deepEqual(parseLineKey("chicken-marsala~House salad~"), { id: "chicken-marsala", side: "House salad", addOns: [] });
-  assert.deepEqual(parseLineKey("caesar-salad"), { id: "caesar-salad", side: "", addOns: [] });
+  assert.deepEqual(parseLineKey("chicken-marsala~Soup~chicken,shrimp"), { id: "chicken-marsala", side: "Soup", addOns: ["chicken", "shrimp"], dressing: "" });
+  assert.deepEqual(parseLineKey("chicken-marsala~House salad~"), { id: "chicken-marsala", side: "House salad", addOns: [], dressing: "" }, "a cart saved before dressings still reads");
+  assert.deepEqual(parseLineKey("caesar-salad"), { id: "caesar-salad", side: "", addOns: [], dressing: "" });
+  // With a dressing: the house salad's, or a salad's own
+  assert.equal(lineKey("chicken-marsala", "House salad", ["chicken"], "Blue cheese"), "chicken-marsala~House salad~chicken~Blue cheese");
+  assert.equal(lineKey("house-salad", "", [], "Ranch"), "house-salad~~~Ranch");
+  assert.deepEqual(parseLineKey("house-salad~~~Ranch"), { id: "house-salad", side: "", addOns: [], dressing: "Ranch" });
+  assert.deepEqual(parseLineKey(lineKey("chicken-marsala", "House salad", [], "Oil, vinegar")), { id: "chicken-marsala", side: "House salad", addOns: [], dressing: "Oil, vinegar" });
+});
+
+test("salad dressings: chosen with the house salad an entrée comes with, and with the salads that come with a choice", () => {
+  const item = (live, id) => pickupMenu(D, live).flatMap((s) => s.items).find((i) => i.id === id);
+  const all = ["Sweet Italian", "Ranch", "Balsamic vinegar", "Caesar", "Blue cheese"];
+  // menu-data.js's: the house salad side, and every salad but the Caesar (it's tossed in Caesar dressing)
+  const marsala = item(PRICED, "chicken-marsala");
+  assert.deepEqual([marsala.dressings, marsala.dressingWith], [all, "House salad"]);
+  assert.deepEqual([item(PRICED, "house-salad").dressings, item(PRICED, "house-salad").dressingWith], [all, undefined]);
+  assert.equal(item(PRICED, "caesar-salad").dressings, undefined);
+  assert.equal(item(PRICED, "tiramisu"), undefined, "no price, not on the pickup page");
+  assert.equal(needsDressing(marsala, "House salad"), true);
+  assert.equal(needsDressing(marsala, "Soup"), false);
+  assert.equal(needsDressing(item(PRICED, "house-salad"), ""), true);
+
+  // Required, and only the ones offered
+  assert.deepEqual(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "House salad" }], null).problems, ["Please choose a dressing for the house salad with Chicken Marsala."]);
+  assert.deepEqual(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Thousand Island" }], null).problems, ["Please choose a dressing for the house salad with Chicken Marsala."]);
+  assert.deepEqual(pickupTotals(D, PRICED, [{ id: "house-salad", qty: 1 }], null).problems, ["Please choose a dressing for House Salad."]);
+  const r = pickupTotals(D, PRICED, [
+    { id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Blue cheese", addOns: ["chicken"] },
+    { id: "chicken-marsala", qty: 1, side: "Soup", dressing: "Ranch" },
+    { id: "house-salad", qty: 2, dressing: "Ranch" },
+    { id: "caesar-salad", qty: 1, dressing: "Ranch" },
+  ], null);
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.lines.map((l) => [l.key, l.dressing]), [
+    ["chicken-marsala~House salad~chicken~Blue cheese", "Blue cheese"],
+    ["chicken-marsala~Soup~", undefined],
+    ["house-salad~~~Ranch", "Ranch"],
+    ["caesar-salad", undefined],
+  ], "a dressing is kept only where one is chosen");
+  assert.equal(r.subtotal, 27 + 6 + 27 + 28 + 14);
+  assert.equal(optionsText(r.lines[0]), "House salad · Blue cheese dressing · add chicken");
+  assert.equal(optionsText(r.lines[2]), "Ranch dressing");
+  assert.equal(dressingText("Honey mustard dressing"), "Honey mustard dressing");
+
+  // The owners' list and salads (the overlay): the Caesar comes with a choice now, the house salad doesn't
+  const mine = { menu: { ...CLOVER_PRICES, dressings: { names: ["Ranch", "Honey mustard"], dishes: ["caesar-salad"] } } };
+  assert.deepEqual(item(mine, "caesar-salad").dressings, ["Ranch", "Honey mustard"]);
+  assert.equal(item(mine, "house-salad").dressings, undefined);
+  assert.deepEqual(item(mine, "chicken-marsala").dressings, ["Ranch", "Honey mustard"]);
+  assert.match(pickupTotals(D, mine, [{ id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Blue cheese" }], null).problems[0], /choose a dressing/);
+  // None offered: nothing to choose, anywhere
+  const none = { menu: { ...CLOVER_PRICES, dressings: { names: [], dishes: ["house-salad"] } } };
+  assert.equal(item(none, "chicken-marsala").dressings, undefined);
+  assert.equal(item(none, "house-salad").dressings, undefined);
+  assert.deepEqual(pickupTotals(D, none, [{ id: "chicken-marsala", qty: 1, side: "House salad" }, { id: "house-salad", qty: 1 }], null).problems, []);
+
+  // The menu says so: under Salads while most of them come with a choice, else after the dish
+  const salads = (live) => withMenu(D, live?.menu || null, "menu").menu.find((s) => s.id === "salads");
+  assert.equal(salads(null).subtitle, "Dressings: Sweet Italian, Ranch, Balsamic vinegar, Caesar or Blue cheese", "the static page too");
+  assert.equal(salads(PRICED).subtitle, "Dressings: Sweet Italian, Ranch, Balsamic vinegar, Caesar or Blue cheese");
+  assert.equal(salads(mine).subtitle, undefined);
+  assert.match(salads(mine).items.find((i) => i.id === "caesar-salad").desc, /Parmesan\. Choice of dressing\.$/);
+  assert.equal(salads(none).subtitle, undefined);
 });
 
 test("the home page leads with pickup while online ordering is open, from an hour before opening", () => {

@@ -212,6 +212,8 @@ export type AddedDish = { ref: string; id: string; section: string; name: string
  * its link, slot "addon:<id>") or one made from a Clover item (priced by it, ref)
  */
 export type MenuAddOn = { id: string; name: string; dishes: string[]; builtIn: boolean; slot?: string; ref?: string };
+/** The salad dressings (free, so not in Clover): each offered or not (off), the dishes that come with a choice of one, and the side that does ("House salad") */
+export type MenuDressings = { list: { name: string; off?: boolean }[]; dishes: string[]; side: string };
 export type MenuScreen = {
   ready: boolean;
   sync: { ok: boolean; error: string; at?: string; tried?: string; items?: number; modifiers?: number } | null;
@@ -220,6 +222,7 @@ export type MenuScreen = {
   slots: MenuSlot[];
   added: AddedDish[];
   addOns: MenuAddOn[];
+  dressings: MenuDressings;
   ignored: string[];
   clover: CloverItem[];
   done?: string;

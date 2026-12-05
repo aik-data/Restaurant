@@ -95,6 +95,15 @@ export const PERFETTO = {
       { name: "Shrimp", sections: ["entrees", "pasta"] },
       { name: "Pasta", dishes: ["eggplant-parmesan"] },
     ],
+    // Salad dressings (free, so not in Clover): customers choose one with the
+    // house salad an entrée comes with (side), and with these salads (dishes).
+    // The owners change the list, and which salads, in the kitchen app's Menu
+    // tab (Salad dressings); the menu's "Dressings: ..." line follows the list.
+    dressings: {
+      names: ["Sweet Italian", "Ranch", "Balsamic vinegar", "Caesar", "Blue cheese"],
+      side: "House salad",
+      dishes: ["spinach-salad", "salad-caprese", "fig-and-gorgonzola-salad", "house-salad"],
+    },
   },
 
   /* ---------------- RESTAURANT MENU ----------------
@@ -123,7 +132,7 @@ export const PERFETTO = {
     {
       id: "salads",
       title: "Salads",
-      subtitle: "Dressings: sweet Italian, ranch, balsamic vinegar, Caesar or blue cheese",
+      // subtitle: "Dressings: ..." is written in by the code, from the dressings (pickup.dressings)
       items: [
         { name: "Caesar Salad", desc: "Chopped romaine tossed with our homemade Caesar dressing, garlic croutons and grated Parmesan." },
         { name: "Spinach Salad", desc: "Baby spinach topped with dried cranberries, toasted pecans and Parmesan.", veg: true },

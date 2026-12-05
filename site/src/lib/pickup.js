@@ -96,6 +96,9 @@ const orderable = (it) => typeof it.price === "number" && !it.alcohol;
  * has a price from Clover).
  * A dish served with a side has `sides` (pick one: house salad or soup), and
  * `addOns` lists the extras it can have ({ id: "chicken", name, price }).
+ * `dressings` are the salad dressings to choose from: always, for a salad that
+ * comes with a choice; for an entrée, only with the side in `dressingWith`
+ * (the house salad). needsDressing() says whether a line needs one.
  * Prices, add-ons and wording come from live.menu when there is one (Clover's
  * prices, the owners' changes), laid over menu-data.js by withMenu().
  */
@@ -104,6 +107,11 @@ export function pickupMenu(data, live) {
   const soldOut = new Set(live?.soldOut || []);
   const out = new Set(live?.outOfStock || []);
   const served = data.pickup?.servedWith;
+  // The house salad an entrée comes with comes with a dressing, chosen with it
+  const dr = data.dressings;
+  const sideDressing = (item) => {
+    if (!item.dressings && dr?.names.length && item.sides?.includes(dr.side)) Object.assign(item, { dressings: [...dr.names], dressingWith: dr.side });
+  };
   const sections = data.menu
     .map((s) => {
       const withSides = !!served && (served.sections || []).includes(s.id);
@@ -115,7 +123,9 @@ export function pickupMenu(data, live) {
           .map((it) => {
             const id = it.id || slug(it.name);
             const item = { id, name: it.name, desc: it.desc || "", price: it.price, veg: !!it.veg, soldOut: soldOut.has(id) };
+            if (it.dressings?.length) item.dressings = [...it.dressings];
             if (withSides && served.sides?.length) item.sides = [...served.sides];
+            sideDressing(item);
             if (it.addOns?.length) item.addOns = it.addOns.map((a) => ({ id: a.id, name: a.name, price: a.price }));
             return item;
           }),
@@ -127,6 +137,7 @@ export function pickupMenu(data, live) {
   if (sp && sp.name && typeof sp.price === "number") {
     const item = { id: "special", name: sp.name, desc: sp.desc || "", price: sp.price, veg: false, soldOut: soldOut.has("special"), special: true };
     if (sp.sides && served?.sides?.length) item.sides = [...served.sides];
+    sideDressing(item);
     const extras = data.addOns.filter((a) => (sp.addOns || []).includes(a.id));
     if (extras.length) item.addOns = extras;
     sections.unshift({ id: "special", title: "Tonight's special", items: [item] });
@@ -170,25 +181,36 @@ export function stockList(data, live) {
 /** "house salad or soup", "a, b or c" */
 const orList = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1] : xs[0] || "");
 
-/**
- * One way of ordering a dish, as a cart key: "chicken-marsala", or with a
- * side and extras "chicken-marsala~Soup~chicken,shrimp". Two of the same dish
- * the same way are one line; the same dish another way is its own line.
- */
-export function lineKey(id, side, addOns) {
-  const extras = [...new Set(addOns || [])].sort();
-  return side || extras.length ? `${id}~${side || ""}~${extras.join(",")}` : id;
-}
-/** A cart key back to { id, side, addOns } */
-export function parseLineKey(key) {
-  const [id, side = "", extras = ""] = String(key).split("~");
-  return { id, side, addOns: extras ? extras.split(",") : [] };
+/** Does this dish, with this side, need a salad dressing chosen? (a salad that comes with a choice, or an entrée with its house salad) */
+export function needsDressing(it, side) {
+  return !!it?.dressings?.length && (!it.dressingWith || side === it.dressingWith);
 }
 
-/** What comes with a line, for the order summary, emails and the kitchen: "Soup · add chicken, shrimp" ("" for a plain dish) */
+/**
+ * One way of ordering a dish, as a cart key: "chicken-marsala", or with a
+ * side and extras "chicken-marsala~Soup~chicken,shrimp", and a dressing
+ * "chicken-marsala~House salad~~Ranch" or "house-salad~~~Ranch". Two of the
+ * same dish the same way are one line; the same dish another way is its own line.
+ */
+export function lineKey(id, side, addOns, dressing) {
+  const extras = [...new Set(addOns || [])].sort();
+  if (!side && !extras.length && !dressing) return id;
+  return `${id}~${side || ""}~${extras.join(",")}` + (dressing ? `~${dressing}` : "");
+}
+/** A cart key back to { id, side, addOns, dressing } */
+export function parseLineKey(key) {
+  const [id, side = "", extras = "", dressing = ""] = String(key).split("~");
+  return { id, side, addOns: extras ? extras.split(",") : [], dressing };
+}
+
+/** "Ranch dressing" ("Ranch dressing" as it is) */
+export const dressingText = (name) => (/\bdressing$/i.test(name) ? name : `${name} dressing`);
+
+/** What comes with a line, for the order summary, emails and the kitchen: "House salad · Ranch dressing · add chicken, shrimp" ("" for a plain dish) */
 export function optionsText(line) {
   const parts = [];
   if (line?.side) parts.push(line.side);
+  if (line?.dressing) parts.push(dressingText(line.dressing));
   const extras = (line?.addOns || []).map((a) => String(a.name || a).toLowerCase());
   if (extras.length) parts.push("add " + extras.join(", "));
   return parts.join(" · ");
@@ -371,18 +393,23 @@ export function pickupTotals(data, live, items, tip, promo = null) {
       side = String(raw?.side ?? "");
       if (!it.sides.includes(side)) { problems.push(`Please choose ${orList(it.sides.map((x) => x.toLowerCase()))} with ${it.name}.`); continue; }
     }
+    let dressing = "";
+    if (needsDressing(it, side)) {
+      dressing = String(raw?.dressing ?? "");
+      if (!it.dressings.includes(dressing)) { problems.push(it.dressingWith ? `Please choose a dressing for the ${it.dressingWith.toLowerCase()} with ${it.name}.` : `Please choose a dressing for ${it.name}.`); continue; }
+    }
     const ids = raw?.addOns == null ? [] : raw.addOns;
     const extras = Array.isArray(ids) && ids.length <= 10 ? [...new Set(ids.map(String))].map((id) => (it.addOns || []).find((a) => a.id === id)) : [undefined];
     if (extras.some((a) => !a)) { problems.push(`One of the extras you chose for ${it.name} isn't available. Please add it again.`); continue; }
     extras.sort((a, b) => (it.addOns.indexOf(a) - it.addOns.indexOf(b)));
-    const key = lineKey(it.id, side, extras.map((a) => a.id));
+    const key = lineKey(it.id, side, extras.map((a) => a.id), dressing);
     const had = wanted.get(key);
-    wanted.set(key, { it, side, extras, qty: (had?.qty || 0) + qty });
+    wanted.set(key, { it, side, dressing, extras, qty: (had?.qty || 0) + qty });
     perDish.set(it.id, (perDish.get(it.id) || 0) + qty);
   }
   const lines = [];
   const told = new Set();
-  for (const [key, { it, side, extras, qty }] of wanted) {
+  for (const [key, { it, side, dressing, extras, qty }] of wanted) {
     if (perDish.get(it.id) > cfg.maxQty) {
       if (!told.has(it.id)) problems.push(`Please choose between 1 and ${cfg.maxQty} of ${it.name}.`);
       told.add(it.id);
@@ -396,6 +423,7 @@ export function pickupTotals(data, live, items, tip, promo = null) {
     const each = cents(it.price) + extras.reduce((n, a) => n + cents(a.price), 0);
     const line = { key, id: it.id, name: it.name, price: dollars(each), qty, amount: dollars(each * qty) };
     if (side) line.side = side;
+    if (dressing) line.dressing = dressing;
     if (extras.length) line.addOns = extras.map((a) => ({ id: a.id, name: a.name, price: a.price }));
     lines.push(line);
   }

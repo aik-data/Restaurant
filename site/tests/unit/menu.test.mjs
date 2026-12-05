@@ -499,5 +499,60 @@ test("the overlay leaves out prices Clover can't give: $0, set at the register, 
     { ref: "item:A", kind: "item", name: "Chicken Marsala", price: 0, priceType: "FIXED", gone: false },
     { ref: "item:B", kind: "item", name: "Caesar", price: 1500, priceType: "VARIABLE", gone: false },
   ];
-  assert.deepEqual(overlayFrom({ links, clover, edits: new Map() }), { v: OVERLAY_VERSION, dishes: {}, addOns: [], added: [] });
+  assert.deepEqual(overlayFrom({ links, clover, edits: new Map() }), { v: OVERLAY_VERSION, dishes: {}, addOns: [], added: [], dressings: { names: DATA.pickup.dressings.names, dishes: DATA.pickup.dressings.dishes } });
+});
+
+dbTest("salad dressings: the owners change the list and which salads come with a choice; the website follows", async () => {
+  const token = await login();
+  await menuAct(token, { action: "sync" });
+  let [code, s] = await call("GET", "/kitchen/menu", null, token);
+  // menu-data.js's until they change them
+  assert.deepEqual(s.dressings, { list: DATA.pickup.dressings.names.map((name) => ({ name })), dishes: DATA.pickup.dressings.dishes, side: "House salad" });
+
+  // A new one, one out for now (kept on the list), a blank left out, a dish that isn't on the menu left out
+  [code, s] = await menuAct(token, { action: "dressings", list: [{ name: "Ranch" }, { name: "  Honey   mustard " }, { name: "Blue cheese", off: true }, { name: "" }, { name: "Oil~vinegar" }], dishes: ["house-salad", "caesar-salad", "not-a-dish"] });
+  assert.equal(code, 200, JSON.stringify(s));
+  assert.equal(s.done, "Saved the salad dressings: 3 offered, with 2 dishes and the house salad side");
+  assert.deepEqual(s.dressings.list, [{ name: "Ranch" }, { name: "Honey mustard" }, { name: "Blue cheese", off: true }, { name: "Oil vinegar" }]);
+  let live = await status();
+  assert.deepEqual(live.menu.dressings, { names: ["Ranch", "Honey mustard", "Oil vinegar"], dishes: ["house-salad", "caesar-salad"] });
+  const item = (l, id) => pickupMenu(DATA, l).flatMap((x) => x.items).find((i) => i.id === id);
+  assert.deepEqual(item(live, "caesar-salad").dressings, ["Ranch", "Honey mustard", "Oil vinegar"]);
+  assert.equal(dish(withMenu(DATA, live.menu), "spinach-salad").dressings, undefined, "(no price here, so not on the pickup page)");
+  assert.equal(withMenu(DATA, live.menu, "menu").menu.find((x) => x.id === "salads").subtitle, undefined, "two of five salads: each says so instead");
+
+  // Customers choose one of those, with the house salad and with the salads that come with a choice
+  let [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Blue cheese" }] }));
+  assert.equal(oc, 400, "not offered now");
+  assert.match(ob.error, /Please choose a dressing for the house salad with Chicken Marsala/);
+  [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Honey mustard" }, { id: "caesar-salad", qty: 1, dressing: "Ranch" }] }));
+  assert.equal(oc, 200, JSON.stringify(ob));
+  assert.ok(ob.ticket.includes("   Dressing: Honey mustard") && ob.ticket.includes("   Dressing: Ranch"));
+
+  // From a salad's editor: on for the spinach salad, off for the Caesar
+  const words = (id) => ({ name: dish(withMenu(DATA, null), id).name, desc: DATA.menu.flatMap((x) => x.items).find((it) => it.name === dish(withMenu(DATA, null), id).name).desc });
+  [code, s] = await menuAct(token, { action: "edit", id: "spinach-salad", ...words("spinach-salad"), dressing: true });
+  assert.equal(code, 200);
+  [code, s] = await menuAct(token, { action: "edit", id: "caesar-salad", ...words("caesar-salad"), dressing: false });
+  assert.deepEqual(s.dressings.dishes, ["house-salad", "spinach-salad"]);
+  assert.equal(s.dishes.find((d) => d.id === "spinach-salad").edit, null, "kept with the dressings, not the dish");
+  live = await status();
+  assert.equal(item(live, "caesar-salad").dressings, undefined);
+
+  // Every one off: nothing to choose
+  [code, s] = await menuAct(token, { action: "dressings", list: [{ name: "Ranch", off: true }], dishes: ["caesar-salad"] });
+  assert.equal(s.done, "Saved the salad dressings: none offered, with 1 dish and the house salad side");
+  [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "chicken-marsala", qty: 1, side: "House salad" }, { id: "caesar-salad", qty: 1 }] }));
+  assert.equal(oc, 200, JSON.stringify(ob));
+
+  // Twice, or too many, is refused
+  [code, s] = await menuAct(token, { action: "dressings", list: [{ name: "Ranch" }, { name: "ranch" }], dishes: [] });
+  assert.equal(code, 400);
+  assert.equal(s.error, "ranch is on the list twice.");
+  [code, s] = await menuAct(token, { action: "dressings", list: Array.from({ length: 21 }, (_, i) => ({ name: "D" + i })), dishes: [] });
+  assert.equal(code, 400);
+  assert.match(s.error, /more than 20 dressings/);
+  // Kitchen staff can't change them
+  const [sc] = await menuAct(await login("246810"), { action: "dressings", list: [], dishes: [] });
+  assert.equal(sc, 403);
 });
