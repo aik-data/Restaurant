@@ -336,7 +336,7 @@ async function book(request, env, origin, ctx, now) {
     title: asking ? `Reservation request ${number(r)}: party of ${party}` : `New reservation ${number(r)}`,
     body: `${at(r)} · ${guests(party)} · ${name}${asking ? " · confirm or decline" : ""}`,
     tag: number(r),
-    url: "/kitchen#reservations",
+    url: "#reservations",
   });
   const [emailed, confirmationSent] = await Promise.all([toRestaurant(env, r, asking ? "request" : "new"), toGuest(env, r, asking ? "requested" : "booked")]);
   await setFields(env, r.id, { emailed, confirmation_sent: confirmationSent });
@@ -354,7 +354,7 @@ async function cancelOnline(request, env, origin, ctx, now) {
   await setFields(env, r.id, { status: "cancelled", status_at: now.toISOString(), status_by: "guest" });
   const done = { ...r, status: "cancelled" };
   await addLog(env, "Website", `${r.name} cancelled reservation ${number(r)} (${at(r)}, ${guests(r.party)}) online`);
-  const pushed = notify(env, { title: `Cancelled: reservation ${number(r)}`, body: `${at(r)} · ${guests(r.party)} · ${r.name}`, tag: number(r), url: "/kitchen#reservations" });
+  const pushed = notify(env, { title: `Cancelled: reservation ${number(r)}`, body: `${at(r)} · ${guests(r.party)} · ${r.name}`, tag: number(r), url: "#reservations" });
   await Promise.all([toRestaurant(env, done, "cancelled"), toGuest(env, done, "cancelled")]);
   await inBackground(ctx, pushed);
   return respond(200, { ok: true, ...forGuest(done, now) }, origin);

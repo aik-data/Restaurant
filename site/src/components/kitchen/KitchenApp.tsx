@@ -2,7 +2,8 @@
  * Perfetto Kitchen: the restaurant's app at /kitchen, added to phones' and
  * the kitchen tablet's home screens.
  *   - Kitchen view (staff PIN): tonight's pickup orders without prices, Ready
- *     and Picked up, pause, busy mode, sold out tonight, upcoming catering.
+ *     and Picked up, pause, busy mode, sold out tonight, reservations (the book,
+ *     adding phone bookings), upcoming catering.
  *   - Owner view (owner PIN): that, plus sales, the menu, hours, promotions
  *     (customers, promo emails, codes), the website notice, catering statuses,
  *     cancelling orders and the staff PIN.
@@ -12,7 +13,7 @@
  * staff sign-in can't reach the owners' parts however it's sent.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { IconBell, IconCalendarEvent, IconChartBar, IconChefHat, IconConfetti, IconLoader2, IconLock, IconLockOpen, IconSettings, IconTicket, IconToolsKitchen2 } from "@tabler/icons-react";
+import { IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconChefHat, IconConfetti, IconLoader2, IconLock, IconLockOpen, IconSettings, IconTicket, IconToolsKitchen2 } from "@tabler/icons-react";
 import { act, fetchState, getPass, login, Offline, setPass, SignedOut, type Pass, type State } from "./api";
 import { Btn, fieldClass, Label, longDate } from "./ui";
 import Tonight from "./Tonight";
@@ -22,12 +23,15 @@ import WebsiteTab from "./WebsiteTab";
 import HistoryTab from "./HistoryTab";
 import PromosTab from "./PromosTab";
 import CateringTab from "./CateringTab";
+import ReservationsTab from "./ReservationsTab";
 import { registerWorker, stopPush } from "./device";
 import { cn } from "@/lib/utils";
 import { timeLabel, toMinutes } from "@/lib/pickup.js";
 
 const TABS = [
   { id: "tonight", label: "Orders", Icon: IconBell, kitchen: true },
+  // "Tables" on the phone's tab bar (8 tabs share it), "Reservations" down the side on a computer
+  { id: "reservations", label: "Reservations", short: "Tables", Icon: IconCalendarUser, kitchen: true },
   { id: "history", label: "Sales", Icon: IconChartBar, kitchen: false },
   { id: "catering", label: "Catering", Icon: IconConfetti, kitchen: true },
   { id: "menu", label: "Menu", Icon: IconToolsKitchen2, kitchen: false },
@@ -234,12 +238,14 @@ export default function KitchenApp() {
   if (!pass || !active) return <SignIn onIn={(p) => { setPass(p); setPassState(p); setTab("tonight"); }} toast={toast} />;
   const tabs = tabsFor(owner);
   // Narrow tabs stay one readable column on tablets; on a computer every tab has room for two columns
-  const wide = tab === "tonight" || tab === "catering" || tab === "history";
+  const wide = tab === "tonight" || tab === "catering" || tab === "history" || tab === "reservations";
   const title = TABS.find((t) => t.id === tab)?.label ?? "";
 
   const badges: Partial<Record<Tab, number>> = {
     tonight: state ? state.orders.filter((o) => o.status === "new").length : 0,
     catering: state ? state.requests.filter((r) => r.status === "new").length : 0,
+    // Big-party reservation requests waiting for an answer
+    reservations: state?.reservations?.requests ?? 0,
   };
 
   return (
@@ -280,6 +286,8 @@ export default function KitchenApp() {
           <p className="mt-16 text-center text-ink-soft">{offline ? "Waiting for the connection…" : "Loading tonight…"}</p>
         ) : tab === "tonight" ? (
           <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} onSignOut={() => signOut()} />
+        ) : tab === "reservations" ? (
+          <ReservationsTab token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)} />
         ) : !owner ? (
           <CateringTab state={state} run={run} busy={busy} />
         ) : tab === "history" ? (
@@ -302,7 +310,7 @@ export default function KitchenApp() {
           Perfetto <span className="mt-1.5 block font-sans text-[0.72rem] font-semibold tracking-[0.22em] text-gold-ink uppercase not-italic">Kitchen</span>
         </p>
         <ul className="mx-auto m-0 flex max-w-[720px] list-none p-0 lg:mx-0 lg:max-w-none lg:flex-col lg:gap-1 lg:px-3">
-          {tabs.map(({ id, label, Icon }) => (
+          {tabs.map(({ id, label, Icon, ...t }) => (
             <li key={id} className="flex-1 lg:flex-none">
               <button
                 type="button"
@@ -311,7 +319,7 @@ export default function KitchenApp() {
                 className="relative flex h-[68px] w-full cursor-pointer flex-col items-center justify-center gap-1 text-[0.72rem] font-medium tracking-[-0.01em] text-ink-soft aria-[current=page]:text-ink lg:h-12 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-xl lg:px-4 lg:text-[0.98rem] lg:tracking-normal lg:hover:bg-paper lg:hover:text-ink lg:aria-[current=page]:bg-ink lg:aria-[current=page]:text-cream"
               >
                 <Icon size={23} stroke={tab === id ? 2 : 1.5} aria-hidden="true" className="shrink-0 lg:size-[21px]" />
-                {label}
+                {"short" in t ? <><span className="lg:hidden">{t.short}</span><span className="max-lg:sr-only"><span className="lg:hidden"> </span>{label}</span></> : label}
                 {(badges[id] ?? 0) > 0 && (
                   <span className="absolute top-2 left-1/2 ml-1.5 grid min-w-5 place-items-center rounded-full bg-tomato px-1.5 text-[0.7rem] leading-5 font-bold text-white lg:static lg:ml-auto" aria-label={`${badges[id]} new`}>{badges[id]}</span>
                 )}

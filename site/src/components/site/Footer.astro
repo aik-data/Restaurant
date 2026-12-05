@@ -4,13 +4,15 @@ import { skylineSvg } from "@/lib/skyline";
 import { asset } from "@/lib/utils";
 import ListSignup from "./ListSignup";
 
-interface Props { page: "home" | "order" | "events" | "pickup" | "notfound" | "legal" }
+interface Props { page: "home" | "order" | "events" | "pickup" | "reserve" | "notfound" | "legal" }
 const { page } = Astro.props;
 const home = page === "home";
 const onHome = (hash: string) => (home ? hash : asset("") + hash);
 const explore = [
   ...(home ? [] : [{ label: "Home", href: asset("") }]),
   { label: "Menu", href: onHome("#menu") },
+  // Only while online reservations are on (data-reserve on <html>)
+  { label: "Reserve a table", href: asset("reserve"), reserve: true },
   ...(home ? [{ label: "Catering", href: "#catering" }] : []),
   ...(D.info.orderOnline ? [{ label: "Order pickup", href: /^https?:/.test(D.info.orderOnline) ? D.info.orderOnline : asset(D.info.orderOnline) }] : []),
   { label: "Order catering", href: asset("order") },
@@ -37,7 +39,7 @@ const h4 = "mb-3 font-sans text-[0.74rem] font-semibold tracking-[0.22em] text-g
       <div>
         <h2 class={h4}>Explore</h2>
         <ul class="m-0 list-none p-0">
-          {explore.map((l) => <li><a class="text-cream no-underline transition-colors hover:text-gold-2" href={l.href}>{l.label}</a></li>)}
+          {explore.map((l) => <li data-reserve-show={"reserve" in l ? "" : undefined}><a class="text-cream no-underline transition-colors hover:text-gold-2" href={l.href}>{l.label}</a></li>)}
         </ul>
       </div>
     </div>

@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import OpenStatus, { type Schedule } from "./OpenStatus";
 import { asset, cn } from "@/lib/utils";
 
-type Page = "home" | "order" | "events" | "pickup" | "notfound" | "legal";
+type Page = "home" | "order" | "events" | "pickup" | "reserve" | "notfound" | "legal";
 
 /**
  * Fixed header. On the home page it starts clear over the hero photo and turns
@@ -18,8 +18,10 @@ export default function Header({ page, schedule, phone, phoneHref, pickup }: { p
   // While online ordering is open tonight the gold button is "Order pickup", the rest of the time
   // "Order catering" (data-focus on <html>, set in Layout.astro). Not on the order and pickup pages.
   const swap = !!pickup && page !== "order" && page !== "pickup";
-  const links = [
+  // "Reserve" shows only while online reservations are on (data-reserve on <html>, set by site.ts)
+  const links: { label: string; href: string; current?: boolean; focus?: string; reserve?: boolean }[] = [
     { label: "Menu", href: onHome("#menu") },
+    { label: "Reserve", href: asset("reserve"), current: page === "reserve", reserve: true },
     ...(pickup ? [{ label: "Order pickup", href: pickup, current: page === "pickup", focus: swap ? "catering" : undefined }] : []),
     { label: page === "order" ? "Catering info" : "Catering", href: onHome("#catering") },
     { label: "Private events", href: asset("events"), current: page === "events" },
@@ -88,7 +90,7 @@ export default function Header({ page, schedule, phone, phoneHref, pickup }: { p
 
         <ul className="m-0 hidden list-none items-center gap-9 p-0 lg:flex">
           {links.map((l) => (
-            <li key={l.label} data-focus-show={"focus" in l ? l.focus : undefined}>
+            <li key={l.label} data-focus-show={l.focus} data-reserve-show={l.reserve ? "" : undefined}>
               <a
                 href={l.href}
                 aria-current={l.current ? "page" : undefined}
@@ -133,7 +135,7 @@ export default function Header({ page, schedule, phone, phoneHref, pickup }: { p
             </div>
             <nav aria-label="Mobile" className="flex flex-1 flex-col overflow-y-auto px-6 pt-4 pb-8">
               <ol className="m-0 list-none p-0">
-                {links.map((l, i) => (
+                {links.filter((l) => !l.reserve).map((l, i) => (
                   <li
                     key={l.label}
                     className="animate-in fill-mode-both duration-700 ease-out-expo fade-in slide-in-from-right-6"
@@ -163,6 +165,11 @@ export default function Header({ page, schedule, phone, phoneHref, pickup }: { p
                 <a href={asset("order")} data-focus-show={swap ? "catering" : undefined} className={buttonVariants({ variant: "gold", className: "w-full" })}>
                   Order catering <IconArrowRight size={18} stroke={1.5} />
                 </a>
+                {page !== "reserve" && (
+                  <a href={asset("reserve")} data-reserve-show="" className={buttonVariants({ variant: "light", className: "w-full" })}>
+                    Reserve a table <IconArrowRight size={18} stroke={1.5} />
+                  </a>
+                )}
                 <a href={phoneHref} className={buttonVariants({ variant: "light", className: "w-full" })}>
                   <IconPhone size={18} stroke={1.5} /> {phone}
                 </a>

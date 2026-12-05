@@ -36,6 +36,8 @@ export type Live = {
   /** Clover's prices and the owners' menu changes, laid over the menu by lib/menu-live.js (null: none yet) */
   menu?: MenuOverlay | null;
   /** The thank-you offer after a first online order (null when the owners turned it off) */
+  /** Online reservations are on (the owners turn them on in the kitchen app) */
+  reservations?: boolean;
 };
 
 let pending: Promise<Live | null> | null = null;

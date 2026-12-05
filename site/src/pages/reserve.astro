@@ -1,0 +1,37 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import PageHero from "@/components/site/PageHero.astro";
+import Reserve from "@/components/site/Reserve";
+import { D } from "@/lib/data";
+import { pic } from "@/lib/images";
+import { asset } from "@/lib/utils";
+
+// Sits under a dark overlay, so it can be lighter than the other photos
+const photo = await pic(D.media.hero[0].src, [480, 768, 1280, 1920], 60);
+const steps = ["Party size", "A day and time", "Your details"];
+---
+<Layout
+  page="reserve"
+  lcp={photo}
+  title="Reserve a Table | Perfetto Italian Restaurant, Tehachapi"
+  description="Book a table for dinner at Perfetto Italian Restaurant in Downtown Tehachapi. Choose your party size, day and time."
+>
+  <PageHero
+    photo={photo}
+    back={{ href: asset("") + "#menu", label: "Dinner menu" }}
+    lede={`Dinner at ${D.info.address} in Downtown Tehachapi. Book up to 30 days ahead; for tonight, book by 3 PM or call us at ${D.info.phone}.`}
+  >
+    <Fragment slot="title">Reserve a <em>table</em></Fragment>
+    <ol class="m-0 flex list-none flex-wrap gap-x-6 gap-y-2 p-0">
+      {steps.map((s, i) => (
+        <li class="text-[0.86rem] text-cream/80"><span class="mr-1 text-gold tabular-nums">{String(i + 1).padStart(2, "0")}</span>{" "}{s}</li>
+      ))}
+    </ol>
+  </PageHero>
+
+  <section aria-label="Reservation" class="surface-paper">
+    <div class="container-site pt-[clamp(50px,6vw,90px)] pb-[clamp(90px,10vw,140px)]">
+      <Reserve client:load />
+    </div>
+  </section>
+</Layout>

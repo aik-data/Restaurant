@@ -109,7 +109,41 @@ export type State = {
   nightly?: { on: boolean; ready: boolean; sent: string | null }; // owners only: the nightly sales email
   cloverPay?: boolean; // owners only: can payment links take cards (Clover keys saved)?
   rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
+  /** Online reservations on or off, tonight's count, and big-party requests waiting for an answer */
+  reservations?: { on: boolean; tonight: number; guests: number; requests: number };
 };
+
+/* ---------- the Reservations tab (worker/src/reservations.js) ---------- */
+
+export type ReservationStatus = "booked" | "requested" | "seated" | "noshow" | "cancelled" | "declined";
+/** One reservation: tables and minutes are what it holds (lib/reservations.js); over: how far past the limits it was added ("" if not) */
+export type Reservation = {
+  id: number; number: string; date: string; time: string; label: string; end: string; endLabel: string;
+  party: number; tables: number; minutes: number; name: string; phone: string; email?: string; hasEmail: boolean; notes: string;
+  status: ReservationStatus; source: "online" | "phone"; over: string;
+  created_at: string; created_by: string; status_at: string | null; status_by: string; reminded_at: string | null;
+  emailed: boolean | null; confirmation_sent: boolean | null;
+};
+export type ReservationSettings = { on: boolean; tables: number; perStart: number; maxOnline: number; days: number; cutoff: string };
+export type ReservationsScreen = {
+  date: string; today: string;
+  settings: ReservationSettings;
+  nights: Record<string, number>;
+  limit: number; // tables reservations may hold at once that night
+  night: number | null; // that night's own number, if the owners set one
+  hours: { open: string; close: string; note: string } | null; // null: closed that day
+  times: { time: string; label: string }[];
+  list: Reservation[];
+  timeline: { time: string; label: string; tables: number }[];
+  counts: { parties: number; guests: number; seated: number; noshow: number; cancelled: number; over: number };
+  week: { date: string; closed: boolean; limit: number; own: boolean; parties: number; guests: number; requests: number }[];
+  requests: Reservation[];
+  rules: { party: number; tables: number; minutes: number; text: string }[];
+  canOnline: boolean; // can the Worker send email (confirmations, reminders)?
+  done?: string;
+};
+/** Past the limits: what the server says (409), for "Add anyway?" */
+export type OverInfo = { text: string; peak: number; limit: number; from: string | null; to: string | null; starting: number; perStart: number; tablesOver: boolean; startsOver: boolean };
 
 /* ---------- the owners' Promos tab (worker/src/promos.js) ---------- */
 
@@ -141,7 +175,7 @@ export type Promos = {
 };
 export type ListStatus = "none" | "pending" | "subscribed" | "unsubscribed";
 export type Customer = {
-  id: number; email: string; name: string; phone: string; created_at: string; source: "order" | "signup" | "owners";
+  id: number; email: string; name: string; phone: string; created_at: string; source: "order" | "signup" | "owners" | "reservation";
   list: ListStatus; list_at: string | null; orders: number; spent: number; first_order: string | null; last_order: string | null;
 };
 export type Customers = {
@@ -158,6 +192,12 @@ export type CustomerDetail = {
 
 export class SignedOut extends Error {}
 export class Offline extends Error {}
+/** The server said no (400, 403, 409...): its words, its status and the rest of what it sent */
+export class Refused extends Error {
+  status: number;
+  data: Record<string, unknown>;
+  constructor(message: string, status: number, data: Record<string, unknown>) { super(message); this.status = status; this.data = data; }
+}
 
 export function getPass(): Pass | null {
   try {
@@ -192,7 +232,7 @@ async function call<T>(method: "GET" | "POST", path: string, body?: unknown, tok
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== "kitchen/login") throw new SignedOut(data.error || "Please sign in again.");
-  if (!res.ok) throw new Error(data.error || "Something went wrong. Try again.");
+  if (!res.ok) throw new Refused(data.error || "Something went wrong. Try again.", res.status, data);
   return data as T;
 }
 
@@ -211,6 +251,9 @@ export const fetchPromos = (token: string, q = "") => call<Promos>("GET", `kitch
 export const fetchCustomers = (token: string, q: string, filter: string) =>
   call<Customers>("GET", `kitchen/customers?${new URLSearchParams({ q, filter })}`, undefined, token);
 export const fetchCustomer = (token: string, id: number) => call<CustomerDetail>("GET", `kitchen/customer?id=${id}`, undefined, token);
+export const fetchReservations = (token: string, date: string) => call<ReservationsScreen>("GET", `kitchen/reservations?${new URLSearchParams({ date })}`, undefined, token);
+/** A change in the Reservations tab. Past the limits it throws Refused with status 409 and data.over (OverInfo). */
+export const reservationsAct = (token: string, action: Record<string, unknown>) => call<ReservationsScreen>("POST", "kitchen/reservations", action, token);
 /* ---------- the website menu and Clover's prices (worker/src/menu.js) ---------- */
 export type CloverItem = { ref: string; kind: "item" | "modifier"; name: string; altName: string; price: number; priceType: string; hidden: boolean; category: string; group: string; gone: boolean };
 export type MenuSlot = { slot: string; kind: "dish" | "size" | "addOn" | "upgrade"; dish: string; label: string; names: string[]; link: { ref: string; auto: boolean } | null };

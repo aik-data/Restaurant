@@ -202,10 +202,20 @@ if (orderingEls.length) {
   // The pickup form reloads the settings every minute; elsewhere, every 5 minutes
   if (BACKEND && root.dataset.page !== "pickup") window.setInterval(() => loadLive(true), 300_000);
 }
+/* ---------- Reserve links, while online reservations are on ---------- */
+const reserveEls = document.querySelectorAll("[data-reserve-show]");
+const showReserve = (l: Live | null) => {
+  if (!l) return;
+  const on = l.reservations === true;
+  if (on) root.setAttribute("data-reserve", "on"); else root.removeAttribute("data-reserve");
+  try { localStorage.setItem("pf-reserve", on ? "1" : "0"); } catch { /* private mode: decided on each page */ }
+};
+
 // Each time the settings load again (here or by the pickup form), everything catches up
 window.addEventListener(LIVE_EVENT, (e) => {
   live = (e as CustomEvent<Live>).detail;
   liveTried = true;
+  showReserve(live);
   tickStatus();
   tickFocus();
   tickOrdering();
@@ -262,11 +272,12 @@ function showHolidayHours(closures: Live["closures"]) {
 // Without the backend (or if it's slow), the notice from menu-data.js shows as built
 if (noticeEl) window.setTimeout(() => noticeEl.classList.add("is-ready"), BACKEND ? 2500 : 0);
 if (noticeEl && noticeEl.dataset.noticeUntil && today() > noticeEl.dataset.noticeUntil) noticeEl.hidden = true;
-if (BACKEND && (noticeEl || specialEl || hoursEl || statusLines.length || focusCfg || orderingEls.length)) {
+if (BACKEND && (noticeEl || specialEl || hoursEl || statusLines.length || focusCfg || orderingEls.length || reserveEls.length)) {
   loadLive().then((l) => {
     liveTried = true;
     if (!l) { noticeEl?.classList.add("is-ready"); tickOrdering(); return; }
     live = l;
+    showReserve(l);
     showNotice(l.notice);
     showSpecial(l.special);
     showHolidayHours(l.closures);

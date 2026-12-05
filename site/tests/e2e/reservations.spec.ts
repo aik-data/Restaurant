@@ -1,0 +1,108 @@
+/*
+ * Reservations: off until the owners turn them on in the kitchen app; then guests book on
+ * /reserve and can cancel with the link in their email. The kitchen app adds phone bookings,
+ * asks before going over the tables limit, and flags one added anyway.
+ */
+import { test, expect, resetEmails, sentEmails, setNow } from "./helpers";
+import type { Page } from "@playwright/test";
+
+const STAFF = "246810";
+const OWNER = "975310";
+const reservationsTab = (page: Page) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: /Reservations/ });
+const saved = (page: Page, text: string | RegExp) => expect(page.getByRole("status").filter({ hasText: text })).toBeVisible();
+
+async function signIn(page: Page, pin = OWNER) {
+  await page.goto("kitchen");
+  await page.getByLabel("Your name").fill(pin === OWNER ? "Mom" : "Luis");
+  await page.getByLabel("PIN", { exact: true }).fill(pin);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Taking online orders")).toBeVisible();
+}
+
+test("reservations start off: the Reserve page says to call, and there's no Reserve link", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await page.goto("reserve");
+  await expect(page.getByRole("heading", { name: "Reservations are by phone for now" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Call \(661\)/ }).first()).toBeVisible();
+  await page.goto("");
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Reserve" })).toBeHidden();
+});
+
+test("the owners turn reservations on; a guest books a table, then cancels it", async ({ page, isMobile }, info) => {
+  await resetEmails();
+  await setNow(page); // Tuesday 3 PM: tonight is closed online, so the first day is Wednesday
+  await signIn(page);
+  await reservationsTab(page).click();
+  await page.getByRole("switch", { name: /Guests can book on the website/ }).click();
+  await saved(page, "Turned on online reservations");
+
+  await page.goto("reserve");
+  const desktop = info.project.name === "desktop" && !isMobile;
+  if (desktop) await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Reserve" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Wednesday, December 2" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Tuesday, December 1" })).toHaveCount(0);
+  await page.getByRole("group", { name: "Party size" }).getByRole("button", { name: "4", exact: true }).click();
+  await page.getByRole("group", { name: "Time" }).getByRole("button", { name: "6:00 PM" }).click();
+  await page.locator("#r-name").fill("Ana Rossi");
+  await page.locator("#r-phone").fill("(661) 555-0101");
+  await page.locator("#r-email").fill("ana@example.com");
+  await page.locator("#r-notes").fill("Anniversary");
+  await page.locator("form").getByRole("button", { name: "Reserve", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "You're booked." })).toBeVisible();
+  await expect(page.getByText("Wednesday, December 2 at 6:00 PM")).toBeVisible();
+
+  const mail = await sentEmails();
+  expect(mail.find((m) => m.to.includes("owners@example.com"))?.subject).toMatch(/^Reservation R-1001: Wed, Dec 2 at 6:00 PM, 4 guests \(Ana Rossi\)/);
+  expect(mail.find((m) => m.to.includes("ana@example.com"))?.subject).toMatch(/^Your table at Perfetto/);
+
+  // The link in the email: see it, then cancel it
+  await page.getByRole("link", { name: "See or cancel your reservation" }).click();
+  await expect(page.getByText(/Confirmed · R-1001/)).toBeVisible();
+  await expect(page.getByText("Anniversary")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel my reservation" }).click();
+  await page.getByRole("button", { name: "Yes, cancel it" }).click();
+  await expect(page.getByRole("heading", { name: "This reservation is cancelled" })).toBeVisible();
+  expect((await sentEmails()).some((m) => /^Cancelled: reservation R-1001/.test(m.subject))).toBe(true);
+});
+
+test("the kitchen adds phone bookings, asks before going over the limit, and flags one added anyway", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page, STAFF); // kitchen staff answer the phone too
+  await reservationsTab(page).click();
+  await expect(page.getByText("Online booking is off: phone only")).toBeVisible();
+  await expect(page.getByRole("switch", { name: /Guests can book/ })).toHaveCount(0); // the owners' settings
+  await page.getByRole("button", { name: /^Wednesday, December 2/ }).click();
+  await expect(page.getByRole("heading", { name: "Tomorrow" })).toBeVisible();
+
+  const add = async (time: string, name: string) => {
+    await page.getByRole("button", { name: "Add reservation" }).first().click();
+    const form = page.getByRole("dialog", { name: "Add a reservation" });
+    await form.locator("#rf-time").selectOption(time);
+    for (let i = 2; i < 8; i++) await form.getByRole("button", { name: "More: Guests" }).click();
+    await expect(form.getByText("Holds 2 tables for 2 hr")).toBeVisible();
+    await form.locator("#rf-name").fill(name);
+    await form.locator("#rf-phone").fill("661-555-0110");
+    await form.getByRole("button", { name: "Add reservation" }).click();
+  };
+  await add("18:00", "Rossi");
+  await saved(page, /Added reservation R-1001: Rossi, 8 guests, Wed, Dec 2 at 6:00 PM/);
+  await add("18:30", "Bianchi");
+  await saved(page, /Added reservation R-1002/);
+  // 2 + 2 tables fill the 4: a third 8-top asks first
+  await add("19:00", "Verdi");
+  const over = page.getByRole("dialog", { name: "Over the limit" });
+  await expect(over).toContainText("it needs 6 tables from 7:00 PM to 8:00 PM, and the limit that night is 4");
+  await over.getByRole("button", { name: "Add anyway" }).click();
+  await saved(page, /over the limit: 6 of 4 tables 7:00–8:00 PM/);
+  await expect(page.getByText("Over the limit: 6 of 4 tables 7:00–8:00 PM")).toBeVisible();
+  await expect(page.getByText("1 reservation was added over the limit")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tables through the evening" })).toBeVisible();
+
+  // Seated, and back
+  const rossi = page.locator("li").filter({ hasText: "Rossi · 8 guests" });
+  await rossi.getByRole("button", { name: "Seated" }).click();
+  await saved(page, /Marked reservation R-1001 \(Rossi, Wed, Dec 2 at 6:00 PM\) seated/);
+  await expect(rossi.getByRole("button", { name: "Undo seated" })).toBeVisible();
+});

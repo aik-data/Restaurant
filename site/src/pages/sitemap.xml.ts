@@ -2,7 +2,7 @@
 import type { APIRoute } from "astro";
 import { asset } from "@/lib/utils";
 
-const PAGES = ["", "pickup", "order", "events", "join", "privacy", "terms"];
+const PAGES = ["", "pickup", "reserve", "order", "events", "join", "privacy", "terms"];
 
 export const GET: APIRoute = ({ site }) => {
   const urls = PAGES.map((p) => `  <url><loc>${new URL(asset(p), site).href}</loc></url>`).join("\n");

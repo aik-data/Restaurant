@@ -93,6 +93,13 @@ export function heldAt(list, minute) {
  * limit, and the parties already starting then. Returns { ok, tables, minutes, peak (tables held
  * at the busiest moment, with this party), starting (parties already starting then),
  * tablesOver, startsOver, from, to (the stretch over the limit, in minutes) }.
+ * skipId: a reservation to leave out (the one being moved).
+ * @param {{ id?: number, time: string, tables: number, minutes: number, status: string }[]} list
+ * @param {string} time
+ * @param {number} party
+ * @param {number} limit
+ * @param {number} perStart
+ * @param {number | null} [skipId]
  */
 export function fits(list, time, party, limit, perStart, skipId = null) {
   const others = skipId == null ? list : list.filter((r) => r.id !== skipId);

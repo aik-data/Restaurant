@@ -1,0 +1,613 @@
+/*
+ * The Reservations tab: a night's book. Day picker with the next two weeks, requests from
+ * big parties to confirm or decline, a timeline of the tables each party holds (and how many
+ * are in use against the night's limit), the list with Seated / No-show / Cancel, and adding
+ * or changing a reservation from a phone call. Past the limits the server asks first
+ * ("Add anyway?"), and a booking added anyway is flagged. The owners also turn online
+ * booking on or off and set the tables: the usual number, and any one night's.
+ * The rules are in lib/reservations.js; the backend (worker/src/reservations.js) checks every change.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { IconAlertTriangle, IconChevronLeft, IconChevronRight, IconLoader2, IconMail, IconPhone, IconPlus, IconX } from "@tabler/icons-react";
+import { fetchReservations, reservationsAct, Refused, SignedOut, type OverInfo, type Reservation, type ReservationsScreen, type State } from "./api";
+import { Btn, Card, Label, Toggle, fieldClass, longDate, shortDate } from "./ui";
+import { addDays, timeLabel, toHHMM, toMinutes } from "@/lib/pickup.js";
+import { fits, minutesText, seating } from "@/lib/reservations.js";
+import { hoursOn } from "@/lib/pickup.js";
+import { cn } from "@/lib/utils";
+
+type Say = (kind: "ok" | "err" | "new", text: string) => void;
+type Props = {
+  token: string; owner: boolean; today: string; schedule: State["schedule"]; live: State["live"];
+  say: Say; onSignedOut: (why?: string) => void; onChanged: () => void;
+};
+type Ask = { body: Record<string, unknown>; message: string; over: OverInfo; verb: string };
+type FormState = { mode: "add" } | { mode: "edit"; r: Reservation };
+
+const REFRESH_MS = 30_000;
+const guests = (n: number) => `${n} ${n === 1 ? "guest" : "guests"}`;
+const tablesWord = (n: number) => `${n} ${n === 1 ? "table" : "tables"}`;
+const STATUS_LABEL: Record<Reservation["status"], string> = {
+  booked: "Booked", requested: "Request", seated: "Seated", noshow: "No-show", cancelled: "Cancelled", declined: "Declined",
+};
+const dayName = (date: string, today: string) => (date === today ? "Tonight" : date === addDays(today, 1) ? "Tomorrow" : longDate(date));
+
+export default function ReservationsTab({ token, owner, today, schedule, live, say, onSignedOut, onChanged }: Props) {
+  const [date, setDate] = useState(today);
+  const [screen, setScreen] = useState<ReservationsScreen | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState<FormState | null>(null);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const asked = useRef(0);
+
+  const load = useCallback(async (d: string) => {
+    const n = ++asked.current;
+    try {
+      const s = await fetchReservations(token, d);
+      if (n !== asked.current) return;
+      setScreen(s);
+      setError("");
+    } catch (err) {
+      if (err instanceof SignedOut) return onSignedOut(err.message);
+      if (n === asked.current) setError(err instanceof Error ? err.message : "Couldn't load the reservations.");
+    }
+  }, [token, onSignedOut]);
+
+  useEffect(() => {
+    load(date);
+    const id = window.setInterval(() => { if (document.visibilityState === "visible") load(date); }, REFRESH_MS);
+    return () => window.clearInterval(id);
+  }, [date, load]);
+
+  /** Sends a change; past the limits it asks first. Returns true when saved. */
+  const act = useCallback(async (body: Record<string, unknown>, verb = "Add anyway"): Promise<boolean> => {
+    setBusy(true);
+    try {
+      const s = await reservationsAct(token, { show: date, ...body });
+      asked.current++; // a refresh that started before this can't show the old book
+      setScreen(s);
+      setAsk(null);
+      say("ok", s.done ? `Saved: ${s.done}` : "Saved");
+      onChanged();
+      return true;
+    } catch (err) {
+      if (err instanceof SignedOut) { onSignedOut(err.message); return false; }
+      if (err instanceof Refused && err.status === 409 && err.data.over) {
+        setAsk({ body, message: err.message, over: err.data.over as OverInfo, verb });
+        return false;
+      }
+      say("err", err instanceof Error ? err.message : "That didn't save. Try again.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, [token, date, say, onChanged, onSignedOut]);
+
+  const s = screen && screen.date === date ? screen : null;
+  const shown = s?.list ?? [];
+  const holding = shown.filter((r) => r.status === "booked" || r.status === "seated");
+
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 pb-6 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+        <DayPicker date={date} today={today} week={screen?.week ?? []} onPick={setDate} />
+
+        {error && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-4 py-3 text-[0.92rem] text-tomato">{error}</p>}
+
+        <Card>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="m-0 font-sans text-[1.2rem] font-semibold text-ink">{dayName(date, today)}</h2>
+              <p className="m-0 mt-0.5 text-[0.92rem] text-ink-soft">
+                {!s ? "Loading…" : s.hours
+                  ? <>{holding.length ? `${holding.length} ${holding.length === 1 ? "reservation" : "reservations"} · ${guests(s.counts.guests)}` : "No reservations yet"} · up to {tablesWord(s.limit)} at once{s.night != null && " (this night)"}</>
+                  : "Closed (the Hours tab)"}
+              </p>
+            </div>
+            <Btn kind="gold" onClick={() => setForm({ mode: "add" })} disabled={!s}><IconPlus size={18} stroke={2} /> Add reservation</Btn>
+          </div>
+          {s && (
+            <p className={cn("m-0 mt-3 inline-flex items-center gap-2 rounded-full px-3 py-1 text-[0.82rem] font-medium", s.settings.on ? "bg-[#E6F0E1] text-[#2F5A26]" : "bg-paper-2 text-ink-soft")}>
+              <span aria-hidden="true" className={cn("size-2 rounded-full", s.settings.on ? "bg-[#3E7A31]" : "bg-ink/30")} />
+              {s.settings.on ? "Online booking is on" : "Online booking is off: phone only"}
+            </p>
+          )}
+          {s && s.counts.over > 0 && (
+            <p className="m-0 mt-3 flex items-start gap-2 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.9rem] text-ink">
+              <IconAlertTriangle size={18} className="mt-0.5 shrink-0 text-tomato" /> {s.counts.over === 1 ? "1 reservation was" : `${s.counts.over} reservations were`} added over the limit. They're flagged below.
+            </p>
+          )}
+        </Card>
+
+        {s && s.requests.length > 0 && <Requests list={s.requests} busy={busy} act={act} today={today} />}
+
+        {s && s.timeline.length > 0 && <Timeline s={s} today={today} />}
+
+        {s && <Book list={shown} busy={busy} act={act} onEdit={(r) => setForm({ mode: "edit", r })} />}
+      </div>
+
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+        {s && owner && <OwnerSettings s={s} busy={busy} act={act} date={date} today={today} />}
+        {s && <Rules s={s} owner={owner} />}
+      </div>
+
+      {form && s && (
+        <ReservationForm
+          form={form} s={s} owner={owner} busy={busy} schedule={schedule} live={live} today={today}
+          onClose={() => setForm(null)}
+          onSave={async (body) => {
+            // Shown on the day it's for
+            if (typeof body.date === "string" && body.date !== date) setDate(body.date);
+            const ok = await act({ ...body, show: body.date }, form.mode === "add" ? "Add anyway" : "Save anyway");
+            if (ok) setForm(null);
+          }}
+        />
+      )}
+      {ask && <OverDialog ask={ask} busy={busy} onCancel={() => setAsk(null)} onGo={async () => { const ok = await act({ ...ask.body, override: true }); if (ok) setForm(null); }} />}
+    </div>
+  );
+}
+
+/* ---------- the day picker ---------- */
+
+function DayPicker({ date, today, week, onPick }: { date: string; today: string; week: ReservationsScreen["week"]; onPick: (d: string) => void }) {
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector<HTMLElement>("[aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [date]);
+  return (
+    <div className="flex items-center gap-2">
+      <button type="button" onClick={() => onPick(addDays(date, -1))} disabled={date <= today} aria-label="The day before" className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border border-ink/15 bg-white text-ink hover:border-ink disabled:cursor-default disabled:opacity-35">
+        <IconChevronLeft size={20} />
+      </button>
+      <div ref={strip} className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-1 [scrollbar-width:none]" role="group" aria-label="Day">
+        {week.map((d) => {
+          const on = d.date === date;
+          const p = new Date(d.date + "T12:00:00Z");
+          return (
+            <button
+              key={d.date} type="button" aria-pressed={on} onClick={() => onPick(d.date)}
+              aria-label={`${longDate(d.date)}: ${d.closed ? "closed" : `${d.parties} reservations`}${d.requests ? `, ${d.requests} requests` : ""}`}
+              className={cn(
+                "relative flex min-w-[3.6rem] shrink-0 cursor-pointer flex-col items-center rounded-xl border border-ink/12 bg-white px-2 py-1.5 leading-tight text-ink",
+                on && "border-ink bg-ink text-cream", d.closed && !on && "opacity-45"
+              )}
+            >
+              <span className={cn("text-[0.68rem] font-semibold tracking-[0.1em] uppercase", on ? "text-cream/70" : "text-ink-soft")}>{d.date === today ? "Today" : p.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}</span>
+              <span className="text-[1.05rem] font-semibold tabular-nums">{p.getUTCDate()}</span>
+              <span className={cn("text-[0.7rem] tabular-nums", on ? "text-cream/80" : "text-ink-soft")}>{d.closed ? "closed" : d.parties ? `${d.parties} res` : "·"}</span>
+              {d.requests > 0 && <span aria-hidden="true" className="absolute top-1 right-1 size-2 rounded-full bg-tomato" />}
+            </button>
+          );
+        })}
+      </div>
+      <button type="button" onClick={() => onPick(addDays(date, 1))} aria-label="The day after" className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border border-ink/15 bg-white text-ink hover:border-ink">
+        <IconChevronRight size={20} />
+      </button>
+      <input type="date" value={date} min={today} onChange={(e) => e.target.value && onPick(e.target.value)} aria-label="Pick a day" className="h-11 w-11 shrink-0 cursor-pointer rounded-full border border-ink/15 bg-white px-0 text-transparent [&::-webkit-calendar-picker-indicator]:m-auto [&::-webkit-calendar-picker-indicator]:block lg:w-auto lg:px-3 lg:text-ink" />
+    </div>
+  );
+}
+
+/* ---------- requests from big parties ---------- */
+
+function Requests({ list, busy, act, today }: { list: Reservation[]; busy: boolean; act: (b: Record<string, unknown>, verb?: string) => Promise<boolean>; today: string }) {
+  const [declining, setDeclining] = useState<number | null>(null);
+  const [note, setNote] = useState("");
+  return (
+    <Card title={`Requests to answer (${list.length})`} hint="Parties bigger than guests can book online. Confirm one to hold its tables, or decline it. The guest is emailed either way." className="border-l-4 border-tomato">
+      <ul className="m-0 grid list-none gap-3 p-0">
+        {list.map((r) => (
+          <li key={r.id} className="rounded-lg border border-ink/10 p-3.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <p className="m-0 font-semibold text-ink">{r.name} · party of {r.party}</p>
+              <p className="m-0 text-[0.9rem] text-ink-soft">{dayName(r.date, today)}{r.date !== today && r.date !== addDays(today, 1) ? "" : `, ${shortDate(r.date)}`} at {r.label} · {r.number}</p>
+            </div>
+            <p className="m-0 mt-1 text-[0.9rem] text-ink-soft">Holds {tablesWord(r.tables)} for {minutesText(r.minutes)} once confirmed{r.phone && <> · <a href={`tel:${r.phone}`} className="text-ink underline underline-offset-2">{r.phone}</a></>}</p>
+            {r.notes && <p className="m-0 mt-1 text-[0.92rem]">“{r.notes}”</p>}
+            {declining === r.id ? (
+              <div className="mt-3 grid gap-2">
+                <Label htmlFor={`decline-${r.id}`}>A note to the guest (optional)</Label>
+                <textarea id={`decline-${r.id}`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. We're full at 6:30, but could seat you at 5:00. Call us!" className={cn(fieldClass, "h-auto py-2.5")} />
+                <div className="flex flex-wrap gap-2">
+                  <Btn kind="danger" disabled={busy} onClick={async () => { if (await act({ action: "decline", id: r.id, note })) { setDeclining(null); setNote(""); } }}>Decline{r.hasEmail ? " and email them" : ""}</Btn>
+                  <Btn kind="ghost" onClick={() => setDeclining(null)}>Back</Btn>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Btn disabled={busy} onClick={() => act({ action: "confirm", id: r.id }, "Confirm anyway")}>Confirm</Btn>
+                <Btn kind="light" disabled={busy} onClick={() => { setDeclining(r.id); setNote(""); }}>Decline…</Btn>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+/* ---------- the timeline ---------- */
+
+/** Each party as a bar across the evening (the tables it holds, for its seated time), and the tables in use every 15 minutes */
+function Timeline({ s, today }: { s: ReservationsScreen; today: string }) {
+  const first = toMinutes(s.timeline[0].time);
+  const last = toMinutes(s.timeline[s.timeline.length - 1].time) + 15;
+  const span = last - first;
+  const at = (m: number) => `${((m - first) / span) * 100}%`;
+  const rows = s.list.filter((r) => r.status === "booked" || r.status === "seated");
+  const peak = Math.max(s.limit, ...s.timeline.map((t) => t.tables), 1);
+  const hours: number[] = [];
+  for (let h = Math.ceil(first / 60) * 60; h < last; h += 60) hours.push(h);
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    if (s.date !== today) { setNow(null); return; }
+    const tick = () => {
+      const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date());
+      const m = Number(p.find((x) => x.type === "hour")?.value) * 60 + Number(p.find((x) => x.type === "minute")?.value);
+      setNow(m >= first && m <= last ? m : null);
+    };
+    tick();
+    const id = window.setInterval(tick, 60_000);
+    return () => window.clearInterval(id);
+  }, [s.date, today, first, last]);
+  const H = 56; // the tables-in-use strip's height, px
+
+  return (
+    <Card title="Tables through the evening" hint={<>Each bar is a party holding its tables for its seated time. The strip on top counts the tables in use; the dashed line is the limit ({tablesWord(s.limit)}).</>}>
+      <div className="-mx-1 overflow-x-auto px-1 pb-1">
+        <div className="relative min-w-[560px]">
+          {/* Tables in use, every 15 minutes */}
+          <div className="relative" style={{ height: H + 18 }} aria-label="Tables in use" role="img">
+            <div aria-hidden="true" className="absolute inset-x-0 border-t-2 border-dashed border-tomato/60" style={{ bottom: 18 + (s.limit / peak) * H }}>
+              <span className="absolute -top-[18px] right-0 bg-white pl-1 text-[0.7rem] font-semibold text-tomato">limit {s.limit}</span>
+            </div>
+            {s.timeline.map((t) => {
+              const m = toMinutes(t.time);
+              const over = t.tables > s.limit, full = t.tables === s.limit && t.tables > 0;
+              return (
+                <div key={t.time} className="absolute bottom-[18px] flex flex-col items-center justify-end" style={{ left: at(m), width: `calc(${(15 / span) * 100}% - 2px)`, height: H }} title={`${t.label}: ${tablesWord(t.tables)} in use`}>
+                  {t.tables > 0 && <span className={cn("text-[0.66rem] leading-none font-semibold tabular-nums", over ? "text-tomato" : "text-ink-soft")}>{t.tables}</span>}
+                  <span className={cn("mt-0.5 w-full rounded-t-[3px]", over ? "bg-tomato" : full ? "bg-gold-ink" : "bg-ink/25")} style={{ height: (t.tables / peak) * (H - 12) }} />
+                </div>
+              );
+            })}
+            <div className="absolute inset-x-0 bottom-0 h-[18px] border-t border-ink/15">
+              {hours.map((h) => (
+                <span key={h} className="absolute top-0.5 -translate-x-1/2 text-[0.7rem] text-ink-soft tabular-nums" style={{ left: at(h) }}>{timeLabel(h).replace(":00", "")}</span>
+              ))}
+            </div>
+          </div>
+          {/* The parties */}
+          <div className="relative mt-2" style={{ minHeight: 28 }}>
+            {hours.map((h) => <span key={h} aria-hidden="true" className="absolute inset-y-0 border-l border-ink/8" style={{ left: at(h) }} />)}
+            {s.hours && (
+              <span aria-hidden="true" className="absolute inset-y-0 border-l-2 border-ink/25" style={{ left: at(toMinutes(s.hours.close)) }} title="Closing" />
+            )}
+            {now != null && <span aria-hidden="true" className="absolute inset-y-0 z-10 border-l-2 border-gold-ink" style={{ left: at(now) }} />}
+            <ul className="relative m-0 grid list-none gap-1.5 p-0 py-1">
+              {rows.length ? rows.map((r) => {
+                const start = toMinutes(r.time);
+                return (
+                  <li key={r.id} className="relative h-8">
+                    <span
+                      className={cn(
+                        "absolute inset-y-0 flex items-center gap-1.5 overflow-hidden rounded-md px-2 text-[0.78rem] whitespace-nowrap",
+                        r.status === "seated" ? "bg-[#3E7A31] text-white" : "bg-ink text-cream",
+                        r.over && "ring-2 ring-tomato ring-offset-1"
+                      )}
+                      style={{ left: at(start), width: `calc(${(r.minutes / span) * 100}% - 2px)` }}
+                      title={`${r.label}–${r.endLabel} · ${r.name} · ${guests(r.party)} · ${tablesWord(r.tables)}${r.over ? ` · over the limit (${r.over})` : ""}`}
+                    >
+                      <span className="font-semibold tabular-nums">{r.label.replace(/ [AP]M$/, "")}</span>
+                      <span className="truncate">{r.name}</span>
+                      <span className="opacity-80">· {r.party}</span>
+                      <span className="ml-auto flex gap-0.5 pl-1" aria-hidden="true">
+                        {Array.from({ length: r.tables }, (_, i) => <span key={i} className="size-2 rounded-[2px] bg-current opacity-70" />)}
+                      </span>
+                    </span>
+                  </li>
+                );
+              }) : <li className="py-1 text-[0.9rem] text-ink-soft">No tables held yet.</li>}
+            </ul>
+          </div>
+        </div>
+      </div>
+      <p className="m-0 mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[0.78rem] text-ink-soft">
+        <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-ink" /> Booked</span>
+        <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-[#3E7A31]" /> Seated</span>
+        <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-ink ring-2 ring-tomato ring-offset-1" /> Over the limit</span>
+        <span className="inline-flex items-center gap-1.5"><span className="flex gap-0.5"><span className="size-2 rounded-[2px] bg-ink/60" /><span className="size-2 rounded-[2px] bg-ink/60" /></span> Tables held</span>
+      </p>
+    </Card>
+  );
+}
+
+/* ---------- the night's list ---------- */
+
+function Book({ list, busy, act, onEdit }: { list: Reservation[]; busy: boolean; act: (b: Record<string, unknown>, verb?: string) => Promise<boolean>; onEdit: (r: Reservation) => void }) {
+  const [cancelling, setCancelling] = useState<number | null>(null);
+  const [tell, setTell] = useState(true);
+  const rows = list.filter((r) => r.status !== "requested" && r.status !== "declined");
+  if (!rows.length) return null;
+  return (
+    <Card title="The book">
+      <ul className="m-0 list-none divide-y divide-ink/8 p-0">
+        {rows.map((r) => {
+          const gone = r.status === "cancelled" || r.status === "noshow";
+          return (
+            <li key={r.id} className={cn("grid grid-cols-[4.2rem_minmax(0,1fr)] gap-x-3 py-3.5", gone && "opacity-55")}>
+              <div>
+                <p className="m-0 text-[1.05rem] font-semibold text-ink tabular-nums">{r.label.replace(/ [AP]M$/, "")}</p>
+                <p className="m-0 text-[0.76rem] text-ink-soft tabular-nums">to {r.endLabel.replace(/ [AP]M$/, "")}</p>
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <p className={cn("m-0 font-semibold text-ink", gone && "line-through")}>{r.name} <span className="font-normal text-ink-soft">· {guests(r.party)}</span></p>
+                  <span className={cn("rounded-full px-2.5 py-0.5 text-[0.74rem] font-semibold",
+                    r.status === "seated" ? "bg-[#E6F0E1] text-[#2F5A26]" : r.status === "booked" ? "bg-paper-2 text-ink" : "bg-tomato/10 text-tomato")}>{STATUS_LABEL[r.status]}</span>
+                </div>
+                <p className="m-0 mt-0.5 text-[0.86rem] text-ink-soft">
+                  {tablesWord(r.tables)} · {r.number} · {r.source === "online" ? "online" : `added by ${r.created_by || "the app"}`}
+                  {r.phone && <> · <a href={`tel:${r.phone}`} className="inline-flex items-center gap-0.5 text-ink underline underline-offset-2"><IconPhone size={13} />{r.phone}</a></>}
+                  {r.email && <> · <a href={`mailto:${r.email}`} className="inline-flex items-center gap-0.5 text-ink underline underline-offset-2"><IconMail size={13} />{r.email}</a></>}
+                </p>
+                {r.notes && <p className="m-0 mt-1 text-[0.92rem] text-ink">“{r.notes}”</p>}
+                {r.over && <p className="m-0 mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-tomato/10 px-2 py-1 text-[0.8rem] font-medium text-tomato"><IconAlertTriangle size={14} /> Over the limit: {r.over}</p>}
+                {r.hasEmail && r.confirmation_sent === false && <p className="m-0 mt-1.5 text-[0.8rem] text-tomato">The confirmation email didn't go out.</p>}
+                {cancelling === r.id ? (
+                  <div className="mt-2.5 rounded-lg bg-paper p-3">
+                    <p className="m-0 mb-2 text-[0.92rem]">Cancel {r.name}'s reservation?</p>
+                    {r.hasEmail && (
+                      <label className="mb-2.5 flex items-center gap-2 text-[0.9rem] text-ink-soft">
+                        <input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} className="size-[18px] accent-[var(--ink)]" /> Email them that it's cancelled
+                      </label>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <Btn kind="danger" disabled={busy} onClick={async () => { if (await act({ action: "status", id: r.id, status: "cancelled", tell })) setCancelling(null); }}>Yes, cancel it</Btn>
+                      <Btn kind="ghost" onClick={() => setCancelling(null)}>Keep it</Btn>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {r.status === "booked" && <>
+                      <Btn className="min-h-10 px-4" disabled={busy} onClick={() => act({ action: "status", id: r.id, status: "seated" })}>Seated</Btn>
+                      <Btn kind="light" className="min-h-10 px-4" disabled={busy} onClick={() => act({ action: "status", id: r.id, status: "noshow" })}>No-show</Btn>
+                      <Btn kind="light" className="min-h-10 px-4" disabled={busy} onClick={() => onEdit(r)}>Change</Btn>
+                      <Btn kind="ghost" className="min-h-10" disabled={busy} onClick={() => { setCancelling(r.id); setTell(true); }}>Cancel…</Btn>
+                    </>}
+                    {r.status !== "booked" && (
+                      <Btn kind="light" className="min-h-10 px-4" disabled={busy} onClick={() => act({ action: "status", id: r.id, status: "booked" }, "Book it anyway")}>
+                        {r.status === "seated" ? "Undo seated" : "Back to booked"}
+                      </Btn>
+                    )}
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+/* ---------- adding or changing a reservation ---------- */
+
+function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] lg:pl-60" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-[520px] rounded-2xl bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)]">
+        <div className="mb-4 flex items-start justify-between gap-4">
+          <h2 className="m-0 font-sans text-[1.2rem] font-semibold text-ink">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="-mt-1 -mr-2 grid size-10 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper-2"><IconX size={20} /></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Party size: − n + */
+function Num({ id, value, min, max, onChange, label }: { id: string; value: number; min: number; max: number; onChange: (n: number) => void; label: string }) {
+  const btn = "grid size-11 cursor-pointer place-items-center rounded-full border border-ink/20 bg-white text-[1.3rem] text-ink hover:border-ink disabled:cursor-default disabled:opacity-35";
+  return (
+    <div className="flex items-center gap-2">
+      <button type="button" className={btn} onClick={() => onChange(Math.max(min, value - 1))} disabled={value <= min} aria-label={`Fewer: ${label}`}>−</button>
+      <input id={id} type="number" inputMode="numeric" min={min} max={max} value={value} aria-label={label}
+        onChange={(e) => { const n = parseInt(e.target.value, 10); if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n))); }}
+        className="h-11 w-16 [appearance:textfield] rounded-lg border border-ink/20 text-center text-[1.05rem] font-semibold tabular-nums [&::-webkit-inner-spin-button]:appearance-none" />
+      <button type="button" className={btn} onClick={() => onChange(Math.min(max, value + 1))} disabled={value >= max} aria-label={`More: ${label}`}>+</button>
+    </div>
+  );
+}
+
+function ReservationForm({ form, s, owner, busy, schedule, live, today, onClose, onSave }: {
+  form: FormState; s: ReservationsScreen; owner: boolean; busy: boolean; schedule: State["schedule"]; live: State["live"]; today: string;
+  onClose: () => void; onSave: (body: Record<string, unknown>) => void;
+}) {
+  const r = form.mode === "edit" ? form.r : null;
+  const [f, setF] = useState({
+    date: r?.date ?? s.date, time: r?.time ?? "", party: r?.party ?? 2,
+    name: r?.name ?? "", phone: r?.phone ?? "", email: r?.email ?? "", notes: r?.notes ?? "",
+  });
+  const [confirm, setConfirm] = useState(true);
+  const [problem, setProblem] = useState("");
+  // Times for the kitchen: every 15 minutes from opening to 15 minutes before closing, that day's hours
+  const times = useMemo(() => {
+    const h = hoursOn(f.date, schedule, live);
+    if (!h) return [];
+    const out: string[] = [];
+    for (let m = toMinutes(h.open); m <= toMinutes(h.close) - 15; m += 15) out.push(toHHMM(m));
+    if (f.time && !out.includes(f.time)) out.push(f.time);
+    return out.sort();
+  }, [f.date, f.time, schedule, live]);
+  const seat = seating(f.party);
+  // On the day shown, it can be checked against the book right here (the server checks again)
+  const check = f.time && f.date === s.date ? fits(s.list, f.time, f.party, s.limit, s.settings.perStart, r?.id ?? null) : null;
+  const set = (k: keyof typeof f) => (v: string | number) => { setF((x) => ({ ...x, [k]: v })); setProblem(""); };
+  const moved = !r || f.date !== r.date || f.time !== r.time || f.party !== r.party;
+  const showEmail = owner || !r;
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!f.time) return setProblem("Choose the time.");
+    if (!f.name.trim()) return setProblem("Enter the guest's name.");
+    if (!f.phone.trim() && !f.email.trim() && !r?.hasEmail) return setProblem("Enter a phone number to reach them.");
+    const body: Record<string, unknown> = { action: r ? "edit" : "add", ...(r ? { id: r.id } : {}), date: f.date, time: f.time, party: f.party, name: f.name, phone: f.phone, notes: f.notes };
+    if (showEmail) body.email = f.email;
+    body.confirm = r ? confirm && moved : confirm;
+    onSave(body);
+  }
+
+  return (
+    <Dialog title={r ? `Change ${r.number}` : "Add a reservation"} onClose={onClose}>
+      <form onSubmit={submit} noValidate className="grid gap-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label htmlFor="rf-date">Day</Label>
+            <input id="rf-date" type="date" min={today} value={f.date} onChange={(e) => set("date")(e.target.value)} className={fieldClass} />
+          </div>
+          <div>
+            <Label htmlFor="rf-time">Time</Label>
+            <select id="rf-time" value={f.time} onChange={(e) => set("time")(e.target.value)} className={fieldClass} disabled={!times.length}>
+              <option value="">{times.length ? "Choose…" : "Closed that day"}</option>
+              {times.map((t) => <option key={t} value={t}>{timeLabel(toMinutes(t))}</option>)}
+            </select>
+          </div>
+        </div>
+        <div>
+          <Label htmlFor="rf-party">Guests</Label>
+          <Num id="rf-party" label="Guests" value={f.party} min={1} max={20} onChange={(n) => set("party")(n)} />
+          <p className="m-0 mt-2 text-[0.88rem] text-ink-soft">
+            Holds {tablesWord(seat.tables)} for {minutesText(seat.minutes)}{f.time && <>, {timeLabel(toMinutes(f.time))} to {timeLabel(toMinutes(f.time) + seat.minutes)}</>}.
+          </p>
+          {check && (check.ok
+            ? <p className="m-0 mt-1 text-[0.88rem] text-[#2F5A26]">Fits: {check.peak} of {s.limit} tables at the busiest.</p>
+            : <p className="m-0 mt-1 flex items-start gap-1.5 text-[0.88rem] text-tomato"><IconAlertTriangle size={16} className="mt-0.5 shrink-0" />
+                {check.tablesOver ? `Over the limit: ${check.peak} of ${s.limit} tables from ${timeLabel(check.from!)} to ${timeLabel(check.to!)}.` : `${check.starting} parties already start at ${timeLabel(toMinutes(f.time))}.`} You can still add it; it'll be flagged.
+              </p>)}
+        </div>
+        <div className="grid grid-cols-2 gap-3 max-[460px]:grid-cols-1">
+          <div>
+            <Label htmlFor="rf-name">Name</Label>
+            <input id="rf-name" value={f.name} onChange={(e) => set("name")(e.target.value)} autoComplete="off" className={fieldClass} />
+          </div>
+          <div>
+            <Label htmlFor="rf-phone">Phone</Label>
+            <input id="rf-phone" type="tel" value={f.phone} onChange={(e) => set("phone")(e.target.value)} autoComplete="off" className={fieldClass} />
+          </div>
+        </div>
+        {showEmail ? (
+          <div>
+            <Label htmlFor="rf-email" extra="optional">Email</Label>
+            <input id="rf-email" type="email" value={f.email} onChange={(e) => set("email")(e.target.value)} autoComplete="off" className={fieldClass} />
+          </div>
+        ) : r?.hasEmail ? <p className="m-0 text-[0.88rem] text-ink-soft">Their email address is on file.</p> : null}
+        <div>
+          <Label htmlFor="rf-notes" extra="optional">Notes</Label>
+          <input id="rf-notes" value={f.notes} onChange={(e) => set("notes")(e.target.value)} placeholder="Birthday, high chair, patio…" className={fieldClass} />
+        </div>
+        {(f.email.trim() || r?.hasEmail) && s.canOnline && (!r || moved) && (
+          <label className="flex items-center gap-2.5 text-[0.92rem] text-ink-soft">
+            <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} className="size-[18px] accent-[var(--ink)]" />
+            {r ? "Email them the new time" : "Email them a confirmation (with a link to cancel)"}
+          </label>
+        )}
+        {problem && <p role="alert" className="m-0 text-[0.9rem] text-tomato">{problem}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Btn type="submit" kind="gold" disabled={busy}>{busy && <IconLoader2 className="animate-spin" size={18} />}{r ? "Save changes" : "Add reservation"}</Btn>
+          <Btn kind="ghost" onClick={onClose}>Cancel</Btn>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Past the limits: say how far, and let them go ahead (flagged) */
+function OverDialog({ ask, busy, onCancel, onGo }: { ask: Ask; busy: boolean; onCancel: () => void; onGo: () => void }) {
+  return (
+    <Dialog title="Over the limit" onClose={onCancel}>
+      <p className="m-0 mb-2 flex items-start gap-2 text-[0.98rem] text-ink"><IconAlertTriangle size={20} className="mt-0.5 shrink-0 text-tomato" /> {ask.message}</p>
+      <p className="m-0 mb-5 text-[0.9rem] text-ink-soft">You can still go ahead: it'll be flagged in the book ({ask.over.text}), so everyone can see it's over.</p>
+      <div className="flex flex-wrap gap-2">
+        <Btn kind="danger" disabled={busy} onClick={onGo}>{busy && <IconLoader2 className="animate-spin" size={18} />}{ask.verb}</Btn>
+        <Btn kind="light" onClick={onCancel}>Pick another time</Btn>
+      </div>
+    </Dialog>
+  );
+}
+
+/* ---------- the owners' settings ---------- */
+
+function OwnerSettings({ s, busy, act, date, today }: { s: ReservationsScreen; busy: boolean; act: (b: Record<string, unknown>) => Promise<boolean>; date: string; today: string }) {
+  const [draft, setDraft] = useState({ tables: s.settings.tables, perStart: s.settings.perStart, maxOnline: s.settings.maxOnline });
+  const [night, setNight] = useState(s.limit);
+  useEffect(() => { setDraft({ tables: s.settings.tables, perStart: s.settings.perStart, maxOnline: s.settings.maxOnline }); }, [s.settings.tables, s.settings.perStart, s.settings.maxOnline]);
+  useEffect(() => { setNight(s.limit); }, [s.limit, date]);
+  const changed = draft.tables !== s.settings.tables || draft.perStart !== s.settings.perStart || draft.maxOnline !== s.settings.maxOnline;
+  return (
+    <>
+      <Card title={`${dayName(date, today)}: tables for reservations`} hint={s.night != null ? `This night has its own number. Usually ${tablesWord(s.settings.tables)}.` : `The usual ${tablesWord(s.settings.tables)}. Change it for this night only (a big party in, staff out).`}>
+        <div className="flex flex-wrap items-center gap-3">
+          <Num id="rs-night" label="Tables this night" value={night} min={0} max={30} onChange={setNight} />
+          <Btn disabled={busy || night === s.limit} onClick={() => act({ action: "night", date, tables: night })}>Save for this night</Btn>
+          {s.night != null && <Btn kind="ghost" disabled={busy} onClick={() => act({ action: "night", date, tables: null })}>Back to {s.settings.tables}</Btn>}
+        </div>
+        {night === 0 && <p className="m-0 mt-2 text-[0.86rem] text-ink-soft">0 tables: no more bookings that night (online or added here without going over).</p>}
+      </Card>
+      <Card title="Online booking">
+        <Toggle
+          label="Guests can book on the website"
+          detail={`Up to ${s.settings.days} days ahead; tonight until ${timeLabel(toMinutes(s.settings.cutoff))}. Off: the Reserve page says to call.`}
+          on={s.settings.on} disabled={busy}
+          onChange={(v) => act({ action: "settings", on: v })}
+        />
+        {!s.canOnline && <p className="m-0 mt-2 text-[0.86rem] text-tomato">Email isn't set up, so guests won't get confirmations or reminders.</p>}
+        <div className="mt-4 grid gap-4 border-t border-ink/8 pt-4">
+          <div>
+            <Label htmlFor="rs-tables">Tables at once (usual)</Label>
+            <Num id="rs-tables" label="Tables at once" value={draft.tables} min={0} max={30} onChange={(n) => setDraft((d) => ({ ...d, tables: n }))} />
+          </div>
+          <div>
+            <Label htmlFor="rs-start">Parties starting at the same time</Label>
+            <Num id="rs-start" label="Parties starting at the same time" value={draft.perStart} min={1} max={30} onChange={(n) => setDraft((d) => ({ ...d, perStart: n }))} />
+          </div>
+          <div>
+            <Label htmlFor="rs-online">Biggest party online</Label>
+            <Num id="rs-online" label="Biggest party online" value={draft.maxOnline} min={1} max={20} onChange={(n) => setDraft((d) => ({ ...d, maxOnline: n }))} />
+            <p className="m-0 mt-1.5 text-[0.84rem] text-ink-soft">Bigger parties send a request you confirm or decline.</p>
+          </div>
+          {changed && (
+            <div className="flex flex-wrap gap-2">
+              <Btn disabled={busy} onClick={() => act({ action: "settings", ...draft })}>Save</Btn>
+              <Btn kind="ghost" onClick={() => setDraft({ tables: s.settings.tables, perStart: s.settings.perStart, maxOnline: s.settings.maxOnline })}>Undo</Btn>
+            </div>
+          )}
+        </div>
+      </Card>
+    </>
+  );
+}
+
+function Rules({ s, owner }: { s: ReservationsScreen; owner: boolean }) {
+  return (
+    <Card title="How long each party holds its tables" hint="Tables come back when the time is up.">
+      <table className="w-full border-collapse text-[0.92rem]">
+        <thead><tr className="text-left text-[0.76rem] tracking-[0.08em] text-ink-soft uppercase"><th className="pb-1.5 font-semibold">Party</th><th className="pb-1.5 font-semibold">Tables</th><th className="pb-1.5 font-semibold">Seated time</th></tr></thead>
+        <tbody>
+          {s.rules.filter((x) => x.party % 2 === 0).map((x) => (
+            <tr key={x.party} className="border-t border-ink/8"><td className="py-1.5">{x.party - 1}–{x.party}</td><td className="py-1.5 tabular-nums">{x.tables}</td><td className="py-1.5">{x.text}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      {!owner && <p className="m-0 mt-3 text-[0.84rem] text-ink-soft">Up to {tablesWord(s.settings.tables)} at once, {s.settings.perStart} parties starting at the same time. The owners set these.</p>}
+    </Card>
+  );
+}

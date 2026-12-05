@@ -2,7 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, scrollThrough, setNow, resetEmails } from "./helpers";
 
-for (const path of ["", "pickup", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "email.html?a=unsubscribe&c=1&t=x", "pay.html?l=AAAAAAAAAAAAAAAAAAAAAAAA", "404.html"]) {
+for (const path of ["", "pickup", "reserve", "reservation.html?r=1&t=x", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "email.html?a=unsubscribe&c=1&t=x", "pay.html?l=AAAAAAAAAAAAAAAAAAAAAAAA", "404.html"]) {
   test(`no accessibility problems on /${path}`, async ({ page }) => {
     await page.goto(path);
     await scrollThrough(page);
@@ -43,6 +43,9 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await nav("Catering").click();
   await page.waitForTimeout(300);
   await check();
+  await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: /Reservations/ }).click();
+  await expect(page.getByRole("button", { name: "Add reservation" })).toBeVisible();
+  await check();
   await page.getByRole("button", { name: "Owner" }).click();
   await expect(page.getByRole("dialog", { name: "Owner view" })).toBeVisible();
   await check();
@@ -56,6 +59,10 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
     await page.waitForTimeout(300);
     await check();
   }
+  // Reservations, with the owners' settings
+  await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: /Reservations/ }).click();
+  await expect(page.getByRole("switch", { name: /Guests can book/ })).toBeVisible();
+  await check();
   // Promos, on each of its views
   await nav("Promos").click();
   for (const view of ["Emails", "Thank-you", "Codes", "Customers"]) {

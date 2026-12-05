@@ -13,7 +13,7 @@ import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
 interface Props {
   title: string;
   description: string;
-  page: "home" | "order" | "events" | "pickup" | "notfound" | "legal";
+  page: "home" | "order" | "events" | "pickup" | "reserve" | "notfound" | "legal";
   /** The largest photo above the fold, preloaded so it shows sooner */
   lcp?: Pic;
   /** false for pages that shouldn't name a canonical address (the 404 page) */
@@ -79,6 +79,9 @@ const ld = {
     <meta name="robots" content="noindex, nofollow" />
     {gate && <script is:inline src={asset("js/gate.js")}></script>}
     <script is:inline>document.documentElement.classList.add("js");</script>
+    {/* Online reservations on (the kitchen app turns them on): the Reserve links show. Remembered from the
+        last visit so they don't pop in late; site.ts corrects it once the kitchen app's settings load. */}
+    <script is:inline>try { if (localStorage.getItem("pf-reserve") === "1") document.documentElement.setAttribute("data-reserve", "on"); } catch (e) {}</script>
     {/* Lead with pickup while online ordering is open tonight (from an hour before opening), else with
         catering and private parties. Decided here from the regular hours so nothing flickers; site.ts
         corrects it once the kitchen app's settings (holidays, paused) have loaded. Same rule as pickupFocus(). */}
@@ -197,6 +200,8 @@ const ld = {
       /* Pickup first or catering first (data-focus on <html>, set above) */
       html:not([data-focus="pickup"]) [data-focus-show="pickup"] { display: none !important; }
       html[data-focus="pickup"] [data-focus-show="catering"] { display: none !important; }
+      /* Reserve links: only while online reservations are on (data-reserve on <html>) */
+      html:not([data-reserve="on"]) [data-reserve-show] { display: none !important; }
     </style>
   </body>
 </html>
