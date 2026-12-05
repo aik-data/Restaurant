@@ -7,10 +7,10 @@
  * booking on or off and set the tables: the usual number, and any one night's.
  * The rules are in lib/reservations.js; the backend (worker/src/reservations.js) checks every change.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { IconAlertTriangle, IconChevronLeft, IconChevronRight, IconLoader2, IconMail, IconPhone, IconPlus, IconX } from "@tabler/icons-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { IconAlertTriangle, IconChevronLeft, IconChevronRight, IconLoader2, IconMail, IconPhone, IconPlus } from "@tabler/icons-react";
 import { fetchReservations, reservationsAct, Refused, SignedOut, type OverInfo, type Reservation, type ReservationsScreen, type State } from "./api";
-import { Btn, Card, Label, Toggle, fieldClass, longDate, shortDate } from "./ui";
+import { Btn, Card, Dialog, Label, Toggle, fieldClass, longDate, shortDate } from "./ui";
 import { addDays, timeLabel, toHHMM, toMinutes } from "@/lib/pickup.js";
 import { fits, minutesText, seating } from "@/lib/reservations.js";
 import { hoursOn } from "@/lib/pickup.js";
@@ -396,25 +396,6 @@ function Book({ list, busy, act, onEdit }: { list: Reservation[]; busy: boolean;
 }
 
 /* ---------- adding or changing a reservation ---------- */
-
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] lg:pl-60" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-[520px] rounded-2xl bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)]">
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <h2 className="m-0 font-sans text-[1.2rem] font-semibold text-ink">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="-mt-1 -mr-2 grid size-10 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper-2"><IconX size={20} /></button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
 
 /** Party size: − n + */
 function Num({ id, value, min, max, onChange, label }: { id: string; value: number; min: number; max: number; onChange: (n: number) => void; label: string }) {

@@ -3,17 +3,19 @@
  * the kitchen tablet's home screens.
  *   - Kitchen view (staff PIN): tonight's pickup orders without prices, Ready
  *     and Picked up, pause, busy mode, sold out tonight, reservations (the book,
- *     adding phone bookings), upcoming catering.
- *   - Owner view (owner PIN): that, plus sales, the menu, hours, promotions
- *     (customers, promo emails, codes), the website notice, catering statuses,
- *     cancelling orders and the staff PIN.
+ *     adding phone bookings), upcoming catering, and the timesheet (employees
+ *     clock in and out with their own 4-digit PIN).
+ *   - Owner view (owner PIN): that, plus sales, the employees (names, PINs,
+ *     each pay period's hours, emailing them to the accountant), the menu, hours,
+ *     promotions (customers, promo emails, codes), the website notice, catering
+ *     statuses, cancelling orders and the staff PIN.
  * On the kitchen tablet, "Owner" unlocks the owner view with the owner PIN;
  * it locks again after 10 minutes without a tap, or with "Lock".
  * The backend (worker/src/kitchen.js) checks the PIN and every change, so a
  * staff sign-in can't reach the owners' parts however it's sent.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconChefHat, IconConfetti, IconLoader2, IconLock, IconLockOpen, IconSettings, IconTicket, IconToolsKitchen2 } from "@tabler/icons-react";
+import { IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconChefHat, IconClockHour4, IconConfetti, IconLoader2, IconLock, IconLockOpen, IconSettings, IconTicket, IconToolsKitchen2, IconUsers } from "@tabler/icons-react";
 import { act, fetchState, getPass, login, Offline, setPass, SignedOut, type Pass, type State } from "./api";
 import { Btn, fieldClass, Label, longDate } from "./ui";
 import Tonight from "./Tonight";
@@ -24,16 +26,21 @@ import HistoryTab from "./HistoryTab";
 import PromosTab from "./PromosTab";
 import CateringTab from "./CateringTab";
 import ReservationsTab from "./ReservationsTab";
+import TimesheetTab from "./TimesheetTab";
+import EmployeesTab from "./EmployeesTab";
 import { registerWorker, stopPush } from "./device";
 import { cn } from "@/lib/utils";
 import { timeLabel, toMinutes } from "@/lib/pickup.js";
 
 const TABS = [
   { id: "tonight", label: "Orders", Icon: IconBell, kitchen: true },
-  // "Tables" on the phone's tab bar (8 tabs share it), "Reservations" down the side on a computer
+  // "Tables" on the phone's tab bar (it's narrow), "Reservations" down the side on a computer
   { id: "reservations", label: "Reservations", short: "Tables", Icon: IconCalendarUser, kitchen: true },
   { id: "history", label: "Sales", Icon: IconChartBar, kitchen: false },
   { id: "catering", label: "Catering", Icon: IconConfetti, kitchen: true },
+  // Clocking in and out (everyone); the owners' employees, PINs and pay-period hours
+  { id: "timesheet", label: "Timesheet", Icon: IconClockHour4, kitchen: true },
+  { id: "employees", label: "Employees", Icon: IconUsers, kitchen: false },
   { id: "menu", label: "Menu", Icon: IconToolsKitchen2, kitchen: false },
   { id: "hours", label: "Hours", Icon: IconCalendarEvent, kitchen: false },
   { id: "promos", label: "Promos", Icon: IconTicket, kitchen: false },
@@ -179,6 +186,17 @@ export default function KitchenApp() {
     };
   }, [token, owner, refresh]);
 
+  // On a phone the owners' tabs don't all fit and the tab bar scrolls sideways: keep the open tab in view
+  const tabBar = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const ul = tabBar.current;
+    const li = ul?.querySelector<HTMLElement>("[aria-current=page]")?.parentElement;
+    if (!ul || !li || ul.scrollWidth <= ul.clientWidth) return;
+    const left = li.offsetLeft, right = left + li.offsetWidth;
+    if (left < ul.scrollLeft) ul.scrollLeft = left - 24;
+    else if (right > ul.scrollLeft + ul.clientWidth) ul.scrollLeft = right - ul.clientWidth + 24;
+  }, [tab, owner, ready, pass]);
+
   // The owner view locks itself after 10 minutes without a tap or a key, or when its hour is up
   useEffect(() => {
     if (!unlock) return;
@@ -238,7 +256,7 @@ export default function KitchenApp() {
   if (!pass || !active) return <SignIn onIn={(p) => { setPass(p); setPassState(p); setTab("tonight"); }} toast={toast} />;
   const tabs = tabsFor(owner);
   // Narrow tabs stay one readable column on tablets; on a computer every tab has room for two columns
-  const wide = tab === "tonight" || tab === "catering" || tab === "history" || tab === "reservations";
+  const wide = tab === "tonight" || tab === "catering" || tab === "history" || tab === "reservations" || tab === "employees";
   const title = TABS.find((t) => t.id === tab)?.label ?? "";
 
   const badges: Partial<Record<Tab, number>> = {
@@ -246,6 +264,8 @@ export default function KitchenApp() {
     catering: state ? state.requests.filter((r) => r.status === "new").length : 0,
     // Big-party reservation requests waiting for an answer
     reservations: state?.reservations?.requests ?? 0,
+    // Forgotten clock-outs to fix
+    employees: state?.timesheet?.missing ?? 0,
   };
 
   return (
@@ -288,8 +308,12 @@ export default function KitchenApp() {
           <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} onSignOut={() => signOut()} />
         ) : tab === "reservations" ? (
           <ReservationsTab token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)} />
+        ) : tab === "timesheet" ? (
+          <TimesheetTab token={token} owner={owner} onSignedOut={signedOutOwner} onEmployees={owner ? () => go("employees") : undefined} />
         ) : !owner ? (
           <CateringTab state={state} run={run} busy={busy} />
+        ) : tab === "employees" ? (
+          <EmployeesTab token={token} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)} />
         ) : tab === "history" ? (
           <HistoryTab token={token} today={state.today} onSignedOut={signedOutOwner} />
         ) : tab === "catering" ? (
@@ -309,9 +333,9 @@ export default function KitchenApp() {
         <p aria-hidden="true" className="m-0 hidden px-7 pt-7 pb-8 font-display text-[1.9rem] leading-none text-ink italic lg:block">
           Perfetto <span className="mt-1.5 block font-sans text-[0.72rem] font-semibold tracking-[0.22em] text-gold-ink uppercase not-italic">Kitchen</span>
         </p>
-        <ul className="mx-auto m-0 flex max-w-[720px] list-none p-0 lg:mx-0 lg:max-w-none lg:flex-col lg:gap-1 lg:px-3">
+        <ul ref={tabBar} className="relative mx-auto m-0 flex max-w-[720px] list-none overflow-x-auto p-0 [scrollbar-width:none] lg:mx-0 lg:max-w-none lg:flex-col lg:gap-1 lg:overflow-visible lg:px-3 [&::-webkit-scrollbar]:hidden">
           {tabs.map(({ id, label, Icon, ...t }) => (
-            <li key={id} className="flex-1 lg:flex-none">
+            <li key={id} className="min-w-[4.25rem] flex-1 shrink-0 lg:min-w-0 lg:flex-none">
               <button
                 type="button"
                 onClick={() => go(id)}
@@ -321,7 +345,7 @@ export default function KitchenApp() {
                 <Icon size={23} stroke={tab === id ? 2 : 1.5} aria-hidden="true" className="shrink-0 lg:size-[21px]" />
                 {"short" in t ? <><span className="lg:hidden">{t.short}</span><span className="max-lg:sr-only"><span className="lg:hidden"> </span>{label}</span></> : label}
                 {(badges[id] ?? 0) > 0 && (
-                  <span className="absolute top-2 left-1/2 ml-1.5 grid min-w-5 place-items-center rounded-full bg-tomato px-1.5 text-[0.7rem] leading-5 font-bold text-white lg:static lg:ml-auto" aria-label={`${badges[id]} new`}>{badges[id]}</span>
+                  <span className="absolute top-2 left-1/2 ml-1.5 grid min-w-5 place-items-center rounded-full bg-tomato px-1.5 text-[0.7rem] leading-5 font-bold text-white lg:static lg:ml-auto" aria-label={`${badges[id]} ${id === "employees" ? "to fix" : "new"}`}>{badges[id]}</span>
                 )}
               </button>
             </li>

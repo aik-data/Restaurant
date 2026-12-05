@@ -111,6 +111,8 @@ export type State = {
   rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
   /** Online reservations on or off, tonight's count, and big-party requests waiting for an answer */
   reservations?: { on: boolean; tonight: number; guests: number; requests: number };
+  /** Owners only: forgotten clock-outs to fix in the Employees tab */
+  timesheet?: { missing: number };
 };
 
 /* ---------- the Reservations tab (worker/src/reservations.js) ---------- */
@@ -292,6 +294,35 @@ export type CloverCheck = {
   merchant: string; tax: string; payments: string; problems: string[];
 };
 export const checkClover = (token: string) => call<CloverCheck>("GET", "kitchen/clover", undefined, token);
+
+/* ---------- the timesheet (worker/src/timesheet.js; the rules in lib/timesheet.js) ---------- */
+/** What clocking in or out did: "Clocked in, 4:02 PM" / "Clocked out, 4:02 PM – 9:15 PM" */
+export type Punch = { kind: "in" | "out"; name: string; label: string; from?: string; minutes?: number; note: string };
+/** The Timesheet tab: who's on the clock now, and whether there are employees at all */
+export type ClockScreen = { now: string; today: string; employees: number; onClock: { name: string; since: string; minutes: number }[]; done?: Punch };
+/** state: "" clocked out (counted), "now" on the clock, "missing" a forgotten clock-out (not counted) */
+export type ShiftView = {
+  id: number; employeeId: number; date: string; in: string; inLabel: string; out: string; outLabel: string; nextDay: boolean;
+  minutes: number; soFar: number; state: "" | "now" | "missing"; source: "clock" | "added"; edited: { by: string; at: string } | null;
+};
+export type ReportDay = { date: string; label: string; minutes: number; running: number; long: boolean; shifts: ShiftView[] };
+export type ReportPerson = { id: number; name: string; active: boolean; minutes: number; days: ReportDay[] };
+export type PeriodReport = { minutes: number; shifts: number; missing: { id: number; employeeId: number; name: string; date: string; inLabel: string }[]; people: ReportPerson[] };
+export type Employee = { id: number; name: string; pin: string; active: boolean; onClock: { since: string; minutes: number } | null };
+export type PayPeriod = { start: string; end: string; label: string; long: string; prev: string; next: string; current: boolean; over: boolean; future: boolean };
+/** The owners' Employees tab: employees and PINs, a pay period's hours, the accountant */
+export type EmployeesScreen = {
+  today: string; now: string; period: PayPeriod; employees: Employee[]; report: PeriodReport;
+  forgotten: { id: number; employeeId: number; name: string; date: string; inLabel: string; period: string }[];
+  accountant: string; emailReady: boolean;
+  sent: { at: string; to: string; by: string; changedSince: boolean } | null;
+  done?: string;
+};
+export const fetchClock = (token: string) => call<ClockScreen>("GET", "kitchen/timesheet", undefined, token);
+/** Clock in or out with an employee's PIN (a wrong one throws Refused with the server's words) */
+export const clockPunch = (token: string, kind: "in" | "out", pin: string) => call<ClockScreen>("POST", "kitchen/timesheet", { kind, pin }, token);
+export const fetchEmployees = (token: string, period: string) => call<EmployeesScreen>("GET", `kitchen/employees?${new URLSearchParams({ period })}`, undefined, token);
+export const employeesAct = (token: string, action: Record<string, unknown>) => call<EmployeesScreen>("POST", "kitchen/employees", action, token);
 
 // Notifications on this phone
 export const pushKey = (token: string) => call<{ key: string }>("GET", "kitchen/push/key", undefined, token);

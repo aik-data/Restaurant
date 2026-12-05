@@ -2,7 +2,8 @@
  * Building blocks for the Perfetto Kitchen app: big, plain controls that are
  * easy to hit on a phone in a busy kitchen.
  */
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 
 export function Card({ title, hint, children, className, action }: { title?: string; hint?: ReactNode; children: ReactNode; className?: string; action?: ReactNode }) {
@@ -72,7 +73,7 @@ export function Choice<T extends string | number>({ label, options, value, onCha
   );
 }
 
-export function Btn({ children, kind = "dark", className, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: "dark" | "gold" | "light" | "danger" | "ghost" }) {
+export function Btn({ children, kind = "dark", className, ...rest }: React.ComponentProps<"button"> & { kind?: "dark" | "gold" | "light" | "danger" | "ghost" }) {
   return (
     <button
       type="button"
@@ -118,5 +119,25 @@ export function useWide(px: number) {
     (on) => { const m = window.matchMedia(q); m.addEventListener("change", on); return () => m.removeEventListener("change", on); },
     () => window.matchMedia(q).matches,
     () => false
+  );
+}
+
+/** A box over the page (Escape, the X or a tap outside closes it) */
+export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] lg:pl-60" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-label={title} className={cn("w-full rounded-2xl", wide ? "max-w-[640px]" : "max-w-[520px]", "bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)]")}>
+        <div className="mb-4 flex items-start justify-between gap-4">
+          <h2 className="m-0 font-sans text-[1.2rem] font-semibold text-ink">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="-mt-1 -mr-2 grid size-10 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper-2"><IconX size={20} /></button>
+        </div>
+        {children}
+      </div>
+    </div>
   );
 }
