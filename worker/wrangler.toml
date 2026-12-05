@@ -26,6 +26,8 @@ PICKUP_MODE = "live"
 PICKUP_FROM_EMAIL = "Perfetto Pickup Orders <pickup@perfettotehachapi.com>"
 # Promo emails (the thank-you offer, the owners' promo emails) and the email list
 PROMO_FROM_EMAIL = "Perfetto <specials@perfettotehachapi.com>"
+# Reservation emails (the guest's confirmation and reminder, and the restaurant's alert)
+RESERVATIONS_FROM_EMAIL = "Perfetto Reservations <reservations@perfettotehachapi.com>"
 # Links in emails (unsubscribe, order pickup with a code filled in)
 SITE_URL = "https://perfettotehachapi.com"
 # The email plan's daily limit, shared by order emails and promo emails. On a

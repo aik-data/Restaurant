@@ -327,7 +327,7 @@ test("kitchen view (staff PIN): orders without prices, sold out tonight, upcomin
 
   // Only Orders and Catering
   const nav = page.getByRole("navigation", { name: "Kitchen app" });
-  await expect(nav.getByRole("button")).toHaveText([/^Orders/, /^Catering/]);
+  await expect(nav.getByRole("button")).toHaveText([/^Orders/, /Reservations/, /^Catering/]);
   // The order: what to cook and who it's for; no money, no cancelling
   const card = page.getByRole("listitem").filter({ hasText: "P-1001" });
   await expect(card).toContainText("Maria Lopez");
@@ -409,7 +409,7 @@ test("the owner view on the kitchen tablet: unlock with the owner PIN, then it l
   await expect(dialog.getByRole("alert")).toContainText("That isn't the owner PIN.");
   await dialog.getByLabel("Owner PIN").fill(OWNER);
   await dialog.getByRole("button", { name: "Unlock" }).click();
-  await expect(nav.getByRole("button")).toHaveText([/^Orders/, "Sales", /^Catering/, "Menu", "Hours", "Promos", "Settings"]);
+  await expect(nav.getByRole("button")).toHaveText([/^Orders/, /Reservations/, "Sales", /^Catering/, "Menu", "Hours", "Promos", "Settings"]);
   await expect(page.getByText(/Owner view, unlocked by Mom/)).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: "P-1001" })).toContainText("$83.33");
 
@@ -426,7 +426,7 @@ test("the owner view on the kitchen tablet: unlock with the owner PIN, then it l
   await page.getByLabel("Your name").fill("Luis");
   await page.getByLabel("PIN", { exact: true }).fill("4321");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(nav.getByRole("button")).toHaveText([/^Orders/, /^Catering/]);
+  await expect(nav.getByRole("button")).toHaveText([/^Orders/, /Reservations/, /^Catering/]);
   await expect(page.getByRole("listitem").filter({ hasText: "P-1001" })).not.toContainText("$");
 
   // Locks by itself after 10 minutes without a tap
