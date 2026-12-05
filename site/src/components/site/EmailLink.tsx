@@ -78,7 +78,7 @@ export default function EmailLink() {
             </div>
             <p>It's in your email too. It works on an order placed with the email address you signed up with.</p>
             <p>
-              <a href={`${asset("pickup")}?code=${encodeURIComponent(w.code)}`} className="inline-flex h-12 items-center gap-2 rounded-full bg-ink px-6 font-semibold text-cream no-underline transition-colors hover:bg-ink/85">Order pickup with your code</a>
+              <a href={`${asset("pickup")}?code=${encodeURIComponent(w.code)}`} className="inline-flex h-12 items-center gap-2 rounded-full bg-ink px-6 font-semibold text-cream no-underline! transition-colors hover:bg-ink/85">Order pickup with your code</a>
             </p>
             <p>We'll also email you our specials and seasonal dishes now and then, and every email has a link to stop them.</p>
           </>
