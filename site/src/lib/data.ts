@@ -15,6 +15,7 @@ export type MenuItem = {
   favorite?: boolean;
   veg?: boolean; // vegetarian, marked with a leaf on the menu
   alcohol?: boolean; // left off online pickup orders
+  clover?: string[]; // its name in Clover, when that's spelled differently ("Grill Salmon"), so it links by itself
 };
 export type MenuSection = { id: string; title: string; subtitle: string; items: MenuItem[] };
 export type Choice = {

@@ -106,7 +106,7 @@ export const PERFETTO = {
     dressings: {
       names: ["Sweet Italian", "Ranch", "Balsamic vinegar", "Caesar", "Blue cheese"],
       side: "House salad",
-      dishes: ["spinach-salad", "salad-caprese", "fig-and-gorgonzola-salad", "house-salad"],
+      dishes: ["spinach-salad", "tuscan-antipasto-salad", "salad-caprese", "warm-chevre-salad", "salad-nicoise", "fig-and-gorgonzola-salad", "house-salad"],
     },
   },
 
@@ -120,14 +120,21 @@ export const PERFETTO = {
    * dishes from Clover. The prices of the extras ("Add chicken $6 or shrimp
    * $8", "Add pasta +$5") are written in by the code from Clover's prices.
    * favorite: true -> "Favorite" tag. veg: true -> vegetarian leaf (no meat
-   * or fish, going by the menu descriptions; owners to confirm). */
+   * or fish, going by the menu descriptions; owners to confirm). clover: the
+   * dish's name in Clover when it's spelled differently there ("Grill Salmon"),
+   * so the two link by themselves; otherwise a dish links when the names match. */
   menu: [
     {
       id: "appetizers",
       title: "Appetizers",
       subtitle: "Great for sharing",
       items: [
+        { name: "Goat Cheese Bruschetta", desc: "Toasted bread topped with goat cheese, sun-dried tomato and basil. Two pieces.", veg: true },
         { name: "Zucchini Sticks", desc: "Fresh zucchini, hand breaded and fried, with marinara sauce.", veg: true },
+        { name: "Prosciutto Wrap", desc: "Fresh mozzarella wrapped in prosciutto, then lightly grilled. Served over marinara sauce. Three pieces." },
+        { name: "Portabello Mushroom Fries", desc: "Hand breaded and fried to a golden brown.", veg: true },
+        { name: "Tempura Cauliflower", desc: "Golden battered cauliflower florets, served with lemon dill sauce.", veg: true },
+        { name: "Prosciutto Wrapped Asparagus", desc: "Lightly grilled and seasoned. Three pieces." },
         { name: "Breaded Cheese Ravioli", desc: "Served with marinara sauce. Six pieces.", favorite: true, veg: true },
         { name: "Mozzarella Sticks", desc: "Served with marinara sauce. Six pieces.", veg: true },
         { name: "Shrimp Cocktail", desc: "Large shrimp with fresh lemon and cocktail sauce. Six pieces." },
@@ -140,7 +147,10 @@ export const PERFETTO = {
       items: [
         { name: "Caesar Salad", desc: "Chopped romaine tossed with our homemade Caesar dressing, garlic croutons and grated Parmesan." },
         { name: "Spinach Salad", desc: "Baby spinach topped with dried cranberries, toasted pecans and Parmesan.", veg: true },
+        { name: "Tuscan Antipasto Salad", desc: "Prosciutto, smoked ham, salami and provolone on a bed of chopped romaine." },
         { name: "Salad Caprese", desc: "Sliced tomato and fresh mozzarella on a bed of mixed greens.", veg: true },
+        { name: "Warm Chevre Salad", desc: "Mixed greens topped with sliced pears, toasted pecans and warm goat cheese.", veg: true },
+        { name: "Salad Niçoise", desc: "Fresh asparagus, potato and albacore tuna on a bed of mixed greens." },
         { name: "Fig and Gorgonzola Salad", desc: "Mixed greens and figs topped with Gorgonzola.", veg: true },
         { name: "House Salad", desc: "Mixed greens topped with tomato and cucumber.", veg: true },
       ],
@@ -151,15 +161,24 @@ export const PERFETTO = {
       subtitle: "Served with a house salad or soup",
       items: [
         { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella.", favorite: true, veg: true },
+        { name: "Melanzane a Barchetta", desc: "Two layers of lightly breaded eggplant with your choice of sautéed vegetables or meat, topped with marinara sauce, mozzarella and Parmesan." },
+        { name: "Veal Scallopini with Lemon", desc: "Veal cutlets with garlic lemon sauce and capers over pasta." },
+        { name: "Veal Parmesan", desc: "Lightly breaded veal baked with mozzarella, Parmesan and marinara sauce. Served with pasta." },
+        { name: "Veal Marsala", desc: "Pan-seared veal cutlets sautéed with onion and mushrooms in a Marsala wine sauce, over pasta." },
+        { name: "Grilled Salmon", desc: "Lightly breaded, grilled wild salmon with our lemon sauce, served with seasonal vegetables and rice.", clover: ["Grill Salmon"] },
+        { name: "Beef Bourguignon", desc: "Beef braised in red wine with onion, mushroom and carrots, over pasta or rice." },
         { name: "Lamb Marsala", desc: "Chunks of lamb with fresh mushrooms, onion and Marsala wine." },
         { name: "Lamb Piccata", desc: "Chunks of lamb in a lemony garlic white wine sauce over pasta." },
         { name: "Ravioli", desc: "Homemade meat or four-cheese ravioli with marinara or meat sauce." },
         { name: "Lobster Ravioli", desc: "Homemade, with garlic butter lemon sauce." },
         { name: "Spinach Ravioli", desc: "With creamy pesto sauce and Parmesan.", veg: true },
         { name: "Chicken Marsala", desc: "Lightly breaded chicken breast sautéed with fresh mushrooms, onion and Marsala wine.", favorite: true },
+        { name: "Aegean Skillet Chicken", desc: "Tender chicken breast with pesto sauce and tomato, topped with crumbled goat cheese and toasted almonds, over pasta." },
         { name: "Chicken a la Cacciatore", desc: "Chicken breast with tomato, bell pepper and herbs." },
         { name: "Chicken Parmesan", desc: "Lightly breaded chicken cutlet baked with mozzarella, Parmesan and marinara sauce.", favorite: true },
         { name: "Chicken Piccata", desc: "Simmered chicken breast with garlic lemon sauce and capers." },
+        { name: "Chicken Cordon Bleu", desc: "Chicken breast stuffed with provolone and smoked ham, breaded and baked, topped with Alfredo sauce and Parmesan. Served with pasta or vegetables." },
+        { name: "Italian Chicken Gumbo", desc: "Italian sausage and chicken with sautéed bell pepper, onion and herbs, over rice or pasta." },
         { name: "Creamy Spinach Artichoke Chicken", desc: "Baked with our homemade rigatoni, topped with mozzarella and Parmesan." },
       ],
     },
@@ -170,12 +189,17 @@ export const PERFETTO = {
       items: [
         { name: "Tuscan Pasta", desc: "Creamy sun-dried tomato and spinach with pasta, topped with Parmesan.", veg: true },
         { name: "Pasta Bolognese", desc: "Our meat sauce over fresh homemade pasta, with Parmesan." },
+        { name: "Pasta Perfetto", desc: "Homemade pasta tossed with sun-dried tomatoes and garlic sauce, topped with crumbled goat cheese.", veg: true },
         { name: "Spaghetti Meatball", desc: "Homemade spaghetti with a freshly made Angus beef meatball." },
         { name: "Italian Sausage", desc: "Italian sausage sautéed with bell pepper and onion." },
         { name: "Vodka Sausage", desc: "Creamy vodka sauce over pasta, topped with Parmesan." },
+        { name: "Rigatoni", desc: "Rigatoni with your choice of marinara or meat sauce, topped with Parmesan and mozzarella and baked." },
+        { name: "Pasta Primavera", desc: "Pasta with seasonal mixed vegetables, sautéed in a white wine sauce.", veg: true },
         { name: "Pesto Pasta", desc: "Homemade pesto, topped with fresh tomato, Parmesan and toasted almonds.", veg: true },
+        { name: "Eggplant Pomodoro Pasta", desc: "Eggplant sautéed with garlic, onion and fresh Roma tomatoes, topped with goat cheese and served over pasta.", veg: true },
         { name: "Fresh Linguine", desc: "House-made linguine tossed in olive oil and a white wine garlic sauce, topped with shredded Parmesan.", favorite: true, veg: true },
         { name: "Fettuccine Alfredo", desc: "House-made fettuccine in our special creamy Alfredo sauce, topped with shredded Parmesan.", favorite: true, veg: true },
+        { name: "Carbonara", desc: "Pancetta and egg cream sauce over pasta, topped with crushed black pepper and Parmesan." },
         { name: "Veggie Lasagna", desc: "House-made pasta layered with ricotta, spinach, zucchini, marinara and béchamel.", veg: true },
         { name: "Bolognese Lasagna", desc: "House-made pasta layered with seasoned Angus beef, tomato sauce and plenty of mozzarella, ricotta, Romano and Parmesan.", favorite: true },
         { name: "Shrimp Scampi", desc: "Garlic butter lemon sauce over pasta.", favorite: true },
@@ -209,7 +233,7 @@ export const PERFETTO = {
         { name: "Fresh Cinnamon Iced Tea", desc: "Our house specialty.", favorite: true },
         { name: "Fresh Iced Tea", desc: "" },
         { name: "Fresh Squeezed Lemonade", desc: "" },
-        { name: "Soda", desc: "Coke, Diet Coke, Sprite, Root Beer or Orange Soda, by the can." },
+        { name: "Soda", desc: "Coke, Diet Coke, Dr. Pepper, Sprite, Root Beer or Orange Soda, by the can." },
         { name: "Sparkling Water", desc: "" },
         { name: "Bottled Water", desc: "" },
         { name: "Coffee", desc: "" },

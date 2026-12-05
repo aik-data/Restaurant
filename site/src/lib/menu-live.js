@@ -218,7 +218,7 @@ export function menuSlots(data) {
           out.push({ ...common, slot: `${id}|${l}`, kind: "size", label: `${it.name}, ${l.toLowerCase()}`, names });
         }
       } else {
-        out.push({ ...common, slot: id, kind: "dish", label: it.name, names: [it.name] });
+        out.push({ ...common, slot: id, kind: "dish", label: it.name, names: [it.name, ...(it.clover || [])] });
       }
     }
   }

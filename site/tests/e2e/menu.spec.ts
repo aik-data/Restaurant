@@ -270,7 +270,7 @@ test("salad dressings: kept in the Menu tab, chosen with a house salad and with 
   await expect(editor.getByLabel("House Salad")).toBeChecked();
   await editor.getByLabel("Caesar Salad").check();
   await editor.getByRole("button", { name: "Save" }).click();
-  await saved(page, "Saved the salad dressings: 5 offered, with 5 dishes and the house salad side");
+  await saved(page, "Saved the salad dressings: 5 offered, with 8 dishes and the house salad side");
   await expect(menu.getByRole("button", { name: /^Ranch, Sweet Italian, Balsamic vinegar, Caesar, Honey mustard/ })).toContainText("Not offered now: Blue cheese");
   // A salad's editor shows it
   await sections.getByRole("radio", { name: /^Salads/ }).click();
