@@ -446,6 +446,8 @@ export async function employeeAction(env, { who }, a, refuse, now) {
     case "employee.remove": {
       const e = find(a.id);
       if (!e.active) refuse(`${e.name} isn't on the timesheet.`);
+      const on = (await openShifts(env)).find((x) => x.employee_id === e.id && isCurrent(x, now));
+      if (on) refuse(`${e.name} is on the clock (since ${sinceText(on.in_at, now)}). Have them clock out first, then remove them.`);
       await d.prepare("UPDATE employees SET active = 0, updated_at = ?2 WHERE id = ?1").bind(e.id, now.toISOString()).run();
       return log(`Removed ${e.name} from the timesheet (their hours are kept)`);
     }

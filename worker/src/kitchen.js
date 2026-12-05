@@ -51,7 +51,7 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, pickupMenu, pickupSlots, stockList, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, outOfStock, soupsFrom, tonightSoldOut } from "./live.js";
-import { cloverItem, menuEdits, getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
+import { cloverItem, database, menuEdits, getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
 import { MAX_LINK, emailPayLink, linkForOwners, linkWords, makePayLink } from "./paylinks.js";
 import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shared.js";
@@ -393,7 +393,17 @@ async function apply(env, { who, role }, a, today) {
       if (clash) refuse(`${clash.end ? `${shortDate(clash.start)} to ${shortDate(clash.end)} is` : `${shortDate(clash.start)} is`} already on the list${clash.type === "hours" ? " with special hours" : " as closed"}. Remove it first, then add the new one.`);
       await setSetting(env, "closures", [...list, c]);
       const when = c.end ? `${shortDate(start)} to ${shortDate(end)}` : shortDate(start);
-      return log(type === "hours" ? `Set special hours on ${when}: ${hoursText(c.open, c.close)}` : `Closed ${when}${note ? ` (${note})` : ""}`);
+      const done = await log(type === "hours" ? `Set special hours on ${when}: ${hoursText(c.open, c.close)}` : `Closed ${when}${note ? ` (${note})` : ""}`);
+      // Reservations already booked then (or outside the new hours): the guests need to hear
+      const d = await database(env);
+      if (!d) return done;
+      const { results: booked } = await d.prepare(
+        "SELECT id, date, time, name FROM reservations WHERE date >= ?1 AND date <= ?2 AND status IN ('booked', 'requested') ORDER BY date, time"
+      ).bind(start, end).all();
+      const hit = type === "hours" ? booked.filter((r) => r.time < c.open || r.time >= c.close) : booked;
+      if (!hit.length) return done;
+      const names = hit.slice(0, 3).map((r) => `R-${1000 + r.id} (${r.name}, ${c.end ? shortDate(r.date) + " at " : ""}${timeLabel(toMinutes(r.time))})`).join(", ") + (hit.length > 3 ? ` and ${hit.length - 3} more` : "");
+      return `${done}. ${hit.length === 1 ? "A reservation is" : `${hit.length} reservations are`} booked ${type === "hours" ? "outside those hours" : "then"}: ${names}. Change or cancel ${hit.length === 1 ? "it" : "them"} in the Reservations tab so the guests know.`;
     }
     case "closure.remove": {
       const list = s.closures || [];

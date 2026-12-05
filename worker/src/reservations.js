@@ -548,6 +548,8 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       if (!STATUS_WORDS[status]) refuse("Choose booked, seated, no-show or cancelled.");
       if (r.status === "requested" || r.status === "declined") refuse("Confirm or decline the request first.");
       if (status === r.status) return log(`Reservation ${number(r)} is already ${STATUS_WORDS[status]}`);
+      // Seated or a no-show only once the night has come (a tap on a night ahead is a slip)
+      if ((status === "seated" || status === "noshow") && r.date > today) refuse(`It isn't ${shortDate(r.date)} yet. Mark them seated or a no-show that night.`);
       // Back from cancelled or no-show: it holds tables again, so it's checked again
       let over = r.over;
       if (HOLDING.includes(status) && !holding(r)) over = await checkLimits(env, settings, r, r.id, a.override === true);

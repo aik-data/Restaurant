@@ -366,6 +366,12 @@ test("seated, no-show and cancel; back from cancelled is checked again", async (
   [code, s] = await act(token, { action: "status", id: 1, status: "booked", override: true, show: "2026-12-02" });
   assert.equal(code, 200, s.error);
   assert.ok(s.list.find((r) => r.id === 1).over);
+  // Seated or a no-show only once the night comes (it's Tuesday; they're booked Wednesday)
+  [code, s] = await act(token, { action: "status", id: 2, status: "seated" });
+  assert.equal(code, 400);
+  assert.equal(s.error, "It isn't Wed, Dec 2 yet. Mark them seated or a no-show that night.");
+  assert.equal((await act(token, { action: "status", id: 3, status: "noshow" }))[0], 400);
+  env.TEST_NOW = "2026-12-03T02:00:00Z"; // Wednesday 6 PM
   [code, s] = await act(token, { action: "status", id: 2, status: "seated", show: "2026-12-02" });
   assert.equal(s.counts.seated, 1);
   [code, s] = await act(token, { action: "status", id: 3, status: "noshow", show: "2026-12-02" });
@@ -375,6 +381,36 @@ test("seated, no-show and cancel; back from cancelled is checked again", async (
   [code, s] = await act(token, { action: "edit", id: 2, time: "17:00", show: "2026-12-02" });
   assert.equal(code, 200, s.error);
   assert.equal(s.list.find((r) => r.id === 2).time, "17:00");
+});
+
+test("closing a night, or special hours, with reservations booked: the owners are told who", async () => {
+  env.OWNER_PIN = OWNER;
+  const owner = await login(OWNER);
+  const add = (extra) => act(owner, { action: "add", date: "2026-12-02", time: "18:00", party: 2, name: "Rossi", phone: "661-555-0110", ...extra });
+  await add();
+  await add({ name: "Bianchi", time: "19:30" });
+  await add({ name: "Verdi", date: "2026-12-04", time: "17:00" });
+  const close = async (body) => {
+    const [code, s] = await call("POST", "/kitchen/action", body, owner);
+    assert.equal(code, 200, s.error);
+    return s.done;
+  };
+  // Special hours that leave Bianchi out (Rossi at 6 is inside)
+  assert.equal(await close({ action: "closure.add", start: "2026-12-02", type: "hours", open: "16:00", close: "19:00" }),
+    "Set special hours on Wed, Dec 2: 4:00 PM to 7:00 PM. A reservation is booked outside those hours: R-1002 (Bianchi, 7:30 PM). Change or cancel it in the Reservations tab so the guests know.");
+  // Closed for days: who's booked, with the day
+  assert.equal(await close({ action: "closure.add", start: "2026-12-03", end: "2026-12-05", type: "closed", note: "Family" }),
+    "Closed Thu, Dec 3 to Sat, Dec 5 (Family). A reservation is booked then: R-1003 (Verdi, Fri, Dec 4 at 5:00 PM). Change or cancel it in the Reservations tab so the guests know.");
+  // Nobody booked: just the change
+  assert.equal(await close({ action: "closure.add", start: "2026-12-24", type: "closed" }), "Closed Thu, Dec 24");
+  // The log keeps the change itself
+  const [, st] = await call("GET", "/kitchen/state", null, owner);
+  assert.ok(st.log.some((l) => l.action === "Closed Thu, Dec 3 to Sat, Dec 5 (Family)"));
+  // The day strip and the night: closed, with the bookings still there
+  const [, s] = await call("GET", "/kitchen/reservations?date=2026-12-04", null, owner);
+  assert.deepEqual(s.week.filter((d) => d.closed && d.parties).map((d) => d.date), ["2026-12-04"]);
+  assert.equal(s.hours, null);
+  assert.equal(s.list.length, 1);
 });
 
 test("the morning reminder, and tomorrow's count in the nightly email", async () => {

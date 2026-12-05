@@ -87,6 +87,8 @@ export default function ReservationsTab({ token, owner, today, schedule, live, s
   const s = screen && screen.date === date ? screen : null;
   const shown = s?.list ?? [];
   const holding = shown.filter((r) => r.status === "booked" || r.status === "seated");
+  // Booked before the night got special hours that leave them out
+  const outside = s?.hours ? holding.filter((r) => r.status === "booked" && (r.time < s.hours!.open || r.time >= s.hours!.close)) : [];
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 pb-6 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start">
@@ -113,6 +115,18 @@ export default function ReservationsTab({ token, owner, today, schedule, live, s
               {s.settings.on ? "Online booking is on" : "Online booking is off: phone only"}
             </p>
           )}
+          {s && !s.hours && holding.length > 0 && (
+            <p role="alert" className="m-0 mt-3 flex items-start gap-2 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.9rem] text-ink">
+              <IconAlertTriangle size={18} className="mt-0.5 shrink-0 text-tomato" />
+              <span>We're closed this night (the Hours tab), but {holding.length === 1 ? "1 reservation is" : `${holding.length} reservations are`} still booked. Cancel {holding.length === 1 ? "it" : "each one"} below (they're emailed that it's cancelled), or change the hours.</span>
+            </p>
+          )}
+          {s && s.hours && outside.length > 0 && (
+            <p role="alert" className="m-0 mt-3 flex items-start gap-2 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.9rem] text-ink">
+              <IconAlertTriangle size={18} className="mt-0.5 shrink-0 text-tomato" />
+              <span>{outside.map((r) => `${r.name} (${r.label})`).join(", ")} {outside.length === 1 ? "is" : "are"} booked outside this night's hours ({timeLabel(toMinutes(s.hours.open))} to {timeLabel(toMinutes(s.hours.close))}). Change or cancel {outside.length === 1 ? "it" : "them"} so the guests know.</span>
+            </p>
+          )}
           {s && s.counts.over > 0 && (
             <p className="m-0 mt-3 flex items-start gap-2 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.9rem] text-ink">
               <IconAlertTriangle size={18} className="mt-0.5 shrink-0 text-tomato" /> {s.counts.over === 1 ? "1 reservation was" : `${s.counts.over} reservations were`} added over the limit. They're flagged below.
@@ -124,7 +138,7 @@ export default function ReservationsTab({ token, owner, today, schedule, live, s
 
         {s && s.timeline.length > 0 && <Timeline s={s} today={today} />}
 
-        {s && <Book list={shown} busy={busy} act={act} onEdit={(r) => setForm({ mode: "edit", r })} />}
+        {s && <Book list={shown} night={date <= today} busy={busy} act={act} onEdit={(r) => setForm({ mode: "edit", r })} />}
       </div>
 
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
@@ -177,7 +191,12 @@ function DayPicker({ date, today, week, onPick }: { date: string; today: string;
               <span className="sr-only">{longDate(d.date)}: </span>
               <span className={cn("text-[0.68rem] font-semibold tracking-[0.1em] uppercase", on ? "text-cream/70" : "text-ink-soft")}>{d.date === today ? "Today" : p.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}</span>
               <span className="text-[1.05rem] font-semibold tabular-nums">{p.getUTCDate()}</span>
-              <span className={cn("text-[0.7rem] tabular-nums", on ? "text-cream/80" : "text-ink-soft")}>{d.closed ? "closed" : d.parties ? `${d.parties} res` : "·"}</span>
+              {d.closed && d.parties > 0 ? (
+                // Closed, with reservations still booked: they need a call or a cancel
+                <span className={cn("text-[0.7rem] font-semibold tabular-nums", on ? "text-cream" : "text-tomato-ink")}><span className="sr-only">closed, but </span>{d.parties} res<span className="sr-only"> still booked</span></span>
+              ) : (
+                <span className={cn("text-[0.7rem] tabular-nums", on ? "text-cream/80" : "text-ink-soft")}>{d.closed ? "closed" : d.parties ? `${d.parties} res` : "·"}</span>
+              )}
               {d.requests > 0 && <><span className="sr-only">, {d.requests === 1 ? "1 request" : `${d.requests} requests`}</span><span aria-hidden="true" className="absolute top-1 right-1 size-2 rounded-full bg-tomato" /></>}
             </button>
           );
@@ -328,7 +347,8 @@ function Timeline({ s, today }: { s: ReservationsScreen; today: string }) {
 
 /* ---------- the night's list ---------- */
 
-function Book({ list, busy, act, onEdit }: { list: Reservation[]; busy: boolean; act: (b: Record<string, unknown>, verb?: string) => Promise<boolean>; onEdit: (r: Reservation) => void }) {
+/** night: it's this night (or one gone by), so parties can be seated or marked no-shows */
+function Book({ list, night, busy, act, onEdit }: { list: Reservation[]; night: boolean; busy: boolean; act: (b: Record<string, unknown>, verb?: string) => Promise<boolean>; onEdit: (r: Reservation) => void }) {
   const [cancelling, setCancelling] = useState<number | null>(null);
   const [tell, setTell] = useState(true);
   const rows = list.filter((r) => r.status !== "requested" && r.status !== "declined");
@@ -374,8 +394,10 @@ function Book({ list, busy, act, onEdit }: { list: Reservation[]; busy: boolean;
                 ) : (
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     {r.status === "booked" && <>
-                      <Btn className="min-h-10 px-4" disabled={busy} onClick={() => act({ action: "status", id: r.id, status: "seated" })}>Seated</Btn>
-                      <Btn kind="light" className="min-h-10 px-4" disabled={busy} onClick={() => act({ action: "status", id: r.id, status: "noshow" })}>No-show</Btn>
+                      {night && <>
+                        <Btn className="min-h-10 px-4" disabled={busy} onClick={() => act({ action: "status", id: r.id, status: "seated" })}>Seated</Btn>
+                        <Btn kind="light" className="min-h-10 px-4" disabled={busy} onClick={() => act({ action: "status", id: r.id, status: "noshow" })}>No-show</Btn>
+                      </>}
                       <Btn kind="light" className="min-h-10 px-4" disabled={busy} onClick={() => onEdit(r)}>Change</Btn>
                       <Btn kind="ghost" className="min-h-10" disabled={busy} onClick={() => { setCancelling(r.id); setTell(true); }}>Cancel…</Btn>
                     </>}

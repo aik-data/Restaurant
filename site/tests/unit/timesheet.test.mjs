@@ -393,7 +393,10 @@ test("my hours: with their PIN, an employee sees their own shifts for this pay p
   for (let i = 0; i < 10; i++) await refused(hours("0000", "5.6.7.8"), /That PIN isn't right/);
   await refused(hours("4821", "5.6.7.8"), /Too many wrong PINs/);
   await refused(clock(staff, "out", "4821", "5.6.7.8"), /Too many wrong PINs/);
-  // Removed employees can't look
+  // Removed employees can't look. On the clock, she can't be removed (her PIN would stop working): first she clocks out
+  await refused(emp(owner, { action: "employee.remove", id: maria.id }),
+    /^Maria Lopez is on the clock \(since 4:00 PM\)\. Have them clock out first, then remove them\.$/);
+  await ok(clock(staff, "out", "4821"));
   await ok(emp(owner, { action: "employee.remove", id: maria.id }));
   await refused(hours("4821"), /That PIN isn't right/);
   // Signed-in devices only

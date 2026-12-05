@@ -100,9 +100,51 @@ test("the kitchen adds phone bookings, asks before going over the limit, and fla
   await expect(page.getByText("1 reservation was added over the limit")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Tables through the evening" })).toBeVisible();
 
-  // Seated, and back
+  // Seated or a no-show only that night: not yet
   const rossi = page.locator("li").filter({ hasText: "Rossi · 8 guests" });
+  await expect(rossi.getByRole("button", { name: "Change" })).toBeVisible();
+  await expect(rossi.getByRole("button", { name: "Seated" })).toHaveCount(0);
+  await expect(rossi.getByRole("button", { name: "No-show" })).toHaveCount(0);
+
+  // Wednesday night: seated, and back
+  await setNow(page, "2026-12-03T02:00:00Z"); // Wednesday 6:00 PM
+  await page.reload();
+  await reservationsTab(page).click();
+  await expect(page.getByRole("heading", { name: "Tonight" })).toBeVisible();
   await rossi.getByRole("button", { name: "Seated" }).click();
   await saved(page, /Marked reservation R-1001 \(Rossi, Wed, Dec 2 at 6:00 PM\) seated/);
   await expect(rossi.getByRole("button", { name: "Undo seated" })).toBeVisible();
+});
+
+test("closing a night that has reservations: the app says who's booked, and the night shows it until they're cancelled", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await reservationsTab(page).click();
+  await page.getByRole("button", { name: /^Wednesday, December 2/ }).click();
+  await page.getByRole("button", { name: "Add reservation" }).first().click();
+  const form = page.getByRole("dialog", { name: "Add a reservation" });
+  await form.locator("#rf-time").selectOption("18:00");
+  await form.locator("#rf-name").fill("Rossi");
+  await form.locator("#rf-phone").fill("661-555-0110");
+  await form.getByRole("button", { name: "Add reservation" }).click();
+  await saved(page, /Added reservation R-1001: Rossi, 2 guests, Wed, Dec 2 at 6:00 PM/);
+
+  // Closed Wednesday after all
+  await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: "Hours" }).click();
+  await page.getByLabel("First day").fill("2026-12-02");
+  await page.getByRole("button", { name: "Add closed day" }).click();
+  await saved(page, "Closed Wed, Dec 2. A reservation is booked then: R-1001 (Rossi, 6:00 PM). Change or cancel it in the Reservations tab so the guests know.");
+
+  await reservationsTab(page).click();
+  const wed = page.getByRole("button", { name: /^Wednesday, December 2/ });
+  await expect(wed).toHaveAccessibleName(/closed, but 1 res still booked/);
+  await wed.click();
+  await expect(page.getByRole("alert")).toHaveText("We're closed this night (the Hours tab), but 1 reservation is still booked. Cancel it below (they're emailed that it's cancelled), or change the hours.");
+  const rossi = page.locator("li").filter({ hasText: "Rossi · 2 guests" });
+  await rossi.getByRole("button", { name: "Cancel…" }).click();
+  await rossi.getByRole("button", { name: "Yes, cancel it" }).click();
+  await saved(page, /Marked reservation R-1001 \(Rossi, Wed, Dec 2 at 6:00 PM\) cancelled/);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(wed).toHaveAccessibleName(/closed$/);
 });

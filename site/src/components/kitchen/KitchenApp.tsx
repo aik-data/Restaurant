@@ -84,7 +84,8 @@ export default function KitchenApp() {
   const say = useCallback((kind: "ok" | "err" | "new", text: string) => {
     setToast((t) => ({ kind, text, n: (t?.n ?? 0) + 1 }));
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), kind === "err" ? 6000 : 3500);
+    // Up long enough to read: longer for a problem, and for a longer note (up to 12 seconds)
+    toastTimer.current = window.setTimeout(() => setToast(null), Math.min(12_000, Math.max(kind === "err" ? 6000 : 3500, text.length * 60)));
   }, []);
 
   const active = unlock ?? pass;

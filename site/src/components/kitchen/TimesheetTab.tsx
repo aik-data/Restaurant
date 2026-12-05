@@ -183,10 +183,13 @@ function PinPad({ kind, token, onClose, onDone, onSignedOut }: { kind: Kind; tok
   }, [done, hours, punched, touched, onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] lg:pl-60" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div
+      className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] lg:pl-60"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }} onScroll={() => setTouched((n) => n + 1)}
+    >
       <div
         ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="pin-title"
-        onPointerDown={() => setTouched((n) => n + 1)} onScroll={() => setTouched((n) => n + 1)}
+        onPointerDown={() => setTouched((n) => n + 1)}
         className={cn("w-full rounded-2xl bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)] outline-none", hours ? "max-w-[560px]" : "max-w-[380px]")}
       >
         {hours ? (
