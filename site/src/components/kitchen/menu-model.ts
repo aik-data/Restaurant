@@ -88,15 +88,16 @@ export const DRESSINGS = "dressings";
 
 /**
  * What the editor is open on: a dish in menu-data.js, a dish added from Clover,
- * a Clover item going on the website (as a dish or an add-on), an add-on, or
- * the salad dressings
+ * a Clover item going on the website (as a dish or an add-on), an add-on, a
+ * side to trade up to (the Caesar salad upgrade), or the salad dressings
  */
 export type Editing =
   | { kind: "dish"; id: string }
   | { kind: "added"; ref: string }
   | { kind: "new"; ref: string; as: "dish" | "addon" }
   | { kind: "addon"; id: string }
+  | { kind: "upgrade"; id: string }
   | { kind: "dressings" };
 export const keyOf = (e: Editing) =>
-  e.kind === "dressings" ? "dressings" : e.kind + ":" + (e.kind === "dish" || e.kind === "addon" ? e.id : e.ref) + (e.kind === "new" ? ":" + e.as : "");
+  e.kind === "dressings" ? "dressings" : e.kind + ":" + (e.kind === "new" || e.kind === "added" ? e.ref : e.id) + (e.kind === "new" ? ":" + e.as : "");
 

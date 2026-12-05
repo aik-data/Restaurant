@@ -315,7 +315,8 @@ test("entrées and pasta: salad or soup is chosen, chicken or shrimp adds to the
 
   await page.getByRole("button", { name: "Add Chicken Marsala" }).click();
   await sheet.getByRole("button", { name: "Add to order · $27.00" }).click();
-  await expect(sheet.getByRole("alert")).toHaveText("Please choose house salad or soup.");
+  await expect(sheet.getByRole("alert")).toHaveText("Please choose house salad, Caesar salad or soup.");
+  await expect(sheet.getByRole("radio", { name: "Caesar salad +$4" })).toBeVisible(); // $4 more, in place of the house salad
   await sheet.getByRole("radio", { name: "Soup" }).check();
   await expect(sheet.getByRole("alert")).toHaveCount(0);
   await sheet.getByRole("checkbox", { name: /Add shrimp/ }).check();

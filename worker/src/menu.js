@@ -4,7 +4,8 @@
  *
  * Every hour, and when the owners tap "Refresh from Clover", the menu
  * in Clover is copied into clover_items. Each price on the menu (a dish, a
- * wine's glass or bottle, an add-on in menu-data.js) is linked to a Clover item or
+ * wine's glass or bottle, an add-on in menu-data.js, a side to trade up to like
+ * the Caesar in place of the house salad) is linked to a Clover item or
  * modifier in menu_links: by the owners in the kitchen app's Menu tab, or by
  * itself when the names are exactly the same. The owners' other changes are
  * in menu_edits:
@@ -14,6 +15,7 @@
  *   "addon:<id>"      an add-on in menu-data.js: { name?, dishes? } (dishes: the dish ids it goes with,
  *                     once the owners chose; until then menu-data.js's)
  *   "newaddon:<ref>"  an add-on made from a Clover item (White Sauce): { name, dishes }; its price is the item's
+ *   "upgrade:<id>"    a side to trade up to, turned off: { off: true } (offered while it has a price, until then)
  *   "dressings:list"  the salad dressings: { list: [{ name, off? }], dishes: [the dish ids that come with a
  *                     choice of one] } (until the owners change them, menu-data.js's); off: not offered now
  *   "ignore:<ref>"    a Clover item that isn't for the website (an open item, a server's button)
@@ -27,7 +29,7 @@
  * website. The Menu tab flags all three.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { bareName, builtInAddOns, builtInDressings, menuSlots, slug } from "../../site/src/lib/menu-live.js";
+import { bareName, builtInAddOns, builtInDressings, builtInUpgrades, menuSlots, slug } from "../../site/src/lib/menu-live.js";
 import { cloverMenu } from "./clover.js";
 import { addLog, cloverItems, getSettings, hasDatabase, menuEdits, menuLinks, saveCloverItems, setMenuEdit, setMenuLink, setSetting } from "./store.js";
 import { clean, money, oneLine } from "./shared.js";
@@ -41,6 +43,7 @@ const SECTION_IDS = new Set(SECTIONS.map((s) => s.id));
 
 const ADDONS = builtInAddOns(DATA);
 const DRESSINGS = builtInDressings(DATA);
+const UPGRADES = builtInUpgrades(DATA);
 const DRESSINGS_KEY = "dressings:list";
 const MAX_DRESSINGS = 20;
 
@@ -52,7 +55,7 @@ const usable = (c) => !!c && !c.gone && c.priceType === "FIXED" && c.price > 0;
 const cloverReadable = (env) => !!(env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN);
 
 /** How the overlay is worked out; a saved one from an older way is worked out again (menuOverlay) */
-export const OVERLAY_VERSION = 4; // 4: salad dressings; 3: add-ons as a list, each with its dishes; 2: every price from Clover; 1 (unnumbered): only with "Prices from Clover" on
+export const OVERLAY_VERSION = 5; // 5: sides to trade up to (the Caesar); 4: salad dressings; 3: add-ons as a list, each with its dishes; 2: every price from Clover; 1 (unnumbered): only with "Prices from Clover" on
 
 /**
  * Every add-on: the ones in menu-data.js (priced by their link, slot "addon:<id>")
@@ -92,7 +95,7 @@ const dishIdsOf = (edits) => new Set([...DISH_BY_ID.keys(), ...[...edits.keys()]
  */
 export function overlayFrom({ links, clover, edits }) {
   const byRef = new Map(clover.map((c) => [c.ref, c]));
-  const dishes = {}, added = [], addOnPrice = new Map();
+  const dishes = {}, added = [], addOnPrice = new Map(), upgradePrice = new Map();
   const dish = (id) => (dishes[id] ||= {});
   for (const [key, e] of edits) {
     if (key.includes(":") || !DISH_BY_ID.has(key)) continue;
@@ -112,6 +115,7 @@ export function overlayFrom({ links, clover, edits }) {
     if (s.kind === "dish") dish(s.dish).price = p;
     else if (s.kind === "size") (dish(s.dish).prices ||= {})[s.slot.split("|")[1]] = p;
     else if (s.kind === "addOn") addOnPrice.set(s.slot, p);
+    else if (s.kind === "upgrade") upgradePrice.set(s.slot, p);
   }
   for (const [key, e] of edits) {
     if (!key.startsWith("new:") || e.hidden) continue;
@@ -132,7 +136,9 @@ export function overlayFrom({ links, clover, edits }) {
   // The dressings offered, and the dishes that come with a choice of one
   const dr = dressingList(edits);
   const dressings = { names: dr.list.filter((x) => !x.off).map((x) => x.name), dishes: [...new Set(dr.dishes)].filter((id) => known.has(id)) };
-  return { v: OVERLAY_VERSION, dishes, addOns, added, dressings };
+  // The sides to trade up to that have a price and aren't turned off
+  const upgrades = UPGRADES.filter((u) => upgradePrice.has("upgrade:" + u.id) && !edits.get("upgrade:" + u.id)?.off).map((u) => ({ id: u.id, price: upgradePrice.get("upgrade:" + u.id) }));
+  return { v: OVERLAY_VERSION, dishes, addOns, added, dressings, upgrades };
 }
 
 /** The saved overlay (settings: getSettings), worked out again first if it's from an older version; null with no database */
@@ -170,7 +176,7 @@ export async function autoLink(env, clover) {
   for (const s of SLOTS) {
     if (links.get(s.slot)?.ref) continue;
     const same = [...new Set(s.names.flatMap((name) => byName.get(bareName(name)) || []))];
-    const addOn = s.kind === "addOn";
+    const addOn = s.kind === "addOn" || s.kind === "upgrade"; // a modifier, or an item of its own ("Caesar Upgrade")
     const mods = same.filter((c) => c.kind === "modifier"), items = same.filter((c) => c.kind === "item");
     const pick = addOn ? (mods.length === 1 ? mods[0] : !mods.length && items.length === 1 ? items[0] : null) : items.length === 1 ? items[0] : null;
     if (pick) { await setMenuLink(env, s.slot, pick.ref, true); n++; }
@@ -225,6 +231,7 @@ export async function menuScreen(env) {
     added: [...edits].filter(([k]) => k.startsWith("new:")).map(([k, e]) => ({ ref: k.slice(4), id: addedId(k.slice(4)), ...e })),
     addOns: addOnList(edits).map(({ baseName: _b, ...a }) => a),
     dressings: dressingList(edits),
+    upgrades: UPGRADES.map((u) => ({ id: u.id, name: u.name, instead: u.instead, slot: "upgrade:" + u.id, off: !!edits.get("upgrade:" + u.id)?.off })),
     ignored: [...edits.keys()].filter((k) => k.startsWith("ignore:")).map((k) => k.slice(7)),
     clover,
   };
@@ -383,6 +390,14 @@ export async function menuChange(env, who, a, refuse) {
       if (!x) refuse("That add-on isn't on the website anymore.");
       await setMenuEdit(env, "newaddon:" + x.ref, null);
       words = `Took the ${x.name} add-on off the website`;
+      break;
+    }
+    case "upgrade": {
+      // A side to trade up to, offered or not (its price comes from its Clover item, linked like any price)
+      const u = UPGRADES.find((x) => x.id === String(a.id || ""));
+      if (!u) refuse("That isn't on the website menu.");
+      await setMenuEdit(env, "upgrade:" + u.id, a.on === false ? { off: true } : null);
+      words = a.on === false ? `Stopped offering the ${u.name} upgrade` : `Offering the ${u.name} upgrade in place of the ${u.instead.toLowerCase()}`;
       break;
     }
     case "dressings": {

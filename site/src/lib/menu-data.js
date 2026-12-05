@@ -85,6 +85,10 @@ export const PERFETTO = {
     servedWith: {
       sections: ["entrees", "pasta"],
       sides: ["House salad", "Soup"],
+      // A side to trade up to, for more: the Caesar in place of the house salad. Its
+      // price comes from its Clover item ("Caesar Upgrade", linked in the kitchen
+      // app's Menu tab, under Add-ons); it isn't offered until it has one.
+      upgrades: [{ name: "Caesar salad", instead: "House salad", names: ["Caesar Upgrade"] }],
     },
     // The extras a dish can have, until the owners choose in the kitchen app's
     // Menu tab (Add-ons): which dishes each goes with, and more add-ons made

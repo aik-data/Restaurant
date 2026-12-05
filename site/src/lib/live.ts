@@ -12,6 +12,8 @@ export type MenuOverlay = {
   added?: { id: string; section: string; name: string; desc: string; price: number; veg?: boolean; favorite?: boolean; offMenu?: boolean; offPickup?: boolean }[];
   /** The salad dressings offered, and the dishes that come with a choice of one */
   dressings?: { names: string[]; dishes: string[] };
+  /** The sides to trade up to that are offered, with their Clover prices */
+  upgrades?: { id: string; price: number }[];
 };
 export type Closure = { id: string; start: string; end?: string; type: "closed" | "hours"; open?: string; close?: string; note?: string };
 export type Live = {

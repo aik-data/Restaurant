@@ -29,10 +29,13 @@
  *     addOns: [{ id: "chicken", name: "Chicken", price: 6, dishes: ["chicken-marsala", ...] }],
  *     added: [{ id, section, name, desc, price, veg, favorite, offMenu?, offPickup? }],
  *     dressings: { names: ["Ranch", ...], dishes: ["house-salad", ...] },
+ *     upgrades: [{ id: "caesar-salad", price: 4 }],
  *   }
  * addOns: only the ones with a price, in the order customers see them.
  * dressings: the ones offered, in order, and the salads that come with a
  * choice of one (the house salad an entrée comes with always does).
+ * upgrades: the sides customers can trade up to that have a price and are
+ * offered (the Caesar in place of the house salad, menu-data.js servedWith).
  * hidden: on neither page; offMenu: not on the menu page (pickup only);
  * offPickup: not on the pickup page (menu page only).
  *
@@ -59,7 +62,15 @@ const orList = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " or " + xs
 const num = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
 /** The menu as menu-data.js has it, before any overlay (data may already have one laid over it) */
-const baseOf = (data) => data.base || { menu: data.menu, addOns: data.pickup?.addOns, dressings: data.pickup?.dressings };
+const baseOf = (data) => data.base || { menu: data.menu, addOns: data.pickup?.addOns, dressings: data.pickup?.dressings, servedWith: data.pickup?.servedWith };
+
+/**
+ * The sides to trade up to in menu-data.js, each in place of another side:
+ * [{ id: "caesar-salad", name: "Caesar salad", instead: "House salad", names: [its Clover names] }]
+ */
+export function builtInUpgrades(data) {
+  return (baseOf(data).servedWith?.upgrades || []).map((u) => ({ id: u.id || slug(u.name), name: u.name, instead: u.instead, names: u.names || [] }));
+}
 
 /**
  * The salad dressings in menu-data.js, until the owners change them in the Menu tab:
@@ -95,13 +106,16 @@ const offPage = (e, page) => !!e.hidden || (page === "menu" && !!e.offMenu) || (
  * ("Add white sauce +$4."). A salad that comes with a choice of dressing has
  * the dressings (dressings: ["Ranch", ...]); a section where most dishes do
  * says "Dressings: Sweet Italian, Ranch or Caesar" under its title, and a
- * dish elsewhere says "Choice of dressing.".
+ * dish elsewhere says "Choice of dressing.". A side to trade up to that has a
+ * price is said under the sections served with a side ("Upgrade to a Caesar
+ * salad +$4").
  * page: "menu" or "pickup" leaves out the dishes the owners keep off that page;
  * without it, every dish that's on either page is there.
  * Returns the data with `menu` replaced, `addOns` (every add-on with a
- * price) and `dressings` ({ names, side }: the dressings offered, and the side
- * that comes with one); `base` keeps the original, so laying a newer overlay
- * over the result starts from scratch.
+ * price), `dressings` ({ names, side }: the dressings offered, and the side
+ * that comes with one) and `upgrades` (the sides to trade up to that are
+ * offered: [{ id, name, instead, price }]); `base` keeps the original, so
+ * laying a newer overlay over the result starts from scratch.
  */
 export function withMenu(data, overlay, page) {
   const base = baseOf(data);
@@ -118,6 +132,10 @@ export function withMenu(data, overlay, page) {
   const dressings = { names: (od ? od.names : plain.names).map(String).filter(Boolean), side: plain.side };
   const dressed = new Set((od ? od.dishes : plain.dishes).map(String));
   const dressingsOf = (id) => (dressings.names.length && dressed.has(id) ? { dressings: [...dressings.names] } : {});
+  // The sides to trade up to, with their Clover prices (the overlay has only the ones offered)
+  const upPrices = new Map((Array.isArray(o.upgrades) ? o.upgrades : []).filter((u) => u && num(u.price)).map((u) => [String(u.id), u.price]));
+  const upgrades = builtInUpgrades(data).filter((u) => upPrices.has(u.id)).map(({ id, name, instead }) => ({ id, name, instead, price: upPrices.get(id) }));
+  const servedHere = new Set(base.servedWith?.sections || []);
   const sections = base.menu.map((s) => ({ ...s, items: [] }));
   const byId = new Map(sections.map((s) => [s.id, s]));
   for (const s of base.menu) {
@@ -148,6 +166,7 @@ export function withMenu(data, overlay, page) {
   // The wording that carries the add-ons' prices follows them, and the dressings' follows the list
   const has = (it, a) => !!it.addOns?.some((x) => x.id === a.id);
   for (const s of sections) {
+    if (upgrades.length && servedHere.has(s.id)) s.subtitle = [s.subtitle, ...upgrades.map((u) => `Upgrade to a ${u.name} +${priceText(u.price)}`)].filter(Boolean).join(" · ");
     const dressedHere = s.items.filter((it) => it.dressings).length * 2 > s.items.length;
     if (dressedHere) s.subtitle = [s.subtitle, `Dressings: ${orList(dressings.names)}`].filter(Boolean).join(" · ");
     for (const it of s.items) if (it.dressings && !dressedHere) it.desc = [it.desc, "Choice of dressing."].filter(Boolean).join(" ");
@@ -161,7 +180,7 @@ export function withMenu(data, overlay, page) {
       if (own.length) it.desc = [it.desc, `Add ${orList(own.map((a) => `${a.name.toLowerCase()} +${priceText(a.price)}`))}.`].filter(Boolean).join(" ");
     }
   }
-  return { ...data, base, menu: sections, addOns: addOns.map(({ id, name, price }) => ({ id, name, price })), dressings };
+  return { ...data, base, menu: sections, addOns: addOns.map(({ id, name, price }) => ({ id, name, price })), dressings, upgrades };
 }
 
 /**
@@ -181,7 +200,8 @@ export function menuPage(data, live) {
  * Every price on the menu, each from its Clover item, as the Menu tab lists them:
  *   slot: "chicken-marsala" (a dish), "da-vinci-chianti|Glass" (one of a wine's sizes),
  *         "addon:chicken" (an add-on in menu-data.js; the ones the owners make from a
- *         Clover item take that item's price, worker/src/menu.js)
+ *         Clover item take that item's price, worker/src/menu.js), "upgrade:caesar-salad"
+ *         (a side to trade up to, in place of the house salad)
  *   names: what it might be called in Clover, for matching (a wine's bottle
  *          may be called just the wine's name)
  */
@@ -204,6 +224,9 @@ export function menuSlots(data) {
   }
   for (const a of builtInAddOns(data)) {
     out.push({ dish: "", section: "", dishName: "", alcohol: false, slot: `addon:${a.id}`, kind: "addOn", label: `Add ${a.name.toLowerCase()}`, names: [a.name, `add ${a.name}`] });
+  }
+  for (const u of builtInUpgrades(data)) {
+    out.push({ dish: "", section: "", dishName: "", alcohol: false, slot: `upgrade:${u.id}`, kind: "upgrade", label: `${u.name} upgrade`, names: [...u.names, `${u.name} upgrade`] });
   }
   return out;
 }
@@ -259,7 +282,8 @@ export function suggest(slot, clover, n = 3) {
     if (c.gone) continue;
     let score = Math.max(...slot.names.map((s) => Math.max(nameScore(s, c.name), c.altName ? nameScore(s, c.altName) : 0)));
     if (sameName(slot, c.name) || (c.altName && sameName(slot, c.altName))) score = 1;
-    const fits = (slot.kind === "addOn") === (c.kind === "modifier");
+    // (an upgrade can be either: a modifier on the dish, or an item of its own like "Caesar Upgrade")
+    const fits = slot.kind === "upgrade" || (slot.kind === "addOn") === (c.kind === "modifier");
     if (!fits) score -= 0.05;
     if (score >= 0.5) scored.push({ ref: c.ref, score });
   }

@@ -65,7 +65,7 @@ export type SiteData = {
   notice: { text: string; href?: string; until?: string } | null;
   pickup: {
     leadMinutes: number; readyText: string; slotMinutes: number; lastPickup: number; taxRate: number; tipPercents: number[]; maxQty: number;
-    servedWith: { sections: string[]; sides: string[] }; // entrées and pasta come with one of the sides
+    servedWith: { sections: string[]; sides: string[]; upgrades?: { id?: string; name: string; instead: string; names?: string[] }[] }; // entrées and pasta come with one of the sides, or one to trade up to
     addOns: { id?: string; name: string; sections?: string[]; dishes?: string[] }[]; // until the owners choose in the kitchen app
     dressings: { names: string[]; side: string; dishes: string[] }; // salad dressings, until the owners change them in the kitchen app
   };

@@ -7,7 +7,9 @@
  * the list on a computer) sets its words, pages and add-ons; Print menu makes
  * the 11 × 17 page. The list narrows to one section, and the add-ons are a
  * section of their own: made from Clover items, each with the dishes it goes
- * with, and offered and charged on the pickup page.
+ * with, and offered and charged on the pickup page. So is the Caesar salad
+ * upgrade (priced by Clover's Caesar Upgrade item), and the salad dressings
+ * are kept here too.
  */
 import type { Page } from "@playwright/test";
 import { test, expect, resetEmails, setNow, WORKER } from "./helpers";
@@ -34,7 +36,7 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   const prices = card(page, "Prices from Clover");
   await expect(prices).toContainText("Not read from Clover yet.");
   await prices.getByRole("button", { name: "Refresh from Clover" }).click();
-  await saved(page, "Refreshed the menu from Clover (13 items)");
+  await saved(page, "Refreshed the menu from Clover (14 items)");
   await expect(prices.getByRole("switch")).toHaveCount(0); // no switch: Clover's prices are always the ones
 
   // Exact names linked themselves, with Clover's price; a near name is linked by hand from the suggestions, in the dish's editor
@@ -159,7 +161,7 @@ test("one section at a time, and add-ons made from Clover items, switched on per
   await signIn(page);
   await tab(page, "Menu").click();
   await card(page, "Prices from Clover").getByRole("button", { name: "Refresh from Clover" }).click();
-  await saved(page, "Refreshed the menu from Clover (13 items)");
+  await saved(page, "Refreshed the menu from Clover (14 items)");
   const menu = card(page, "Menu");
   const editor = page.locator("[data-dish-editor]");
   const sections = menu.getByRole("radiogroup", { name: "Section" });
@@ -246,7 +248,7 @@ test("salad dressings: kept in the Menu tab, chosen with a house salad and with 
   await signIn(page);
   await tab(page, "Menu").click();
   await card(page, "Prices from Clover").getByRole("button", { name: "Refresh from Clover" }).click();
-  await saved(page, "Refreshed the menu from Clover (13 items)");
+  await saved(page, "Refreshed the menu from Clover (14 items)");
   const menu = card(page, "Menu");
   const editor = page.locator("[data-dish-editor]");
   const sections = menu.getByRole("radiogroup", { name: "Section" });
@@ -318,4 +320,77 @@ test("salad dressings: kept in the Menu tab, chosen with a house salad and with 
   const panel = page.getByRole("tabpanel");
   await expect(panel).toContainText("Dressings: Ranch, Sweet Italian, Balsamic vinegar, Caesar or Honey mustard");
   await expect(panel).not.toContainText("Blue cheese");
+});
+
+test("the Caesar salad upgrade: priced from Clover, offered in place of the house salad, turned off and on in the Menu tab", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await tab(page, "Menu").click();
+  await card(page, "Prices from Clover").getByRole("button", { name: "Refresh from Clover" }).click();
+  await saved(page, "Refreshed the menu from Clover (14 items)");
+  const menu = card(page, "Menu");
+  const editor = page.locator("[data-dish-editor]");
+  const sections = menu.getByRole("radiogroup", { name: "Section" });
+
+  // Listed with the add-ons, linked to Clover's Caesar Upgrade by its name
+  await sections.getByRole("radio", { name: /^Add-ons/ }).click();
+  const row = menu.getByRole("button", { name: /^Caesar salad upgrade/ });
+  await expect(row).toHaveText(/\+\$4 · in place of the house salad$/);
+  await row.click();
+  await expect(editor).toContainText("$4 from Clover (Caesar Upgrade) · matched by name");
+  const offer = editor.getByRole("switch", { name: /^Offer the Caesar salad upgrade/ });
+  await expect(offer).toHaveAttribute("aria-checked", "true");
+  await expect(editor).toContainText("The menu says “Upgrade to a Caesar salad +$4” under Entrées and Pasta.");
+  // Off for now
+  await offer.click();
+  await editor.getByRole("button", { name: "Save" }).click();
+  await saved(page, "Stopped offering the Caesar salad upgrade");
+  await expect(row).toContainText("Not offered");
+
+  // The pickup page: the house salad or soup, as before
+  await page.goto("pickup");
+  await page.getByRole("tab", { name: /^Entrées/ }).click();
+  await page.getByRole("button", { name: "Add Chicken Marsala" }).click();
+  const sheet = page.getByRole("dialog", { name: "Chicken Marsala" });
+  await expect(sheet.getByRole("radio", { name: "Soup" })).toBeVisible();
+  await expect(sheet.getByRole("radio", { name: /Caesar salad/ })).toHaveCount(0);
+
+  // Back on
+  await page.goto("kitchen");
+  await tab(page, "Menu").click();
+  await sections.getByRole("radio", { name: /^Add-ons/ }).click();
+  await row.click();
+  await offer.click();
+  await editor.getByRole("button", { name: "Save" }).click();
+  await saved(page, "Offering the Caesar salad upgrade in place of the house salad");
+
+  // Ordered: $4 more, no dressing to choose (it comes with Caesar dressing), and the kitchen sees it's the upgrade
+  await page.goto("pickup");
+  await page.getByRole("tab", { name: /^Entrées/ }).click();
+  await page.getByRole("button", { name: "Add Chicken Marsala" }).click();
+  await sheet.getByRole("button", { name: "Add to order · $28.00" }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("Please choose house salad, Caesar salad or soup.");
+  await sheet.getByRole("radio", { name: /^Caesar salad/ }).check();
+  await expect(sheet.getByRole("radio", { name: "Ranch" })).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Add to order · $32.00" }).click();
+  await expect(sheet).toBeHidden();
+  const summary = page.locator("aside").filter({ hasText: "Your order" });
+  await expect(summary).toContainText("Caesar salad (upgrade)");
+  await expect(summary).toContainText("$32");
+  await page.getByRole("button", { name: "No tip", exact: true }).click();
+  await page.locator("#p-name").fill("Maria Lopez");
+  await page.locator("#p-phone").fill("(661) 555-0100");
+  await page.locator("#p-email").fill("maria@example.com");
+  await page.getByRole("button", { name: /Place test order/ }).click();
+  await expect(page.getByRole("heading", { name: /^Order P-\d+ is in\.$/ })).toBeVisible();
+  await expect(page.getByLabel("Kitchen ticket")).toContainText("Side: Caesar salad (upgrade)");
+  await expect(page.getByLabel("Kitchen ticket")).not.toContainText("Dressing");
+
+  // The home page menu says so under Entrées
+  await page.goto("");
+  await page.locator("#menu").scrollIntoViewIfNeeded();
+  await expect(page.locator('astro-island[component-url*="MenuBoard"]')).not.toHaveAttribute("ssr", /.*/);
+  await page.getByRole("tab", { name: "Entrées" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("Served with a house salad or soup · Upgrade to a Caesar salad +$4");
 });

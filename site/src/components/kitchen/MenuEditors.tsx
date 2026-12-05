@@ -7,6 +7,8 @@
  *                   the website as a dish
  *   AddOnEditor     an add-on: name, its price from Clover, and the dishes it
  *                   goes with; or a Clover item going on the website as an add-on
+ *   UpgradeEditor   a side to trade up to (the Caesar salad in place of the
+ *                   house salad): its price from Clover, and offered or not
  *   DressingEditor  the salad dressings: the list (each offered or not, in
  *                   order) and the dishes that come with a choice of one
  * A Clover item can go on as either, and switch: a dish added from Clover can
@@ -351,6 +353,70 @@ export function AddOnEditor({ target, rows, data, byRef, status, act, working, i
               </Btn>
             </div>
           )}
+        </div>
+      )}
+    </Shell>
+  );
+}
+
+/* ---------- a side to trade up to ---------- */
+
+export function UpgradeEditor({ target, data, byRef, status, act, working, inline, onClose }: EditorProps) {
+  const u = target.kind === "upgrade" ? (data.upgrades ?? []).find((x) => x.id === target.id) : undefined;
+  const [on, setOn] = useState(!u?.off);
+  const [err, setErr] = useState("");
+  const actHere: Act = async (action) => { setErr(""); const m = await act(action, true); if (m) setErr(m); return m; };
+  const slot = u ? data.slots.find((s) => s.slot === u.slot) : undefined;
+  const st: Status = (slot && status.get(slot.slot)) || { kind: "none" };
+  const id = idOf(target);
+  const instead = (u?.instead || "House salad").toLowerCase();
+  const price = st.kind === "ok" ? ` for ${money(st.cp)} more` : "";
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (!u || on === !u.off) return onClose();
+    if (!(await actHere({ action: "upgrade", id: u.id, on }))) onClose();
+  }
+
+  return (
+    <Shell
+      id={id}
+      title={u ? `${u.name} upgrade` : "Upgrade"}
+      sub={`In place of the ${instead}`}
+      inline={inline}
+      onClose={onClose}
+      onSubmit={save}
+      err={err}
+      footer={<>
+        <Btn type="submit" kind="dark" disabled={working || !u}>Save</Btn>
+        <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
+      </>}
+    >
+      {!u ? (
+        <p className="m-0 text-ink-soft">This upgrade isn't on the website anymore.</p>
+      ) : (
+        <div className="grid gap-5">
+          <Group title="Price">
+            {slot && (
+              <>
+                <SlotLine slot={slot} st={st} label="" />
+                <SlotPicker slot={slot} clover={data.clover} byRef={byRef} act={actHere} busy={working} />
+              </>
+            )}
+            <Hint>The price comes from Clover. Until it has one, customers aren't offered the upgrade.</Hint>
+          </Group>
+
+          <Group title="Online orders">
+            <Toggle
+              label={`Offer the ${u.name} upgrade`}
+              detail={on
+                ? `Entrées, pasta and tonight's special can come with a ${u.name}${price} in place of the ${instead}. It comes with its own dressing, so customers aren't asked for one.`
+                : "Not offered for now. It stays here for next time."}
+              on={on}
+              onChange={setOn}
+            />
+            {on && st.kind === "ok" && <Hint>The menu says “Upgrade to a {u.name} +{money(st.cp)}” under Entrées and Pasta.</Hint>}
+          </Group>
         </div>
       )}
     </Shell>

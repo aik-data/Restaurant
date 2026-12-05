@@ -1,14 +1,14 @@
 /*
  * The owners' menu, in the Menu tab: every dish as customers see it, by
- * section, the add-ons, grouped together under Add-ons, and the salad
- * dressings (free, so not in Clover). Each dish shows
+ * section, the add-ons and the Caesar salad upgrade, grouped together under
+ * Add-ons, and the salad dressings (free, so not in Clover). Each dish shows
  * its price (always Clover's), where it shows (the menu page, the pickup
  * page) and what's in stock (available, sold out tonight, out of stock),
  * which can be changed right there; each add-on shows its price and how many
  * dishes it goes with. The list can be narrowed to one section (Appetizers,
  * Drinks, Add-ons, Dressings...), to what's sold out or needs a look, and by
- * name. Choosing a dish, an add-on or the dressings opens its editor
- * (MenuEditors.tsx). "Print
+ * name. Choosing a dish, an add-on, the upgrade or the dressings opens its
+ * editor (MenuEditors.tsx). "Print
  * menu" opens the menu as an 11 × 17 page (print-menu.astro). Also: tonight's
  * special (from MenuTab), Prices from Clover (MenuClover.tsx) and the Clover
  * items that aren't on the website yet, which open the same editors.
@@ -24,10 +24,10 @@ import { IconAlertTriangle, IconChevronDown, IconLeaf, IconLoader2, IconPlus, Ic
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { money } from "@/lib/format";
 import { asset, cn } from "@/lib/utils";
-import { fetchMenu, menuAct, SignedOut, type CloverItem, type MenuAddOn, type MenuScreen, type State, type Stock, type StockDish } from "./api";
+import { fetchMenu, menuAct, SignedOut, type CloverItem, type MenuAddOn, type MenuScreen, type MenuUpgrade, type State, type Stock, type StockDish } from "./api";
 import type { Run } from "./KitchenApp";
 import { CloverCard, CloverSearch } from "./MenuClover";
-import { AddOnEditor, DishEditor, DressingEditor } from "./MenuEditors";
+import { AddOnEditor, DishEditor, DressingEditor, UpgradeEditor } from "./MenuEditors";
 import { ADD_ONS, DRESSINGS, addOnStatus, cloverStatus, isHidden, keyOf, looksLikeAddOn, pagesOf, problemOf, statusOf, STOCK, usable, type Act, type Editing, type Row, type Say, type Status } from "./menu-model";
 import { Btn, Card, fieldClass, useWide } from "./ui";
 
@@ -45,6 +45,8 @@ function whereOf(r: Row) {
 }
 
 type AddOnRow = { a: MenuAddOn; st: Status; problem: string; dishes: number };
+/** A side to trade up to (the Caesar salad in place of the house salad), listed with the add-ons */
+type UpgradeRow = { u: MenuUpgrade; st: Status; problem: string };
 
 /** special: the Tonight's special card, given what it needs from the menu once that's loaded */
 export default function MenuManager({ state, run, busy, token, onSignedOut, onChanged, say, special }: {
@@ -138,6 +140,10 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
     const st = addOnStatus(a, status, byRef);
     return { a, st, problem: !a.builtIn && st.kind === "none" ? "Not in Clover anymore" : problemOf([st]), dishes: new Set(a.dishes.filter((id) => dishIds.has(id))).size };
   });
+  const upgradeRows: UpgradeRow[] = (data.upgrades ?? []).map((u) => {
+    const st = status.get(u.slot) ?? { kind: "none" as const };
+    return { u, st, problem: u.off ? "" : problemOf([st]) };
+  });
 
   // What's listed: the section chosen, then sold out / needs a look, then the name typed
   const showAddOns = sec === "all" || sec === ADD_ONS;
@@ -149,8 +155,8 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const needsLook = (r: Row) => !!r.problem || isHidden(r);
   function match(text: string) { return !q.trim() || text.toLowerCase().includes(q.trim().toLowerCase()); }
   const visible = (r: Row) => inSec(r) && match(r.name) && (filter === "all" || (filter === "off" ? isOff(r) : needsLook(r)));
-  const addOnVisible = (x: AddOnRow) => showAddOns && match(x.a.name) && (filter === "all" || (filter === "look" && !!x.problem));
-  const scope = rows.filter(inSec), addOnScope = showAddOns ? addOnRows : [];
+  const addOnVisible = (x: { problem: string }, name: string) => showAddOns && match(name) && (filter === "all" || (filter === "look" && !!x.problem));
+  const scope = rows.filter(inSec), addOnScope = showAddOns ? [...addOnRows, ...upgradeRows] : [];
   const tonight = rows.filter((r) => r.stock?.stock === "tonight");
   const out = rows.filter((r) => r.stock?.stock === "out");
 
@@ -166,14 +172,16 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const editor = (t: Editing, here: boolean) => {
     const props = { target: t, rows, data, byRef, status, act, run, working: working || busy, inline: here, onClose: () => setEditing(null), onOpen: setEditing };
     if (t.kind === "dressings") return <DressingEditor key="dressings" {...props} />;
+    if (t.kind === "upgrade") return <UpgradeEditor key={keyOf(t)} {...props} />;
     return t.kind === "addon" || (t.kind === "new" && t.as === "addon") ? <AddOnEditor key={keyOf(t)} {...props} /> : <DishEditor key={keyOf(t)} {...props} />;
   };
-  const listedAddOns = addOnRows.filter(addOnVisible);
-  const anything = rows.some(visible) || listedAddOns.length > 0 || showDressings;
+  const listedAddOns = addOnRows.filter((x) => addOnVisible(x, x.a.name));
+  const listedUpgrades = upgradeRows.filter((x) => addOnVisible(x, `${x.u.name} upgrade`));
+  const anything = rows.some(visible) || listedAddOns.length > 0 || listedUpgrades.length > 0 || showDressings;
   const chips: [string, string, number][] = [
-    ["all", "All", rows.length + addOnRows.length],
+    ["all", "All", rows.length + addOnRows.length + upgradeRows.length],
     ...data.sections.map((s): [string, string, number] => [s.id, s.title, rows.filter((r) => r.section === s.id).length]),
-    [ADD_ONS, "Add-ons", addOnRows.length],
+    [ADD_ONS, "Add-ons", addOnRows.length + upgradeRows.length],
     [DRESSINGS, "Dressings", dressings.list.length],
   ];
   const offered = dressings.list.filter((d) => !d.off);
@@ -255,12 +263,13 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
           );
         })}
 
-        {showAddOns && (listedAddOns.length > 0 || (filter === "all" && !q.trim())) && (
+        {showAddOns && (listedAddOns.length > 0 || listedUpgrades.length > 0 || (filter === "all" && !q.trim())) && (
           <div className="mt-5" id="add-ons">
             <h3 className="m-0 mb-1 font-sans text-[0.76rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">Add-ons</h3>
-            <p className="m-0 mb-1 text-[0.86rem] leading-snug text-ink-soft">Extras customers can add to a dish when they order online (white sauce, chicken...). Each one's price comes from its Clover item.</p>
+            <p className="m-0 mb-1 text-[0.86rem] leading-snug text-ink-soft">Extras customers can add to a dish when they order online (white sauce, chicken...){upgradeRows.length ? `, and the ${upgradeRows.map((x) => x.u.name).join(" and ")} upgrade in place of the ${upgradeRows[0].u.instead.toLowerCase()}` : ""}. Each one's price comes from its Clover item.</p>
             <ul className="m-0 list-none divide-y divide-ink/10 p-0">
               {listedAddOns.map((x) => <AddOnLine key={x.a.id} x={x} selected={inline && openKey === keyOf({ kind: "addon", id: x.a.id })} onOpen={() => setEditing({ kind: "addon", id: x.a.id })} />)}
+              {listedUpgrades.map((x) => <UpgradeLine key={x.u.id} x={x} selected={inline && openKey === keyOf({ kind: "upgrade", id: x.u.id })} onOpen={() => setEditing({ kind: "upgrade", id: x.u.id })} />)}
             </ul>
             {filter === "all" && !q.trim() && (newAddOn ? (
               <CloverSearch
@@ -420,6 +429,23 @@ function AddOnLine({ x, selected, onOpen }: { x: AddOnRow; selected: boolean; on
           <span className="tabular-nums">{x.st.kind === "ok" ? `+${money(x.st.cp)}` : "No price"}</span>
           {" · "}
           {x.dishes ? `with ${x.dishes} dish${x.dishes === 1 ? "" : "es"}` : <span className="font-semibold text-gold-ink">Not offered with any dish</span>}
+          {x.problem && <> · <span className="text-gold-ink"><IconAlertTriangle size={13} stroke={1.8} className="inline align-[-2px]" aria-hidden="true" /> {x.problem}</span></>}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** A side to trade up to in the list: its price and what it takes the place of, or that it's turned off */
+function UpgradeLine({ x, selected, onOpen }: { x: UpgradeRow; selected: boolean; onOpen: () => void }) {
+  return (
+    <li className={cn("py-3", selected && "-mx-3 rounded-lg bg-gold/15 px-3")}>
+      <button type="button" onClick={onOpen} aria-current={selected || undefined} className="w-full cursor-pointer rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold-ink">
+        <span className="block text-[1rem] leading-snug font-semibold text-ink">{x.u.name} upgrade</span>
+        <span className="mt-0.5 block text-[0.86rem] leading-snug text-ink-soft">
+          <span className="tabular-nums">{x.st.kind === "ok" ? `+${money(x.st.cp)}` : "No price"}</span>
+          {" · "}
+          {x.u.off ? <span className="font-semibold text-gold-ink">Not offered</span> : `in place of the ${x.u.instead.toLowerCase()}`}
           {x.problem && <> · <span className="text-gold-ink"><IconAlertTriangle size={13} stroke={1.8} className="inline align-[-2px]" aria-hidden="true" /> {x.problem}</span></>}
         </span>
       </button>

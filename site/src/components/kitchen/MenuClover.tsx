@@ -20,7 +20,7 @@ export function CloverCard({ data, status, act, working, className }: { data: Me
     <Card
       className={className}
       title="Prices from Clover"
-      hint="Every price on the website comes from Clover: each dish and add-on is linked to its item in Clover (in its editor). Change a price in Clover and the website follows within the hour, or right away with Refresh from Clover. A dish that isn't linked has no price and can't be ordered online."
+      hint="Every price on the website comes from Clover: each dish, add-on and upgrade is linked to its item in Clover (in its editor). Change a price in Clover and the website follows within the hour, or right away with Refresh from Clover. A dish that isn't linked has no price and can't be ordered online."
     >
       {!data.ready && <p className="m-0 mb-3 rounded-lg bg-tomato/10 px-3.5 py-3 text-[0.92rem] text-ink">The Clover merchant ID and API token aren't saved in Cloudflare yet, so the menu can't be read from Clover.</p>}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -51,7 +51,7 @@ function Fact({ n, of, text, warn }: { n: number; of?: number; text: string; war
 
 /**
  * One price and how it lines up with Clover.
- * orderable: a dish (it can't be ordered online without one), or an add-on (it isn't offered without one)
+ * orderable: a dish (it can't be ordered online without one), or an add-on or upgrade (it isn't offered without one)
  */
 export function PriceLine({ st, label, orderable = true, auto }: { st: Status; label?: string; orderable?: boolean; auto?: boolean }) {
   const what = orderable ? "can't be ordered online" : "isn't offered online";
@@ -81,7 +81,7 @@ export function SlotLine({ slot, st, label }: { slot: MenuSlot; st: Status; labe
       </p>
     );
   }
-  return <PriceLine st={st} label={label ?? slot.label} orderable={slot.kind !== "addOn"} auto={slot.link?.auto} />;
+  return <PriceLine st={st} label={label ?? slot.label} orderable={slot.kind === "dish" || slot.kind === "size"} auto={slot.link?.auto} />;
 }
 
 /** Link a price to a Clover item: the best matches first, or search */

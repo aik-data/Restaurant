@@ -203,7 +203,7 @@ export const fetchCustomers = (token: string, q: string, filter: string) =>
 export const fetchCustomer = (token: string, id: number) => call<CustomerDetail>("GET", `kitchen/customer?id=${id}`, undefined, token);
 /* ---------- the website menu and Clover's prices (worker/src/menu.js) ---------- */
 export type CloverItem = { ref: string; kind: "item" | "modifier"; name: string; altName: string; price: number; priceType: string; hidden: boolean; category: string; group: string; gone: boolean };
-export type MenuSlot = { slot: string; kind: "dish" | "size" | "addOn"; dish: string; label: string; names: string[]; link: { ref: string; auto: boolean } | null };
+export type MenuSlot = { slot: string; kind: "dish" | "size" | "addOn" | "upgrade"; dish: string; label: string; names: string[]; link: { ref: string; auto: boolean } | null };
 export type MenuDishEdit = { name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean };
 export type MenuDish = { id: string; section: string; name: string; desc: string; veg: boolean; favorite: boolean; alcohol: boolean; edit: MenuDishEdit | null };
 export type AddedDish = { ref: string; id: string; section: string; name: string; desc: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean };
@@ -214,6 +214,8 @@ export type AddedDish = { ref: string; id: string; section: string; name: string
 export type MenuAddOn = { id: string; name: string; dishes: string[]; builtIn: boolean; slot?: string; ref?: string };
 /** The salad dressings (free, so not in Clover): each offered or not (off), the dishes that come with a choice of one, and the side that does ("House salad") */
 export type MenuDressings = { list: { name: string; off?: boolean }[]; dishes: string[]; side: string };
+/** A side to trade up to (the Caesar in place of the house salad): priced by its link (slot), offered unless off */
+export type MenuUpgrade = { id: string; name: string; instead: string; slot: string; off: boolean };
 export type MenuScreen = {
   ready: boolean;
   sync: { ok: boolean; error: string; at?: string; tried?: string; items?: number; modifiers?: number } | null;
@@ -223,6 +225,7 @@ export type MenuScreen = {
   added: AddedDish[];
   addOns: MenuAddOn[];
   dressings: MenuDressings;
+  upgrades: MenuUpgrade[];
   ignored: string[];
   clover: CloverItem[];
   done?: string;

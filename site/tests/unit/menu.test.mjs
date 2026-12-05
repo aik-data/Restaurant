@@ -111,7 +111,7 @@ test("every price comes from Clover: with no overlay nothing has one; the wordin
   assert.doesNotMatch(dish(bare, "eggplant-parmesan").desc, /Add pasta/);
   const d = withMenu(DATA, CLOVER_PRICES);
   const entrees = d.menu.find((s) => s.id === "entrees");
-  assert.equal(entrees.subtitle, "Served with a house salad or soup · Add chicken $6 or shrimp $8");
+  assert.equal(entrees.subtitle, "Served with a house salad or soup · Upgrade to a Caesar salad +$4 · Add chicken $6 or shrimp $8");
   assert.match(dish(d, "eggplant-parmesan").desc, /mozzarella\. Add pasta \+\$5\.$/);
   assert.equal(dish(d, "bolognese-lasagna").price, 26);
   assert.deepEqual(dish(d, "da-vinci-chianti").prices, [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }]);
@@ -499,7 +499,7 @@ test("the overlay leaves out prices Clover can't give: $0, set at the register, 
     { ref: "item:A", kind: "item", name: "Chicken Marsala", price: 0, priceType: "FIXED", gone: false },
     { ref: "item:B", kind: "item", name: "Caesar", price: 1500, priceType: "VARIABLE", gone: false },
   ];
-  assert.deepEqual(overlayFrom({ links, clover, edits: new Map() }), { v: OVERLAY_VERSION, dishes: {}, addOns: [], added: [], dressings: { names: DATA.pickup.dressings.names, dishes: DATA.pickup.dressings.dishes } });
+  assert.deepEqual(overlayFrom({ links, clover, edits: new Map() }), { v: OVERLAY_VERSION, dishes: {}, addOns: [], added: [], dressings: { names: DATA.pickup.dressings.names, dishes: DATA.pickup.dressings.dishes }, upgrades: [] });
 });
 
 dbTest("salad dressings: the owners change the list and which salads come with a choice; the website follows", async () => {
@@ -555,4 +555,51 @@ dbTest("salad dressings: the owners change the list and which salads come with a
   // Kitchen staff can't change them
   const [sc] = await menuAct(await login("246810"), { action: "dressings", list: [], dishes: [] });
   assert.equal(sc, 403);
+});
+
+dbTest("the Caesar salad upgrade: priced by Clover's Caesar Upgrade item, offered in place of the house salad, turned off and on in the Menu tab", async () => {
+  clover.items.push({ id: "CUP", name: "Caesar Upgrade", price: 400, priceType: "FIXED", categories: { elements: [{ name: "Add On" }] } });
+  const token = await login();
+  // No price until Clover is read, so not offered
+  assert.deepEqual((await status()).menu?.upgrades ?? [], []);
+  await menuAct(token, { action: "sync" });
+  let [code, s] = await call("GET", "/kitchen/menu", null, token);
+  const slot = s.slots.find((x) => x.slot === "upgrade:caesar-salad");
+  assert.deepEqual([slot.kind, slot.link], ["upgrade", { ref: "item:CUP", auto: true }], "linked to its Clover item by name");
+  assert.deepEqual(s.upgrades, [{ id: "caesar-salad", name: "Caesar salad", instead: "House salad", slot: "upgrade:caesar-salad", off: false }]);
+  let live = await status();
+  assert.deepEqual(live.menu.upgrades, [{ id: "caesar-salad", price: 4 }]);
+  const marsala = () => pickupMenu(DATA, live).flatMap((x) => x.items).find((i) => i.id === "chicken-marsala");
+  assert.deepEqual([marsala().sides, marsala().sidePrices], [["House salad", "Caesar salad", "Soup"], { "Caesar salad": 4 }]);
+  assert.equal(withMenu(DATA, live.menu).menu.find((x) => x.id === "entrees").subtitle, "Served with a house salad or soup · Upgrade to a Caesar salad +$4 · Add chicken $7 or shrimp $8");
+
+  // Ordered: $4 more, no dressing to choose (it comes with Caesar dressing), and the kitchen sees it's the upgrade
+  let [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "chicken-marsala", qty: 2, side: "Caesar salad" }] }));
+  assert.equal(oc, 200, JSON.stringify(ob));
+  assert.equal(ob.subtotal, 64, "(28 + 4) x 2");
+  assert.ok(ob.ticket.includes("   Side: Caesar salad (upgrade)") && !ob.ticket.includes("Dressing"), ob.ticket);
+
+  // Kitchen staff can't change it
+  assert.equal((await menuAct(await login("246810"), { action: "upgrade", id: "caesar-salad", on: false }))[0], 403);
+  // Turned off: the house salad or soup, as before
+  [code, s] = await menuAct(token, { action: "upgrade", id: "caesar-salad", on: false });
+  assert.equal(code, 200, JSON.stringify(s));
+  assert.equal(s.done, "Stopped offering the Caesar salad upgrade");
+  assert.equal(s.upgrades[0].off, true);
+  live = await status();
+  assert.deepEqual(live.menu.upgrades, []);
+  assert.deepEqual([marsala().sides, marsala().sidePrices], [["House salad", "Soup"], undefined]);
+  [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "chicken-marsala", qty: 1, side: "Caesar salad" }] }));
+  assert.equal(oc, 400, "not offered now");
+  assert.match(ob.error, /Please choose house salad or soup with Chicken Marsala/);
+  // And back on
+  [code, s] = await menuAct(token, { action: "upgrade", id: "caesar-salad", on: true });
+  assert.equal(s.done, "Offering the Caesar salad upgrade in place of the house salad");
+  assert.deepEqual((await status()).menu.upgrades, [{ id: "caesar-salad", price: 4 }]);
+  assert.equal((await menuAct(token, { action: "upgrade", id: "nope", on: false }))[0], 400);
+
+  // Gone from Clover: no price, so not offered
+  clover.items = clover.items.filter((x) => x.id !== "CUP");
+  await menuAct(token, { action: "sync" });
+  assert.deepEqual((await status()).menu.upgrades, []);
 });

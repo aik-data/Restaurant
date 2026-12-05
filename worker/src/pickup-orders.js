@@ -19,7 +19,7 @@
  * half an hour, and cancelling a paid order in the kitchen app refunds it.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { pickupSlots, pickupTotals, toMinutes, timeLabel, optionsText } from "../../site/src/lib/pickup.js";
+import { pickupSlots, pickupTotals, toMinutes, timeLabel, optionsText, sideText } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
 import {
   insertOrder, getOrder, hasDatabase, database, recentSends, recordSend, setOrderEmails, setOrderFields,
@@ -51,7 +51,7 @@ export function ticketLines(order, { prices = true } = {}) {
   for (const l of order.items) {
     out.push(prices ? pad(`${l.qty}  ${l.name}`.slice(0, WIDTH - 9), money(l.amount)) : `${l.qty}  ${l.name}`.slice(0, WIDTH));
     // The side, dressing and extras, indented under the dish
-    if (l.side) out.push(`   Side: ${l.side}`.slice(0, WIDTH));
+    if (l.side) out.push(`   Side: ${sideText(l)}`.slice(0, WIDTH));
     if (l.dressing) out.push(`   Dressing: ${l.dressing}`.slice(0, WIDTH));
     for (const a of l.addOns || []) out.push(`   + ${a.name}`.slice(0, WIDTH));
   }

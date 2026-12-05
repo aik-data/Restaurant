@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERFETTO as D } from "../../src/lib/menu-data.js";
 import { PRICED } from "../clover-prices.mjs";
-import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, daysText, needsDressing, dressingText } from "../../src/lib/pickup.js";
+import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, daysText, needsDressing, dressingText, sideText, sidesWords } from "../../src/lib/pickup.js";
 import { withMenu } from "../../src/lib/menu-live.js";
 import { CLOVER_PRICES } from "../clover-prices.mjs";
 
@@ -115,13 +115,13 @@ test("totals: a tip that rounds to nothing says No tip", () => {
 
 test("entrées and pasta: salad or soup is required, chicken and shrimp add to the price", () => {
   const dish = pickupMenu(D, PRICED).flatMap((s) => s.items).find((i) => i.id === "chicken-marsala");
-  assert.deepEqual(dish.sides, ["House salad", "Soup"]);
+  assert.deepEqual(dish.sides, ["House salad", "Caesar salad", "Soup"]);
   assert.deepEqual(dish.addOns.map((a) => [a.id, a.price]), [["chicken", 6], ["shrimp", 8]]);
   assert.equal(pickupMenu(D, PRICED).flatMap((s) => s.items).find((i) => i.id === "caesar-salad").sides, undefined, "salads don't come with a side");
   assert.deepEqual(pickupMenu(D, PRICED).flatMap((s) => s.items).find((i) => i.id === "eggplant-parmesan").addOns.map((a) => a.id), ["chicken", "shrimp", "pasta"], "a dish's own extras come after the section's");
 
-  assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1 }], null).problems[0], /Please choose house salad or soup with Chicken Marsala/);
-  assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "Fries" }], null).problems[0], /house salad or soup/);
+  assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1 }], null).problems[0], /Please choose house salad, Caesar salad or soup with Chicken Marsala/);
+  assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "Fries" }], null).problems[0], /house salad, Caesar salad or soup/);
   assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["lobster"] }], null).problems[0], /extras you chose for Chicken Marsala/);
   assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: "chicken" }], null).problems[0], /extras/);
   assert.match(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "Soup", addOns: ["pasta"] }], null).problems[0], /extras/, "pasta is only for the eggplant");
@@ -268,4 +268,39 @@ test("online ordering open or closed, in words: when it opens and the last time 
   assert.equal(s.detail, "Opens again Friday, January 1 for pickup from 4:30 PM.", "a long holiday gives the date");
   s = st("2026-12-24T11:00", { closures: [{ start: "2026-12-24", type: "hours", open: "12:00", close: "15:00" }] });
   assert.equal(s.detail, "Order ahead now for pickup from 12:00 PM today. Taking orders until 2:00 PM.", "special hours");
+});
+
+test("the Caesar salad upgrade: in place of the house salad for $4 more, with its own dressing", () => {
+  const items = (live) => pickupMenu(D, live).flatMap((s) => s.items);
+  const marsala = items(PRICED).find((i) => i.id === "chicken-marsala");
+  assert.deepEqual([marsala.sides, marsala.sidePrices], [["House salad", "Caesar salad", "Soup"], { "Caesar salad": 4 }]);
+  assert.equal(sidesWords(marsala), "house salad, Caesar salad or soup");
+  assert.equal(items(PRICED).find((i) => i.id === "fettuccine-alfredo").sidePrices["Caesar salad"], 4, "pasta too");
+  assert.equal(items(PRICED).find((i) => i.id === "caesar-salad").sidePrices, undefined, "not the salads");
+  assert.equal(needsDressing(marsala, "Caesar salad"), false, "it comes with Caesar dressing");
+  assert.equal(needsDressing(marsala, "House salad"), true);
+
+  const r = pickupTotals(D, PRICED, [
+    { id: "chicken-marsala", qty: 2, side: "Caesar salad", addOns: ["chicken"] },
+    { id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Ranch" },
+  ], null);
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.subtotal, 2 * (27 + 4 + 6) + 27);
+  assert.deepEqual([r.lines[0].price, r.lines[0].sidePrice, r.lines[0].dressing], [37, 4, undefined]);
+  assert.equal(r.lines[1].sidePrice, undefined, "the house salad costs nothing more");
+  assert.equal(optionsText(r.lines[0]), "Caesar salad (upgrade) · add chicken");
+  assert.equal(optionsText(r.lines[1]), "House salad · Ranch dressing");
+  assert.equal(sideText({ side: "Soup" }), "Soup");
+  assert.equal(pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 1, side: "Caesar salad", dressing: "Ranch" }], null).lines[0].dressing, undefined, "a dressing sent with it is dropped");
+
+  // No price from Clover (or turned off in the Menu tab): not offered
+  const off = { menu: { ...PRICED.menu, upgrades: [] } };
+  assert.deepEqual(items(off).find((i) => i.id === "chicken-marsala").sides, ["House salad", "Soup"]);
+  assert.match(pickupTotals(D, off, [{ id: "chicken-marsala", qty: 1, side: "Caesar salad" }], null).problems[0], /Please choose house salad or soup with Chicken Marsala/);
+  // Said under the sections that come with a side
+  const sub = (id) => withMenu(D, PRICED.menu).menu.find((s) => s.id === id).subtitle;
+  assert.match(sub("entrees"), /Served with a house salad or soup · Upgrade to a Caesar salad \+\$4/);
+  assert.match(sub("pasta"), /Upgrade to a Caesar salad \+\$4/);
+  assert.doesNotMatch(sub("salads") || "", /Upgrade/);
+  assert.doesNotMatch(withMenu(D, off.menu).menu.find((s) => s.id === "entrees").subtitle, /Upgrade/);
 });
