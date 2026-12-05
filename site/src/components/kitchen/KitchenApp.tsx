@@ -38,7 +38,8 @@ const TABS = [
   { id: "reservations", label: "Reservations", short: "Tables", Icon: IconCalendarUser, kitchen: true },
   { id: "history", label: "Sales", Icon: IconChartBar, kitchen: false },
   { id: "catering", label: "Catering", Icon: IconConfetti, kitchen: true },
-  // Clocking in and out (everyone); the owners' employees, PINs and pay-period hours
+  // Clocking in and out, and each employee's own hours (the kitchen view only); the owners'
+  // employees, PINs, rates and pay-period hours
   { id: "timesheet", label: "Timesheet", Icon: IconClockHour4, kitchen: true },
   { id: "employees", label: "Employees", Icon: IconUsers, kitchen: false },
   { id: "menu", label: "Menu", Icon: IconToolsKitchen2, kitchen: false },
@@ -51,7 +52,11 @@ type Toast = { kind: "ok" | "err" | "new"; text: string; n: number } | null;
 type Unlock = Pass & { expires: number };
 const REFRESH_MS = 20_000;
 const IDLE_LOCK_MS = 10 * 60_000;
-const tabsFor = (owner: boolean) => TABS.filter((t) => owner || t.kitchen);
+// Only in the kitchen view: employees clock in and out on the kitchen tablet, not in the owner view
+const KITCHEN_ONLY: readonly string[] = ["timesheet"];
+const tabsFor = (owner: boolean) => TABS.filter((t) => (owner ? !KITCHEN_ONLY.includes(t.id) : t.kitchen));
+/** The tab to show: a kitchen-only one becomes the owners' Employees tab once the owner view opens */
+const shownTab = (tab: Tab, owner: boolean): Tab => (owner && KITCHEN_ONLY.includes(tab) ? "employees" : tab);
 
 export type Run = (action: Record<string, unknown>) => Promise<boolean>;
 
@@ -182,7 +187,7 @@ export default function KitchenApp() {
       if (e.data?.type === "refresh") refresh(token);
       if (e.data?.type === "open") {
         const h = String(e.data.url || "").split("#")[1];
-        if (h && TABS.some((t) => t.id === h && (t.kitchen || owner))) setTab(h as Tab);
+        if (h && tabsFor(owner).some((t) => t.id === h)) setTab(h as Tab);
         refresh(token);
       }
     };
@@ -266,9 +271,10 @@ export default function KitchenApp() {
   if (!ready) return null;
   if (!pass || !active) return <SignIn onIn={(p) => { setPass(p); setPassState(p); setTab("tonight"); }} toast={toast} />;
   const tabs = tabsFor(owner);
+  const view = shownTab(tab, owner);
   // Narrow tabs stay one readable column on tablets; on a computer every tab has room for two columns
-  const wide = tab === "tonight" || tab === "catering" || tab === "history" || tab === "reservations" || tab === "employees";
-  const title = TABS.find((t) => t.id === tab)?.label ?? "";
+  const wide = view === "tonight" || view === "catering" || view === "history" || view === "reservations" || view === "employees";
+  const title = TABS.find((t) => t.id === view)?.label ?? "";
 
   const badges: Partial<Record<Tab, number>> = {
     tonight: state ? state.orders.filter((o) => o.status === "new").length : 0,
@@ -315,25 +321,25 @@ export default function KitchenApp() {
       <main className={cn("mx-auto px-4 pt-4 md:px-6 lg:px-8 lg:pt-6 xl:max-w-[1360px]", !wide && "max-w-[720px] md:max-w-[768px] lg:max-w-[784px]")}>
         {!state || (state.role === "owner") !== owner ? (
           <p className="mt-16 text-center text-ink-soft">{offline ? "Waiting for the connection…" : "Loading tonight…"}</p>
-        ) : tab === "tonight" ? (
-          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} onSignOut={() => signOut()} />
-        ) : tab === "reservations" ? (
+        ) : view === "tonight" ? (
+          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} onSignOut={() => signOut()} say={say} onChanged={() => refresh(token)} />
+        ) : view === "reservations" ? (
           <ReservationsTab token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)} />
-        ) : tab === "timesheet" ? (
-          <TimesheetTab token={token} owner={owner} onSignedOut={signedOutOwner} onEmployees={owner ? () => go("employees") : undefined} />
+        ) : view === "timesheet" ? (
+          <TimesheetTab token={token} onSignedOut={signedOutOwner} />
         ) : !owner ? (
           <CateringTab state={state} run={run} busy={busy} />
-        ) : tab === "employees" ? (
+        ) : view === "employees" ? (
           <EmployeesTab token={token} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)} />
-        ) : tab === "history" ? (
+        ) : view === "history" ? (
           <HistoryTab token={token} today={state.today} onSignedOut={signedOutOwner} />
-        ) : tab === "catering" ? (
+        ) : view === "catering" ? (
           <CateringTab state={state} run={run} busy={busy} />
-        ) : tab === "menu" ? (
+        ) : view === "menu" ? (
           <MenuTab state={state} run={run} busy={busy} token={token} onSignedOut={signedOutOwner} onMenuChanged={() => refresh(token)} say={say} />
-        ) : tab === "hours" ? (
+        ) : view === "hours" ? (
           <HoursTab state={state} run={run} busy={busy} />
-        ) : tab === "promos" ? (
+        ) : view === "promos" ? (
           <PromosTab token={token} today={state.today} openDays={state.schedule.days} run={run} busy={busy} onSignedOut={signedOutOwner} />
         ) : (
           <WebsiteTab state={state} run={run} busy={busy} who={active.name} unlocked={!!unlock} onSignOut={() => (unlock ? lock() : signOut())} token={token} onSignedOut={signedOutOwner} />
@@ -350,10 +356,10 @@ export default function KitchenApp() {
               <button
                 type="button"
                 onClick={() => go(id)}
-                aria-current={tab === id ? "page" : undefined}
+                aria-current={view === id ? "page" : undefined}
                 className="relative flex h-[68px] w-full cursor-pointer flex-col items-center justify-center gap-1 text-[0.72rem] font-medium tracking-[-0.01em] text-ink-soft aria-[current=page]:text-ink lg:h-12 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-xl lg:px-4 lg:text-[0.98rem] lg:tracking-normal lg:hover:bg-paper lg:hover:text-ink lg:aria-[current=page]:bg-ink lg:aria-[current=page]:text-cream"
               >
-                <Icon size={23} stroke={tab === id ? 2 : 1.5} aria-hidden="true" className="shrink-0 lg:size-[21px]" />
+                <Icon size={23} stroke={view === id ? 2 : 1.5} aria-hidden="true" className="shrink-0 lg:size-[21px]" />
                 {"short" in t ? <><span className="lg:hidden">{t.short}</span><span className="max-lg:sr-only"><span className="lg:hidden"> </span>{label}</span></> : label}
                 {(badges[id] ?? 0) > 0 && (
                   <span className="absolute top-2 left-1/2 ml-1.5 grid min-w-5 place-items-center rounded-full bg-tomato px-1.5 text-[0.7rem] leading-5 font-bold text-white lg:static lg:ml-auto" aria-label={`${badges[id]} ${id === "employees" ? "to fix" : "new"}`}>{badges[id]}</span>

@@ -10,7 +10,7 @@ import worker from "../../../worker/src/index.js";
 import { timesheetNotes } from "../../../worker/src/timesheet.js";
 import {
   payPeriod, periodStart, isPeriodStart, durationText, decimalHours, localInstant, localTime, toMinute, periodReport, periodCsv,
-  isPin, easyPin, makePin, dayLabel, csvName,
+  isPin, easyPin, makePin, dayLabel, csvName, rateCents, dollars, money, payFor,
 } from "../../src/lib/timesheet.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
@@ -161,6 +161,48 @@ nodeTest("the spreadsheet quotes what needs quoting and never starts a cell with
   assert.ok(csv.includes(`"'=HYPERLINK(""x""), Bob",2026-12-01,4:00 PM,5:00 PM,1.00,`), csv);
 });
 
+nodeTest("hourly rates: typed in dollars, kept in cents; pay is the counted hours × the rate", () => {
+  assert.equal(rateCents("18.5"), 1850);
+  assert.equal(rateCents("$18.50"), 1850);
+  assert.equal(rateCents(" 18 "), 1800);
+  assert.equal(rateCents("500"), 50000);
+  assert.equal(rateCents(""), null);
+  assert.equal(rateCents(undefined), null);
+  for (const bad of ["18,50", "abc", "0", "0.00", "500.01", "1000", "18.505", "-5", "18.5.0", "18."]) assert.ok(Number.isNaN(rateCents(bad)), bad);
+  assert.equal(dollars(1850), "18.50");
+  assert.equal(dollars(null), "");
+  assert.equal(money(1800), "$18.00");
+  assert.equal(money(739546), "$7,395.46");
+  assert.equal(payFor(313, 1800), 9390);
+  assert.equal(payFor(1, 1850), 31, "to the nearest cent (30.8¢)");
+
+  const now = new Date(at("2026-12-04", "12:00"));
+  const shifts = [
+    { id: 1, employee_id: 1, date: "2026-12-01", in_at: at("2026-12-01", "16:02"), out_at: at("2026-12-01", "21:15"), source: "clock" }, // 313 min
+    { id: 2, employee_id: 2, date: "2026-12-02", in_at: at("2026-12-02", "16:00"), out_at: at("2026-12-02", "20:30"), source: "clock" }, // 270 min
+    { id: 3, employee_id: 1, date: "2026-12-04", in_at: at("2026-12-04", "10:00"), out_at: null, source: "clock" }, // on the clock: not paid yet
+  ];
+  const people = [{ id: 1, name: "Maria Lopez", active: true }, { id: 2, name: "Luis", active: true }, { id: 3, name: "Ana", active: true }];
+  const r = periodReport(shifts, people, now, { 1: 1800, 3: 2000 });
+  const pay = (name) => { const p = r.people.find((x) => x.name === name); return [p.rate, p.pay]; };
+  assert.deepEqual(pay("Maria Lopez"), [1800, 9390]);
+  assert.deepEqual(pay("Luis"), [null, null]);
+  assert.deepEqual(pay("Ana"), [2000, 0], "a rate but no hours");
+  assert.equal(r.pay, 9390);
+  assert.equal(r.noRate, 1, "Luis worked, with no rate");
+
+  const csv = periodCsv(r).split("\r\n");
+  assert.equal(csv[0], "Employee,Date,Clock in,Clock out,Hours,Rate,Pay,Note");
+  assert.ok(csv.includes("Maria Lopez,2026-12-01,4:02 PM,9:15 PM,5.22,18.00,,"));
+  assert.ok(csv.includes("Maria Lopez,2026-12-04,10:00 AM,,,,,Still on the clock: not counted yet"));
+  assert.ok(csv.includes("Maria Lopez,Total,,,5.22,18.00,93.90,"));
+  assert.ok(csv.includes("Luis,2026-12-02,4:00 PM,8:30 PM,4.50,,,"));
+  assert.ok(csv.includes("Luis,Total,,,4.50,,,No hourly rate"));
+  assert.ok(csv.includes("Everyone,Total,,,9.72,,93.90,Pay leaves out the hours of anyone with no hourly rate"));
+  // With no rates at all, the spreadsheet is as it was
+  assert.equal(periodCsv(periodReport(shifts, people, now)).split("\r\n")[0], "Employee,Date,Clock in,Clock out,Hours,Note");
+});
+
 /* ---------- employees and PINs (the owners) ---------- */
 
 test("the owners add employees with their own 4-digit PIN; kitchen staff can't see PINs", async () => {
@@ -188,6 +230,82 @@ test("the owners add employees with their own 4-digit PIN; kitchen staff can't s
   assert.ok(!JSON.stringify(t).includes("7351"), "no PINs in the Timesheet tab");
   const state = await ok(call("GET", "/kitchen/state", null, staff));
   assert.equal(state.timesheet, undefined, "the owners' badge isn't in the kitchen view");
+});
+
+test("hourly rates: pay in the report and the accountant's email; a raise leaves earlier pay periods alone", async () => {
+  const owner = await login();
+  const staff = await login(STAFF);
+  let s = await ok(emp(owner, { action: "employee.add", name: "Maria Lopez", pin: "4821", rate: "18" }));
+  assert.equal(s.done, "Added Maria Lopez to the timesheet at $18.00 an hour");
+  await ok(emp(owner, { action: "employee.add", name: "Luis", pin: "7351" })); // no rate
+  for (const bad of ["18,50", "abc", "0", "501"]) {
+    await refused(emp(owner, { action: "employee.add", name: "Ana", pin: "2468", rate: bad }), /Type the hourly rate in dollars, like 18\.50 \(up to \$500\)/);
+  }
+  const id = s.employees.find((e) => e.name === "Maria Lopez").id;
+  const mine = (x) => x.employees.find((e) => e.id === id);
+  assert.deepEqual([mine(s).rate, mine(s).rateEarlier], [1800, false]);
+  assert.equal((await screen(owner)).employees.find((e) => e.name === "Luis").rate, null);
+
+  // Changed in the same pay period: a correction, simply replaced
+  s = await ok(emp(owner, { action: "employee.edit", id, rate: "18.50" }));
+  assert.equal(s.done, "Changed Maria Lopez's hourly rate from $18.00 to $18.50");
+  await refused(emp(owner, { action: "employee.edit", id, rate: "$18.50" }), /Nothing to change/);
+
+  // Maria 4:02 to 9:15 PM (5 h 13 min), Luis 4:00 to 8:30 PM (no rate)
+  setNow("2026-12-01", "16:02"); await ok(clock(staff, "in", "4821"));
+  setNow("2026-12-01", "21:15"); await ok(clock(staff, "out", "4821"));
+  setNow("2026-12-02", "16:00"); await ok(clock(staff, "in", "7351"));
+  setNow("2026-12-02", "20:30"); await ok(clock(staff, "out", "7351"));
+  s = await screen(owner, "2026-12-01");
+  assert.deepEqual([person(s, "Maria Lopez").rate, person(s, "Maria Lopez").pay], [1850, 9651], "313 min × $18.50 = $96.508");
+  assert.deepEqual([person(s, "Luis").rate, person(s, "Luis").pay], [null, null]);
+  assert.deepEqual([s.report.pay, s.report.noRate], [9651, 1]);
+
+  // The accountant's email: each rate and pay, the total, and who has no rate
+  await ok(emp(owner, { action: "accountant", email: "books@example.com" }));
+  sent = [];
+  await ok(emp(owner, { action: "email", period: "2026-12-01" }));
+  const m = sent[0];
+  assert.match(m.html, /<th[^>]*>Rate<\/th><th[^>]*>Pay<\/th>/);
+  assert.match(m.html, /Maria Lopez: 5\.22 hours <span[^>]*>\(5 h 13 min · \$18\.50 an hour · \$96\.51\)/);
+  assert.match(m.text, /Maria Lopez: 5\.22 hours \(1 day\) × \$18\.50 = \$96\.51/);
+  assert.match(m.text, /Luis: 4\.50 hours \(1 day\)\n/);
+  assert.match(m.text, /Total: 9\.72 hours · \$96\.51 pay/);
+  assert.match(m.text, /No hourly rate for Luis, so the pay total leaves out those hours\./);
+  const csv = Buffer.from(m.attachments[0].content, "base64").toString("utf8");
+  assert.ok(csv.startsWith("﻿Employee,Date,Clock in,Clock out,Hours,Rate,Pay,Note\r\n"));
+  assert.ok(csv.includes("Maria Lopez,Total,,,5.22,18.50,96.51,"));
+
+  // A new pay period: a raise from it on; Dec 1–15 keeps $18.50 (and its email stays right)
+  setNow("2026-12-16", "10:00");
+  assert.equal(mine(await screen(owner)).rateEarlier, true);
+  await refused(emp(owner, { action: "employee.edit", id, rate: "20" }), /Choose which pay periods the new rate is for/);
+  s = await ok(emp(owner, { action: "employee.edit", id, rate: "20", rateFor: "period" }));
+  assert.equal(s.done, "Changed Maria Lopez's hourly rate from $18.50 to $20.00, starting with Dec 16–31, 2026");
+  assert.deepEqual([mine(s).rate, mine(s).rateEarlier], [2000, false]);
+  let dec = await screen(owner, "2026-12-01");
+  assert.equal(person(dec, "Maria Lopez").pay, 9651, "the earlier pay period keeps its rate");
+  assert.equal(dec.sent.changedSince, false);
+
+  // Or for every pay period, when the old rate was wrong: the email sent before is out of date
+  setNow("2027-01-02", "10:00");
+  await refused(emp(owner, { action: "employee.edit", id, rate: "19", rateFor: "sideways" }), /Choose which pay periods/);
+  s = await ok(emp(owner, { action: "employee.edit", id, rate: "19", rateFor: "all" }));
+  assert.equal(s.done, "Changed Maria Lopez's hourly rate from $20.00 to $19.00, for every pay period");
+  dec = await screen(owner, "2026-12-01");
+  assert.equal(person(dec, "Maria Lopez").pay, 9912, "313 min × $19 = $99.117");
+  assert.equal(dec.sent.changedSince, true);
+
+  // Taking the rate away (set this pay period, so everywhere), along with a new name
+  s = await ok(emp(owner, { action: "employee.edit", id, name: "Maria L.", rate: "" }));
+  assert.equal(s.done, "Renamed Maria Lopez to Maria L. and removed Maria L.'s hourly rate");
+  assert.equal(person(await screen(owner, "2026-12-01"), "Maria L.").pay, null);
+  assert.equal(mine(s).rate, null);
+
+  // Kitchen staff never see rates or change them
+  const t = await ok(call("GET", "/kitchen/timesheet", null, staff));
+  assert.ok(!/rate|pay/i.test(JSON.stringify(t)), JSON.stringify(t));
+  await refused(emp(staff, { action: "employee.edit", id, rate: "30" }), /Only the owners/, 403);
 });
 
 /* ---------- clocking in and out ---------- */
@@ -223,6 +341,63 @@ test("clock in and out with a PIN, kept to the minute", async () => {
   // The owners can clock in from their phones too
   setNow("2026-12-02", "16:00");
   await ok(clock(owner, "in", "7351"));
+});
+
+test("my hours: with their PIN, an employee sees their own shifts for this pay period and the last, and no pay", async () => {
+  const owner = await login();
+  const staff = await login(STAFF, "Kitchen tablet");
+  await team(owner);
+  const maria = (await screen(owner)).employees.find((e) => e.name === "Maria Lopez");
+  await ok(emp(owner, { action: "employee.edit", id: maria.id, name: "Maria Lopez", pin: "4821", rate: "18.50" }));
+  const hours = (pin, ip) => call("POST", "/kitchen/timesheet/hours", { pin }, staff, ip);
+
+  // Last pay period (Nov 16–30): one shift, and one she forgot to clock out of
+  setNow("2026-11-20", "16:00");
+  await ok(clock(staff, "in", "4821"));
+  setNow("2026-11-20", "21:00");
+  await ok(clock(staff, "out", "4821"));
+  setNow("2026-11-25", "16:00");
+  await ok(clock(staff, "in", "4821"));
+  // This one (Dec 1–15): a shift, and on the clock right now; Luis's hours aren't hers
+  setNow("2026-12-01", "16:02");
+  await ok(clock(staff, "in", "4821"));
+  await ok(clock(staff, "in", "7351"));
+  setNow("2026-12-01", "21:15");
+  await ok(clock(staff, "out", "4821"));
+  setNow("2026-12-02", "16:00");
+  await ok(clock(staff, "in", "4821"));
+  setNow("2026-12-02", "17:30");
+
+  const h = await ok(hours("4821"));
+  assert.equal(h.name, "Maria Lopez");
+  const [now, before] = h.periods;
+  assert.deepEqual([now.label, now.current, now.minutes, now.missing], ["Dec 1–15, 2026", true, 313, 0]);
+  assert.deepEqual(now.days.map((d) => [d.date, d.minutes, d.shifts.map((x) => `${x.inLabel}–${x.outLabel || x.state}`)]), [
+    ["2026-12-01", 313, ["4:02 PM–9:15 PM"]],
+    ["2026-12-02", 0, ["4:00 PM–now"]],
+  ]);
+  assert.equal(now.days[1].shifts[0].soFar, 90, "on the clock for an hour and a half so far");
+  assert.deepEqual([before.label, before.current, before.minutes, before.missing], ["Nov 16–30, 2026", false, 300, 1]);
+  assert.deepEqual(before.days.map((d) => [d.date, d.shifts[0].state]), [["2026-11-20", ""], ["2026-11-25", "missing"]]);
+  // No pay, rate or PIN in it: only hours
+  const text = JSON.stringify(h);
+  assert.doesNotMatch(text, /"(rate|pay|pin)"|18\.5|1850|4821/);
+  // Luis sees only his
+  const l = await ok(hours("7351"));
+  assert.equal(l.name, "Luis");
+  assert.deepEqual(l.periods[0].days.map((d) => d.date), ["2026-12-01"]);
+  assert.deepEqual(l.periods[1].days, []);
+
+  // A wrong PIN is refused, and counts toward the same limit as clocking in
+  await refused(hours("12"), /Enter your 4-digit PIN/);
+  for (let i = 0; i < 10; i++) await refused(hours("0000", "5.6.7.8"), /That PIN isn't right/);
+  await refused(hours("4821", "5.6.7.8"), /Too many wrong PINs/);
+  await refused(clock(staff, "out", "4821", "5.6.7.8"), /Too many wrong PINs/);
+  // Removed employees can't look
+  await ok(emp(owner, { action: "employee.remove", id: maria.id }));
+  await refused(hours("4821"), /That PIN isn't right/);
+  // Signed-in devices only
+  await refused(call("POST", "/kitchen/timesheet/hours", { pin: "7351" }), null, 401);
 });
 
 test("wrong PINs are counted: too many and that connection waits", async () => {

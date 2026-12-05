@@ -101,8 +101,8 @@ export type State = {
   schedule: { days: number[]; open: string; close: string };
   pickup: { leadMinutes: number };
   soldOutTonight: string[]; // dish ids sold out for tonight (back by themselves tomorrow morning)
-  /** The soups made before (newest first) and tonight's ("" for none yet) */
-  soups?: { list: string[]; tonight: string };
+  /** The soups made before (newest first), tonight's ("" for none yet), and which have a photo ({ name in lower case: version }) */
+  soups?: { list: string[]; tonight: string; photos?: Record<string, string> };
   done?: string; // after a change: what was saved, in words
   ownerPin?: boolean; // owners only: is an owner PIN set, so the staff PIN opens only the kitchen view?
   staffPinChanged?: boolean;
@@ -309,9 +309,15 @@ export type ShiftView = {
   minutes: number; soFar: number; state: "" | "now" | "missing"; source: "clock" | "added"; edited: { by: string; at: string } | null;
 };
 export type ReportDay = { date: string; label: string; minutes: number; running: number; long: boolean; shifts: ShiftView[] };
-export type ReportPerson = { id: number; name: string; active: boolean; minutes: number; days: ReportDay[] };
-export type PeriodReport = { minutes: number; shifts: number; missing: { id: number; employeeId: number; name: string; date: string; inLabel: string }[]; people: ReportPerson[] };
-export type Employee = { id: number; name: string; pin: string; active: boolean; onClock: { since: string; minutes: number } | null };
+/** rate: the hourly rate in this pay period, in cents; pay: the counted hours × it (both null without a rate) */
+export type ReportPerson = { id: number; name: string; active: boolean; minutes: number; rate: number | null; pay: number | null; days: ReportDay[] };
+/** pay: everyone with a rate, in cents; noRate: how many worked with no rate (left out of pay) */
+export type PeriodReport = {
+  minutes: number; shifts: number; pay: number; noRate: number;
+  missing: { id: number; employeeId: number; name: string; date: string; inLabel: string }[]; people: ReportPerson[];
+};
+/** rate: this pay period's hourly rate in cents (null: none); rateEarlier: set in an earlier pay period */
+export type Employee = { id: number; name: string; pin: string; active: boolean; rate: number | null; rateEarlier: boolean; onClock: { since: string; minutes: number } | null };
 export type PayPeriod = { start: string; end: string; label: string; long: string; prev: string; next: string; current: boolean; over: boolean; future: boolean };
 /** The owners' Employees tab: employees and PINs, a pay period's hours, the accountant */
 export type EmployeesScreen = {
@@ -321,7 +327,22 @@ export type EmployeesScreen = {
   sent: { at: string; to: string; by: string; changedSince: boolean } | null;
   done?: string;
 };
+/** My hours: an employee's own shifts, this pay period (current) and the one before; missing: forgotten clock-outs */
+export type MyHours = {
+  name: string;
+  periods: { start: string; end: string; label: string; long: string; current: boolean; minutes: number; missing: number; days: ReportDay[] }[];
+};
 export const fetchClock = (token: string) => call<ClockScreen>("GET", "kitchen/timesheet", undefined, token);
+
+/* ---------- soup photos (worker/src/soup-photos.js) ---------- */
+/** A soup's photo: its address (version: from state.soups.photos), "" if it has none */
+export const soupPhotoUrl = (name: string, version?: string) =>
+  version ? backendUrl(`soup-photo?${new URLSearchParams({ soup: name.trim().toLowerCase(), v: version })}`) : "";
+/** Add or change a soup's photo ("data:image/jpeg;base64,…"), or take it off (null) */
+export const saveSoupPhoto = (token: string, soup: string, photo: string | null) =>
+  call<{ ok: true; done: string }>("POST", "kitchen/soup-photo", { soup, photo }, token);
+/** An employee's own hours with their PIN (a wrong one throws Refused with the server's words) */
+export const fetchMyHours = (token: string, pin: string) => call<MyHours>("POST", "kitchen/timesheet/hours", { pin }, token);
 /** Clock in or out with an employee's PIN (a wrong one throws Refused with the server's words) */
 export const clockPunch = (token: string, kind: "in" | "out", pin: string) => call<ClockScreen>("POST", "kitchen/timesheet", { kind, pin }, token);
 export const fetchEmployees = (token: string, period: string) => call<EmployeesScreen>("GET", `kitchen/employees?${new URLSearchParams({ period })}`, undefined, token);

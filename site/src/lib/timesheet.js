@@ -8,6 +8,8 @@
  *   - A shift's hours count on the day it started (a shift past midnight stays on its first day).
  *   - A shift still open after MAX_OPEN_HOURS is a forgotten clock-out: it isn't counted
  *     until the owners add the clock-out.
+ *   - An employee can have an hourly rate (one per pay period): their pay is the counted hours
+ *     × the rate, to the cent. Overtime isn't worked out here (the accountant does that).
  * Plain JavaScript (no TypeScript) because the Worker imports it too.
  */
 import { addDays, tehachapiNow, timeLabel, toHHMM, toMinutes } from "./pickup.js";
@@ -44,6 +46,31 @@ export const MAX_OPEN_HOURS = 16;
 export const MAX_SHIFT_HOURS = 24;
 /** Days with more hours than this are marked (California counts hours past 8 in a day as overtime) */
 export const LONG_DAY_MINUTES = 8 * 60;
+
+/** The highest hourly rate the owners can enter, in dollars (a guard against a slipped finger) */
+export const MAX_RATE = 500;
+
+/**
+ * An hourly rate as the owners type it, in cents: "18.5" and "$18.50" -> 1850, "18" -> 1800;
+ * "" -> null (no rate); anything else ("18,50", "abc", 0, over MAX_RATE) -> NaN
+ */
+export function rateCents(text) {
+  const s = String(text ?? "").trim().replace(/^\$\s*/, "");
+  if (!s) return null;
+  const m = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(s);
+  if (!m) return NaN;
+  const cents = Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0"));
+  return cents > 0 && cents <= MAX_RATE * 100 ? cents : NaN;
+}
+
+/** Cents as dollars, the way they're typed and put in a spreadsheet: 1850 -> "18.50" ("" for none) */
+export const dollars = (cents) => (cents == null ? "" : (cents / 100).toFixed(2));
+
+/** Cents to show: 1850 -> "$18.50", 739546 -> "$7,395.46" */
+export const money = (cents) => "$" + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** What minutes of work come to at an hourly rate (cents), to the nearest cent */
+export const payFor = (minutes, cents) => Math.round((minutes * cents) / 60);
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -150,16 +177,19 @@ const byName = (a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base
  * else with a shift in it.
  *   shifts: rows from the database ({ id, employee_id, date, in_at, out_at, source, edited_at, edited_by })
  *   employees: [{ id, name, active }]
- * -> { minutes, shifts, missing: [{ id, employeeId, name, date, inLabel }],
- *      people: [{ id, name, active, minutes, days: [{ date, label, minutes, running, long, shifts }] }] }
- * running: the person's hours in the period through that day.
+ *   rates: { [employee id]: hourly rate in cents } in this pay period (no entry or null: no rate)
+ * -> { minutes, shifts, pay, noRate, missing: [{ id, employeeId, name, date, inLabel }],
+ *      people: [{ id, name, active, minutes, rate, pay, days: [{ date, label, minutes, running, long, shifts }] }] }
+ * running: the person's hours in the period through that day. pay: the counted hours × the rate,
+ * in cents (null without a rate); the period's pay adds up everyone with a rate, and noRate counts
+ * the people with hours but no rate (left out of it).
  */
-export function periodReport(shifts, employees, now = new Date()) {
+export function periodReport(shifts, employees, now = new Date(), rates = {}) {
   const people = new Map();
   const person = (id) => {
     if (!people.has(id)) {
       const e = employees.find((x) => x.id === id);
-      people.set(id, { id, name: e ? e.name : "Former employee", active: !!e?.active, minutes: 0, days: [] });
+      people.set(id, { id, name: e ? e.name : "Former employee", active: !!e?.active, minutes: 0, rate: null, pay: null, days: [] });
     }
     return people.get(id);
   };
@@ -180,6 +210,7 @@ export function periodReport(shifts, employees, now = new Date()) {
     day.minutes += v.minutes;
     if (v.state === "missing") missing.push({ id: v.id, employeeId: p.id, name: p.name, date: s.date, inLabel: v.inLabel });
   }
+  let pay = 0, noRate = 0;
   for (const p of people.values()) {
     p.days.sort((a, b) => a.date.localeCompare(b.date));
     for (const d of p.days) {
@@ -188,8 +219,12 @@ export function periodReport(shifts, employees, now = new Date()) {
       d.long = d.minutes > LONG_DAY_MINUTES;
     }
     total += p.minutes;
+    p.rate = rates[p.id] ?? null;
+    p.pay = p.rate == null ? null : payFor(p.minutes, p.rate);
+    if (p.pay != null) pay += p.pay;
+    else if (p.minutes) noRate++;
   }
-  return { minutes: total, shifts: count, missing, people: [...people.values()].sort(byName) };
+  return { minutes: total, shifts: count, pay, noRate, missing, people: [...people.values()].sort(byName) };
 }
 
 /** What the spreadsheet and the email say about a shift ("" for a plain clocked shift) */
@@ -207,20 +242,28 @@ function csvCell(value) {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-/** The pay period as a spreadsheet (CSV): a row per shift, then each person's total, then everyone's */
+/**
+ * The pay period as a spreadsheet (CSV): a row per shift, then each person's total, then everyone's.
+ * Once anyone in it has an hourly rate, Rate and Pay columns too: the rate on each counted shift,
+ * the pay on the totals.
+ */
 export function periodCsv(report) {
-  const rows = [["Employee", "Date", "Clock in", "Clock out", "Hours", "Note"]];
-  for (const p of report.people) {
-    if (!p.days.length) continue;
+  const listed = report.people.filter((p) => p.days.length);
+  const rated = listed.some((p) => p.rate != null);
+  // [employee, date, in, out, hours, note], with the rate and pay before the note when there are rates
+  const row = (cells, rate = "", pay = "") => (rated ? [...cells.slice(0, 5), rate, pay, cells[5]] : cells);
+  const rows = [row(["Employee", "Date", "Clock in", "Clock out", "Hours", "Note"], "Rate", "Pay")];
+  for (const p of listed) {
     for (const d of p.days) {
       for (const s of d.shifts) {
         const out = s.state ? "" : s.outLabel + (s.nextDay ? " (next day)" : "");
-        rows.push([p.name, d.date, s.inLabel, out, s.state ? "" : decimalHours(s.minutes), shiftNote(s)]);
+        rows.push(row([p.name, d.date, s.inLabel, out, s.state ? "" : decimalHours(s.minutes), shiftNote(s)], s.state ? "" : dollars(p.rate)));
       }
     }
-    rows.push([p.name, "Total", "", "", decimalHours(p.minutes), ""]);
+    rows.push(row([p.name, "Total", "", "", decimalHours(p.minutes), rated && p.rate == null ? "No hourly rate" : ""], dollars(p.rate), dollars(p.pay)));
   }
-  rows.push(["Everyone", "Total", "", "", decimalHours(report.minutes), ""]);
+  const left = rated && report.noRate ? "Pay leaves out the hours of anyone with no hourly rate" : "";
+  rows.push(row(["Everyone", "Total", "", "", decimalHours(report.minutes), left], "", dollars(report.pay)));
   return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 

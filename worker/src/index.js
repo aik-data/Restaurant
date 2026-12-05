@@ -54,6 +54,7 @@ import { readAhead } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { handlePayLink } from "./paylinks.js";
 import { handleReservations, remindReservations } from "./reservations.js";
+import { serveSoupPhoto } from "./soup-photos.js";
 
 const MAX_BODY = 20000;
 // Catering and event requests from one connection in an hour (each sends two emails)
@@ -465,6 +466,11 @@ export default {
     if (path === "/list/unsubscribe") return handlePromos(request, env, origin, path);
     // Clover's payment notices come from Clover's servers; the signature and a check with Clover are the permission
     if (path === "/clover/webhook") return handleCloverWebhook(request, env, ctx);
+    // A soup's photo for the kitchen app (an <img> sends no Origin or sign-in; soup-photos.js)
+    if (path === "/soup-photo") {
+      if (request.method !== "GET") return respond(405, { error: "Method not allowed" }, origin);
+      return serveSoupPhoto(env, new URL(request.url));
+    }
     if (!origin) return respond(403, { error: "Not allowed." }, "");
     const promos = await handlePromos(request, env, origin, path);
     if (promos) return promos;

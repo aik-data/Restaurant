@@ -40,6 +40,18 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("Taking online orders")).toBeVisible();
   await check();
+  // The soup card with a soup on its list: its tile, tonight's photo shortcut, and Edit the list
+  const soup = page.locator("section").filter({ has: page.getByRole("heading", { name: "Soup of the day" }) });
+  await soup.getByLabel("New soup").fill("Minestrone");
+  await soup.getByRole("button", { name: "Set", exact: true }).click();
+  await expect(soup.getByRole("button", { name: "Add a photo of Minestrone" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Set tonight's soup" })).toBeVisible();
+  await page.waitForTimeout(400); // the note has faded in
+  await check();
+  await soup.getByRole("button", { name: "Edit the list" }).click();
+  await expect(soup.getByRole("button", { name: "Add photo of Minestrone" })).toBeVisible();
+  await check();
+  await soup.getByRole("button", { name: "Done", exact: true }).click();
   await nav("Catering").click();
   await page.waitForTimeout(300);
   await check();
@@ -66,14 +78,17 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: /Reservations/ }).click();
   await expect(page.getByRole("switch", { name: /Guests can book/ })).toBeVisible();
   await check();
-  // Employees: adding one; then the Timesheet tab, its keypad and a clock-in; then the hours
+  // Employees: adding one (with an hourly rate); then, locked, the kitchen's Timesheet tab, its
+  // keypad, a clock-in and My hours; then unlocked again, the hours and pay
   await nav("Employees").click();
   await page.getByRole("button", { name: "Add an employee" }).click();
   await page.locator("#emp-name").fill("Maria Lopez");
   await page.locator("#emp-pin").fill("4821");
+  await page.locator("#emp-rate").fill("18.50");
   await check();
   await page.getByRole("dialog").getByRole("button", { name: "Add employee" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
   await nav("Timesheet").click();
   await page.getByRole("button", { name: "Clock in" }).click();
   await expect(page.getByRole("dialog", { name: "Clock in" })).toBeVisible();
@@ -84,8 +99,17 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByText("since 3:00 PM")).toBeVisible();
   await check();
+  await page.getByRole("button", { name: "My hours" }).click();
+  await page.keyboard.type("4821");
+  await expect(page.getByRole("dialog", { name: "Maria Lopez's hours" })).toContainText("on the clock");
+  await check();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Owner" }).click();
+  await page.getByRole("dialog").getByLabel("Your name").fill("Mom");
+  await page.getByLabel("Owner PIN").fill("975310");
+  await page.getByRole("button", { name: "Unlock" }).click();
   await nav("Employees").click();
-  await expect(page.getByRole("region", { name: "Maria Lopez" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Maria Lopez" })).toContainText("$18.50 an hour");
   await check();
   await page.getByRole("region", { name: "Maria Lopez" }).getByRole("button", { name: /Change Maria Lopez's shift/ }).click();
   await expect(page.getByRole("dialog", { name: "Maria Lopez's shift" })).toBeVisible();

@@ -36,6 +36,8 @@
  *                                              limits: 409 { error, over } unless override: true
  *   GET  /kitchen/timesheet                 -> who's on the clock (both views; timesheet.js)
  *   POST /kitchen/timesheet { kind, pin }   -> an employee clocks in or out with their own PIN
+ *   POST /kitchen/timesheet/hours { pin }   -> an employee's own shifts, this pay period and the last
+ *   POST /kitchen/soup-photo { soup, photo } -> add, change or take off a soup's photo (both views; soup-photos.js)
  *   GET  /kitchen/employees?period          -> employees, their PINs and a pay period's hours (owner)
  *   POST /kitchen/employees { action, ... } -> add, change or remove employees and shifts; the
  *                                              accountant's email; email a pay period to them (owner)
@@ -60,7 +62,8 @@ import { addOnList, menuScreen, menuChange } from "./menu.js";
 import { salesReport } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
-import { clockScreen, employeeAction, employeesScreen, missingClockOuts, punch } from "./timesheet.js";
+import { clockScreen, employeeAction, employeesScreen, missingClockOuts, myHours, punch } from "./timesheet.js";
+import { pruneSoupPhotos, soupKey, soupPhotoAction, soupPhotoVersions } from "./soup-photos.js";
 
 const PASS_DAYS = 180;
 const UNLOCK_MINUTES = 60;
@@ -193,8 +196,8 @@ async function state(env, { who, role }) {
     slots,
     rush: await rush(env, settings, now, live, slots, orders),
     soldOutTonight: tonightSoldOut(settings, live.date),
-    // Tonight's soup and the soups saved to pick from
-    soups: soupsFrom(settings, live.date),
+    // Tonight's soup, the soups saved to pick from, and which have a photo ({ soup in lower case: version })
+    soups: { ...soupsFrom(settings, live.date), photos: await soupPhotoVersions(env) },
     schedule: DATA.info.schedule,
     pickup: { leadMinutes: DATA.pickup.leadMinutes },
     // Online reservations on or off, tonight's, and big-party requests waiting (the tab's badge)
@@ -338,7 +341,9 @@ async function apply(env, { who, role }, a, today) {
       const { list } = soupsFrom(s, today);
       const same = list.find((x) => x.toLowerCase() === name.toLowerCase());
       const kept = same || name;
-      await setSetting(env, "soups", { list: [kept, ...list.filter((x) => x !== same)].slice(0, MAX_SOUPS), today: { date: today, name: kept } });
+      const next = [kept, ...list.filter((x) => x !== same)].slice(0, MAX_SOUPS);
+      await setSetting(env, "soups", { list: next, today: { date: today, name: kept } });
+      if (next.length < list.length + (same ? 0 : 1)) await pruneSoupPhotos(env, next); // the oldest dropped off the list
       return log(`Set tonight's soup: ${kept}`);
     }
     case "soup.clear": {
@@ -350,7 +355,10 @@ async function apply(env, { who, role }, a, today) {
       const name = String(a.name || "");
       const { list, tonight } = soupsFrom(s, today);
       if (!list.includes(name)) refuse("That soup isn't on the list.");
-      await setSetting(env, "soups", { list: list.filter((x) => x !== name), today: tonight ? s.soups.today : null });
+      const next = list.filter((x) => x !== name);
+      await setSetting(env, "soups", { list: next, today: tonight ? s.soups.today : null });
+      // Its photo goes too (unless another soup on the list has the same name in other letters)
+      if (!next.some((x) => soupKey(x) === soupKey(name))) await pruneSoupPhotos(env, next);
       return log(`Took ${name} off the soup list`);
     }
     case "notice": {
@@ -678,6 +686,27 @@ export async function handleKitchen(request, env, origin, path, ctx) {
         throw err;
       }
       return respond(200, { ...(await clockScreen(env, now)), done }, origin);
+    }
+  }
+  // A soup's photo, from the Soup of the day card (both views; soup-photos.js)
+  if (path === "/kitchen/soup-photo" && request.method === "POST") {
+    const body = await readJson(request, 1_000_000);
+    if (!body) return respond(400, { error: "That photo is too big. Try another one." }, origin);
+    try {
+      return respond(200, { ok: true, done: await soupPhotoAction(env, user, body, refuse, nowFor(env)) }, origin);
+    } catch (err) {
+      if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+      throw err;
+    }
+  }
+  if (path === "/kitchen/timesheet/hours" && request.method === "POST") {
+    const body = await readJson(request, 1000);
+    if (!body) return respond(400, { error: "Invalid request." }, origin);
+    try {
+      return respond(200, await myHours(env, body, refuse, nowFor(env), request.headers.get("CF-Connecting-IP") || "unknown"), origin);
+    } catch (err) {
+      if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+      throw err;
     }
   }
   if (path === "/kitchen/employees") {

@@ -15,9 +15,14 @@
  * on the shift), and emailing a pay period to their accountant with a spreadsheet (CSV)
  * attached, copying the restaurant's inbox. Removing an employee keeps their hours and
  * frees their PIN.
+ * Hourly rates: an employee's first rate counts for every pay period. A rate set earlier in
+ * this pay period is simply replaced (a correction). A rate from an earlier pay period
+ * changes either from this pay period on (a raise; the pay periods before keep the old
+ * rate) or for every pay period (it was wrong): the owners choose.
  *
  *   GET  /kitchen/timesheet                 -> who's on the clock (both views)
  *   POST /kitchen/timesheet { kind, pin }   -> clock in ("in") or out ("out")
+ *   POST /kitchen/timesheet/hours { pin }   -> an employee's own hours, this pay period and the last
  *   GET  /kitchen/employees?period          -> employees, PINs and a pay period's hours (owners)
  *   POST /kitchen/employees { action, ... } -> employee.add/edit/remove/restore, shift.add/edit/remove,
  *                                              accountant, email (owners)
@@ -25,8 +30,8 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, tehachapiNow } from "../../site/src/lib/pickup.js";
 import {
-  MAX_OPEN_HOURS, csvName, dayLabel, decimalHours, durationText, isPin, localInstant, localTime, makePin,
-  minutesBetween, payPeriod, periodCsv, periodReport, shiftNote, toMinute,
+  MAX_OPEN_HOURS, MAX_RATE, csvName, dayLabel, decimalHours, durationText, isPin, localInstant, localTime, makePin,
+  minutesBetween, money, payPeriod, periodCsv, periodReport, rateCents, shiftNote, toMinute,
 } from "../../site/src/lib/timesheet.js";
 import { addLog, database, getSettings, recentFailedLogins, recordFailedLogin, setSetting } from "./store.js";
 import { clean, oneLine, escapeHtml, layout, sendEmail, senderFor, isEmail, isDate } from "./shared.js";
@@ -49,6 +54,24 @@ async function employeeList(env) {
   const { results } = await d.prepare("SELECT id, name, pin, active FROM employees ORDER BY name COLLATE NOCASE, id").all();
   return results.map((e) => ({ id: e.id, name: e.name, pin: e.pin, active: !!e.active }));
 }
+
+/** Each employee's hourly rates, by the pay period they count from: Map id -> [{ id, starts, cents, set_at }] */
+async function rateChanges(env) {
+  const d = await database(env);
+  const { results } = await d.prepare("SELECT id, employee_id, starts, cents, set_at FROM employee_rates ORDER BY starts").all();
+  const by = new Map();
+  for (const r of results) {
+    if (!by.has(r.employee_id)) by.set(r.employee_id, []);
+    by.get(r.employee_id).push(r);
+  }
+  return by;
+}
+
+/** The rate in the pay period that starts on `start`: the last one that began by then ("" is every pay period) */
+const rateIn = (changes = [], start) => changes.filter((c) => c.starts <= start).at(-1) || null;
+
+/** { employee id: cents or null } in the pay period that starts on `start` */
+const ratesIn = (changes, start) => Object.fromEntries([...changes].map(([id, list]) => [id, rateIn(list, start)?.cents ?? null]));
 
 async function shiftsBetween(env, from, to) {
   const d = await database(env);
@@ -98,19 +121,13 @@ export async function clockScreen(env, now) {
   return { now: now.toISOString(), today: tehachapiNow(now).date, employees: Number(count?.n || 0), onClock };
 }
 
-/**
- * An employee clocks in or out with their PIN, on a device signed in as `who`. `connection`
- * counts wrong PINs (the device's address).
- * -> { kind, name, label: "4:02 PM", from?: "4:02 PM", minutes?: 313, note }
- */
-export async function punch(env, { who }, body, refuse, now, connection) {
-  const kind = body.kind === "in" || body.kind === "out" ? body.kind : "";
-  if (!kind) refuse("Choose Clock in or Clock out.");
+/** The current employee with this PIN: { id, name }. `connection` counts wrong PINs (the device's address). */
+async function employeeByPin(env, rawPin, refuse, connection) {
   const key = "clock:" + connection;
   if ((await recentFailedLogins(env, key, WRONG_PIN_MINUTES)) >= MAX_WRONG_PINS) {
     refuse(`Too many wrong PINs. Wait ${WRONG_PIN_MINUTES} minutes and try again, or ask the owners for your PIN.`);
   }
-  const pin = String(body.pin ?? "").trim();
+  const pin = String(rawPin ?? "").trim();
   if (!isPin(pin)) refuse("Enter your 4-digit PIN.");
   const d = await database(env);
   const emp = await d.prepare("SELECT id, name FROM employees WHERE pin = ?1 AND active = 1").bind(pin).first();
@@ -118,6 +135,18 @@ export async function punch(env, { who }, body, refuse, now, connection) {
     await recordFailedLogin(env, key);
     refuse("That PIN isn't right. Try again, or ask the owners for yours.");
   }
+  return emp;
+}
+
+/**
+ * An employee clocks in or out with their PIN, on a device signed in as `who`.
+ * -> { kind, name, label: "4:02 PM", from?: "4:02 PM", minutes?: 313, note }
+ */
+export async function punch(env, { who }, body, refuse, now, connection) {
+  const kind = body.kind === "in" || body.kind === "out" ? body.kind : "";
+  if (!kind) refuse("Choose Clock in or Clock out.");
+  const emp = await employeeByPin(env, body.pin, refuse, connection);
+  const d = await database(env);
   const at = toMinute(now);
   const local = localTime(at);
   const name = firstName(emp.name);
@@ -145,15 +174,42 @@ export async function punch(env, { who }, body, refuse, now, connection) {
   return { kind, name: emp.name, label: local.label, from: sinceText(current.in_at, now), minutes: minutesBetween(current.in_at, at), note: "" };
 }
 
+/**
+ * An employee looks up their own hours with their PIN (the Timesheet tab's My hours): this pay
+ * period's and the one before, each day and shift as the owners see them (no pay).
+ * -> { name, periods: [{ start, end, label, long, current, minutes, missing, days }] } (this one first)
+ */
+export async function myHours(env, body, refuse, now, connection) {
+  const emp = await employeeByPin(env, body.pin, refuse, connection);
+  const thisOne = payPeriod(tehachapiNow(now).date);
+  const before = payPeriod(thisOne.prev);
+  const d = await database(env);
+  const { results } = await d.prepare("SELECT * FROM shifts WHERE employee_id = ?1 AND date >= ?2 AND date <= ?3 ORDER BY in_at")
+    .bind(emp.id, before.start, thisOne.end).all();
+  const periods = [thisOne, before].map((p) => {
+    const r = periodReport(results.filter((s) => s.date >= p.start && s.date <= p.end), [{ id: emp.id, name: emp.name, active: true }], now);
+    const me = r.people[0];
+    return { start: p.start, end: p.end, label: p.label, long: p.long, current: p === thisOne, minutes: me.minutes, missing: r.missing.length, days: me.days };
+  });
+  return { name: emp.name, periods };
+}
+
 /* ---------- the Employees tab (the owners) ---------- */
 
-/** Employees, their PINs and a pay period's hours ("" for the one today is in) */
+/**
+ * Employees, their PINs and hourly rates, and a pay period's hours and pay ("" for the one today is in).
+ * Each employee's rate is this pay period's; rateEarlier: it was set in an earlier pay period (so
+ * changing it asks whether the new one is for this pay period on, or every one).
+ */
 export async function employeesScreen(env, periodDay, now) {
   const today = tehachapiNow(now).date;
   const period = payPeriod(isDate(String(periodDay || "")) ? periodDay : today);
   const list = await employeeList(env);
   const open = await openShifts(env);
-  const report = periodReport(await shiftsBetween(env, period.start, period.end), list, now);
+  const rates = await rateChanges(env);
+  const report = periodReport(await shiftsBetween(env, period.start, period.end), list, now, ratesIn(rates, period.start));
+  const thisPeriod = payPeriod(today).start;
+  const began = localInstant(thisPeriod, "00:00");
   const t = (await getSettings(env)).timesheet || {};
   const sent = t.sent?.[period.start] || null;
   const changed = t.changed?.[period.start] || null;
@@ -163,7 +219,13 @@ export async function employeesScreen(env, periodDay, now) {
     period: { ...period, current: today >= period.start && today <= period.end, over: period.end < today, future: period.start > today },
     employees: list.map((e) => {
       const s = open.find((x) => x.employee_id === e.id && isCurrent(x, now));
-      return { ...e, onClock: s ? { since: sinceText(s.in_at, now), minutes: Math.max(0, minutesBetween(s.in_at, toMinute(now))) } : null };
+      const r = rateIn(rates.get(e.id), thisPeriod);
+      return {
+        ...e,
+        rate: r?.cents ?? null,
+        rateEarlier: !!r && r.set_at < began,
+        onClock: s ? { since: sinceText(s.in_at, now), minutes: Math.max(0, minutesBetween(s.in_at, toMinute(now))) } : null,
+      };
     }),
     report,
     // Forgotten clock-outs in any pay period
@@ -198,16 +260,24 @@ export function timesheetMessage(env, period, report, today) {
   };
   const edited = people.some((p) => p.days.some((d) => d.shifts.some((s) => s.edited)));
   const notCounted = people.flatMap((p) => p.days.flatMap((d) => d.shifts.filter((s) => s.state).map((s) => `${p.name}, ${d.label}: ${shiftNote(s).toLowerCase()} (clocked in at ${s.inLabel})`)));
+  // Pay, once anyone in it has an hourly rate
+  const rated = people.some((p) => p.rate != null);
+  const unrated = people.filter((p) => p.minutes && p.rate == null).map((p) => p.name);
+  const payWords = (p) => (p.rate == null ? "" : ` · ${money(p.rate)} an hour · ${money(p.pay)}`);
+  const payNotes = rated ? [
+    "Pay is the hours × each person's hourly rate, before overtime and taxes.",
+    ...(unrated.length ? [`No hourly rate for ${unrated.join(", ")}, so the pay total leaves out ${unrated.length === 1 ? "those hours" : "their hours"}.`] : []),
+  ] : [];
   const cell = "padding:5px 14px 5px 0;border-bottom:1px solid #eee3d1;vertical-align:top;";
   const num = cell + "text-align:right;white-space:nowrap;";
   const head = "padding:0 14px 6px 0;font-size:12px;color:#6b5e57;text-align:left;font-weight:normal;";
 
   const summary = `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:15px;margin:0 0 24px;">
-<tr><th style="${head}">Employee</th><th style="${head}text-align:right;">Days</th><th style="${head}text-align:right;">Hours</th></tr>
-${people.map((p) => `<tr><td style="${cell}">${escapeHtml(p.name)}</td><td style="${num}">${p.days.length}</td><td style="${num}">${decimalHours(p.minutes)}</td></tr>`).join("")}
-<tr><td style="${cell}font-weight:bold;">Total</td><td style="${num}"></td><td style="${num}font-weight:bold;">${decimalHours(report.minutes)}</td></tr>
-</table>`;
-  const detail = people.map((p) => `<h2 style="font-family:Georgia,serif;font-weight:normal;font-size:18px;margin:24px 0 8px;">${escapeHtml(p.name)}: ${decimalHours(p.minutes)} hours <span style="font-size:14px;color:#6b5e57;">(${escapeHtml(durationText(p.minutes))})</span></h2>
+<tr><th style="${head}">Employee</th><th style="${head}text-align:right;">Days</th><th style="${head}text-align:right;">Hours</th>${rated ? `<th style="${head}text-align:right;">Rate</th><th style="${head}text-align:right;">Pay</th>` : ""}</tr>
+${people.map((p) => `<tr><td style="${cell}">${escapeHtml(p.name)}</td><td style="${num}">${p.days.length}</td><td style="${num}">${decimalHours(p.minutes)}</td>${rated ? `<td style="${num}">${p.rate == null ? "—" : money(p.rate)}</td><td style="${num}">${p.pay == null ? "—" : money(p.pay)}</td>` : ""}</tr>`).join("")}
+<tr><td style="${cell}font-weight:bold;">Total</td><td style="${num}"></td><td style="${num}font-weight:bold;">${decimalHours(report.minutes)}</td>${rated ? `<td style="${num}"></td><td style="${num}font-weight:bold;">${money(report.pay)}</td>` : ""}</tr>
+</table>${payNotes.map((x) => `<p style="margin:-12px 0 20px;font-size:13px;color:#6b5e57;">${escapeHtml(x)}</p>`).join("")}`;
+  const detail = people.map((p) => `<h2 style="font-family:Georgia,serif;font-weight:normal;font-size:18px;margin:24px 0 8px;">${escapeHtml(p.name)}: ${decimalHours(p.minutes)} hours <span style="font-size:14px;color:#6b5e57;">(${escapeHtml(durationText(p.minutes) + payWords(p))})</span></h2>
 <table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px;margin:0 0 8px;width:100%;">
 <tr><th style="${head}">Day</th><th style="${head}">Clocked in – out</th><th style="${head}text-align:right;">Hours</th><th style="${head}text-align:right;">Period so far</th></tr>
 ${p.days.map((d) => `<tr><td style="${cell}white-space:nowrap;">${escapeHtml(d.label)}</td><td style="${cell}">${d.shifts.map((s) => escapeHtml(times(s))).join("<br>")}</td><td style="${num}">${decimalHours(d.minutes)}</td><td style="${num}color:#6b5e57;">${decimalHours(d.running)}</td></tr>`).join("")}
@@ -225,9 +295,10 @@ ${p.days.map((d) => `<tr><td style="${cell}white-space:nowrap;">${escapeHtml(d.l
   ].join(""));
   const text = [
     subject, "", intro, "",
-    ...people.map((p) => `${p.name}: ${decimalHours(p.minutes)} hours (${p.days.length} ${p.days.length === 1 ? "day" : "days"})`),
-    `Total: ${decimalHours(report.minutes)} hours`,
-    ...people.flatMap((p) => ["", `${p.name}: ${decimalHours(p.minutes)} hours`, ...p.days.map((d) => `  ${d.label}: ${d.shifts.map(times).join(", ")} = ${decimalHours(d.minutes)} (so far ${decimalHours(d.running)})`)]),
+    ...people.map((p) => `${p.name}: ${decimalHours(p.minutes)} hours (${p.days.length} ${p.days.length === 1 ? "day" : "days"})${p.rate == null ? "" : ` × ${money(p.rate)} = ${money(p.pay)}`}`),
+    `Total: ${decimalHours(report.minutes)} hours${rated ? ` · ${money(report.pay)} pay` : ""}`,
+    ...payNotes,
+    ...people.flatMap((p) => ["", `${p.name}: ${decimalHours(p.minutes)} hours${payWords(p)}`, ...p.days.map((d) => `  ${d.label}: ${d.shifts.map(times).join(", ")} = ${decimalHours(d.minutes)} (so far ${decimalHours(d.running)})`)]),
     ...(notCounted.length ? ["", "Not counted:", ...notCounted.map((x) => `- ${x}`)] : []),
     ...(edited ? ["", "* Changed or added by the owners."] : []),
     "", "Times are Pacific time, to the minute. A shift that runs past midnight counts on the day it started.",
@@ -238,7 +309,10 @@ ${p.days.map((d) => `<tr><td style="${cell}white-space:nowrap;">${escapeHtml(d.l
 
 /**
  * An owner's change in the Employees tab. Returns what happened, in words ("Added Maria Lopez").
- *   employee.add { name, pin } · employee.edit { id, name, pin } · employee.remove { id } · employee.restore { id }
+ *   employee.add { name, pin, rate } · employee.edit { id, name, pin, rate, rateFor }
+ *   employee.remove { id } · employee.restore { id }
+ *     rate: the hourly rate in dollars ("18.50"; "" for none). rateFor, when changing a rate set in
+ *     an earlier pay period: "period" (from this pay period on) or "all" (every pay period)
  *   shift.add { employeeId, date, in, out } · shift.edit { id, date, in, out } · shift.remove { id }
  *     in/out: "16:02" on that day in Tehachapi; an out before the in is the next day; out "" leaves it open
  *     (only for someone on the clock now)
@@ -263,6 +337,16 @@ export async function employeeAction(env, { who }, a, refuse, now) {
     if (taken) refuse(`${taken.name} already has that PIN. Each employee needs their own.`);
     return pin;
   };
+  const rateFrom = (v) => {
+    const cents = rateCents(v);
+    if (Number.isNaN(cents)) refuse(`Type the hourly rate in dollars, like 18.50 (up to $${MAX_RATE}).`);
+    return cents;
+  };
+  // An hourly rate (cents, or null for none) from the pay period that starts on `starts` on ("" every one)
+  const setRate = (employeeId, starts, cents) => d.prepare(
+    "INSERT INTO employee_rates (employee_id, starts, cents, set_at, set_by) VALUES (?1, ?2, ?3, ?4, ?5) " +
+    "ON CONFLICT (employee_id, starts) DO UPDATE SET cents = excluded.cents, set_at = excluded.set_at, set_by = excluded.set_by"
+  ).bind(employeeId, starts, cents, now.toISOString(), who).run();
   const settings = async () => (await getSettings(env)).timesheet || {};
   // The owners changed hours in these pay periods (an email sent before is out of date)
   const changed = async (...dates) => {
@@ -304,25 +388,59 @@ export async function employeeAction(env, { who }, a, refuse, now) {
     case "employee.add": {
       const name = nameFrom(a.name);
       const pin = pinFrom(a.pin);
+      const rate = rateFrom(a.rate);
+      let r;
       try {
-        await d.prepare("INSERT INTO employees (name, pin, active, created_at, created_by) VALUES (?1, ?2, 1, ?3, ?4)").bind(name, pin, now.toISOString(), who).run();
+        r = await d.prepare("INSERT INTO employees (name, pin, active, created_at, created_by) VALUES (?1, ?2, 1, ?3, ?4)").bind(name, pin, now.toISOString(), who).run();
       } catch {
         refuse("That PIN was just given to someone else. Choose another.");
       }
-      return log(`Added ${name} to the timesheet`);
+      // Their first rate counts for every pay period
+      if (rate != null) await setRate(r.meta.last_row_id, "", rate);
+      return log(`Added ${name} to the timesheet${rate != null ? ` at ${money(rate)} an hour` : ""}`);
     }
     case "employee.edit": {
       const e = find(a.id);
       const name = "name" in a ? nameFrom(a.name, e.id) : e.name;
       const pin = "pin" in a ? (e.active ? pinFrom(a.pin, e.id) : String(a.pin ?? "").trim() || e.pin) : e.pin;
       if (!isPin(pin)) refuse("A PIN is 4 numbers, like 4821.");
-      if (name === e.name && pin === e.pin) refuse("Nothing to change.");
+      // The hourly rate: this pay period's, and the pay period a new one counts from ("" every one)
+      const thisPeriod = payPeriod(today).start;
+      const current = rateIn((await rateChanges(env)).get(e.id), thisPeriod);
+      const old = current?.cents ?? null;
+      const rate = "rate" in a ? rateFrom(a.rate) : old;
+      let from = null, asked = false;
+      if (rate !== old) {
+        if (!current) from = ""; // their first rate
+        else if (current.set_at >= localInstant(thisPeriod, "00:00")) from = current.starts; // set this pay period: replace it
+        else {
+          asked = true;
+          if (a.rateFor === "period") from = thisPeriod;
+          else if (a.rateFor === "all") from = "";
+          else refuse("Choose which pay periods the new rate is for.");
+        }
+      }
+      if (name === e.name && pin === e.pin && from === null) refuse("Nothing to change.");
       try {
         await d.prepare("UPDATE employees SET name = ?2, pin = ?3, updated_at = ?4 WHERE id = ?1").bind(e.id, name, pin, now.toISOString()).run();
       } catch {
         refuse("That PIN was just given to someone else. Choose another.");
       }
-      const words = [name !== e.name ? `renamed ${e.name} to ${name}` : "", pin !== e.pin ? `gave ${name} a new PIN` : ""].filter(Boolean).join(" and ");
+      if (from !== null) {
+        // The new rate replaces any from then on; with none for every pay period, nothing is kept
+        if (from) await d.prepare("DELETE FROM employee_rates WHERE employee_id = ?1 AND starts > ?2").bind(e.id, from).run();
+        else await d.prepare("DELETE FROM employee_rates WHERE employee_id = ?1").bind(e.id).run();
+        if (rate != null || from) await setRate(e.id, from, rate);
+        // Their pay in those pay periods changed (an email sent before is out of date)
+        const { results } = await d.prepare("SELECT DISTINCT date FROM shifts WHERE employee_id = ?1 AND date >= ?2").bind(e.id, from).all();
+        if (results.length) await changed(...results.map((x) => x.date));
+      }
+      const rateWords = rate == null ? `removed ${name}'s hourly rate` : old == null ? `set ${name}'s hourly rate to ${money(rate)}` : `changed ${name}'s hourly rate from ${money(old)} to ${money(rate)}`;
+      const words = [
+        name !== e.name ? `renamed ${e.name} to ${name}` : "",
+        pin !== e.pin ? `gave ${name} a new PIN` : "",
+        from !== null ? rateWords + (asked ? (from ? `, starting with ${payPeriod(today).label}` : ", for every pay period") : "") : "",
+      ].filter(Boolean).join(" and ");
       return log(words[0].toUpperCase() + words.slice(1));
     }
     case "employee.remove": {
@@ -378,7 +496,7 @@ export async function employeeAction(env, { who }, a, refuse, now) {
       if (!env.RESEND_API_KEY || !env.CATERING_FROM_EMAIL) refuse("Email isn't set up yet.");
       const period = payPeriod(isDate(String(a.period || "")) ? a.period : today);
       if (period.start > today) refuse("That pay period hasn't started yet.");
-      const report = periodReport(await shiftsBetween(env, period.start, period.end), list, now);
+      const report = periodReport(await shiftsBetween(env, period.start, period.end), list, now, ratesIn(await rateChanges(env), period.start));
       if (!report.shifts) refuse(`There are no hours to send for ${period.label}.`);
       const m = timesheetMessage(env, period, report, today);
       const copy = inbox(env).filter((x) => x.toLowerCase() !== t.accountant);

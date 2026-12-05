@@ -1,24 +1,26 @@
 /*
  * The Employees tab (the owners): each pay period's hours (the 1st to the 15th, the 16th to
  * the month's last day) per person, with every day they worked, the day's hours and the
- * running total; forgotten clock-outs to fix; adding, changing or removing a shift; the
- * employees and their 4-digit PINs; and emailing the pay period to the accountant (a
- * spreadsheet attached; the same one downloads here). The rules are in lib/timesheet.js;
- * the backend (worker/src/timesheet.js) checks every change.
+ * running total, and their pay (hours × their hourly rate); forgotten clock-outs to fix;
+ * adding, changing or removing a shift; the employees, their 4-digit PINs and hourly rates;
+ * and emailing the pay period to the accountant (a spreadsheet attached; the same one
+ * downloads here). The rules are in lib/timesheet.js; the backend (worker/src/timesheet.js)
+ * checks every change.
  */
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { IconAlertTriangle, IconChevronLeft, IconChevronRight, IconDownload, IconEye, IconEyeOff, IconLoader2, IconMailForward, IconPencil, IconPlus, IconUserPlus } from "@tabler/icons-react";
 import { employeesAct, fetchEmployees, SignedOut, type Employee, type EmployeesScreen, type ReportPerson, type ShiftView } from "./api";
 import { Btn, Card, Dialog, Label, fieldClass, shortDate } from "./ui";
 import { toMinutes } from "@/lib/pickup.js";
-import { csvName, decimalHours, durationText, isPin, makePin, periodCsv } from "@/lib/timesheet.js";
+import { MAX_RATE, csvName, decimalHours, dollars, durationText, isPin, makePin, money, payPeriod, periodCsv, rateCents } from "@/lib/timesheet.js";
 import { cn } from "@/lib/utils";
 
 const REFRESH_MS = 60_000;
 type Say = (kind: "ok" | "err" | "new", text: string) => void;
 type Props = { token: string; say: Say; onSignedOut: (why?: string) => void; onChanged: () => void };
 type ShiftForm = { mode: "add"; employeeId: number; date: string } | { mode: "edit"; shift: ShiftView; name: string };
-type PersonForm = { mode: "add" } | { mode: "edit"; e: Employee };
+// rate: opened from "Add an hourly rate", so the rate is where the typing goes
+type PersonForm = { mode: "add" } | { mode: "edit"; e: Employee; rate?: boolean };
 /** A change: true once saved; a refusal comes back as an Error with the server's words */
 type Act = (body: Record<string, unknown>) => Promise<boolean>;
 
@@ -121,7 +123,11 @@ export default function EmployeesTab({ token, say, onSignedOut, onChanged }: Pro
           action={active.length ? <Btn kind="light" className="-mt-1.5 shrink-0" onClick={() => addShift(active[0].id)}><IconPlus size={18} aria-hidden="true" /> Add a shift</Btn> : undefined}
           hint={<>Every day each person worked: the day's hours and the pay period so far. Tap a shift to change it.</>}
         >
-          {worked.length ? worked.map((p) => <PersonHours key={p.id} p={p} onEdit={(sh) => setShiftForm({ mode: "edit", shift: sh, name: p.name })} onAdd={() => addShift(p.id)} />) : (
+          {worked.length ? worked.map((p) => {
+            // Someone on the timesheet with no rate at all: a shortcut to give them one
+            const e = active.find((x) => x.id === p.id && x.rate == null);
+            return <PersonHours key={p.id} p={p} onEdit={(sh) => setShiftForm({ mode: "edit", shift: sh, name: p.name })} onAdd={() => addShift(p.id)} onRate={e ? () => setPersonForm({ mode: "edit", e, rate: true }) : undefined} />;
+          }) : (
             <p className="m-0 text-ink-soft">{s.period.future ? "This pay period hasn't started." : "No hours in this pay period yet."}</p>
           )}
           {worked.length > 0 && idle.length > 0 && <p className="m-0 mt-4 border-t border-ink/10 pt-3 text-[0.9rem] text-ink-soft">No hours: {idle.map((p) => p.name).join(", ")}</p>}
@@ -133,7 +139,7 @@ export default function EmployeesTab({ token, say, onSignedOut, onChanged }: Pro
       </div>
 
       {shiftForm && <ShiftDialog form={shiftForm} people={active} today={s.today} busy={busy} act={act} onClose={() => setShiftForm(null)} />}
-      {personForm && <PersonDialog form={personForm} list={s.employees} busy={busy} act={act} onClose={() => setPersonForm(null)} />}
+      {personForm && <PersonDialog form={personForm} list={s.employees} today={s.today} busy={busy} act={act} onClose={() => setPersonForm(null)} />}
       {sending && <SendDialog s={s} busy={busy} act={act} onClose={() => setSending(false)} />}
     </div>
   );
@@ -144,6 +150,8 @@ export default function EmployeesTab({ token, say, onSignedOut, onChanged }: Pro
 function PeriodCard({ s, onPick }: { s: EmployeesScreen; onPick: (p: string) => void }) {
   const p = s.period, r = s.report;
   const worked = r.people.filter((x) => x.days.length).length;
+  const rated = r.people.some((x) => x.rate != null);
+  const paySub = !rated ? "no hourly rates yet" : r.noRate ? `${r.noRate} ${r.noRate === 1 ? "person" : "people"} with no rate` : "hours × rate";
   const arrow = "grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border border-ink/15 bg-white text-ink hover:border-ink disabled:cursor-default disabled:opacity-35";
   return (
     <Card>
@@ -163,8 +171,8 @@ function PeriodCard({ s, onPick }: { s: EmployeesScreen; onPick: (p: string) => 
       )}
       <dl className="m-0 mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <Stat label="Hours" value={decimalHours(r.minutes)} sub={durationText(r.minutes)} />
-        <Stat label="People" value={String(worked)} sub="worked" />
-        <Stat label="Shifts" value={String(r.shifts)} />
+        <Stat label="Pay" value={rated ? money(r.pay) : "—"} sub={paySub} />
+        <Stat label="People" value={String(worked)} sub={`worked · ${r.shifts} ${r.shifts === 1 ? "shift" : "shifts"}`} />
         <Stat label="No clock-out" value={String(r.missing.length)} warn={r.missing.length > 0} />
       </dl>
     </Card>
@@ -175,7 +183,8 @@ function Stat({ label, value, sub, warn }: { label: string; value: string; sub?:
   return (
     <div className={cn("rounded-xl bg-paper px-3.5 py-3", warn && "bg-tomato/10")}>
       <dt className={cn("text-[0.72rem] font-semibold tracking-[0.1em] text-ink-soft uppercase", warn && "text-tomato-ink")}>{label}</dt>
-      <dd className={cn("m-0 text-[1.5rem] leading-tight font-semibold text-ink tabular-nums", warn && "text-tomato-ink")}>{value}</dd>
+      {/* A long amount ("$12,345.67") a size smaller, so it fits a phone's half-width tile */}
+      <dd className={cn("m-0 leading-tight font-semibold text-ink tabular-nums", value.length > 8 ? "text-[1.22rem]" : "text-[1.5rem]", warn && "text-tomato-ink")}>{value}</dd>
       {sub && <dd className="m-0 text-[0.8rem] text-ink-soft">{sub}</dd>}
     </div>
   );
@@ -183,17 +192,29 @@ function Stat({ label, value, sub, warn }: { label: string; value: string; sub?:
 
 /* ---------- each person's hours ---------- */
 
-function PersonHours({ p, onEdit, onAdd }: { p: ReportPerson; onEdit: (sh: ShiftView) => void; onAdd: () => void }) {
+function PersonHours({ p, onEdit, onAdd, onRate }: { p: ReportPerson; onEdit: (sh: ShiftView) => void; onAdd: () => void; onRate?: () => void }) {
   return (
     <section className="border-t border-ink/10 pt-4 pb-3 first:border-t-0 first:pt-0" aria-labelledby={`hours-${p.id}`}>
       <div className="mb-1 flex items-start justify-between gap-3">
-        <h3 id={`hours-${p.id}`} className="m-0 font-sans text-[1.05rem] leading-snug font-semibold text-ink">
-          {p.name}
-          {!p.active && <span className="ml-2 text-[0.8rem] font-normal text-ink-soft">former employee</span>}
-        </h3>
+        <div className="min-w-0">
+          <h3 id={`hours-${p.id}`} className="m-0 font-sans text-[1.05rem] leading-snug font-semibold text-ink">
+            {p.name}
+            {!p.active && <span className="ml-2 text-[0.8rem] font-normal text-ink-soft">former employee</span>}
+          </h3>
+          {p.rate != null ? (
+            <p className="m-0 text-[0.84rem] text-ink-soft tabular-nums">{money(p.rate)} an hour</p>
+          ) : onRate ? (
+            <button type="button" onClick={onRate} className="inline-flex min-h-8 cursor-pointer items-center text-[0.84rem] font-medium text-gold-ink hover:underline">
+              Add an hourly rate<span className="sr-only"> for {p.name}</span>
+            </button>
+          ) : (
+            <p className="m-0 text-[0.84rem] text-ink-soft">No hourly rate</p>
+          )}
+        </div>
         <p className="m-0 shrink-0 text-right leading-tight">
           <span className="text-[1.15rem] font-semibold text-ink tabular-nums">{decimalHours(p.minutes)} h</span>
           <span className="block text-[0.8rem] text-ink-soft">{durationText(p.minutes)}</span>
+          {p.pay != null && <span className="mt-0.5 block font-semibold text-ink tabular-nums"><span className="sr-only">Pay: </span>{money(p.pay)}</span>}
         </p>
       </div>
       <ul className="m-0 list-none p-0">
@@ -299,7 +320,7 @@ function Accountant({ s, busy, act, onSend }: { s: EmployeesScreen; busy: boolea
       {s.sent && (
         <p className="m-0 mt-3 text-[0.86rem] text-ink-soft">
           Emailed to {s.sent.to} on {sentAt(s.sent.at)} by {s.sent.by}.
-          {s.sent.changedSince && <strong className="mt-1 block font-semibold text-tomato">Hours changed since then: send it again.</strong>}
+          {s.sent.changedSince && <strong className="mt-1 block font-semibold text-tomato">Hours or pay changed since then: send it again.</strong>}
         </p>
       )}
       {!s.emailReady && <p className="m-0 mt-3 text-[0.86rem] text-ink-soft">Email isn't set up yet, so it can't be sent from here. The spreadsheet still downloads.</p>}
@@ -312,6 +333,8 @@ function SendDialog({ s, busy, act, onClose }: { s: EmployeesScreen; busy: boole
   const r = s.report;
   const people = r.people.filter((p) => p.days.length).length;
   const onClock = r.people.reduce((n, p) => n + p.days.reduce((m, d) => m + d.shifts.filter((x) => x.state === "now").length, 0), 0);
+  const rated = r.people.some((p) => p.days.length && p.rate != null);
+  const unrated = r.people.filter((p) => p.minutes && p.rate == null).map((p) => p.name);
   async function go() {
     setErr("");
     try { if (await act({ action: "email", period: s.period.start })) onClose(); } catch (x) { setErr(errText(x)); }
@@ -321,9 +344,10 @@ function SendDialog({ s, busy, act, onClose }: { s: EmployeesScreen; busy: boole
     <Dialog title="Email the hours" onClose={onClose}>
       <div className="grid gap-3">
         <p className="m-0 text-[0.98rem] text-ink">
-          Send the hours for <strong className="font-semibold">{s.period.long}</strong> ({decimalHours(r.minutes)} h, {people} {people === 1 ? "person" : "people"}) to <strong className="font-semibold break-all">{s.accountant}</strong>? A copy goes to the restaurant's inbox.
+          Send the hours for <strong className="font-semibold">{s.period.long}</strong> ({decimalHours(r.minutes)} h{rated ? `, ${money(r.pay)} pay` : ""}, {people} {people === 1 ? "person" : "people"}) to <strong className="font-semibold break-all">{s.accountant}</strong>? A copy goes to the restaurant's inbox.
         </p>
         {!s.period.over && warn(<>This pay period isn't over yet, so the email says these are the hours so far.</>)}
+        {rated && unrated.length > 0 && warn(<>No hourly rate for {unrated.join(", ")}, so the pay total leaves out {unrated.length === 1 ? "those hours" : "their hours"}.</>)}
         {r.missing.length > 0 && warn(<>{r.missing.length === 1 ? "1 shift has" : `${r.missing.length} shifts have`} no clock-out and won't be counted. Fix {r.missing.length === 1 ? "it" : "them"} first if you can.</>)}
         {onClock > 0 && warn(<>{onClock === 1 ? "1 person is" : `${onClock} people are`} still on the clock: not counted yet.</>)}
         {s.sent && <p className="m-0 text-[0.9rem] text-ink-soft">You emailed this pay period on {sentAt(s.sent.at)}.</p>}
@@ -346,7 +370,7 @@ function People({ list, former, busy, onAdd, onEdit, onRestore }: { list: Employ
     <Card
       title="Employees"
       action={<Btn kind="light" className="-mt-1.5 shrink-0" onClick={onAdd}><IconUserPlus size={18} aria-hidden="true" /> Add<span className="sr-only"> an employee</span></Btn>}
-      hint={"Each employee clocks in and out with their own 4\u2011digit PIN in the Timesheet tab."}
+      hint={"Each employee clocks in and out with their own 4\u2011digit PIN, on the kitchen tablet's Timesheet tab."}
     >
       {list.length ? (
         <ul className="m-0 list-none p-0">
@@ -358,6 +382,7 @@ function People({ list, former, busy, onAdd, onEdit, onRestore }: { list: Employ
                   <p className="m-0 truncate font-medium text-ink">{e.name}</p>
                   <p className="m-0 text-[0.84rem] text-ink-soft">
                     PIN <span className="font-semibold text-ink tabular-nums">{show ? e.pin : "••••"}</span>
+                    {" · "}{e.rate == null ? "no hourly rate" : <span className="tabular-nums">{money(e.rate)} an hour</span>}
                     {e.onClock && <span className="text-veg"> · on the clock since {e.onClock.since}</span>}
                   </p>
                 </div>
@@ -389,21 +414,30 @@ function People({ list, former, busy, onAdd, onEdit, onRestore }: { list: Employ
   );
 }
 
-function PersonDialog({ form, list, busy, act, onClose }: { form: PersonForm; list: Employee[]; busy: boolean; act: Act; onClose: () => void }) {
+function PersonDialog({ form, list, today, busy, act, onClose }: { form: PersonForm; list: Employee[]; today: string; busy: boolean; act: Act; onClose: () => void }) {
   const e = form.mode === "edit" ? form.e : null;
   const [name, setName] = useState(e?.name ?? "");
   const [pin, setPin] = useState(e?.pin ?? "");
+  const [rate, setRate] = useState(dollars(e?.rate ?? null));
+  const [rateFor, setRateFor] = useState<"period" | "all">("period");
   const [err, setErr] = useState("");
   const [removing, setRemoving] = useState(false);
   const taken = list.filter((x) => x.active && x.id !== e?.id).map((x) => x.pin);
+  const cents = rateCents(rate);
+  // A rate from an earlier pay period: is the new one a raise (this pay period on) or a fix (every one)?
+  const ask = !!e?.rateEarlier && !Number.isNaN(cents) && cents !== e.rate;
+  const now = payPeriod(today);
+  const before = e?.rate == null ? "stay without a rate" : `keep ${money(e.rate)}`;
 
   async function save(ev: FormEvent) {
     ev.preventDefault();
     setErr("");
     if (!name.trim()) return setErr("Type the employee's name.");
     if (!isPin(pin)) return setErr("A PIN is 4 numbers, like 4821.");
+    if (Number.isNaN(cents)) return setErr(`Type the hourly rate in dollars, like 18.50 (up to $${MAX_RATE}).`);
+    const fields = { name: name.trim(), pin, rate: rate.trim() };
     try {
-      if (await act(e ? { action: "employee.edit", id: e.id, name: name.trim(), pin } : { action: "employee.add", name: name.trim(), pin })) onClose();
+      if (await act(e ? { action: "employee.edit", id: e.id, ...fields, ...(ask ? { rateFor } : {}) } : { action: "employee.add", ...fields })) onClose();
     } catch (x) { setErr(errText(x)); }
   }
   async function remove() {
@@ -430,6 +464,37 @@ function PersonDialog({ form, list, busy, act, onClose }: { form: PersonForm; li
           </div>
           <p id="emp-pin-hint" className="m-0 mt-1.5 text-[0.86rem] text-ink-soft">They type it to clock in and out. Each employee has their own.</p>
         </div>
+        <div>
+          <Label htmlFor="emp-rate">Hourly rate</Label>
+          <div className="relative w-36">
+            <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3.5 grid place-items-center text-[1.05rem] text-ink-soft">$</span>
+            <input
+              id="emp-rate" className={cn(fieldClass, "pl-7 tabular-nums")} inputMode="decimal" autoComplete="off" maxLength={6} placeholder="18.50"
+              value={rate} onChange={(x) => setRate(x.target.value.replace(/[^\d.]/g, "").slice(0, 6))} aria-describedby="emp-rate-hint"
+              autoFocus={form.mode === "edit" && !!form.rate}
+            />
+          </div>
+          <p id="emp-rate-hint" className="m-0 mt-1.5 text-[0.86rem] text-ink-soft">In dollars. Their hours × this rate show as pay in the report and in your accountant's email. Leave it empty for none.</p>
+        </div>
+        {ask && (
+          <fieldset className="m-0 grid gap-2.5 rounded-lg border border-ink/15 px-3.5 pt-2 pb-3.5">
+            <legend className="px-1 text-[0.92rem] font-semibold text-ink">{cents == null ? "Take the rate away for" : `Use ${money(cents)} for`}</legend>
+            <label className="flex cursor-pointer items-start gap-2.5">
+              <input type="radio" name="rate-for" value="period" checked={rateFor === "period"} onChange={() => setRateFor("period")} className="mt-1 size-[1.05rem] shrink-0 accent-[var(--ink)]" />
+              <span className="text-[0.95rem] text-ink">
+                Hours from {shortDate(now.start)} on
+                <span className="block text-[0.85rem] text-ink-soft">This pay period ({now.label}) and after. Earlier pay periods {before}.</span>
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2.5">
+              <input type="radio" name="rate-for" value="all" checked={rateFor === "all"} onChange={() => setRateFor("all")} className="mt-1 size-[1.05rem] shrink-0 accent-[var(--ink)]" />
+              <span className="text-[0.95rem] text-ink">
+                Every pay period
+                <span className="block text-[0.85rem] text-ink-soft">Earlier ones too. Choose this to fix a rate that was wrong.</span>
+              </span>
+            </label>
+          </fieldset>
+        )}
         {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato-ink">{err}</p>}
         <div className="flex flex-wrap gap-2">
           <Btn type="submit" kind="dark" disabled={busy}>{e ? "Save" : "Add employee"}</Btn>

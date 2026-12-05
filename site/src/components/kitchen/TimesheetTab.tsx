@@ -1,24 +1,29 @@
 /*
- * The Timesheet tab, on the kitchen tablet (both views): Clock in and Clock out. An employee
- * taps one and types their own 4-digit PIN on the keypad (or a keyboard); the time is kept
- * to the minute. Below: who's on the clock now. The owners give out the PINs, see the hours
- * and fix mistakes in the Employees tab. The backend (worker/src/timesheet.js) checks every PIN.
+ * The Timesheet tab, on the kitchen tablet (the kitchen view only): Clock in and Clock out. An
+ * employee taps one and types their own 4-digit PIN on the keypad (or a keyboard); the time is
+ * kept to the minute. My hours: with their PIN, an employee sees their own shifts in this pay
+ * period and the last one (the screen closes by itself, so the next person doesn't see it).
+ * Below: who's on the clock now. The owners give out the PINs, see the hours and fix mistakes
+ * in the Employees tab. The backend (worker/src/timesheet.js) checks every PIN.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { IconBackspace, IconCircleCheck, IconLoader2, IconLogin2, IconLogout2, IconX } from "@tabler/icons-react";
-import { clockPunch, fetchClock, SignedOut, type ClockScreen, type Punch } from "./api";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { IconBackspace, IconCalendarTime, IconCircleCheck, IconLoader2, IconLogin2, IconLogout2, IconX } from "@tabler/icons-react";
+import { clockPunch, fetchClock, fetchMyHours, SignedOut, type ClockScreen, type MyHours, type Punch } from "./api";
 import { Btn, Card, longDate } from "./ui";
 import { tehachapiNow, timeLabel } from "@/lib/pickup.js";
-import { durationText, PIN_LENGTH } from "@/lib/timesheet.js";
+import { decimalHours, durationText, PIN_LENGTH } from "@/lib/timesheet.js";
 import { cn } from "@/lib/utils";
 
 const REFRESH_MS = 30_000;
-type Props = { token: string; owner: boolean; onSignedOut: (why?: string) => void; onEmployees?: () => void };
+/** How long My hours stays open without a tap */
+const HOURS_OPEN_MS = 60_000;
+type Kind = "in" | "out" | "hours";
+type Props = { token: string; onSignedOut: (why?: string) => void };
 
-export default function TimesheetTab({ token, owner, onSignedOut, onEmployees }: Props) {
+export default function TimesheetTab({ token, onSignedOut }: Props) {
   const [s, setS] = useState<ClockScreen | null>(null);
   const [err, setErr] = useState("");
-  const [pad, setPad] = useState<"in" | "out" | null>(null);
+  const [pad, setPad] = useState<Kind | null>(null);
   const [clock, setClock] = useState(() => tehachapiNow(new Date()));
 
   const load = useCallback(async () => {
@@ -51,9 +56,8 @@ export default function TimesheetTab({ token, owner, onSignedOut, onEmployees }:
       {s && s.employees === 0 ? (
         <Card title="Nobody is on the timesheet yet">
           <p className="m-0 text-[0.95rem] text-ink-soft">
-            {owner ? "Add each employee and give them their own 4-digit PIN in the Employees tab. Then they clock in and out here." : "The owners add each employee and their own 4-digit PIN in the kitchen app's Employees tab. Then you clock in and out here."}
+            The owners add each employee and their own 4-digit PIN in the owner view's Employees tab. Then you clock in and out here.
           </p>
-          {owner && onEmployees && <Btn kind="gold" className="mt-4" onClick={onEmployees}>Add employees</Btn>}
         </Card>
       ) : (
         <Card>
@@ -77,6 +81,13 @@ export default function TimesheetTab({ token, owner, onSignedOut, onEmployees }:
               <IconLogout2 size={34} stroke={1.6} aria-hidden="true" /> Clock out
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => setPad("hours")}
+            className="mt-3 flex min-h-14 w-full cursor-pointer items-center justify-center gap-2.5 rounded-2xl border border-ink/15 bg-white text-[1.1rem] font-semibold text-ink transition-colors hover:border-ink focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          >
+            <IconCalendarTime size={24} stroke={1.6} aria-hidden="true" /> My hours
+          </button>
           <p className="m-0 mt-4 text-center text-[0.9rem] text-ink-soft">Tap one, then type your own 4-digit PIN.</p>
         </Card>
       )}
@@ -97,30 +108,39 @@ export default function TimesheetTab({ token, owner, onSignedOut, onEmployees }:
           <p className="m-0 text-ink-soft">Nobody is clocked in right now.</p>
         )}
       </Card>
-      {owner && s && s.employees > 0 && <p className="m-0 text-center text-[0.88rem] text-ink-soft">Hours, PINs and fixes are in the Employees tab.</p>}
 
       {pad && <PinPad kind={pad} token={token} onClose={closePad} onDone={setS} onSignedOut={onSignedOut} />}
     </div>
   );
 }
 
-/** The PIN keypad: four digits and it goes; then who was clocked in or out, and when */
-function PinPad({ kind, token, onClose, onDone, onSignedOut }: { kind: "in" | "out"; token: string; onClose: () => void; onDone: (s: ClockScreen) => void; onSignedOut: (why?: string) => void }) {
+/**
+ * The PIN keypad: four digits and it goes; then who was clocked in or out, and when, or (My hours)
+ * the employee's own shifts
+ */
+function PinPad({ kind, token, onClose, onDone, onSignedOut }: { kind: Kind; token: string; onClose: () => void; onDone: (s: ClockScreen) => void; onSignedOut: (why?: string) => void }) {
   const [pin, setPin] = useState("");
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState("");
-  const [done, setDone] = useState<Punch | null>(null);
+  const [punched, setPunched] = useState<Punch | null>(null);
+  const [hours, setHours] = useState<MyHours | null>(null);
+  // A tap or a scroll on My hours keeps it open a while longer
+  const [touched, setTouched] = useState(0);
+  const done = !!punched || !!hours;
   const box = useRef<HTMLDivElement>(null);
   const doneBtn = useRef<HTMLButtonElement>(null);
-  const title = kind === "in" ? "Clock in" : "Clock out";
+  const title = kind === "in" ? "Clock in" : kind === "out" ? "Clock out" : "My hours";
 
   const send = useCallback(async (p: string) => {
     setSending(true);
     setErr("");
     try {
-      const s = await clockPunch(token, kind, p);
-      onDone(s);
-      setDone(s.done ?? { kind, name: "", label: "", note: "" });
+      if (kind === "hours") setHours(await fetchMyHours(token, p));
+      else {
+        const s = await clockPunch(token, kind, p);
+        onDone(s);
+        setPunched(s.done ?? { kind, name: "", label: "", note: "" });
+      }
     } catch (e) {
       if (e instanceof SignedOut) { onClose(); onSignedOut(e.message); return; }
       setErr(e instanceof Error ? e.message : "That didn't go through. Try again.");
@@ -154,26 +174,32 @@ function PinPad({ kind, token, onClose, onDone, onSignedOut }: { kind: "in" | "o
   }, [press, done, onClose]);
 
   useEffect(() => { box.current?.focus(); }, []);
-  // Done: back to the two buttons after a few seconds (longer when there's a note to read)
+  useEffect(() => { if (done) doneBtn.current?.focus({ preventScroll: true }); }, [done]);
+  // Done: back to the buttons after a few seconds (longer with a note to read, or hours to look over)
   useEffect(() => {
     if (!done) return;
-    doneBtn.current?.focus();
-    const id = window.setTimeout(onClose, done.note ? 15_000 : 5_000);
+    const id = window.setTimeout(onClose, hours ? HOURS_OPEN_MS : punched?.note ? 15_000 : 5_000);
     return () => window.clearTimeout(id);
-  }, [done, onClose]);
+  }, [done, hours, punched, touched, onClose]);
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] lg:pl-60" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="pin-title" className="w-full max-w-[380px] rounded-2xl bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)] outline-none">
-        {done ? (
+      <div
+        ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="pin-title"
+        onPointerDown={() => setTouched((n) => n + 1)} onScroll={() => setTouched((n) => n + 1)}
+        className={cn("w-full rounded-2xl bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)] outline-none", hours ? "max-w-[560px]" : "max-w-[380px]")}
+      >
+        {hours ? (
+          <HoursView hours={hours} doneBtn={doneBtn} onClose={onClose} />
+        ) : punched ? (
           <div className="grid justify-items-center gap-1.5 text-center">
             <IconCircleCheck size={64} stroke={1.5} className="text-veg" aria-hidden="true" />
-            <h2 id="pin-title" className="m-0 font-sans text-[1.3rem] font-semibold text-ink">{done.kind === "in" ? "Clocked in" : "Clocked out"}</h2>
-            <p className="m-0 text-[1.5rem] leading-tight font-semibold text-ink">{done.name}</p>
+            <h2 id="pin-title" className="m-0 font-sans text-[1.3rem] font-semibold text-ink">{punched.kind === "in" ? "Clocked in" : "Clocked out"}</h2>
+            <p className="m-0 text-[1.5rem] leading-tight font-semibold text-ink">{punched.name}</p>
             <p className="m-0 text-[1.1rem] text-ink-soft tabular-nums">
-              {done.kind === "in" ? done.label : `${done.from} – ${done.label} · ${durationText(done.minutes ?? 0)}`}
+              {punched.kind === "in" ? punched.label : `${punched.from} – ${punched.label} · ${durationText(punched.minutes ?? 0)}`}
             </p>
-            {done.note && <p className="m-0 mt-3 rounded-lg bg-gold/18 px-3.5 py-2.5 text-left text-[0.92rem] text-ink">{done.note}</p>}
+            {punched.note && <p className="m-0 mt-3 rounded-lg bg-gold/18 px-3.5 py-2.5 text-left text-[0.92rem] text-ink">{punched.note}</p>}
             <Btn ref={doneBtn} kind="dark" onClick={onClose} className="mt-4 w-full">Done</Btn>
           </div>
         ) : (
@@ -203,6 +229,61 @@ function PinPad({ kind, token, onClose, onDone, onSignedOut }: { kind: "in" | "o
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** An employee's own hours: this pay period so far, then the one before, every day and shift */
+function HoursView({ hours, doneBtn, onClose }: { hours: MyHours; doneBtn: Ref<HTMLButtonElement>; onClose: () => void }) {
+  return (
+    <div>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div>
+          <h2 id="pin-title" className="m-0 font-sans text-[1.3rem] font-semibold text-ink">{hours.name}'s hours</h2>
+          <p className="m-0 mt-0.5 text-[0.9rem] text-ink-soft">This closes by itself after a minute.</p>
+        </div>
+        <button type="button" onClick={onClose} aria-label="Close" className="-mt-1 -mr-2 grid size-10 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper-2"><IconX size={20} /></button>
+      </div>
+      {hours.periods.map((p) => (
+        <section key={p.start} aria-labelledby={`mine-${p.start}`} className="border-t border-ink/10 py-3.5">
+          <div className="flex items-start justify-between gap-3">
+            <h3 id={`mine-${p.start}`} className="m-0 font-sans text-[1rem] leading-snug font-semibold text-ink">
+              {p.current ? "This pay period" : "Last pay period"}
+              <span className="block text-[0.86rem] font-normal text-ink-soft">{p.label}{p.current ? ", so far" : ""}</span>
+            </h3>
+            <p className="m-0 shrink-0 text-right leading-tight">
+              <span className="text-[1.15rem] font-semibold text-ink tabular-nums">{decimalHours(p.minutes)} h</span>
+              <span className="block text-[0.8rem] text-ink-soft">{durationText(p.minutes)}</span>
+            </p>
+          </div>
+          {p.days.length ? (
+            <ul className="m-0 mt-2 list-none p-0">
+              {p.days.map((d) => (
+                <li key={d.date} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-start gap-x-2.5 border-t border-ink/8 py-2 text-[0.95rem] first:border-t-0">
+                  <span className="font-medium text-ink">{d.label}</span>
+                  <span className="grid gap-0.5 tabular-nums">
+                    {d.shifts.map((sh) => (
+                      <span key={sh.id} className={cn("text-ink", sh.state === "missing" && "text-tomato-ink", sh.state === "now" && "text-veg")}>
+                        {sh.inLabel} – {sh.state === "missing" ? "no clock-out" : sh.state === "now" ? "on the clock" : sh.outLabel + (sh.nextDay ? " (next day)" : "")}
+                        {sh.edited && <span className="block text-[0.76rem] text-ink-soft">{sh.source === "added" ? "Added" : "Changed"} by {sh.edited.by}</span>}
+                      </span>
+                    ))}
+                  </span>
+                  <span className="text-right font-semibold text-ink tabular-nums">{decimalHours(d.minutes)} h</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="m-0 mt-1 text-[0.92rem] text-ink-soft">No shifts.</p>
+          )}
+          {p.missing > 0 && (
+            <p className="m-0 mt-2 rounded-lg bg-tomato/10 px-3 py-2 text-[0.88rem] text-tomato-ink">
+              {p.missing === 1 ? "A shift has" : `${p.missing} shifts have`} no clock-out, so {p.missing === 1 ? "it isn't" : "they aren't"} counted. Tell the owners when you left.
+            </p>
+          )}
+        </section>
+      ))}
+      <Btn ref={doneBtn} kind="dark" onClick={onClose} className="mt-2 w-full">Done</Btn>
     </div>
   );
 }

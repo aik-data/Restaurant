@@ -1,8 +1,9 @@
 /*
- * The timesheet: the owners add employees with their own 4-digit PINs (Employees tab); everyone
- * clocks in and out with theirs in the Timesheet tab, to the minute; the owners see each pay
- * period's hours (every day, its hours and the running total), fix a forgotten clock-out, and
- * email the pay period to their accountant with the spreadsheet attached.
+ * The timesheet: the owners add employees with their own 4-digit PINs and hourly rates (Employees
+ * tab); everyone clocks in and out with theirs in the kitchen view's Timesheet tab, to the minute,
+ * and sees their own hours there (My hours); the owners see each pay period's hours and pay
+ * (every day, its hours and the running total), fix a forgotten clock-out, and email the pay
+ * period to their accountant with the spreadsheet attached.
  */
 import { readFile } from "node:fs/promises";
 import { test, expect, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
@@ -24,7 +25,7 @@ async function signIn(page: Page, pin = OWNER) {
   await page.getByLabel("Your name").fill(pin === OWNER ? "Mom" : "Luis");
   await page.getByLabel("PIN", { exact: true }).fill(pin);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(tab(page, "Timesheet")).toBeVisible();
+  await expect(tab(page, "Orders")).toBeVisible();
 }
 
 /** Straight to the test Worker, as the app would (to set up employees and shifts quickly) */
@@ -38,9 +39,9 @@ async function api(path: string, body: unknown, token?: string) {
   if (!r.ok) throw new Error(`${path}: ${data.error}`);
   return data;
 }
-async function addEmployees(list: [string, string][]) {
+async function addEmployees(list: [string, string, string?][]) {
   const owner = (await api("/kitchen/login", { pin: OWNER, name: "Mom" })).token;
-  for (const [name, pin] of list) await api("/kitchen/employees", { action: "employee.add", name, pin }, owner);
+  for (const [name, pin, rate] of list) await api("/kitchen/employees", { action: "employee.add", name, pin, rate }, owner);
 }
 /** Clock in or out at a time (the Worker's clock only) */
 async function punch(at: string, kind: "in" | "out", pin: string) {
@@ -52,12 +53,17 @@ async function punch(at: string, kind: "in" | "out", pin: string) {
 test("the owners add employees with their own PINs; staff get the Timesheet tab, not the Employees tab", async ({ page }) => {
   await resetEmails();
   await setNow(page);
-  await signIn(page);
-
-  // No employees yet: the Timesheet tab sends the owners to add them
+  // No employees yet: the kitchen's Timesheet tab says who adds them
+  await signIn(page, STAFF);
   await tab(page, "Timesheet").click();
   await expect(page.getByText("Nobody is on the timesheet yet")).toBeVisible();
-  await page.getByRole("button", { name: "Add employees" }).click();
+  await expect(page.getByText("The owners add each employee and their own 4-digit PIN in the owner view's Employees tab.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clock in" })).toHaveCount(0);
+
+  // The owners: Employees, and no Timesheet tab (clocking in and out is the kitchen's)
+  await signIn(page);
+  await expect(nav(page).getByRole("button")).toHaveText([/^Orders/, /Reservations/, "Sales", /^Catering/, /^Employees/, "Menu", "Hours", "Promos", "Settings"]);
+  await tab(page, "Employees").click();
   await expect(page.getByText("No employees yet.")).toBeVisible();
 
   await page.getByRole("button", { name: "Add an employee" }).click();
@@ -271,4 +277,156 @@ test("the owners email a pay period to their accountant, with the spreadsheet at
   const file = await readFile(await download.path(), "utf8");
   expect(file.startsWith("﻿Employee,Date,Clock in,Clock out,Hours,Note")).toBe(true);
   expect(file).toContain("Everyone,Total,,,10.73,");
+});
+
+test("hourly rates: set in each employee's Change dialog; pay in the summary, for each person and in the accountant's email; a raise leaves earlier pay periods alone", async ({ page }) => {
+  await resetEmails();
+  await addEmployees([["Maria Lopez", "4821"], ["Luis Garcia", "7305"]]);
+  await punch(pst(1, "15:58"), "in", "4821");
+  await punch(pst(1, "21:12"), "out", "4821"); // 5 h 14 min
+  await setNow(page, pst(2, "10:00"));
+  await signIn(page);
+  await tab(page, "Employees").click();
+  const pay = page.locator("dl > div").filter({ has: page.getByText("Pay", { exact: true }) });
+  await expect(pay).toContainText("—");
+  await expect(pay).toContainText("no hourly rates yet");
+
+  // From her hours: "Add an hourly rate" opens her Change dialog, on the rate
+  const maria = page.getByRole("region", { name: "Maria Lopez" });
+  await maria.getByRole("button", { name: "Add an hourly rate for Maria Lopez" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change Maria Lopez" });
+  await expect(page.locator("#emp-rate")).toBeFocused();
+  await page.locator("#emp-rate").fill("600");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Type the hourly rate in dollars, like 18.50 (up to $500).");
+  await page.locator("#emp-rate").fill("$18.5x");
+  await expect(page.locator("#emp-rate")).toHaveValue("18.5"); // numbers and a dot only
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await saved(page, "Set Maria Lopez's hourly rate to $18.50");
+  await expect(dialog).toHaveCount(0);
+
+  // 5 h 14 min × $18.50 = $96.82
+  await expect(maria).toContainText("$18.50 an hour");
+  await expect(maria).toContainText("Pay: $96.82");
+  await expect(pay).toContainText("$96.82");
+  await expect(pay).toContainText("hours × rate");
+  const people = card(page, "Employees");
+  await expect(people.getByRole("listitem").filter({ hasText: "Maria Lopez" })).toContainText("$18.50 an hour");
+  await expect(people.getByRole("listitem").filter({ hasText: "Luis Garcia" })).toContainText("no hourly rate");
+
+  // Luis worked too, with no rate: the pay total says it leaves him out
+  await punch(pst(2, "16:00"), "in", "7305");
+  await punch(pst(2, "20:00"), "out", "7305");
+  await setNow(page, pst(2, "21:00"));
+  await page.reload();
+  await expect(pay).toContainText("1 person with no rate");
+  await expect(page.getByRole("region", { name: "Luis Garcia" }).getByRole("button", { name: "Add an hourly rate for Luis Garcia" })).toBeVisible();
+
+  // The accountant's email: the pay, and who has no rate
+  await page.locator("#acct-email").fill("books@example.com");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await saved(page, /books@example\.com/);
+  await page.getByRole("button", { name: /^Email Dec 1.15, 2026 to them/ }).click();
+  const confirm = page.getByRole("dialog", { name: "Email the hours" });
+  await expect(confirm).toContainText("$96.82 pay");
+  await expect(confirm).toContainText("No hourly rate for Luis Garcia, so the pay total leaves out those hours.");
+  await confirm.getByRole("button", { name: "Send" }).click();
+  await saved(page, /Emailed/);
+  type Mail = { to: string[]; subject: string; html: string; attachments?: { filename: string; content: string }[] };
+  const mail = ((await sentEmails()) as Mail[]).find((m) => m.to.includes("books@example.com"));
+  expect(mail?.html).toContain("$96.82");
+  const csv = Buffer.from(mail!.attachments![0].content, "base64").toString("utf8");
+  expect(csv.startsWith("﻿Employee,Date,Clock in,Clock out,Hours,Rate,Pay,Note")).toBe(true);
+  expect(csv).toContain("Maria Lopez,2026-12-01,3:58 PM,9:12 PM,5.23,18.50,,");
+  expect(csv).toContain("Maria Lopez,Total,,,5.23,18.50,96.82,");
+
+  // A raise on the 16th: this pay period on, or every one?
+  await setNow(page, pst(16, "10:00"));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Dec 16–31, 2026" })).toBeVisible();
+  await people.getByRole("button", { name: "Change Maria Lopez" }).click();
+  await page.locator("#emp-rate").fill("19.25");
+  const scope = dialog.getByRole("group", { name: "Use $19.25 for" });
+  await expect(scope.getByRole("radio", { name: /Hours from Wed, Dec 16 on/ })).toBeChecked();
+  await expect(scope).toContainText("This pay period (Dec 16–31, 2026) and after. Earlier pay periods keep $18.50.");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await saved(page, "Changed Maria Lopez's hourly rate from $18.50 to $19.25, starting with Dec 16–31, 2026");
+  await expect(people.getByRole("listitem").filter({ hasText: "Maria Lopez" })).toContainText("$19.25 an hour");
+  await page.getByRole("button", { name: "The pay period before" }).click();
+  await expect(page.getByRole("heading", { name: "Dec 1–15, 2026" })).toBeVisible();
+  await expect(maria).toContainText("$18.50 an hour");
+  await expect(maria).toContainText("Pay: $96.82");
+
+  // In January, a wrong rate fixed for every pay period: earlier pay changes too, and the accountant should get it again
+  await setNow(page, "2027-01-02T18:00:00Z");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Jan 1–15, 2027" })).toBeVisible();
+  await people.getByRole("button", { name: "Change Maria Lopez" }).click();
+  await page.locator("#emp-rate").fill("20");
+  await dialog.getByRole("group", { name: "Use $20.00 for" }).getByRole("radio", { name: /Every pay period/ }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await saved(page, "Changed Maria Lopez's hourly rate from $19.25 to $20.00, for every pay period");
+  await page.getByRole("button", { name: "The pay period before" }).click();
+  await expect(page.getByRole("heading", { name: "Dec 16–31, 2026" })).toBeVisible();
+  await page.getByRole("button", { name: "The pay period before" }).click();
+  await expect(page.getByRole("heading", { name: "Dec 1–15, 2026" })).toBeVisible();
+  await expect(maria).toContainText("$20.00 an hour");
+  await expect(maria).toContainText("Pay: $104.67"); // 314 min × $20 / 60
+  await expect(page.getByText("Hours or pay changed since then: send it again.")).toBeVisible();
+});
+
+test("my hours: an employee taps My hours and their PIN, and sees their own shifts for this pay period and the last, with no pay", async ({ page }) => {
+  await resetEmails();
+  await addEmployees([["Maria Lopez", "4821", "18.50"], ["Luis Garcia", "7305"]]);
+  await punch(new Date(Date.UTC(2026, 10, 20, 24)).toISOString(), "in", "4821"); // Nov 20, 4 PM in Tehachapi
+  await punch(new Date(Date.UTC(2026, 10, 21, 5)).toISOString(), "out", "4821"); // ...to 9 PM
+  await punch(pst(1, "15:58"), "in", "4821");
+  await punch(pst(1, "21:12"), "out", "4821");
+  await punch(pst(2, "16:00"), "in", "4821"); // on the clock now
+  await punch(pst(2, "16:05"), "in", "7305");
+  await setNow(page, pst(2, "17:30"));
+  await signIn(page, STAFF);
+  await tab(page, "Timesheet").click();
+
+  await page.getByRole("button", { name: "My hours" }).click();
+  const pad = page.getByRole("dialog", { name: "My hours" });
+  await expect(pad.getByText("Type your 4-digit PIN.")).toBeVisible();
+  await page.keyboard.type("1111");
+  await expect(pad.getByRole("alert")).toHaveText("That PIN isn't right. Try again, or ask the owners for yours.");
+  for (const d of "4821") await pad.getByRole("button", { name: d, exact: true }).click();
+
+  const mine = page.getByRole("dialog", { name: "Maria Lopez's hours" });
+  await expect(mine.getByRole("button", { name: "Done" })).toBeFocused();
+  const now = mine.getByRole("region", { name: /This pay period/ });
+  await expect(now).toContainText("Dec 1–15, 2026, so far");
+  await expect(now).toContainText("5.23 h");
+  await expect(now.getByRole("listitem")).toHaveText([/Tue, Dec 1\s*3:58 PM – 9:12 PM\s*5\.23 h/, /Wed, Dec 2\s*4:00 PM – on the clock\s*0\.00 h/]);
+  const last = mine.getByRole("region", { name: /Last pay period/ });
+  await expect(last).toContainText("Nov 16–30, 2026");
+  await expect(last).toContainText("5.00 h");
+  await expect(last.getByRole("listitem")).toHaveText([/Fri, Nov 20\s*4:00 PM – 9:00 PM\s*5\.00 h/]);
+  await expect(mine).not.toContainText("$");
+  await expect(mine).not.toContainText("Luis");
+  await mine.getByRole("button", { name: "Done" }).click();
+  await expect(mine).toHaveCount(0);
+
+  // Luis has no shifts last pay period
+  await page.getByRole("button", { name: "My hours" }).click();
+  await page.keyboard.type("7305");
+  const his = page.getByRole("dialog", { name: "Luis Garcia's hours" });
+  await expect(his.getByRole("region", { name: /Last pay period/ })).toContainText("No shifts.");
+  await page.keyboard.press("Escape");
+  await expect(his).toHaveCount(0);
+
+  // The owner view unlocked from the Timesheet tab goes to Employees (there's no Timesheet tab there)
+  await page.getByRole("button", { name: "Owner" }).click();
+  const unlock = page.getByRole("dialog", { name: "Owner view" });
+  await unlock.getByLabel("Your name").fill("Mom");
+  await unlock.getByLabel("Owner PIN").fill(OWNER);
+  await unlock.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.getByRole("heading", { name: "Dec 1–15, 2026" })).toBeVisible();
+  await expect(tab(page, "Employees")).toHaveAttribute("aria-current", "page");
+  // Locked again: back on the Timesheet tab
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  await expect(page.getByRole("button", { name: "My hours" })).toBeVisible();
 });

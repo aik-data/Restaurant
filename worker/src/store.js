@@ -29,7 +29,9 @@
  *                   and pay_link_sessions, the Clover payment pages opened from them
  *   reservations    tables booked online or added in the kitchen app (reservations.js)
  *   employees       the people on the timesheet and their 4-digit clock-in PINs (timesheet.js)
+ *   employee_rates  each employee's hourly rate, and the pay period it counts from
  *   shifts          each clock-in and clock-out (or a shift the owners added)
+ *   soup_photos     a photo of each soup on the kitchen's soup list (soup-photos.js)
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -97,6 +99,13 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS shifts (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, date TEXT NOT NULL, in_at TEXT NOT NULL, out_at TEXT, source TEXT NOT NULL DEFAULT 'clock', clocked_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, edited_at TEXT, edited_by TEXT)",
   "CREATE INDEX IF NOT EXISTS shifts_by_date ON shifts (date)",
   "CREATE INDEX IF NOT EXISTS shifts_by_employee ON shifts (employee_id, out_at)",
+  // employee_rates: an employee's hourly rate in cents (null: none) from the pay period that starts
+  // on `starts` on, '' for every pay period (their first rate); set_at/by: who set it, and when
+  "CREATE TABLE IF NOT EXISTS employee_rates (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, starts TEXT NOT NULL, cents INTEGER, set_at TEXT NOT NULL, set_by TEXT NOT NULL DEFAULT '')",
+  "CREATE UNIQUE INDEX IF NOT EXISTS employee_rates_one ON employee_rates (employee_id, starts)",
+  // soup_photos: a photo of each soup on the soup list (soup-photos.js): soup is its name in lower
+  // case; data the picture (base64) and type its kind (image/jpeg); set_at/by: who added it, and when
+  "CREATE TABLE IF NOT EXISTS soup_photos (soup TEXT PRIMARY KEY, type TEXT NOT NULL, data TEXT NOT NULL, v TEXT NOT NULL DEFAULT '', set_at TEXT NOT NULL, set_by TEXT NOT NULL DEFAULT '')",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there

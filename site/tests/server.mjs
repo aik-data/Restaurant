@@ -247,7 +247,7 @@ http
       env
     );
     res.writeHead(r.status, Object.fromEntries(r.headers));
-    res.end(await r.text());
+    res.end(Buffer.from(await r.arrayBuffer())); // as bytes: a soup's photo is a picture, not text
   })
   .listen(8787);
 
@@ -269,7 +269,7 @@ function headersFor(pathname) {
   }
   delete out["Strict-Transport-Security"];
   if (out["Content-Security-Policy"]) {
-    out["Content-Security-Policy"] = out["Content-Security-Policy"].replace("connect-src 'self'", "connect-src 'self' http://localhost:8787").replace(/;\s*upgrade-insecure-requests/, "");
+    out["Content-Security-Policy"] = out["Content-Security-Policy"].replace("connect-src 'self'", "connect-src 'self' http://localhost:8787").replace("img-src 'self'", "img-src 'self' http://localhost:8787").replace(/;\s*upgrade-insecure-requests/, "");
   }
   return out;
 }
