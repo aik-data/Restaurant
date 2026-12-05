@@ -6,7 +6,7 @@ import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { D } from "@/lib/data";
 import { loadLive, LIVE_EVENT, type Live } from "@/lib/live";
-import { menuPage } from "@/lib/menu-live.js";
+import { menuPage, withMenu } from "@/lib/menu-live.js";
 
 import type { MenuItem as Item, MenuSection as Section } from "@/lib/data";
 
@@ -22,8 +22,14 @@ export type Photo = { src: string; srcset: string };
  */
 export default function MenuBoard({ sections: built, photos }: { sections: Section[]; photos: Record<string, Photo> }) {
   const [sections, setSections] = useState(built);
+  // What making a dish gluten-free costs (Clover's), for the GF note; null: no price yet
+  const [gfPrice, setGfPrice] = useState<number | null>(null);
   useEffect(() => {
-    const apply = (l: Live | null) => { if (l) setSections(menuPage(D, l) as Section[]); };
+    const apply = (l: Live | null) => {
+      if (!l) return;
+      setSections(menuPage(D, l) as Section[]);
+      setGfPrice(withMenu(D, l.menu || null, "menu").glutenFree?.price ?? null);
+    };
     loadLive().then(apply);
     const onLive = (e: Event) => apply((e as CustomEvent<Live>).detail);
     window.addEventListener(LIVE_EVENT, onLive);
@@ -89,11 +95,23 @@ export default function MenuBoard({ sections: built, photos }: { sections: Secti
                 <MenuItem key={it.id ?? it.name} item={it} index={i} photo={photos[it.name]} />
               ))}
             </ul>
+            {s.items.some((it) => it.gf) && (
+              <p className="m-0 mt-4 text-[0.9rem] text-ink-soft"><GfMark /> Can be made gluten-free{gfPrice != null ? ` (+${money(gfPrice)})` : ""}. Just ask, or choose it when you order online.</p>
+            )}
           </TabsContent>
         ))}
       </Tabs>
       <PhotoPreview photos={photos} />
     </MotionConfig>
+  );
+}
+
+/** "GF": a dish that can be made gluten-free */
+function GfMark() {
+  return (
+    <span className="ml-1 inline-block rounded border border-veg/50 px-1 align-[0.2em] font-sans text-[0.62rem] leading-[1.35] font-bold tracking-[0.06em] text-veg" title="Can be made gluten-free">
+      GF<span className="sr-only"> (can be made gluten-free)</span>
+    </span>
   );
 }
 
@@ -118,6 +136,8 @@ function MenuItem({ item, index, photo }: { item: Item; index: number; photo?: P
               <span className="sr-only">(vegetarian)</span>
             </span>
           )}
+          {item.gf && " "}
+          {item.gf && <GfMark />}
           {item.favorite && " "}
           {item.favorite && (
             <span className="ml-1.5 inline-block align-[0.25em] font-sans text-[0.62rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">House favorite</span>

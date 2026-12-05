@@ -14,6 +14,7 @@ export type MenuItem = {
   prices?: { label: string; price: number }[]; // wines: the sizes that have a Clover price
   favorite?: boolean;
   veg?: boolean; // vegetarian, marked with a leaf on the menu
+  gf?: boolean; // can be made gluten-free (the owners choose in the kitchen app's Menu tab), marked GF
   alcohol?: boolean; // left off online pickup orders
   clover?: string[]; // its name in Clover, when that's spelled differently ("Grill Salmon"), so it links by itself
   limited?: boolean; // on the limited menu (the owners choose in the kitchen app's Menu tab)

@@ -11,6 +11,11 @@
  *                   house salad): its price from Clover, and offered or not
  *   DressingEditor  the salad dressings: the list (each offered or not, in
  *                   order) and the dishes that come with a choice of one
+ *   LimitedEditor   the dishes on the limited menu
+ *   GlutenFreeEditor  the gluten-free upcharge: its price from Clover, and the
+ *                   dishes that can be made gluten-free
+ * A dish (from menu-data.js or added from Clover) can be deleted: off every
+ * page, kept under Deleted dishes (MenuManager.tsx) to put back.
  * A Clover item can go on as either, and switch: a dish added from Clover can
  * become an add-on, and an add-on made from Clover a dish.
  */
@@ -92,7 +97,7 @@ const idOf = (t: Editing) => "ed-" + keyOf(t).replace(/[^a-z0-9]/gi, "-");
 
 /* ---------- a dish ---------- */
 
-type Words = { name: string; desc: string; section: string; veg: boolean; favorite: boolean; menu: boolean; pickup: boolean; limited: boolean };
+type Words = { name: string; desc: string; section: string; veg: boolean; favorite: boolean; menu: boolean; pickup: boolean; limited: boolean; gf: boolean };
 
 export function DishEditor({ target, rows, data, byRef, status, act, run, working, inline, onClose, onOpen }: EditorProps) {
   const row = target.kind === "new" ? undefined : rows.find((r) => (target.kind === "dish" ? r.kind === "dish" && r.id === target.id : r.kind === "added" && r.key === (target as { ref: string }).ref));
@@ -104,8 +109,8 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
     return ids.length ? data.addOns.filter((a) => ids.filter((id) => a.dishes.includes(id)).length * 2 > ids.length).map((a) => a.id) : [];
   };
   const init: Words = row
-    ? { name: row.name, desc: row.desc, section: row.section, veg: row.veg, favorite: row.favorite, ...row.pages, limited: row.limited }
-    : { name: clover?.name ?? "", desc: "", section: clover ? guessSection(clover, data.sections) : data.sections[0]?.id ?? "", veg: false, favorite: false, menu: true, pickup: true, limited: false };
+    ? { name: row.name, desc: row.desc, section: row.section, veg: row.veg, favorite: row.favorite, ...row.pages, limited: row.limited, gf: row.gf }
+    : { name: clover?.name ?? "", desc: "", section: clover ? guessSection(clover, data.sections) : data.sections[0]?.id ?? "", veg: false, favorite: false, menu: true, pickup: true, limited: false, gf: false };
   const [w, setW] = useState<Words>(init);
   const [addOns, setAddOns] = useState<string[]>(() => (row ? data.addOns.filter((a) => a.dishes.includes(row.id)).map((a) => a.id) : sectionAddOns(init.section)));
   // A choice of dressing: as it is, or for a new dish, as most of its section's dishes have
@@ -128,12 +133,15 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
   const noPrice = (!!one && one.kind === "dish" && oneSt?.kind !== "ok") || (!!clover && !usable(clover));
   const id = idOf(target);
   const missing = !row && target.kind !== "new";
+  // The gluten-free upcharge's price from Clover (null: none yet, so it isn't offered online)
+  const gfSt = data.glutenFree ? status.get(data.glutenFree.slot) : undefined;
+  const gfPrice = gfSt?.kind === "ok" ? gfSt.cp : null;
 
   async function save(e: FormEvent) {
     e.preventDefault();
     setErr("");
     if (!w.name.trim()) return setErr("Give the dish a name.");
-    const words = { name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, menu: w.menu, pickup: alcohol || w.pickup, limited: w.limited, ...(alcohol ? {} : { addOns, dressing }) };
+    const words = { name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, menu: w.menu, pickup: alcohol || w.pickup, limited: w.limited, ...(alcohol ? {} : { addOns, dressing, gf: w.gf }) };
     const problem = await actHere(target.kind === "dish" ? { action: "edit", id: target.id, ...words } : { action: "add", ref, ...words });
     if (problem) return;
     if (row?.stock && stock && stock !== row.stock.stock && !(await run({ action: "stock", id: row.id, stock }))) {
@@ -235,6 +243,14 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
             <div className="divide-y divide-ink/10">
               <Toggle label="Vegetarian" detail="Shows a leaf next to the dish." on={w.veg} onChange={(v) => setW({ ...w, veg: v })} />
               <Toggle label="House favorite" detail="Shows a House favorite tag." on={w.favorite} onChange={(v) => setW({ ...w, favorite: v })} />
+              {data.glutenFree && !alcohol && (
+                <Toggle
+                  label="Can be made gluten-free"
+                  detail={!w.gf ? "Not marked GF." : gfPrice != null ? `Marked GF on the menu, and customers can order it gluten-free online for +${money(gfPrice)}.` : "Marked GF on the menu. Customers can order it gluten-free online once the gluten-free upcharge has a price in Clover (under Add-ons)."}
+                  on={w.gf}
+                  onChange={(v) => setW({ ...w, gf: v })}
+                />
+              )}
             </div>
           </Group>
 
@@ -271,11 +287,18 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
             </Group>
           )}
 
-          {row?.kind === "added" && (
+          {row && (
             <div className="flex flex-wrap gap-2">
-              <Btn kind="light" disabled={working} onClick={() => onOpen({ kind: "new", ref: row.key, as: "addon" })}>Make it an add-on instead</Btn>
-              <Btn kind="danger" disabled={working} onClick={async () => { if (confirm(`Take ${row.name} off the website menu? It stays in Clover.`) && !(await actHere({ action: "remove", ref: row.key }))) onClose(); }}>
-                Take it off the website
+              {row.kind === "added" && <Btn kind="light" disabled={working} onClick={() => onOpen({ kind: "new", ref: row.key, as: "addon" })}>Make it an add-on instead</Btn>}
+              <Btn
+                kind="danger"
+                disabled={working}
+                onClick={async () => {
+                  if (!confirm(`Delete ${row.name} from the menu? It comes off the menu page, the pickup page and the printed menu${row.kind === "added" ? " (it stays in Clover)" : ""}. You can put it back from Deleted dishes, under the menu.`)) return;
+                  if (!(await actHere(row.kind === "dish" ? { action: "delete", id: row.id } : { action: "delete", ref: row.key }))) onClose();
+                }}
+              >
+                <IconTrash size={17} stroke={1.8} aria-hidden="true" /> Delete this dish
               </Btn>
             </div>
           )}
@@ -416,7 +439,7 @@ export function UpgradeEditor({ target, data, byRef, status, act, working, inlin
             <Toggle
               label={`Offer the ${u.name} upgrade`}
               detail={on
-                ? `Entrées, pasta and tonight's special can come with a ${u.name}${price} in place of the ${instead}. It comes with its own dressing, so customers aren't asked for one.`
+                ? `Entrées, pasta and tonight's specials can come with a ${u.name}${price} in place of the ${instead}. It comes with its own dressing, so customers aren't asked for one.`
                 : "Not offered for now. It stays here for next time."}
               on={on}
               onChange={setOn}
@@ -538,7 +561,7 @@ export function DressingEditor({ target, rows, data, act, working, inline, onClo
 
         <Group title="Choice of dressing with">
           <DishPicker id={id} rows={rows} sections={data.sections} value={dishes} onChange={setDishes} />
-          <Hint>The {side} that comes with entrées, pasta and tonight's special always comes with a choice of dressing. You can also switch it on and off in each salad's editor.</Hint>
+          <Hint>The {side} that comes with entrées, pasta and tonight's specials always comes with a choice of dressing. You can also switch it on and off in each salad's editor.</Hint>
         </Group>
       </div>
     </Shell>
@@ -578,8 +601,56 @@ export function LimitedEditor({ target, rows, data, act, working, inline, onClos
     >
       <div className="grid gap-3">
         <DishPicker id={id} rows={rows} sections={data.sections} value={dishes} onChange={setDishes} wine />
-        <Hint>When you switch online pickup to the limited menu, only these dishes (and tonight's special) can be ordered. Choose drinks too if you'll sell them. The printed Limited Menu lists these.</Hint>
+        <Hint>When you switch online pickup to the limited menu, only these dishes (and tonight's specials) can be ordered. Choose drinks too if you'll sell them. The printed Limited Menu lists these.</Hint>
       </div>
+    </Shell>
+  );
+}
+
+/* ---------- gluten-free ---------- */
+
+/** The gluten-free upcharge: its price from Clover, and the dishes that can be made gluten-free */
+export function GlutenFreeEditor({ target, rows, data, byRef, status, act, working, inline, onClose }: EditorProps) {
+  const [dishes, setDishes] = useState<string[]>(() => rows.filter((r) => r.gf).map((r) => r.id));
+  const [err, setErr] = useState("");
+  const actHere: Act = async (action) => { setErr(""); const m = await act(action, true); if (m) setErr(m); return m; };
+  const gf = data.glutenFree;
+  const slot = gf ? data.slots.find((s) => s.slot === gf.slot) : undefined;
+  const st: Status = (slot && status.get(slot.slot)) || { kind: "none" };
+  const id = idOf(target);
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (!(await actHere({ action: "glutenFree", ids: dishes }))) onClose();
+  }
+  return (
+    <Shell
+      id={id}
+      title="Gluten-free"
+      sub={`${dishes.length} dish${dishes.length === 1 ? "" : "es"} can be made gluten-free`}
+      inline={inline}
+      onClose={onClose}
+      onSubmit={save}
+      err={err}
+      footer={<>
+        <Btn type="submit" kind="dark" disabled={working || !gf}>Save</Btn>
+        <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
+      </>}
+    >
+      {!slot ? (
+        <p className="m-0 text-ink-soft">The gluten-free option isn't on the website.</p>
+      ) : (
+        <div className="grid gap-5">
+          <Group title="Upcharge">
+            <SlotLine slot={slot} st={st} label="" />
+            <SlotPicker slot={slot} clover={data.clover} byRef={byRef} act={actHere} busy={working} />
+            <Hint>The price comes from your Gluten Free item in Clover (make one at $4 if it isn't there). Until it has a price, the dishes are marked GF on the menu, but customers can't order them gluten-free online.</Hint>
+          </Group>
+          <Group title="Dishes that can be made gluten-free">
+            <DishPicker id={id} rows={rows} sections={data.sections} value={dishes} onChange={setDishes} />
+            <Hint>Each one is marked GF on the menu, and customers can choose “Make it gluten-free” when they order it online. The kitchen ticket says GLUTEN-FREE under the dish.</Hint>
+          </Group>
+        </div>
+      )}
     </Shell>
   );
 }

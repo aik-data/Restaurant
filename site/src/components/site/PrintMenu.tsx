@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconLeaf, IconPrinter } from "@tabler/icons-react";
 import { D, type MenuItem, type MenuSection } from "@/lib/data";
 import { loadLive } from "@/lib/live";
-import { menuPage, priceText, withMenu } from "@/lib/menu-live.js";
+import { limitedPage, menuPage, priceText } from "@/lib/menu-live.js";
 
 const PAGE_W = 1056; // 11in at 96 px to the inch
 const PAGE_H = 1632; // 17in
@@ -22,14 +22,6 @@ type Menu = { sections: MenuSection[]; live: boolean };
 
 /** A dish's price as the page prints it: "$26", "Glass $9 · Bottle $34", or nothing */
 const priceOf = (it: MenuItem) => (it.prices?.length ? it.prices.map((p) => `${p.label} ${priceText(p.price)}`).join(" · ") : typeof it.price === "number" ? priceText(it.price) : "");
-
-/** The limited menu: the dishes on it that are on either page and in stock, by section */
-function limitedMenu(live: Awaited<ReturnType<typeof loadLive>>): MenuSection[] {
-  const out = new Set(live?.outOfStock || []);
-  return (withMenu(D, live?.menu || null).menu as MenuSection[])
-    .map((s) => ({ ...s, items: s.items.filter((it) => it.limited && !out.has(it.id ?? "")) }))
-    .filter((s) => s.items.length);
-}
 
 export default function PrintMenu() {
   const [limited] = useState(() => new URLSearchParams(window.location.search).has("limited"));
@@ -41,7 +33,7 @@ export default function PrintMenu() {
 
   useEffect(() => {
     if (limited) document.title = "Perfetto Limited Menu";
-    loadLive(true).then((l) => setMenu({ sections: limited ? limitedMenu(l) : (menuPage(D, l) as MenuSection[]), live: !!l }));
+    loadLive(true).then((l) => setMenu({ sections: (limited ? limitedPage(D, l) : menuPage(D, l)) as MenuSection[], live: !!l }));
   }, [limited]);
 
   // The preview fits the screen's width; on paper it's full size
@@ -132,8 +124,9 @@ export default function PrintMenu() {
                 <p className="pm-legend">
                   <span><Leaf /> Vegetarian</span>
                   <span><span className="pm-fav">House favorite</span> Our regulars' favorites</span>
+                  {(menu?.sections ?? []).some((s) => s.items.some((it) => it.gf)) && <span><span className="pm-gf">GF</span> Can be made gluten-free</span>}
                 </p>
-                <p className="pm-note">{limited ? "Tonight we're serving a limited menu. Thank you for understanding! " : ""}{D.menuNote} Ask your server about tonight's special.</p>
+                <p className="pm-note">{limited ? "Tonight we're serving a limited menu. Thank you for understanding! " : ""}{D.menuNote} Ask your server about tonight's specials.</p>
                 <p className="pm-info">
                   {info.address} · {info.city.replace(/ \d{5}$/, "")} · {info.phone}
                   <br />
@@ -165,6 +158,7 @@ function Name({ it }: { it: MenuItem }) {
     <span className="pm-name">
       {it.name}
       {it.veg && <> <Leaf /></>}
+      {it.gf && <> <span className="pm-gf" aria-label="can be made gluten-free">GF</span></>}
       {it.favorite && <> <span className="pm-fav">House favorite</span></>}
     </span>
   );

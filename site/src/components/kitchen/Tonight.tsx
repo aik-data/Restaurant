@@ -352,6 +352,16 @@ export function EmailFlags({ emailed, confirmation }: { emailed?: boolean | null
   );
 }
 
+/** A food allergy the customer told us about: it can't be missed (it's at the top of the ticket too) */
+export function AllergyFlag({ text, compact = false }: { text: string; compact?: boolean }) {
+  return (
+    <p role="note" className={cn("mb-0 flex gap-2 rounded-lg bg-tomato font-semibold text-white", compact ? "mt-1.5 px-3 py-1.5 text-[0.9rem]" : "mt-3 px-3.5 py-2.5 text-[1rem] leading-snug")}>
+      <IconAlertTriangle size={compact ? 17 : 20} stroke={2} className="mt-0.5 shrink-0" aria-hidden="true" />
+      <span><span className="tracking-[0.06em] uppercase">Food allergy:</span> {text}</span>
+    </p>
+  );
+}
+
 /** worker/src/pickup-orders.js FREE: a promo code covered the whole order, so there was no payment (it's made in Clover and printed all the same) */
 const FREE = "Nothing to pay";
 
@@ -395,6 +405,7 @@ function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean;
       <a href={"tel:" + o.phone.replace(/[^\d+]/g, "")} className="inline-flex min-h-9 items-center gap-1.5 text-[0.95rem] text-ink-soft underline-offset-2 hover:underline">
         <IconPhone size={16} stroke={1.6} aria-hidden="true" /> {o.phone}
       </a>
+      {o.allergy && <AllergyFlag text={o.allergy} />}
       <ul className="m-0 mt-3 list-none border-t border-ink/10 p-0 pt-2">
         {o.items.map((l, i) => (
           <li key={i} className="flex justify-between gap-3 py-1 text-[1rem]">

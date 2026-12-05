@@ -38,8 +38,23 @@ const rule = "-".repeat(WIDTH);
 /** "3 items" */
 const itemCount = (order) => { const n = order.items.reduce((t, l) => t + (Number(l.qty) || 0), 0); return `${n} item${n === 1 ? "" : "s"}`; };
 
-/** The kitchen ticket, line by line, as it prints */
-/** The kitchen ticket. prices: false leaves the money off (what kitchen staff see; the owners see it all) */
+/** Words wrapped to the width of the receipt */
+function wrap(text) {
+  const out = [];
+  let line = "";
+  for (const w of String(text).split(/\s+/).filter(Boolean)) {
+    if ((line + " " + w).trim().length > WIDTH) { if (line) out.push(line); line = w.slice(0, WIDTH); } else line = (line + " " + w).trim();
+  }
+  if (line) out.push(line);
+  return out;
+}
+const stars = "*".repeat(WIDTH);
+
+/**
+ * The kitchen ticket, line by line, as it prints. A food allergy is boxed in stars
+ * at the top, before the dishes. prices: false leaves the money off (what kitchen
+ * staff see; the owners see it all)
+ */
 export function ticketLines(order, { prices = true } = {}) {
   const out = [
     order.test ? "ONLINE PICKUP          ** TEST **" : "ONLINE PICKUP",
@@ -48,24 +63,18 @@ export function ticketLines(order, { prices = true } = {}) {
     order.phone,
     rule,
   ];
+  if (order.allergy) out.push(stars, "FOOD ALLERGY:", ...wrap(order.allergy), stars);
   for (const l of order.items) {
     out.push(prices ? pad(`${l.qty}  ${l.name}`.slice(0, WIDTH - 9), money(l.amount)) : `${l.qty}  ${l.name}`.slice(0, WIDTH));
-    // Which soup (the soup of the day), the side, dressing and extras, indented under the dish
+    // Gluten-free, which soup (the soup of the day), the side, dressing and extras, indented under the dish
+    if (l.gf) out.push("   GLUTEN-FREE");
     if (l.soup && !isSoupSide(l.side)) out.push(`   Soup: ${l.soup}`.slice(0, WIDTH));
     if (l.side) out.push(`   Side: ${sideText(l)}`.slice(0, WIDTH));
     if (l.dressing) out.push(`   Dressing: ${l.dressing}`.slice(0, WIDTH));
     for (const a of l.addOns || []) out.push(`   + ${a.name}`.slice(0, WIDTH));
   }
   out.push(rule);
-  if (order.notes) {
-    const words = ("Notes: " + order.notes).split(/\s+/);
-    let line = "";
-    for (const w of words) {
-      if ((line + " " + w).trim().length > WIDTH) { out.push(line); line = w; } else line = (line + " " + w).trim();
-    }
-    if (line) out.push(line);
-    out.push(rule);
-  }
+  if (order.notes) out.push(...wrap("Notes: " + order.notes), rule);
   if (prices) {
     out.push(pad("Subtotal", money(order.subtotal)));
     if (order.discount) out.push(pad(`Promo ${prettyCode(order.promo_code)}`.slice(0, WIDTH - 9), "-" + money(order.discount)));
@@ -92,9 +101,10 @@ const testBanner = (who) => `<p style="margin:0 0 16px;background:#fff4cc;border
 const whenText = (order) => (order.asap ? "ASAP, about " : "") + timeLabel(toMinutes(order.pickup_time));
 
 function restaurantPickupEmail(order) {
-  const subject = `${order.test ? "TEST " : ""}Pickup order ${order.number}: ${whenText(order)} today, ${money(order.total)}`;
+  const subject = `${order.test ? "TEST " : ""}${order.allergy ? "FOOD ALLERGY: " : ""}Pickup order ${order.number}: ${whenText(order)} today, ${money(order.total)}`;
   const html = layout(`Pickup order ${order.number}`, `
     ${order.test ? testBanner("Online ordering is in test mode.") : ""}
+    ${order.allergy ? `<p style="margin:0 0 16px;background:#fde8e3;border:2px solid #b8402f;border-radius:8px;padding:12px 14px;font-size:16px;"><strong style="color:#b8402f;">Food allergy:</strong> ${escapeHtml(order.allergy)}</p>` : ""}
     <p style="margin:0 0 16px;font-size:18px;"><strong>${order.asap ? `As soon as possible: ready by about ${timeLabel(toMinutes(order.pickup_time))}` : `Pickup at ${timeLabel(toMinutes(order.pickup_time))} today`}</strong></p>
     ${detailsTableHtml([["Name", order.name], ["Phone", order.phone], ["Email", order.email]])}
     ${itemsTableHtml(order)}
@@ -117,6 +127,7 @@ function customerPickupEmail(order) {
     <p style="margin:0 0 16px;font-size:18px;"><strong>${ready}</strong><br><span style="font-size:15px;">${escapeHtml(DATA.info.name)}, ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)}</span></p>
     <p style="margin:0 0 16px;">Order number <strong>${order.number}</strong>. Give us your name at the counter.</p>
     ${itemsTableHtml(order)}
+    ${order.allergy ? `<p style="margin:16px 0 0;"><strong>Food allergy:</strong> ${escapeHtml(order.allergy)}. We've flagged your order for the kitchen. For a severe allergy, please call us too.</p>` : ""}
     ${order.notes ? `<p style="margin:16px 0 0;"><strong>Your notes:</strong> ${escapeHtml(order.notes)}</p>` : ""}
     <p style="margin:24px 0 0;">Need to change something? Call us at <a href="${DATA.info.phoneHref}" style="color:#b8402f;">${escapeHtml(DATA.info.phone)}</a>.</p>
     <p style="margin:16px 0 0;">Thank you,<br>The Perfetto family</p>
@@ -124,7 +135,9 @@ function customerPickupEmail(order) {
   const text = `Thanks, ${first}! Your Perfetto pickup order ${order.number} is in.\n${ready}, ${DATA.info.address}, ${DATA.info.city}.\n\n` +
     order.items.map((l) => `${l.qty} x ${l.name}${optionsText(l) ? ` (${optionsText(l)})` : ""}: ${money(l.amount)}`).join("\n") +
     (order.discount ? `\nPromo code ${prettyCode(order.promo_code)}: -${money(order.discount)}` : "") +
-    `\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
+    `\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}` +
+    (order.allergy ? `\n\nFood allergy: ${order.allergy}. We've flagged your order for the kitchen. For a severe allergy, please call us too.` : "") +
+    `\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
   return { subject, html, text };
 }
 
@@ -132,6 +145,9 @@ function customerPickupEmail(order) {
 const fromFor = (env) => senderFor(env, "pickup");
 
 const inbox = (env) => String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "").split(",").map((s) => s.trim()).filter(Boolean);
+
+/** How long a food allergy can be (it prints at the top of the ticket, and on the dishes in Clover) */
+export const ALLERGY_MAX = 150;
 
 // More orders than this from one connection in an hour are refused, so a script can't fill
 // the kitchen app with fake orders or send confirmation emails to strangers
@@ -150,6 +166,7 @@ function doneBody(order) {
     lines: order.items, subtotal: order.subtotal, discount: order.discount, promoCode: order.promo_code ? prettyCode(order.promo_code) : null,
     tax: order.tax, tip: order.tip, tipLabel: order.tipLabel || (order.tip ? "Tip" : "No tip"), total: order.total,
     ticket: ticketLines(order), emailed: order.emailed !== false, confirmationSent: order.confirmation_sent !== false,
+    allergy: order.allergy || "",
   };
 }
 
@@ -167,8 +184,8 @@ async function afterOrder(env, ctx, order, specials, now) {
     console.error("Couldn't save the customer or the thank-you offer:", err.message);
   }
   const pushed = notify(env, {
-    title: `New pickup order ${order.number}${order.test ? " (test)" : ""}`,
-    body: `${whenText(order)} · ${order.name} · ${itemCount(order)}`,
+    title: `New pickup order ${order.number}${order.test ? " (test)" : ""}${order.allergy ? " · FOOD ALLERGY" : ""}`,
+    body: `${whenText(order)} · ${order.name} · ${itemCount(order)}${order.allergy ? ` · Allergy: ${order.allergy}` : ""}`,
     tag: order.number,
   });
   // Emails: the order is already saved (and in the kitchen app) if these fail
@@ -234,8 +251,8 @@ async function printInClover(env, order) {
     const when = (order.asap ? "ASAP ~" : "") + timeLabel(toMinutes(order.pickup_time));
     const naming = async () => ({
       orderTypeId: await orderTypeId(env),
-      title: `${order.number} PICKUP ${when}`,
-      note: `Online pickup ${when} · ${order.name} · ${order.phone}${order.payment_id ? "" : " · NOTHING TO PAY"}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
+      title: `${order.number} PICKUP ${when}${order.allergy ? " ALLERGY" : ""}`,
+      note: `${order.allergy ? `FOOD ALLERGY: ${order.allergy}\n` : ""}Online pickup ${when} · ${order.name} · ${order.phone}${order.payment_id ? "" : " · NOTHING TO PAY"}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
     });
     let named = false;
     if (!cloverId && order.payment_id) cloverId = (await getPayment(env, order.payment_id))?.order?.id || null;
@@ -282,9 +299,12 @@ export async function handlePickup(request, env, origin, ctx) {
   const phone = oneLine(clean(body.phone, 40));
   const email = oneLine(clean(body.email, 200));
   const notes = clean(body.notes, 500);
+  // A food allergy: the box ticked, and what it is (it goes at the top of the kitchen ticket)
+  const allergy = body.hasAllergy === false ? "" : oneLine(clean(body.allergy, ALLERGY_MAX));
   if (!name) return respond(400, { error: "Please enter your name." }, origin);
   if (!isPhone(phone)) return respond(400, { error: "Please enter a phone number we can reach you at." }, origin);
   if (!isEmail(email)) return respond(400, { error: "Please enter a valid email address." }, origin);
+  if (body.hasAllergy === true && !allergy) return respond(400, { error: "Tell us what the food allergy is, or untick the allergy box." }, origin);
 
   // A personal promo code: it must belong to this email address, and still work today
   let promo = null;
@@ -310,7 +330,7 @@ export async function handlePickup(request, env, origin, ctx) {
   }
 
   const record = {
-    pickup_date: live.date, pickup_time: slot.time, asap, name, phone, email, notes,
+    pickup_date: live.date, pickup_time: slot.time, asap, name, phone, email, notes, allergy,
     items: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, total: totals.total,
     promo_code: promo?.code || null, discount: totals.discount, tipLabel: totals.tipLabel,
   };

@@ -9,9 +9,12 @@
  * modifier in menu_links: by the owners in the kitchen app's Menu tab, or by
  * itself when the names are exactly the same. The owners' other changes are
  * in menu_edits:
- *   "<dish id>"       { name, desc, section, veg, favorite, hidden | offMenu | offPickup, limited }: only what differs from menu-data.js
- *   "new:<ref>"       a dish added from Clover: { section, name, desc, veg, favorite, hidden, offMenu?, offPickup?, limited? }
+ *   "<dish id>"       { name, desc, section, veg, favorite, hidden | offMenu | offPickup, limited, gf, deleted }: only what differs from menu-data.js
+ *   "new:<ref>"       a dish added from Clover: { section, name, desc, veg, favorite, hidden, offMenu?, offPickup?, limited?, gf?, deleted? }
  * hidden: on neither page; offMenu: on the pickup page only; offPickup: on the menu page only.
+ * gf: can be made gluten-free (marked GF on the menu, and orderable that way online for the
+ * price of its Clover item, slot "option:gluten-free"). deleted: the owners deleted it: on no
+ * page and not in the Menu tab's list, kept (with its other changes) so it can be put back.
  * limited: on the limited menu, which the owners switch on for the pickup page when the
  * kitchen can only make some dishes (the "limitedMenu" setting: { on, at, who }), and print.
  *   "addon:<id>"      an add-on in menu-data.js: { name?, dishes? } (dishes: the dish ids it goes with,
@@ -31,7 +34,7 @@
  * website. The Menu tab flags all three.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { bareName, builtInAddOns, builtInDressings, builtInUpgrades, menuSlots, slug } from "../../site/src/lib/menu-live.js";
+import { bareName, builtInAddOns, builtInDressings, builtInGlutenFree, builtInUpgrades, GLUTEN_FREE_SLOT, menuSlots, SIDES, slug } from "../../site/src/lib/menu-live.js";
 import { pickupMenu } from "../../site/src/lib/pickup.js";
 import { cloverMenu } from "./clover.js";
 import { addLog, cloverItems, getSettings, hasDatabase, menuEdits, menuLinks, saveCloverItems, setMenuEdit, setMenuLink, setSetting } from "./store.js";
@@ -47,6 +50,7 @@ const SECTION_IDS = new Set(SECTIONS.map((s) => s.id));
 const ADDONS = builtInAddOns(DATA);
 const DRESSINGS = builtInDressings(DATA);
 const UPGRADES = builtInUpgrades(DATA);
+const GLUTEN_FREE = builtInGlutenFree(DATA);
 const DRESSINGS_KEY = "dressings:list";
 const MAX_DRESSINGS = 20;
 
@@ -58,7 +62,7 @@ const usable = (c) => !!c && !c.gone && c.priceType === "FIXED" && c.price > 0;
 const cloverReadable = (env) => !!(env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN);
 
 /** How the overlay is worked out; a saved one from an older way is worked out again (menuOverlay) */
-export const OVERLAY_VERSION = 6; // 6: the limited menu; 5: sides to trade up to (the Caesar); 4: salad dressings; 3: add-ons as a list, each with its dishes; 2: every price from Clover; 1 (unnumbered): only with "Prices from Clover" on
+export const OVERLAY_VERSION = 7; // 7: gluten-free, deleted dishes; 6: the limited menu; 5: sides to trade up to (the Caesar); 4: salad dressings; 3: add-ons as a list, each with its dishes; 2: every price from Clover; 1 (unnumbered): only with "Prices from Clover" on
 
 /**
  * Every add-on: the ones in menu-data.js (priced by their link, slot "addon:<id>")
@@ -99,12 +103,15 @@ const dishIdsOf = (edits) => new Set([...DISH_BY_ID.keys(), ...[...edits.keys()]
 export function overlayFrom({ links, clover, edits }) {
   const byRef = new Map(clover.map((c) => [c.ref, c]));
   const dishes = {}, added = [], addOnPrice = new Map(), upgradePrice = new Map();
+  let gfPrice;
   const dish = (id) => (dishes[id] ||= {});
   for (const [key, e] of edits) {
     if (key.includes(":") || !DISH_BY_ID.has(key)) continue;
+    // Deleted: on no page (its other changes are kept for when it's put back)
+    if (e.deleted) { dish(key).hidden = true; continue; }
     const d = {};
     for (const f of ["name", "desc", "section"]) if (typeof e[f] === "string") d[f] = e[f];
-    for (const f of ["veg", "favorite", "hidden", "offMenu", "offPickup", "limited"]) if (typeof e[f] === "boolean") d[f] = e[f];
+    for (const f of ["veg", "favorite", "hidden", "offMenu", "offPickup", "limited", "gf"]) if (typeof e[f] === "boolean") d[f] = e[f];
     if (Object.keys(d).length) Object.assign(dish(key), d);
   }
   for (const s of SLOTS) {
@@ -119,12 +126,13 @@ export function overlayFrom({ links, clover, edits }) {
     else if (s.kind === "size") (dish(s.dish).prices ||= {})[s.slot.split("|")[1]] = p;
     else if (s.kind === "addOn") addOnPrice.set(s.slot, p);
     else if (s.kind === "upgrade") upgradePrice.set(s.slot, p);
+    else if (s.kind === "glutenFree") gfPrice = p;
   }
   for (const [key, e] of edits) {
-    if (!key.startsWith("new:") || e.hidden) continue;
+    if (!key.startsWith("new:") || e.hidden || e.deleted) continue;
     const c = byRef.get(key.slice(4));
     if (!usable(c) || !SECTION_IDS.has(e.section)) continue;
-    added.push({ id: addedId(c.ref), section: e.section, name: e.name || c.name, desc: e.desc || "", price: c.price / 100, veg: !!e.veg, favorite: !!e.favorite, ...pageFlags(e), ...(e.limited ? { limited: true } : {}) });
+    added.push({ id: addedId(c.ref), section: e.section, name: e.name || c.name, desc: e.desc || "", price: c.price / 100, veg: !!e.veg, favorite: !!e.favorite, ...pageFlags(e), ...(e.limited ? { limited: true } : {}), ...(e.gf ? { gf: true } : {}) });
   }
   // Each add-on with a price and at least one dish
   const known = dishIdsOf(edits);
@@ -141,7 +149,7 @@ export function overlayFrom({ links, clover, edits }) {
   const dressings = { names: dr.list.filter((x) => !x.off).map((x) => x.name), dishes: [...new Set(dr.dishes)].filter((id) => known.has(id)) };
   // The sides to trade up to that have a price and aren't turned off
   const upgrades = UPGRADES.filter((u) => upgradePrice.has("upgrade:" + u.id) && !edits.get("upgrade:" + u.id)?.off).map((u) => ({ id: u.id, price: upgradePrice.get("upgrade:" + u.id) }));
-  return { v: OVERLAY_VERSION, dishes, addOns, added, dressings, upgrades };
+  return { v: OVERLAY_VERSION, dishes, addOns, added, dressings, upgrades, ...(gfPrice !== undefined ? { glutenFree: { price: gfPrice } } : {}) };
 }
 
 /** The saved overlay (settings: getSettings), worked out again first if it's from an older version; null with no database */
@@ -175,13 +183,18 @@ export async function autoLink(env, clover) {
       byName.get(name).push(c);
     }
   }
+  // A Clover item the owners already put on the menu themselves (added from Clover) isn't
+  // a dish's here too: it would be on the page twice
+  const added = new Set([...(await menuEdits(env))].filter(([k, e]) => k.startsWith("new:") && !e.deleted).map(([k]) => k.slice(4)));
   let n = 0;
   for (const s of SLOTS) {
     if (links.get(s.slot)?.ref) continue;
-    const same = [...new Set(s.names.flatMap((name) => byName.get(bareName(name)) || []))];
-    const addOn = s.kind === "addOn" || s.kind === "upgrade"; // a modifier, or an item of its own ("Caesar Upgrade")
+    const same = [...new Set(s.names.flatMap((name) => byName.get(bareName(name)) || []))].filter((c) => !(s.kind === "dish" || s.kind === "size") || !added.has(c.ref));
+    const addOn = s.kind === "addOn" || s.kind === "upgrade" || s.kind === "glutenFree"; // a modifier, or an item of its own ("Caesar Upgrade", "Gluten Free")
     const mods = same.filter((c) => c.kind === "modifier"), items = same.filter((c) => c.kind === "item");
-    const pick = addOn ? (mods.length === 1 ? mods[0] : !mods.length && items.length === 1 ? items[0] : null) : items.length === 1 ? items[0] : null;
+    // A side with no Clover item of its name takes the add-on's modifier ("Meatballs" on the pasta)
+    const pick = addOn ? (mods.length === 1 ? mods[0] : !mods.length && items.length === 1 ? items[0] : null)
+      : items.length === 1 ? items[0] : s.section === SIDES && !items.length && mods.length === 1 ? mods[0] : null;
     if (pick) { await setMenuLink(env, s.slot, pick.ref, true); n++; }
   }
   return n;
@@ -232,12 +245,14 @@ export async function menuScreen(env) {
     ready: cloverReadable(env),
     sync: s.cloverMenuSync || null,
     sections: SECTIONS,
-    dishes: DISHES.map((d) => ({ id: d.id, section: d.section, name: d.name, desc: d.desc || "", veg: !!d.veg, favorite: !!d.favorite, alcohol: !!d.alcohol, limited: !!d.limited, edit: edits.get(d.id) || null })),
+    dishes: DISHES.map((d) => ({ id: d.id, section: d.section, name: d.name, desc: d.desc || "", veg: !!d.veg, favorite: !!d.favorite, alcohol: !!d.alcohol, limited: !!d.limited, gf: !!d.gf, edit: edits.get(d.id) || null })),
     slots: SLOTS.map((x) => ({ slot: x.slot, kind: x.kind, dish: x.dish, label: x.label, names: x.names, link: links.get(x.slot)?.ref ? links.get(x.slot) : null })),
     added: [...edits].filter(([k]) => k.startsWith("new:")).map(([k, e]) => ({ ref: k.slice(4), id: addedId(k.slice(4)), ...e })),
     addOns: addOnList(edits).map(({ baseName: _b, ...a }) => a),
     dressings: dressingList(edits),
     upgrades: UPGRADES.map((u) => ({ id: u.id, name: u.name, instead: u.instead, slot: "upgrade:" + u.id, off: !!edits.get("upgrade:" + u.id)?.off })),
+    // Gluten-free: what it's called and its price's slot (the dishes that can be are each dish's gf)
+    glutenFree: GLUTEN_FREE ? { name: GLUTEN_FREE.name, slot: GLUTEN_FREE_SLOT } : null,
     ignored: [...edits.keys()].filter((k) => k.startsWith("ignore:")).map((k) => k.slice(7)),
     // The limited menu: on (the pickup page has only the dishes on it) since when, and who switched it
     limitedMenu: s.limitedMenu?.on ? { on: true, at: s.limitedMenu.at || "", who: s.limitedMenu.who || "" } : { on: false, at: "", who: "" },
@@ -286,6 +301,25 @@ async function setDishAddOns(env, edits, dishId, ids) {
   }
 }
 
+/**
+ * A yes-or-no flag ("limited", "gf") on many dishes at once: the dishes in want get it,
+ * every other dish loses it (menu-data.js's dishes keep only what differs from it)
+ */
+async function setFlagFor(env, edits, flag, want) {
+  for (const d of DISHES) {
+    const e = { ...(edits.get(d.id) || {}) };
+    const on = want.has(d.id);
+    if (on === (e[flag] ?? !!d[flag])) continue;
+    if (on === !!d[flag]) delete e[flag]; else e[flag] = on;
+    await setMenuEdit(env, d.id, Object.keys(e).length ? e : null);
+  }
+  for (const [k, e] of edits) {
+    if (!k.startsWith("new:") || !!e[flag] === want.has(addedId(k.slice(4)))) continue;
+    const { [flag]: _f, ...rest } = e;
+    await setMenuEdit(env, k, want.has(addedId(k.slice(4))) ? { ...rest, [flag]: true } : rest);
+  }
+}
+
 /** Whether a dish comes with a choice of dressing, from its editor */
 async function setDishDressing(env, edits, dishId, on) {
   const d = dressingList(edits);
@@ -323,6 +357,7 @@ export async function menuChange(env, who, a, refuse) {
     case "edit": {
       const d = DISH_BY_ID.get(String(a.id));
       if (!d) refuse("That dish isn't on the website menu.");
+      if (edits.get(d.id)?.deleted) refuse("That dish was deleted. Put it back first (Deleted dishes, under the menu).");
       const name = clean(a.name, TEXT.name), desc = clean(a.desc, TEXT.desc), section = String(a.section || d.section);
       if (!name) refuse("Give the dish a name.");
       if (!SECTION_IDS.has(section)) refuse("Choose a section of the menu.");
@@ -336,6 +371,9 @@ export async function menuChange(env, who, a, refuse) {
       // On the limited menu: as sent, else as it was
       const limited = typeof a.limited === "boolean" ? a.limited : edits.get(d.id)?.limited ?? !!d.limited;
       if (limited !== !!d.limited) e.limited = limited;
+      // Can be made gluten-free: as sent, else as it was
+      const gf = typeof a.gf === "boolean" ? a.gf : edits.get(d.id)?.gf ?? !!d.gf;
+      if (gf !== !!d.gf) e.gf = gf;
       const pages = pagesFrom(a);
       Object.assign(e, pages);
       await setMenuEdit(env, d.id, Object.keys(e).length ? e : null);
@@ -354,7 +392,8 @@ export async function menuChange(env, who, a, refuse) {
       const name = clean(a.name, TEXT.name) || c.name;
       const pages = pagesFrom(a);
       const limited = typeof a.limited === "boolean" ? a.limited : !!edits.get("new:" + ref)?.limited;
-      await setMenuEdit(env, "new:" + ref, { section, name, desc: clean(a.desc, TEXT.desc), veg: a.veg === true, favorite: a.favorite === true, hidden: !!pages.hidden, ...pageFlags(pages), ...(limited ? { limited: true } : {}) });
+      const gf = typeof a.gf === "boolean" ? a.gf : !!edits.get("new:" + ref)?.gf;
+      await setMenuEdit(env, "new:" + ref, { section, name, desc: clean(a.desc, TEXT.desc), veg: a.veg === true, favorite: a.favorite === true, hidden: !!pages.hidden, ...pageFlags(pages), ...(limited ? { limited: true } : {}), ...(gf ? { gf: true } : {}) });
       await setMenuEdit(env, "ignore:" + ref, null);
       // An add-on made from this item is a dish now
       await setMenuEdit(env, "newaddon:" + ref, null);
@@ -436,19 +475,43 @@ export async function menuChange(env, who, a, refuse) {
       const want = new Set(dishList(a.ids, edits));
       const s = await getSettings(env);
       if (s.limitedMenu?.on && !want.size) refuse("The limited menu is on, so keep at least one dish on it, or switch back to the full menu first.");
-      for (const d of DISHES) {
-        const e = { ...(edits.get(d.id) || {}) };
-        const on = want.has(d.id);
-        if (on === (e.limited ?? !!d.limited)) continue;
-        if (on === !!d.limited) delete e.limited; else e.limited = on;
-        await setMenuEdit(env, d.id, Object.keys(e).length ? e : null);
-      }
-      for (const [k, e] of edits) {
-        if (!k.startsWith("new:") || !!e.limited === want.has(addedId(k.slice(4)))) continue;
-        const { limited: _l, ...rest } = e;
-        await setMenuEdit(env, k, want.has(addedId(k.slice(4))) ? { ...rest, limited: true } : rest);
-      }
+      await setFlagFor(env, edits, "limited", want);
       words = want.size ? `Saved the limited menu: ${want.size} dish${want.size === 1 ? "" : "es"}` : "Emptied the limited menu";
+      break;
+    }
+    case "glutenFree": {
+      // The dishes that can be made gluten-free, all at once (ids: every one that can)
+      if (!GLUTEN_FREE) refuse("Gluten-free isn't set up on the website menu.");
+      const want = new Set(dishList(a.ids, edits));
+      await setFlagFor(env, edits, "gf", want);
+      words = want.size ? `Saved the gluten-free dishes: ${want.size} dish${want.size === 1 ? "" : "es"} can be made gluten-free` : "No dish is marked gluten-free now";
+      break;
+    }
+    case "delete": {
+      // Gone from the menu page, the pickup page and the Menu tab's list; kept so it can be put back
+      if (a.ref) {
+        const ref = String(a.ref);
+        const e = edits.get("new:" + ref);
+        if (!e || e.deleted) refuse("That dish isn't on the menu anymore.");
+        await setMenuEdit(env, "new:" + ref, { ...e, deleted: true });
+        words = `Deleted ${e.name || byRef.get(ref)?.name || "a dish"} from the menu`;
+      } else {
+        const d = DISH_BY_ID.get(String(a.id));
+        const e = d ? edits.get(d.id) || {} : null;
+        if (!d || e.deleted) refuse("That dish isn't on the menu anymore.");
+        await setMenuEdit(env, d.id, { ...e, deleted: true });
+        words = `Deleted ${e.name || d.name} from the menu`;
+      }
+      break;
+    }
+    case "restore": {
+      // A deleted dish back on the menu, as it was before it was deleted
+      const key = a.ref ? "new:" + String(a.ref) : String(a.id || "");
+      const e = edits.get(key);
+      if (!e?.deleted || (!a.ref && !DISH_BY_ID.has(key))) refuse("That dish isn't deleted.");
+      const { deleted: _d, ...rest } = e;
+      await setMenuEdit(env, key, a.ref || Object.keys(rest).length ? rest : null);
+      words = `Put ${e.name || (a.ref ? byRef.get(String(a.ref))?.name : DISH_BY_ID.get(key)?.name) || "a dish"} back on the menu`;
       break;
     }
     case "limitedMenu": {

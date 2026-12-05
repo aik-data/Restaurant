@@ -1,14 +1,15 @@
 /*
- * Menu: tonight's special and the whole menu (MenuManager.tsx, which lays
+ * Menu: tonight's specials and the whole menu (MenuManager.tsx, which lays
  * them out): every dish with its price, where it shows and what's in stock, a
  * full editor for each, the add-ons, Clover's prices, Clover items to add,
  * the limited menu and Print menu.
- * Tonight's special works like a dish on the menu: its price comes from its
+ * Several specials can run in one night (up to MAX_TONIGHT, worker/src/specials.js).
+ * Each works like a dish on the menu: its price comes from its
  * item in Clover (or, for an item priced at the register, like a generic
  * "Special", the price typed here), it can come with a house salad or soup
  * (the customer picks one when they order it online), and it can have add-ons.
  * Every special is kept on the owners' specials list with all of that, like
- * the soups: one tap runs it again tonight (worker/src/specials.js).
+ * the soups: one tap runs it tonight, another takes it off (worker/src/specials.js).
  */
 import { useState, type FormEvent } from "react";
 import { IconAlertTriangle, IconPencil, IconPlus } from "@tabler/icons-react";
@@ -16,6 +17,7 @@ import { D } from "@/lib/data";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { nameScore } from "@/lib/menu-live.js";
+import type { Special as Tonight } from "@/lib/live";
 import type { SavedSpecial, State } from "./api";
 import type { Run } from "./KitchenApp";
 import { CloverSearch } from "./MenuClover";
@@ -39,17 +41,20 @@ const orList = (xs: string[]) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + "
 const DESC_MAX = 300;
 /** The specials shown before "All N specials" */
 const FEW = 12;
+/** The specials that can run in one night (as worker/src/specials.js MAX_TONIGHT) */
+const MAX_TONIGHT = 6;
 
 /** The editor: id is the saved special it's for ("" for a new one); price is typed (for a Clover item with no set price) */
 type Form = { id: string; name: string; desc: string; ref: string; price: string; sides: boolean; addOns: string[] };
-/** new: a new special; saved: one on the list; tonight: tonight's special (Change) */
+/** new: a new special; saved: one on the list; tonight: one of tonight's specials (Change) */
 type Mode = "new" | "saved" | "tonight";
 const BLANK: Form = { id: "", name: "", desc: "", ref: "", price: "", sides: true, addOns: ["chicken", "shrimp"] };
 const priceField = (n: number | null | undefined) => (n == null ? "" : String(n));
 
 /** menu: Clover's items and the add-ons (null while the menu loads) */
 function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boolean; menu: SpecialMenu | null }) {
-  const sp = state.live.special;
+  const tonight = state.live.specials ?? [];
+  const running = new Set(tonight.map((x) => x.saved).filter(Boolean));
   const list = state.specials ?? [];
   const [mode, setMode] = useState<Mode | null>(null);
   const [f, setF] = useState<Form>(BLANK);
@@ -57,7 +62,8 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
   const [err, setErr] = useState("");
   const [all, setAll] = useState(false);
   const [editingList, setEditingList] = useState(false);
-  const special = state.menu.find((s) => s.id === "special")?.items[0];
+  // Tonight's specials on the pickup page (with a price), for sold out
+  const onPickup = state.menu.find((s) => s.id === "special")?.items ?? [];
   const item = f.ref ? menu?.byRef.get(f.ref) : undefined;
   // The Clover item has no set price (a generic "Special" priced at the register): the price is typed here
   const typed = !!item && !item.gone && !usable(item);
@@ -71,13 +77,15 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
     setMode(m);
   };
   const openSaved = (x: SavedSpecial, why = "") => open("saved", { id: x.id, name: x.name, desc: x.desc, ref: x.ref, price: priceField(x.price), sides: x.sides, addOns: x.addOns }, why);
-  const openTonight = () => sp && open("tonight", { id: sp.saved || "", name: sp.name, desc: sp.desc, ref: sp.ref || "", price: priceField(sp.typed), sides: sp.sides, addOns: sp.addOns });
-  // One tap: tonight's special, as saved (one that can't run as is opens to be finished)
+  const openTonight = (sp: Tonight) => open("tonight", { id: sp.saved || "", name: sp.name, desc: sp.desc, ref: sp.ref || "", price: priceField(sp.typed), sides: sp.sides, addOns: sp.addOns });
+  // One tap: it runs tonight too, as saved (one that can't run as is opens to be finished); again: it's off tonight
   const pick = (x: SavedSpecial) => {
-    if (x.id === sp?.saved) return;
+    if (running.has(x.id)) return run({ action: "special.off", id: x.id });
     if (x.cost == null) return openSaved(x, !x.item ? `Choose ${x.name}'s item in Clover, then save it.` : `${x.item.name} has no set price in Clover, so type ${x.name}'s price.`);
     run({ action: "special.pick", id: x.id });
   };
+  // Saving one that runs tonight changes tonight's too
+  const isTonight = mode === "tonight" || (mode === "saved" && running.has(f.id));
 
   async function save(e: FormEvent | null, action: "special" | "special.keep") {
     e?.preventDefault();
@@ -103,9 +111,9 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
 
   if (mode) {
     return (
-      <Card title={mode === "new" ? "New special" : mode === "tonight" ? "Tonight's special" : `Edit ${list.find((x) => x.id === f.id)?.name ?? "the special"}`}
-        hint={mode === "tonight" ? "Changes tonight's special, and the same special on your list." : "Saved on your specials list with everything below, so next time it's one tap."}>
-        <form onSubmit={(e) => save(e, mode === "tonight" || (mode === "saved" && f.id === sp?.saved) ? "special" : "special.keep")} className="grid gap-4" noValidate>
+      <Card title={mode === "new" ? "New special" : mode === "tonight" ? `Tonight: ${tonight.find((x) => x.saved === f.id)?.name ?? f.name}` : `Edit ${list.find((x) => x.id === f.id)?.name ?? "the special"}`}
+        hint={isTonight ? "Changes it tonight, and the same special on your list." : "Saved on your specials list with everything below, so next time it's one tap."}>
+        <form onSubmit={(e) => save(e, isTonight ? "special" : "special.keep")} className="grid gap-4" noValidate>
           <div>
             <Label htmlFor="sp-name">Dish</Label>
             <input id="sp-name" className={fieldClass} value={f.name} maxLength={60} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Lamb Piccata" />
@@ -170,7 +178,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
 
           {err && <p role="alert" className="m-0 text-[0.92rem] text-tomato">{err}</p>}
           <div className="flex flex-wrap gap-2">
-            {mode === "tonight" || (mode === "saved" && f.id === sp?.saved) ? (
+            {isTonight ? (
               <Btn type="submit" kind="dark" disabled={busy || !menu}>Save special</Btn>
             ) : (
               <>
@@ -192,35 +200,42 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
   }
 
   return (
-    <Card title="Tonight's special" hint="Shows at the top of the pickup menu and on the home page, tonight only. Tap one of your specials to run it tonight.">
-      {sp ? (
-        <div className="mb-4">
-          <div className="rounded-lg bg-gold/15 px-4 py-3.5">
-            <p className="m-0 font-display text-[1.5rem] leading-tight text-ink">
-              {sp.name} {sp.price != null && <span className="font-sans text-[1rem] text-ink-soft tabular-nums">{money(sp.price)}</span>}
-            </p>
-            {sp.desc && <p className="m-0 mt-1 text-[0.92rem] text-ink-soft">{sp.desc}</p>}
-            {(sp.sides || sp.addOns.length > 0) && (
-              <p className="m-0 mt-1 text-[0.88rem] text-ink-soft">
-                {[sp.sides ? `Comes with ${SIDES}` : "", addOnNames(sp.addOns).length ? `add ${orList(addOnNames(sp.addOns))}` : ""].filter(Boolean).join(" · ").replace(/^a/, "A")}
-              </p>
-            )}
-          </div>
-          {sp.price == null && (
-            <p role="status" className="m-0 mt-2 text-[0.92rem] text-tomato">
-              <IconAlertTriangle size={15} stroke={1.8} className="inline align-[-2px]" aria-hidden="true" /> No price, so it isn't on the pickup page. Choose Change and pick its item in Clover (or type its price).
-            </p>
-          )}
-          {special && (
-            <Toggle label="Sold out" detail={special.soldOut ? "Customers can't order it anymore tonight." : "Turn on when it runs out."} on={special.soldOut} tone="tomato" disabled={busy} onChange={(v) => run({ action: "soldOut.tonight", id: "special", value: v })} />
-          )}
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Btn kind="light" onClick={openTonight}>Change</Btn>
-            <Btn kind="danger" disabled={busy} onClick={() => run({ action: "special", clear: true })}>Remove</Btn>
-          </div>
-        </div>
+    <Card title="Tonight's specials" hint={`Shown at the top of the pickup menu and on the home page, tonight only. Tap your specials to run them tonight (up to ${MAX_TONIGHT}); tap one again to take it off.`}>
+      {tonight.length > 0 ? (
+        <ul className="m-0 mb-4 grid list-none gap-3 p-0" aria-label="Tonight's specials">
+          {tonight.map((sp) => {
+            const item = onPickup.find((it) => it.id === sp.id);
+            return (
+              <li key={sp.id}>
+                <div className="rounded-lg bg-gold/15 px-4 py-3.5">
+                  <p className="m-0 font-display text-[1.5rem] leading-tight text-ink">
+                    {sp.name} {sp.price != null && <span className="font-sans text-[1rem] text-ink-soft tabular-nums">{money(sp.price)}</span>}
+                  </p>
+                  {sp.desc && <p className="m-0 mt-1 text-[0.92rem] text-ink-soft">{sp.desc}</p>}
+                  {(sp.sides || sp.addOns.length > 0) && (
+                    <p className="m-0 mt-1 text-[0.88rem] text-ink-soft">
+                      {[sp.sides ? `Comes with ${SIDES}` : "", addOnNames(sp.addOns).length ? `add ${orList(addOnNames(sp.addOns))}` : ""].filter(Boolean).join(" · ").replace(/^a/, "A")}
+                    </p>
+                  )}
+                </div>
+                {sp.price == null && (
+                  <p role="status" className="m-0 mt-2 text-[0.92rem] text-tomato">
+                    <IconAlertTriangle size={15} stroke={1.8} className="inline align-[-2px]" aria-hidden="true" /> No price, so it isn't on the pickup page. Choose Change and pick its item in Clover (or type its price).
+                  </p>
+                )}
+                {item && (
+                  <Toggle label={`${sp.name} sold out`} detail={item.soldOut ? "Customers can't order it anymore tonight." : "Turn on when it runs out."} on={item.soldOut} tone="tomato" disabled={busy} onChange={(v) => run({ action: "soldOut.tonight", id: sp.id, value: v })} />
+                )}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Btn kind="light" onClick={() => openTonight(sp)} aria-label={`Change ${sp.name}`}>Change</Btn>
+                  <Btn kind="danger" disabled={busy} onClick={() => run({ action: "special.off", id: sp.saved })} aria-label={`Take ${sp.name} off tonight`}>Take off tonight</Btn>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       ) : (
-        <p className="mt-0 mb-4 text-[0.95rem] text-ink">No special tonight.</p>
+        <p className="mt-0 mb-4 text-[0.95rem] text-ink">No specials tonight.</p>
       )}
 
       {list.length > 0 && (
@@ -228,7 +243,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
           <p className="m-0 mb-2 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">Your specials</p>
           <ul className="m-0 mb-2 flex list-none flex-wrap gap-2 p-0" aria-label="Your specials">
             {shown.map((x) => {
-              const on = x.id === sp?.saved;
+              const on = running.has(x.id);
               return (
                 <li key={x.id} className="flex">
                   <button type="button" disabled={busy} aria-pressed={editingList ? undefined : on}
@@ -254,7 +269,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
           {editingList && <p className="mt-0 mb-3 text-[0.86rem] text-ink-soft">Tap a special to change it or take it off the list.</p>}
         </>
       )}
-      <Btn kind={sp ? "light" : "dark"} onClick={() => open("new", BLANK)}>
+      <Btn kind={tonight.length ? "light" : "dark"} onClick={() => open("new", BLANK)}>
         <IconPlus size={17} stroke={2} aria-hidden="true" /> New special
       </Btn>
     </Card>

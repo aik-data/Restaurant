@@ -27,18 +27,22 @@ type Slots = { open: boolean; reason: string; message: string; asap: { time: str
 type AddOn = { id: string; name: string; price: number };
 /** dressings: the salad dressings to choose from (only with the side dressingWith, the house salad, when that's set) */
 /** sidePrices: what a side to trade up to costs more ({ "Caesar salad": 4 }); soup: tonight's soup (the soup of the day, or with the soup side) */
-type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean; sides?: string[]; sidePrices?: Record<string, number>; soup?: string; addOns?: AddOn[]; dressings?: string[]; dressingWith?: string };
-type Line = { key: string; id: string; name: string; qty: number; price: number; amount: number; side?: string; sidePrice?: number; dressing?: string; addOns?: AddOn[] };
-/** Entrées and pasta: the customer picks salad or soup (and the salad's dressing), and any extras, when they add the dish; a salad, its dressing */
-const hasOptions = (it: MenuItem) => !!(it.sides?.length || it.addOns?.length || it.dressings?.length);
+/** gf: the kitchen can make it gluten-free; glutenFree: what that costs more, once it can be ordered that way online */
+type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean; sides?: string[]; sidePrices?: Record<string, number>; soup?: string; addOns?: AddOn[]; dressings?: string[]; dressingWith?: string; gf?: boolean; glutenFree?: number };
+type Line = { key: string; id: string; name: string; qty: number; price: number; amount: number; side?: string; sidePrice?: number; dressing?: string; addOns?: AddOn[]; gf?: boolean };
+/** Entrées and pasta: the customer picks salad or soup (and the salad's dressing), any extras and gluten-free, when they add the dish; a salad, its dressing */
+const hasOptions = (it: MenuItem) => !!(it.sides?.length || it.addOns?.length || it.dressings?.length || it.glutenFree != null);
 type MenuSection = { id: string; title: string; items: MenuItem[] };
 type Done = {
   number: string; asap: boolean; pickupLabel: string; test: boolean; confirmationSent: boolean; email: string;
   lines: Line[]; subtotal: number; discount?: number; promoCode?: string | null; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
+  allergy?: string;
 };
 /** A personal promo code the server checked (it belongs to the email address on the order) */
 type Promo = { code: string; type: "dollars" | "percent"; value: number; min: number; max?: number; label: string; text: string; expiresText: string };
-const blank = { name: "", phone: "", email: "", notes: "", website: "" };
+const blank = { name: "", phone: "", email: "", notes: "", allergy: "", website: "" };
+/** How long the food allergy can be (worker/src/pickup-orders.js ALLERGY_MAX) */
+const ALLERGY_MAX = 150;
 
 // Name, phone and email kept on this device after an order, so they're filled in next time ("Not you?" forgets them)
 const ME_KEY = "perfetto-pickup-me";
@@ -81,6 +85,8 @@ export default function PickupOrder() {
   // Set when a time the customer chose stops being available and goes back to "as soon as possible"
   const [timeNote, setTimeNote] = useState("");
   const [f, setF] = useState(blank);
+  // "Someone in this order has a food allergy": ticked, the box for what it is opens
+  const [allergyOn, setAllergyOn] = useState(false);
   // The name, phone and email came from an earlier order on this device
   const [remembered, setRemembered] = useState(false);
   const [tip, setTip] = useState<Tip>({ kind: "percent", value: 15 });
@@ -203,7 +209,7 @@ export default function PickupOrder() {
       setRemembered(true);
       setF((x) => ({ ...x, ...me }));
     }
-    const d = loadDraft<{ cart: Record<string, number>; f: typeof blank }>(DRAFT_KEY);
+    const d = loadDraft<{ cart: Record<string, number>; f: typeof blank; allergyOn?: boolean }>(DRAFT_KEY);
     if (d) {
       // Lines that need salad or soup, or a dressing, but don't have one (saved before we asked) are left out
       const dishes = new Map<string, MenuItem>((pickupMenu(D, null) as MenuSection[]).flatMap((s) => s.items).map((it) => [it.id, it]));
@@ -216,25 +222,26 @@ export default function PickupOrder() {
       // What was typed in the draft wins over remembered details, but blanks don't wipe them
       const typed = Object.fromEntries(Object.entries(d.f || {}).filter(([, v]) => typeof v === "string" && v.trim()));
       setF({ ...blank, ...me, ...typed, website: "" });
+      setAllergyOn(!!d.allergyOn || !!typed.allergy);
     }
     draftReady.current = true;
   }, []);
   useEffect(() => {
     if (!draftReady.current || done) return;
     const id = window.setTimeout(() => {
-      const empty = !Object.values(cart).some((q) => q > 0) && !f.name && !f.phone && !f.email && !f.notes;
-      if (empty) clearDraft(DRAFT_KEY); else saveDraft(DRAFT_KEY, { cart, f: { ...f, website: "" } });
+      const empty = !Object.values(cart).some((q) => q > 0) && !f.name && !f.phone && !f.email && !f.notes && !f.allergy && !allergyOn;
+      if (empty) clearDraft(DRAFT_KEY); else saveDraft(DRAFT_KEY, { cart, f: { ...f, website: "" }, allergyOn });
     }, 400);
     return () => window.clearTimeout(id);
-  }, [cart, f, done]);
+  }, [cart, f, done, allergyOn]);
 
   const menu = useMemo(() => pickupMenu(D, live) as MenuSection[], [live]);
   const slots = useMemo(() => pickupSlots(D, live, now) as Slots, [live, now]);
   // Why it's closed and when it opens again, in the same words as the box at the top of the page
   const status = useMemo(() => orderingStatus(D, live, now), [live, now]);
   const items = Object.entries(cart).filter(([, q]) => q > 0).map(([key, qty]) => {
-    const { id, side, addOns, dressing } = parseLineKey(key);
-    return { id, qty, ...(side ? { side } : {}), ...(dressing ? { dressing } : {}), ...(addOns.length ? { addOns } : {}) };
+    const { id, side, addOns, dressing, gf } = parseLineKey(key);
+    return { id, qty, ...(side ? { side } : {}), ...(dressing ? { dressing } : {}), ...(addOns.length ? { addOns } : {}), ...(gf ? { gf: true } : {}) };
   });
   const totals = pickupTotals(D, live, items, tip, promo);
   const itemCount = items.reduce((n, i) => n + i.qty, 0);
@@ -248,10 +255,15 @@ export default function PickupOrder() {
     const byId = new Map<string, MenuItem>(menu.flatMap((s) => s.items).map((it) => [it.id, it]));
     const idOf = (key: string) => parseLineKey(key).id;
     const gone = Object.keys(cart).filter((k) => cart[k] > 0 && (!byId.get(idOf(k)) || byId.get(idOf(k))!.soldOut));
-    if (!gone.length || !loaded) return;
-    setCart((c) => { const n = { ...c }; gone.forEach((k) => delete n[k]); return n; });
+    // Gluten-free that can't be ordered online anymore
+    const noGf = Object.keys(cart).filter((k) => cart[k] > 0 && !gone.includes(k) && parseLineKey(k).gf && byId.get(idOf(k))?.glutenFree == null);
+    if ((!gone.length && !noGf.length) || !loaded) return;
+    setCart((c) => { const n = { ...c }; [...gone, ...noGf].forEach((k) => delete n[k]); return n; });
     const names = [...new Set(gone.map((k) => byId.get(idOf(k))?.name).filter(Boolean))];
-    setMsg({ kind: "err", body: names.length ? `Sorry, ${names.join(" and ")} ${names.length > 1 ? "are" : "is"} sold out, so we took ${names.length > 1 ? "them" : "it"} out of your order.` : "A dish in your order is no longer available tonight, so we took it out." });
+    const gfNames = [...new Set(noGf.map((k) => byId.get(idOf(k))?.name).filter(Boolean))];
+    setMsg({ kind: "err", body: gfNames.length && !gone.length
+      ? `Sorry, ${gfNames.join(" and ")} can't be made gluten-free online right now, so we took ${gfNames.length > 1 ? "them" : "it"} out of your order. Please call us to ask.`
+      : names.length ? `Sorry, ${names.join(" and ")} ${names.length > 1 ? "are" : "is"} sold out, so we took ${names.length > 1 ? "them" : "it"} out of your order.` : "A dish in your order is no longer available tonight, so we took it out." });
   }, [menu, cart, loaded]);
 
   // A later time that has passed or filled up goes back to "as soon as possible", with a note saying so
@@ -348,6 +360,7 @@ export default function PickupOrder() {
     setMsg(null);
     const bad = new Set<string>();
     (["name", "phone", "email"] as const).forEach((k) => { if (fieldInvalid(k, f[k])) bad.add(k); });
+    if (allergyOn && !f.allergy.trim()) bad.add("allergy");
     setInvalid(bad);
     if (!items.length) {
       setMsg({ kind: "err", body: "Add at least one dish to your order.", cause: "items" });
@@ -366,8 +379,8 @@ export default function PickupOrder() {
       return;
     }
     if (bad.size) {
-      setMsg({ kind: "err", body: "Please fill in the highlighted fields." });
-      document.getElementById("p-" + ["name", "phone", "email"].find((k) => bad.has(k)))?.focus();
+      setMsg({ kind: "err", body: bad.size === 1 && bad.has("allergy") ? "Tell us what the food allergy is, or untick the allergy box." : "Please fill in the highlighted fields." });
+      document.getElementById("p-" + ["name", "phone", "email", "allergy"].find((k) => bad.has(k)))?.focus();
       return;
     }
     if (!hasBackend) {
@@ -381,12 +394,12 @@ export default function PickupOrder() {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         // expectTotal: if a price changed since the page loaded, the server says so instead of charging a different total
-        body: JSON.stringify({ items, pickupTime: time, tip, ...f, specials, promo: promo?.code || "", expectTotal: totals.total }),
+        body: JSON.stringify({ items, pickupTime: time, tip, ...f, allergy: allergyOn ? f.allergy.trim() : "", hasAllergy: allergyOn, specials, promo: promo?.code || "", expectTotal: totals.total }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.pay) {
         // Live: on to Clover's payment page. The cart is saved now (not in a moment) in case they come back without paying.
-        saveDraft(DRAFT_KEY, { cart, f: { ...f, website: "" } });
+        saveDraft(DRAFT_KEY, { cart, f: { ...f, website: "" }, allergyOn });
         saveMe({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() });
         try { sessionStorage.setItem(PAYING_KEY, JSON.stringify({ id: body.checkout, promo: promo?.code || "", tip, customTip, specials } satisfies Paying)); } catch { /* fine */ }
         setLeaving(true);
@@ -396,7 +409,7 @@ export default function PickupOrder() {
       if (res.ok && body.number) {
         saveMe({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() });
         setRemembered(true);
-        setDone({ ...body, email: f.email.trim() });
+        setDone({ ...body, email: f.email.trim(), allergy: allergyOn ? f.allergy.trim() : "" });
         setCart({});
         setPromo(null);
         setPromoInput("");
@@ -522,6 +535,29 @@ export default function PickupOrder() {
                 />
                 <span>Email me Perfetto specials and seasonal dishes (unsubscribe anytime)</span>
               </label>
+              <div className="col-span-full">
+                <label className="flex cursor-pointer items-start gap-3 text-[0.98rem] leading-snug text-ink">
+                  <input
+                    type="checkbox"
+                    checked={allergyOn}
+                    onChange={(e) => { setAllergyOn(e.target.checked); if (!e.target.checked && invalid.has("allergy")) setInvalid((s) => { const n = new Set(s); n.delete("allergy"); return n; }); }}
+                    aria-controls="p-allergy-box"
+                    className="mt-0.5 size-[18px] shrink-0 accent-[var(--ink)]"
+                  />
+                  <span>Someone in this order has a <strong className="font-semibold">food allergy</strong></span>
+                </label>
+                {allergyOn && (
+                  <div id="p-allergy-box" className="mt-3 rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3.5">
+                    <Field id="p-allergy" label="What are they allergic to?" invalid={invalid.has("allergy")}>
+                      <Input id="p-allergy" type="text" maxLength={ALLERGY_MAX} value={f.allergy} onChange={(e) => set("allergy")(e.target.value)} placeholder="e.g. peanuts and tree nuts, shellfish" aria-invalid={invalid.has("allergy") || undefined} aria-describedby="p-allergy-note" className={inputClass} />
+                    </Field>
+                    <p id="p-allergy-note" className="mt-2.5 mb-0 text-[0.86rem] leading-snug text-ink-soft">
+                      We'll flag your order and print the allergy at the top of the kitchen ticket. Our kitchen handles common allergens, so we can't promise a dish is completely free of them. For a severe allergy, please also call us at{" "}
+                      <a className="whitespace-nowrap text-ink underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>.
+                    </p>
+                  </div>
+                )}
+              </div>
               <Field id="p-notes" label="Notes for the kitchen" optional className="col-span-full">
                 <Textarea id="p-notes" rows={2} value={f.notes} onChange={(e) => set("notes")(e.target.value)} placeholder="e.g. dressing on the side, no onions" className={cn(inputClass, "min-h-20 py-3")} />
               </Field>
@@ -546,6 +582,9 @@ export default function PickupOrder() {
               <li className="text-faint italic">Add dishes to start your order.</li>
             )}
           </ul>
+          {allergyOn && f.allergy.trim() && (
+            <p className="mt-0 mb-3 rounded-md bg-tomato/20 px-3 py-2 text-[0.86rem] leading-snug text-cream"><strong className="font-semibold">Food allergy:</strong> {f.allergy.trim()}</p>
+          )}
           <dl className="m-0 grid grid-cols-[1fr_auto] gap-y-1.5 text-[0.9rem] text-muted-foreground">
             <dt>Subtotal</dt><dd className="m-0 text-right tabular-nums">{cash(totals.subtotal)}</dd>
             {promo && totals.discount > 0 && (<><dt className="text-gold-2">Promo {promo.code}</dt><dd className="m-0 text-right text-gold-2 tabular-nums">−{cash(totals.discount)}</dd></>)}
@@ -893,12 +932,12 @@ function DishRow({ it, cart, onQty, onPick }: { it: MenuItem; cart: Record<strin
   const ways = options ? Object.entries(cart).filter(([k, q]) => q > 0 && parseLineKey(k).id === it.id) : [];
   const ordered = ways.reduce((n, [, q]) => n + q, 0);
   const wayText = (key: string) => {
-    const { side, addOns, dressing } = parseLineKey(key);
-    return optionsText({ side, sidePrice: it.sidePrices?.[side], soup: isSoupSide(side) ? it.soup : undefined, dressing, addOns: addOns.map((id) => it.addOns?.find((a) => a.id === id)?.name || id) });
+    const { side, addOns, dressing, gf } = parseLineKey(key);
+    return optionsText({ gf, side, sidePrice: it.sidePrices?.[side], soup: isSoupSide(side) ? it.soup : undefined, dressing, addOns: addOns.map((id) => it.addOns?.find((a) => a.id === id)?.name || id) });
   };
   const wayPrice = (key: string) => {
-    const { side, addOns } = parseLineKey(key);
-    return it.price + (it.sidePrices?.[side] || 0) + addOns.reduce((n, id) => n + (it.addOns?.find((a) => a.id === id)?.price || 0), 0);
+    const { side, addOns, gf } = parseLineKey(key);
+    return it.price + (it.sidePrices?.[side] || 0) + (gf ? it.glutenFree || 0 : 0) + addOns.reduce((n, id) => n + (it.addOns?.find((a) => a.id === id)?.price || 0), 0);
   };
   return (
     <div className={cn("border-b border-border py-3", it.soldOut && "opacity-55")}>
@@ -908,6 +947,7 @@ function DishRow({ it, cart, onQty, onPick }: { it: MenuItem; cart: Record<strin
             {it.special && <IconStarFilled size={13} className="mr-1.5 inline align-[-1px] text-gold-ink" aria-hidden="true" />}
             {it.name}
             {it.veg && <IconLeaf size={15} stroke={1.6} className="ml-1.5 inline align-[-2px] text-veg" aria-label="vegetarian" />}
+            {it.gf && <GfMark />}
             <span className="ml-2 font-normal text-ink-soft tabular-nums">{money(it.price)}</span>
           </p>
           {it.desc && <p className="mt-0.5 mb-0 max-w-[48ch] text-[0.88rem] leading-snug text-ink-soft">{it.desc}</p>}
@@ -950,6 +990,15 @@ function DishRow({ it, cart, onQty, onPick }: { it: MenuItem; cart: Record<strin
   );
 }
 
+/** "GF": the kitchen can make this dish gluten-free */
+function GfMark() {
+  return (
+    <span title="Can be made gluten-free" className="ml-1.5 inline-block rounded border border-veg/50 px-1 align-[2px] font-sans text-[0.66rem] leading-[1.35] font-semibold tracking-[0.06em] text-veg">
+      GF<span className="sr-only"> (can be made gluten-free)</span>
+    </span>
+  );
+}
+
 /**
  * Adding an entrée or pasta: choose the house salad or soup it comes with
  * (and the salad's dressing), any extras (chicken, shrimp), and how many; a
@@ -960,6 +1009,7 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
   const [side, setSide] = useState("");
   const [dressing, setDressing] = useState("");
   const [extras, setExtras] = useState<string[]>([]);
+  const [gf, setGf] = useState(false);
   const [qty, setQty] = useState(1);
   const [missing, setMissing] = useState(false);
   const [noDressing, setNoDressing] = useState(false);
@@ -969,6 +1019,7 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
     setSide("");
     setDressing("");
     setExtras([]);
+    setGf(false);
     setQty(1);
     setMissing(false);
     setNoDressing(false);
@@ -977,7 +1028,8 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
   if (!dish) return null;
   const already = Object.entries(cart).reduce((n, [k, q]) => n + (parseLineKey(k).id === dish.id ? q : 0), 0);
   const room = Math.max(1, D.pickup.maxQty - already);
-  const each = dish.price + (dish.sidePrices?.[side] || 0) + extras.reduce((n, id) => n + (dish.addOns?.find((a) => a.id === id)?.price || 0), 0);
+  const gfOk = dish.glutenFree != null;
+  const each = dish.price + (dish.sidePrices?.[side] || 0) + (gf && gfOk ? dish.glutenFree! : 0) + extras.reduce((n, id) => n + (dish.addOns?.find((a) => a.id === id)?.price || 0), 0);
   const sides = dish.sides || [];
   // A salad's dressing, or the house salad's when that's the side chosen
   const askDressing = needsDressing(dish, side);
@@ -993,7 +1045,7 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
       document.getElementById("opt-dressing-0")?.focus();
       return;
     }
-    onAdd(lineKey(dish.id, side, extras, askDressing ? dressing : ""), Math.min(qty, room));
+    onAdd(lineKey(dish.id, side, extras, askDressing ? dressing : "", gf && gfOk), Math.min(qty, room));
     onClose();
   };
   const choice = "flex min-h-13 cursor-pointer items-center gap-3 rounded-lg border border-ink/20 bg-white px-4 text-[1rem] text-ink transition-colors hover:border-ink has-[:checked]:border-ink has-[:checked]:ring-1 has-[:checked]:ring-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-gold-ink";
@@ -1049,6 +1101,19 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
               ))}
             </div>
             {noDressing && <p id="opt-dressing-err" role="alert" className="mt-2 mb-0 text-[0.9rem] text-tomato">Please choose a dressing{dish.dressingWith ? ` for the ${dish.dressingWith.toLowerCase()}` : ""}.</p>}
+          </fieldset>
+        )}
+
+        {gfOk && (
+          <fieldset className="m-0 border-0 px-6 pt-1 pb-4">
+            <legend className="mb-2 flex w-full items-baseline justify-between p-0 text-[0.8rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">
+              Gluten-free <span className="text-[0.75rem] font-medium tracking-normal normal-case">Optional</span>
+            </legend>
+            <label className={choice}>
+              <input type="checkbox" checked={gf} onChange={(e) => setGf(e.target.checked)} className="size-5 accent-[var(--ink)]" />
+              <span className="flex-1">Make it gluten-free</span>
+              <span className="text-ink-soft tabular-nums">+{money(dish.glutenFree!)}</span>
+            </label>
           </fieldset>
         )}
 
@@ -1158,6 +1223,11 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
         </p>
         {done.test && <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft"><strong className="text-ink">Test order:</strong> no card was charged. The restaurant got it marked TEST.</p>}
         {!done.test && done.total > 0 && <p className="mt-0 mb-6 text-ink-soft">Paid {cash(done.total)} by card. Clover emails your receipt.</p>}
+        {done.allergy && (
+          <p className="mt-0 mb-6 rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3 text-[0.95rem] text-ink">
+            <strong className="font-semibold">Food allergy: {done.allergy}.</strong> We flagged your order for the kitchen. For a severe allergy, please call us too: <a href={D.info.phoneHref} className="whitespace-nowrap underline underline-offset-2">{D.info.phone}</a>.
+          </p>
+        )}
         <ul className="m-0 mb-4 list-none border-t border-border p-0">
           {done.lines.map((l, i) => (
             <li key={i} className="flex justify-between gap-4 border-b border-border py-2.5">

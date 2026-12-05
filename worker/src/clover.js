@@ -100,11 +100,26 @@ export async function taxRateFor(env, rate, now = Date.now()) {
 
 /* ---------- the payment page ---------- */
 
+const NOTE_MAX = 120; // a line's note in Clover
+
+/**
+ * A dish's note in Clover (it prints under the dish on the ticket): what comes with it,
+ * and with a food allergy on the order, "ALLERGY" first on every dish, so the cook sees
+ * it whichever dish they look at. The first dish has what the allergy is, when that fits
+ * with what comes with it (the whole of it is in the order's note and its title says ALLERGY).
+ */
+export function lineNote(parts, allergy, first) {
+  const join = (head) => [head, ...parts].filter(Boolean).join(" · ");
+  if (!allergy) return join("").slice(0, NOTE_MAX);
+  const full = join(`ALLERGY: ${allergy}`);
+  return (first && full.length <= NOTE_MAX ? full : join("ALLERGY")).slice(0, NOTE_MAX);
+}
+
 /**
  * The order as Clover's payment page lists it. A promo discount comes off the dishes'
  * prices (Hosted Checkout has no discount line), shared out by price, so the food adds
  * up to exactly the discounted amount; the tax is worked out on that, as on the website.
- * The tip is its own line, untaxed.
+ * The tip is its own line, untaxed. A food allergy (totals.allergy) is on every dish's note.
  */
 export function checkoutLines(totals, tax) {
   const sub = cents(totals.subtotal);
@@ -120,7 +135,7 @@ export function checkoutLines(totals, tax) {
     // Some of the dishes cost a cent more so the line adds up exactly
     const each = Math.floor(pay / l.qty);
     const extra = pay - each * l.qty;
-    const note = [optionsText(l), off ? "promo price" : ""].filter(Boolean).join(" · ").slice(0, 120);
+    const note = lineNote([optionsText(l), off ? "promo price" : ""], totals.allergy, i === 0);
     const item = (price, qty) => ({ name: String(l.name).slice(0, 120), price, unitQty: qty, ...(note ? { note } : {}), taxRates: [{ id: tax.id, name: tax.name, rate: tax.rate }] });
     if (extra) out.push(item(each + 1, extra));
     if (l.qty - extra) out.push(item(each, l.qty - extra));
@@ -268,10 +283,12 @@ export async function createFreeOrder(env, order, { title, note, orderTypeId, di
   });
   const id = encodeURIComponent(made.id);
   const items = [];
-  for (const l of order.items) {
-    const n = optionsText(l).slice(0, 120);
-    for (let i = 0; i < l.qty; i++) items.push({ name: String(l.name).slice(0, 120), price: cents(l.price), ...(n ? { note: n } : {}) });
-  }
+  order.items.forEach((l, k) => {
+    for (let i = 0; i < l.qty; i++) {
+      const n = lineNote([optionsText(l)], order.allergy, k === 0 && i === 0);
+      items.push({ name: String(l.name).slice(0, 120), price: cents(l.price), ...(n ? { note: n } : {}) });
+    }
+  });
   for (let i = 0; i < items.length; i += 100) await rest(env, "POST", `/orders/${id}/bulk_line_items`, { items: items.slice(i, i + 100) });
   const off = cents(order.discount);
   if (off > 0) await rest(env, "POST", `/orders/${id}/discounts`, { name: (discountName || "Promo").slice(0, 60), amount: -off });

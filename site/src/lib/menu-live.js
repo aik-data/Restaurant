@@ -22,15 +22,19 @@
  * settings load, or with no backend), there are no prices.
  *
  *   overlay = {
- *     v: 6,
+ *     v: 7,
  *     dishes: { "<dish id>": { price?, prices?: { Glass: 9 },
  *                             name?, desc?, section?, veg?, favorite?,
- *                             hidden?, offMenu?, offPickup?, limited? } },
+ *                             hidden?, offMenu?, offPickup?, limited?, gf? } },
  *     addOns: [{ id: "chicken", name: "Chicken", price: 6, dishes: ["chicken-marsala", ...] }],
- *     added: [{ id, section, name, desc, price, veg, favorite, offMenu?, offPickup?, limited? }],
+ *     added: [{ id, section, name, desc, price, veg, favorite, offMenu?, offPickup?, limited?, gf? }],
  *     dressings: { names: ["Ranch", ...], dishes: ["house-salad", ...] },
  *     upgrades: [{ id: "caesar-salad", price: 4 }],
+ *     glutenFree: { price: 4 },
  *   }
+ * gf: can be made gluten-free (marked GF on the menu; ordered that way online for
+ * glutenFree.price, Clover's, once it has one). A dish the owners deleted is
+ * hidden (worker/src/menu.js keeps it so it can be put back).
  * addOns: only the ones with a price, in the order customers see them.
  * dressings: the ones offered, in order, and the salads that come with a
  * choice of one (the house salad an entrée comes with always does).
@@ -64,7 +68,15 @@ const orList = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " or " + xs
 const num = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
 /** The menu as menu-data.js has it, before any overlay (data may already have one laid over it) */
-const baseOf = (data) => data.base || { menu: data.menu, addOns: data.pickup?.addOns, dressings: data.pickup?.dressings, servedWith: data.pickup?.servedWith };
+const baseOf = (data) => data.base || { menu: data.menu, addOns: data.pickup?.addOns, dressings: data.pickup?.dressings, servedWith: data.pickup?.servedWith, glutenFree: data.pickup?.glutenFree };
+
+/** The gluten-free option in menu-data.js: { name: "Gluten-free", names: [its Clover names] }, or null */
+export function builtInGlutenFree(data) {
+  const g = baseOf(data).glutenFree;
+  return g ? { name: String(g.name || "Gluten-free"), names: (g.names || []).map(String) } : null;
+}
+/** The gluten-free price's slot (linked to its Clover item like any price) */
+export const GLUTEN_FREE_SLOT = "option:gluten-free";
 
 /**
  * The sides to trade up to in menu-data.js, each in place of another side:
@@ -112,14 +124,17 @@ const offPage = (e, page) => !!e.hidden || (page === "menu" && !!e.offMenu) || (
  * price is said under the sections served with a side ("Upgrade to a Caesar
  * salad +$4").
  * page: "menu" or "pickup" leaves out the dishes the owners keep off that page;
- * without it, every dish that's on either page is there.
+ * without it, every dish that's on either page is there. keep: only the dishes
+ * it says yes to (in stock, on the limited menu...), so the wording that goes
+ * under a section's title counts only the dishes shown in it.
  * Returns the data with `menu` replaced, `addOns` (every add-on with a
  * price), `dressings` ({ names, side }: the dressings offered, and the side
- * that comes with one) and `upgrades` (the sides to trade up to that are
- * offered: [{ id, name, instead, price }]); `base` keeps the original, so
+ * that comes with one), `upgrades` (the sides to trade up to that are
+ * offered: [{ id, name, instead, price }]) and `glutenFree` ({ name, price }:
+ * price null until Clover has one; null with no gluten-free option); `base` keeps the original, so
  * laying a newer overlay over the result starts from scratch.
  */
-export function withMenu(data, overlay, page) {
+export function withMenu(data, overlay, page, keep = null) {
   const base = baseOf(data);
   const o = overlay && typeof overlay === "object" ? overlay : {};
   const edits = o.dishes || {};
@@ -137,6 +152,9 @@ export function withMenu(data, overlay, page) {
   // The sides to trade up to, with their Clover prices (the overlay has only the ones offered)
   const upPrices = new Map((Array.isArray(o.upgrades) ? o.upgrades : []).filter((u) => u && num(u.price)).map((u) => [String(u.id), u.price]));
   const upgrades = builtInUpgrades(data).filter((u) => upPrices.has(u.id)).map(({ id, name, instead }) => ({ id, name, instead, price: upPrices.get(id) }));
+  // Gluten-free: the dishes that can be made that way are marked gf; its price is Clover's (none: not offered online)
+  const gfBase = builtInGlutenFree(data);
+  const glutenFree = gfBase ? { name: gfBase.name, price: num(o.glutenFree?.price) && o.glutenFree.price > 0 ? o.glutenFree.price : null } : null;
   const servedHere = new Set(base.servedWith?.sections || []);
   const sections = base.menu.map((s) => ({ ...s, items: [] }));
   const byId = new Map(sections.map((s) => [s.id, s]));
@@ -151,6 +169,8 @@ export function withMenu(data, overlay, page) {
       if (typeof e.veg === "boolean") item.veg = e.veg;
       if (typeof e.favorite === "boolean") item.favorite = e.favorite;
       if (typeof e.limited === "boolean") item.limited = e.limited;
+      if (typeof e.gf === "boolean") item.gf = e.gf;
+      if (!item.gf) delete item.gf;
       // Prices only from Clover: null (no price) when the overlay has none
       item.price = num(e.price) ? e.price : null;
       if (it.sizes) item.prices = it.sizes.filter((l) => num(e.prices?.[l])).map((l) => ({ label: l, price: e.prices[l] }));
@@ -164,8 +184,9 @@ export function withMenu(data, overlay, page) {
     const sec = byId.get(a?.section);
     if (!sec || !a.id || !a.name || !num(a.price) || offPage(a, page) || (!page && a.offMenu && a.offPickup)) continue;
     const extras = addOnsOf(String(a.id));
-    sec.items.push({ id: String(a.id), name: String(a.name), desc: String(a.desc || ""), price: a.price, ...(a.veg ? { veg: true } : {}), ...(a.favorite ? { favorite: true } : {}), ...(a.limited ? { limited: true } : {}), ...(extras.length ? { addOns: extras } : {}), ...dressingsOf(String(a.id)) });
+    sec.items.push({ id: String(a.id), name: String(a.name), desc: String(a.desc || ""), price: a.price, ...(a.veg ? { veg: true } : {}), ...(a.favorite ? { favorite: true } : {}), ...(a.limited ? { limited: true } : {}), ...(a.gf ? { gf: true } : {}), ...(extras.length ? { addOns: extras } : {}), ...dressingsOf(String(a.id)) });
   }
+  if (keep) for (const s of sections) s.items = s.items.filter(keep);
   // The wording that carries the add-ons' prices follows them, and the dressings' follows the list
   const has = (it, a) => !!it.addOns?.some((x) => x.id === a.id);
   for (const s of sections) {
@@ -183,7 +204,7 @@ export function withMenu(data, overlay, page) {
       if (own.length) it.desc = [it.desc, `Add ${orList(own.map((a) => `${a.name.toLowerCase()} +${priceText(a.price)}`))}.`].filter(Boolean).join(" ");
     }
   }
-  return { ...data, base, menu: sections, addOns: addOns.map(({ id, name, price }) => ({ id, name, price })), dressings, upgrades };
+  return { ...data, base, menu: sections, addOns: addOns.map(({ id, name, price }) => ({ id, name, price })), dressings, upgrades, glutenFree };
 }
 
 /**
@@ -194,9 +215,16 @@ export function withMenu(data, overlay, page) {
  */
 export function menuPage(data, live) {
   const out = new Set(live?.outOfStock || []);
-  return withMenu(data, live?.menu || null, "menu")
-    .menu.map((s) => ({ ...s, items: s.items.filter((it) => !out.has(it.id)) }))
-    .filter((s) => s.items.length);
+  return withMenu(data, live?.menu || null, "menu", (it) => !out.has(it.id)).menu.filter((s) => s.items.length);
+}
+
+/**
+ * The limited menu as it prints: the dishes on it that are on either page and
+ * in stock, by section (a section with none of them is left out).
+ */
+export function limitedPage(data, live) {
+  const out = new Set(live?.outOfStock || []);
+  return withMenu(data, live?.menu || null, undefined, (it) => !!it.limited && !out.has(it.id)).menu.filter((s) => s.items.length);
 }
 
 /**
@@ -208,6 +236,9 @@ export function menuPage(data, live) {
  *   names: what it might be called in Clover, for matching (a wine's bottle
  *          may be called just the wine's name)
  */
+/** The menu section of sides: their prices may come from an add-on's Clover modifier */
+export const SIDES = "sides";
+
 export function menuSlots(data) {
   const base = baseOf(data);
   const out = [];
@@ -221,7 +252,9 @@ export function menuSlots(data) {
           out.push({ ...common, slot: `${id}|${l}`, kind: "size", label: `${it.name}, ${l.toLowerCase()}`, names });
         }
       } else {
-        out.push({ ...common, slot: id, kind: "dish", label: it.name, names: [it.name, ...(it.clover || [])] });
+        // A side may be called "Side Marinara" or "Marinara Side" in Clover
+        const side = s.id === SIDES ? [it.name, ...(it.clover || [])].flatMap((n) => [`Side ${n}`, `${n} Side`, `Side of ${n}`]) : [];
+        out.push({ ...common, slot: id, kind: "dish", label: it.name, names: [it.name, ...(it.clover || []), ...side] });
       }
     }
   }
@@ -231,6 +264,8 @@ export function menuSlots(data) {
   for (const u of builtInUpgrades(data)) {
     out.push({ dish: "", section: "", dishName: "", alcohol: false, slot: `upgrade:${u.id}`, kind: "upgrade", label: `${u.name} upgrade`, names: [...u.names, `${u.name} upgrade`] });
   }
+  const gf = builtInGlutenFree(data);
+  if (gf) out.push({ dish: "", section: "", dishName: "", alcohol: false, slot: GLUTEN_FREE_SLOT, kind: "glutenFree", label: `${gf.name} upcharge`, names: [...gf.names, gf.name] });
   return out;
 }
 
@@ -286,7 +321,8 @@ export function suggest(slot, clover, n = 3) {
     let score = Math.max(...slot.names.map((s) => Math.max(nameScore(s, c.name), c.altName ? nameScore(s, c.altName) : 0)));
     if (sameName(slot, c.name) || (c.altName && sameName(slot, c.altName))) score = 1;
     // (an upgrade can be either: a modifier on the dish, or an item of its own like "Caesar Upgrade")
-    const fits = slot.kind === "upgrade" || (slot.kind === "addOn") === (c.kind === "modifier");
+    // (and a side either: its own item, or the add-on's modifier, priced the same)
+    const fits = slot.kind === "upgrade" || slot.kind === "glutenFree" || slot.section === SIDES || (slot.kind === "addOn") === (c.kind === "modifier");
     if (!fits) score -= 0.05;
     if (score >= 0.5) scored.push({ ref: c.ref, score });
   }

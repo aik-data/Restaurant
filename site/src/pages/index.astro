@@ -103,9 +103,9 @@ const magnet = { padding: 40, strength: 4, max: 12 };
       </header>
       <div data-live-special hidden class="mx-auto mb-10 flex max-w-[760px] flex-wrap items-center justify-between gap-x-8 gap-y-4 rounded-md border border-gold-ink/25 bg-white px-7 py-5 shadow-[0_20px_40px_-30px_rgb(28_22_18/.45)]">
         <div>
-          <p class="m-0 mb-1 text-[0.74rem] font-semibold tracking-[0.2em] text-gold-ink uppercase">Tonight's special</p>
-          <p class="m-0 font-display text-[1.6rem] leading-tight text-ink"><span data-special-name></span> <span class="font-sans text-[1rem] text-ink-soft tabular-nums" data-special-price></span></p>
-          <p class="m-0 mt-1 max-w-[48ch] text-[0.92rem] text-ink-soft" data-special-desc></p>
+          <p class="m-0 mb-1 text-[0.74rem] font-semibold tracking-[0.2em] text-gold-ink uppercase" data-special-label>Tonight's special</p>
+          <!-- Tonight's specials, written in by scripts/site.ts: each one's name, price and description -->
+          <ul class="m-0 grid list-none gap-3 p-0" data-special-list></ul>
         </div>
         {info.orderOnline && (
           <a class={buttonVariants({ variant: "dark" })} href={pickupHref}>Order for pickup</a>

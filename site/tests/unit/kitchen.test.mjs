@@ -138,10 +138,12 @@ test("sold out tonight, pause and busy mode change what can be ordered, and all 
 test("a new special starts out available, even if yesterday's sold out", async () => {
   const token = await login();
   await specials();
-  await act(token, { action: "special", name: "Osso Buco", ref: "item:OSSO" });
-  let [, st] = await act(token, { action: "soldOut.tonight", id: "special", value: true });
+  let [, st] = await act(token, { action: "special", name: "Osso Buco", ref: "item:OSSO" });
+  const id = st.menu[0].items[0].id;
+  assert.match(id, /^special-/, "each special has its own id");
+  [, st] = await act(token, { action: "soldOut.tonight", id, value: true });
   assert.ok(st.menu[0].items[0].soldOut);
-  assert.equal((await act(token, { action: "stock", id: "special", stock: "out" }))[0], 400, "the special can only be sold out tonight");
+  assert.equal((await act(token, { action: "stock", id, stock: "out" }))[0], 400, "the special can only be sold out tonight");
   env.TEST_NOW = "2026-12-02T23:00:00Z";
   [, st] = await act(token, { action: "special", name: "Veal Saltimbocca", ref: "item:SALT" });
   assert.equal(st.menu[0].items[0].name, "Veal Saltimbocca");
@@ -161,32 +163,32 @@ test("tonight's special, the home page notice, holiday hours, catering blackout 
   // Like an entrée: a house salad or soup, and add-ons
   [code, st] = await act(token, { action: "special", name: "Osso Buco", desc: "Braised veal shank", ref: "item:OSSO", sides: true, addOns: ["chicken", "nope"] });
   assert.equal(code, 200);
-  assert.equal(st.live.special.ref, "item:OSSO", "the kitchen app sees which Clover item it is");
+  assert.equal(st.live.specials[0].ref, "item:OSSO", "the kitchen app sees which Clover item it is");
   const sp = st.menu[0].items[0];
   assert.deepEqual([sp.name, sp.price, sp.sides, sp.sidePrices, sp.addOns], ["Osso Buco", 32, ["House salad", "Caesar salad", "Soup"], { "Caesar salad": 4 }, [{ id: "chicken", name: "Chicken", price: 6 }]]);
   assert.equal(sp.dressingWith, "House salad", "the house salad comes with a choice of dressing, as an entrée's does");
-  assert.deepEqual((await status()).special, { name: "Osso Buco", desc: "Braised veal shank", price: 32, sides: true, addOns: ["chicken"] });
-  assert.equal((await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1 }] })))[0], 400, "a side has to be chosen");
-  const [nc, nb] = await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1, side: "House salad", addOns: ["chicken"] }] }));
+  assert.deepEqual((await status()).specials, [{ id: sp.id, name: "Osso Buco", desc: "Braised veal shank", price: 32, sides: true, addOns: ["chicken"] }]);
+  assert.equal((await call("POST", "/pickup", order({ items: [{ id: sp.id, qty: 1 }] })))[0], 400, "a side has to be chosen");
+  const [nc, nb] = await call("POST", "/pickup", order({ items: [{ id: sp.id, qty: 1, side: "House salad", addOns: ["chicken"] }] }));
   assert.equal(nc, 400, "the salad's dressing has to be chosen");
   assert.equal(nb.error, "Please choose a dressing for the house salad with Osso Buco.");
-  const [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1, side: "House salad", dressing: "Ranch", addOns: ["chicken"] }] }));
+  const [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: sp.id, qty: 1, side: "House salad", dressing: "Ranch", addOns: ["chicken"] }] }));
   assert.equal(oc, 200, JSON.stringify(ob));
   assert.equal(ob.subtotal, 38, "32 + 6");
   assert.ok(ob.ticket.includes("   Side: House salad") && ob.ticket.includes("   Dressing: Ranch") && ob.ticket.includes("   + Chicken"), "the ticket says what comes with it");
-  const [uc, ub] = await call("POST", "/pickup", order({ items: [{ id: "special", qty: 1, side: "Caesar salad" }] }));
+  const [uc, ub] = await call("POST", "/pickup", order({ items: [{ id: sp.id, qty: 1, side: "Caesar salad" }] }));
   assert.equal(uc, 200, JSON.stringify(ub));
   assert.equal(ub.subtotal, 36, "32 + the $4 Caesar salad upgrade");
   assert.ok(ub.ticket.includes("   Side: Caesar salad (upgrade)"));
   // A new price in Clover is the special's price
   await saveCloverItems(env, [cloverItem("OSSO", "Osso Buco", 3400), cloverItem("SALT", "Veal Saltimbocca", 3000), cloverItem("MKT", "Market Fish", 0, "VARIABLE")]);
-  assert.equal((await status()).special.price, 34);
+  assert.equal((await status()).specials[0].price, 34);
   // On its own: no side to choose, no add-ons
   [, st] = await act(token, { action: "special", name: "Osso Buco", ref: "item:OSSO" });
   assert.deepEqual([st.menu[0].items[0].sides, st.menu[0].items[0].addOns], [undefined, undefined]);
   // One saved before specials came from Clover has no price, so it isn't on the pickup page
   await env.DB.prepare("UPDATE settings SET value = ?1 WHERE key = 'special'").bind(JSON.stringify({ date: "2026-12-01", name: "Old Special", desc: "", price: 30 })).run();
-  assert.equal((await status()).special.price, null);
+  assert.equal((await status()).specials[0].price, null);
   assert.ok(!(await act(token, { action: "pause", value: false }))[1].menu.some((x) => x.id === "special"));
 
   [, st] = await act(token, { action: "notice", text: "Closed Christmas Day", href: "#visit", until: "2026-12-26" });
@@ -541,8 +543,9 @@ test("saved specials: each special is kept with all it comes with, one tap runs 
   // One tap: tonight's special, just as it was saved
   [code, st] = await act(token, { action: "special.pick", id: salmon.id });
   assert.equal(code, 200, JSON.stringify(st));
-  assert.equal(st.done, "Set tonight's special: Grilled Salmon, $29 from Clover");
-  assert.deepEqual([st.live.special.name, st.live.special.price, st.live.special.saved, st.live.special.typed], ["Grilled Salmon", 29, salmon.id, null]);
+  assert.equal(st.done, "Running Grilled Salmon tonight: $29 from Clover");
+  const sal = st.live.specials[0];
+  assert.deepEqual([sal.name, sal.price, sal.saved, sal.typed], ["Grilled Salmon", 29, salmon.id, null]);
   assert.equal(st.menu[0].items[0].name, "Grilled Salmon");
   assert.deepEqual(st.menu[0].items[0].sides, ["House salad", "Caesar salad", "Soup"]);
   assert.equal(st.specials[0].id, salmon.id, "the one run last comes first");
@@ -560,25 +563,35 @@ test("saved specials: each special is kept with all it comes with, one tap runs 
   assert.match(st.error, /from \$1 to \$500/);
   [code, st] = await act(token, { action: "special", name: "Lobster Ravioli", desc: "In a saffron cream sauce", ref: "item:SPECIAL", price: "27.5", sides: false, addOns: ["shrimp", "nope"] });
   assert.equal(code, 200, JSON.stringify(st));
-  assert.equal(st.done, "Set tonight's special: Lobster Ravioli, $27.50");
-  assert.deepEqual((await status()).special, { name: "Lobster Ravioli", desc: "In a saffron cream sauce", price: 27.5, sides: false, addOns: ["shrimp"] });
-  assert.equal(st.live.special.typed, 27.5);
+  assert.equal(st.done, "Running Lobster Ravioli tonight: $27.50");
+  // Several specials run in one night
+  assert.deepEqual(st.live.specials.map((x) => x.name), ["Grilled Salmon", "Lobster Ravioli"]);
+  assert.deepEqual([st.menu[0].title, st.menu[0].items.map((x) => x.name)], ["Tonight's specials", ["Grilled Salmon", "Lobster Ravioli"]]);
+  const lobsterLive = st.live.specials[1];
+  const { id: _lid, ...lobsterSeen } = (await status()).specials.find((x) => x.name === "Lobster Ravioli");
+  assert.deepEqual(lobsterSeen, { name: "Lobster Ravioli", desc: "In a saffron cream sauce", price: 27.5, sides: false, addOns: ["shrimp"] });
+  assert.equal(lobsterLive.typed, 27.5);
   const lobster = st.specials[0];
   assert.deepEqual([lobster.name, lobster.price, lobster.cost, lobster.addOns, st.specials.length], ["Lobster Ravioli", 27.5, 27.5, ["shrimp"], 12]);
-  const [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "special", qty: 2 }] }));
+  const [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: lobsterLive.id, qty: 2 }] }));
   assert.equal(oc, 200, JSON.stringify(ob));
   assert.equal(ob.subtotal, 55, "ordered online at the typed price");
+  // One taken off tonight; the other keeps running
+  [code, st] = await act(token, { action: "special.off", id: salmon.id });
+  assert.equal(st.done, "Took Grilled Salmon off tonight's specials");
+  assert.deepEqual(st.live.specials.map((x) => x.name), ["Lobster Ravioli"]);
+  assert.equal((await act(token, { action: "special.off", id: salmon.id }))[0], 400);
 
   // Changed on the list without running it: tonight's stays, and so does its place on the list
   [code, st] = await act(token, { action: "special.keep", saved: salmon.id, name: "Grilled Salmon", desc: "With a lemon caper sauce", ref: "item:GS", sides: true, addOns: [] });
   assert.equal(code, 200, JSON.stringify(st));
   assert.equal(st.done, "Saved Grilled Salmon on the specials list");
-  assert.equal(st.live.special.name, "Lobster Ravioli");
+  assert.deepEqual(st.live.specials.map((x) => x.name), ["Lobster Ravioli"]);
   assert.deepEqual([st.specials[1].id, st.specials[1].desc, st.specials[1].addOns], [salmon.id, "With a lemon caper sauce", []]);
   // Tonight's special changed on the list changes tonight's too
   [, st] = await act(token, { action: "special.keep", saved: lobster.id, name: "Lobster Ravioli", desc: "In a saffron cream sauce", ref: "item:SPECIAL", price: 29, sides: false, addOns: [] });
-  assert.equal(st.done, "Saved Lobster Ravioli on the specials list, and tonight's special");
-  assert.equal((await status()).special.price, 29);
+  assert.equal(st.done, "Saved Lobster Ravioli on the specials list, and tonight's");
+  assert.equal((await status()).specials[0].price, 29);
   // Two specials can't have the same name
   [code, st] = await act(token, { action: "special.keep", saved: lobster.id, name: "grilled salmon", ref: "item:SPECIAL", price: 29 });
   assert.equal(code, 400);
@@ -587,7 +600,7 @@ test("saved specials: each special is kept with all it comes with, one tap runs 
   [, st] = await act(token, { action: "special.keep", name: "Osso Buco", ref: "item:OSSO", price: 20, sides: true, addOns: ["chicken"] });
   assert.equal(st.done, "Added Osso Buco to the specials list");
   assert.deepEqual([st.specials[0].name, st.specials[0].price, st.specials[0].cost], ["Osso Buco", null, 32], "an item with a set price in Clover: Clover's price, not the one typed");
-  assert.equal(st.live.special.name, "Lobster Ravioli");
+  assert.deepEqual(st.live.specials.map((x) => x.name), ["Lobster Ravioli"]);
   // Taken off the list
   [code, st] = await act(token, { action: "special.forget", id: salmon.id });
   assert.equal(code, 200);
@@ -597,10 +610,11 @@ test("saved specials: each special is kept with all it comes with, one tap runs 
 
   // The next day, one tap brings Lobster Ravioli back as it was saved
   env.TEST_NOW = "2026-12-02T23:00:00Z";
-  assert.equal((await status()).special, null);
+  assert.deepEqual((await status()).specials, []);
   [, st] = await act(token, { action: "special.pick", id: lobster.id });
-  assert.deepEqual([st.live.special.name, st.live.special.price, st.live.special.sides, st.live.special.desc], ["Lobster Ravioli", 29, false, "In a saffron cream sauce"]);
+  const back = st.live.specials[0];
+  assert.deepEqual([back.name, back.price, back.sides, back.desc], ["Lobster Ravioli", 29, false, "In a saffron cream sauce"]);
   // Once the generic Special has a set price in Clover, that's the price
   await saveCloverItems(env, [cloverItem("PP", "Pasta Perfetto", 2400), cloverItem("GS", "Grill Salmon", 2900), cloverItem("SPECIAL", "Special", 2500), cloverItem("OSSO", "Osso Buco", 3200)]);
-  assert.equal((await status()).special.price, 25);
+  assert.equal((await status()).specials[0].price, 25);
 });

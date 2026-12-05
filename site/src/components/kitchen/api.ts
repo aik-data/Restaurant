@@ -15,10 +15,12 @@ export type Pass = { token: string; name: string; role: Role };
 export type Line = {
   id: string; name: string; qty: number; price?: number; amount?: number;
   side?: string; addOns?: { id: string; name: string; price: number }[]; // entrées and pasta (orders from before Dec 2026 have neither)
+  dressing?: string; gf?: boolean; gfPrice?: number; // a salad dressing; made gluten-free (and what that cost)
 };
 export type Order = {
   id: number; number: string; created_at: string; pickup_date: string; pickup_time: string;
   name: string; phone: string; email?: string; items: Line[]; notes: string;
+  allergy?: string; // the customer ticked "food allergy" and said what it is ("" or missing: none)
   subtotal?: number; tax?: number; tip?: number; total?: number;
   discount?: number; promo_code?: string | null; // owners only: a personal promo code used on the order
   status: "new" | "ready" | "picked_up" | "cancelled"; test: boolean; asap: boolean; ticket: string[];
@@ -296,9 +298,10 @@ export const reservationsAct = (token: string, action: Record<string, unknown>) 
 /* ---------- the website menu and Clover's prices (worker/src/menu.js) ---------- */
 export type CloverItem = { ref: string; kind: "item" | "modifier"; name: string; altName: string; price: number; priceType: string; hidden: boolean; category: string; group: string; gone: boolean };
 export type MenuSlot = { slot: string; kind: "dish" | "size" | "addOn" | "upgrade"; dish: string; label: string; names: string[]; link: { ref: string; auto: boolean } | null };
-export type MenuDishEdit = { name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean; limited?: boolean };
-export type MenuDish = { id: string; section: string; name: string; desc: string; veg: boolean; favorite: boolean; alcohol: boolean; limited: boolean; edit: MenuDishEdit | null };
-export type AddedDish = { ref: string; id: string; section: string; name: string; desc: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean; limited?: boolean };
+export type MenuDishEdit = { name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean; limited?: boolean; gf?: boolean; deleted?: boolean };
+/** gf: can be made gluten-free; deleted (edit.deleted): off the menu for good, until put back */
+export type MenuDish = { id: string; section: string; name: string; desc: string; veg: boolean; favorite: boolean; alcohol: boolean; limited: boolean; gf: boolean; edit: MenuDishEdit | null };
+export type AddedDish = { ref: string; id: string; section: string; name: string; desc: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean; limited?: boolean; gf?: boolean; deleted?: boolean };
 /**
  * An add-on and the dishes it goes with: one in menu-data.js (builtIn: priced by
  * its link, slot "addon:<id>") or one made from a Clover item (priced by it, ref)
@@ -319,6 +322,8 @@ export type MenuScreen = {
   dressings: MenuDressings;
   upgrades: MenuUpgrade[];
   ignored: string[];
+  /** The gluten-free option: its name and the slot its Clover price is linked to (null: none) */
+  glutenFree: { name: string; slot: string } | null;
   /** The limited menu: on (the pickup page has only the dishes on it), since when and who switched it */
   limitedMenu: { on: boolean; at: string; who: string };
   clover: CloverItem[];

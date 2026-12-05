@@ -155,14 +155,17 @@ test("entrées and pasta: salad or soup is required, chicken and shrimp add to t
 test("cart keys: one line per way of ordering a dish", () => {
   assert.equal(lineKey("caesar-salad"), "caesar-salad");
   assert.equal(lineKey("chicken-marsala", "Soup", ["shrimp", "chicken"]), "chicken-marsala~Soup~chicken,shrimp");
-  assert.deepEqual(parseLineKey("chicken-marsala~Soup~chicken,shrimp"), { id: "chicken-marsala", side: "Soup", addOns: ["chicken", "shrimp"], dressing: "" });
-  assert.deepEqual(parseLineKey("chicken-marsala~House salad~"), { id: "chicken-marsala", side: "House salad", addOns: [], dressing: "" }, "a cart saved before dressings still reads");
-  assert.deepEqual(parseLineKey("caesar-salad"), { id: "caesar-salad", side: "", addOns: [], dressing: "" });
+  assert.deepEqual(parseLineKey("chicken-marsala~Soup~chicken,shrimp"), { id: "chicken-marsala", side: "Soup", addOns: ["chicken", "shrimp"], dressing: "", gf: false });
+  assert.deepEqual(parseLineKey("chicken-marsala~House salad~"), { id: "chicken-marsala", side: "House salad", addOns: [], dressing: "", gf: false }, "a cart saved before dressings still reads");
+  assert.deepEqual(parseLineKey("caesar-salad"), { id: "caesar-salad", side: "", addOns: [], dressing: "", gf: false });
   // With a dressing: the house salad's, or a salad's own
   assert.equal(lineKey("chicken-marsala", "House salad", ["chicken"], "Blue cheese"), "chicken-marsala~House salad~chicken~Blue cheese");
   assert.equal(lineKey("house-salad", "", [], "Ranch"), "house-salad~~~Ranch");
-  assert.deepEqual(parseLineKey("house-salad~~~Ranch"), { id: "house-salad", side: "", addOns: [], dressing: "Ranch" });
-  assert.deepEqual(parseLineKey(lineKey("chicken-marsala", "House salad", [], "Oil, vinegar")), { id: "chicken-marsala", side: "House salad", addOns: [], dressing: "Oil, vinegar" });
+  assert.deepEqual(parseLineKey("house-salad~~~Ranch"), { id: "house-salad", side: "", addOns: [], dressing: "Ranch", gf: false });
+  assert.deepEqual(parseLineKey(lineKey("chicken-marsala", "House salad", [], "Oil, vinegar")), { id: "chicken-marsala", side: "House salad", addOns: [], dressing: "Oil, vinegar", gf: false });
+  // Made gluten-free
+  assert.equal(lineKey("chicken-marsala", "Soup", [], "", true), "chicken-marsala~Soup~~~gf");
+  assert.deepEqual(parseLineKey(lineKey("chicken-marsala", "House salad", ["chicken"], "Ranch", true)), { id: "chicken-marsala", side: "House salad", addOns: ["chicken"], dressing: "Ranch", gf: true });
 });
 
 test("salad dressings: chosen with the house salad an entrée comes with, and with the salads that come with a choice", () => {

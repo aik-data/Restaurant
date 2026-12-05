@@ -73,6 +73,8 @@ export type Row = {
   name: string; desc: string; veg: boolean; favorite: boolean; alcohol: boolean; pages: Pages;
   /** On the limited menu (the pickup page while the owners have it on, and the printed Limited Menu) */
   limited: boolean;
+  /** Can be made gluten-free (marked GF; ordered that way online once the upcharge has a Clover price) */
+  gf: boolean;
   price: string; problem: string; stock?: StockDish;
   dish?: MenuDish; added?: AddedDish;
 };
@@ -91,8 +93,8 @@ export const DRESSINGS = "dressings";
 /**
  * What the editor is open on: a dish in menu-data.js, a dish added from Clover,
  * a Clover item going on the website (as a dish or an add-on), an add-on, a
- * side to trade up to (the Caesar salad upgrade), the salad dressings, or the
- * dishes on the limited menu
+ * side to trade up to (the Caesar salad upgrade), the salad dressings, the
+ * dishes on the limited menu, or the gluten-free upcharge and its dishes
  */
 export type Editing =
   | { kind: "dish"; id: string }
@@ -101,7 +103,8 @@ export type Editing =
   | { kind: "addon"; id: string }
   | { kind: "upgrade"; id: string }
   | { kind: "dressings" }
-  | { kind: "limited" };
+  | { kind: "limited" }
+  | { kind: "glutenFree" };
 export const keyOf = (e: Editing) =>
-  e.kind === "dressings" || e.kind === "limited" ? e.kind : e.kind + ":" + (e.kind === "new" || e.kind === "added" ? e.ref : e.id) + (e.kind === "new" ? ":" + e.as : "");
+  e.kind === "dressings" || e.kind === "limited" || e.kind === "glutenFree" ? e.kind : e.kind + ":" + (e.kind === "new" || e.kind === "added" ? e.ref : e.id) + (e.kind === "new" ? ":" + e.as : "");
 

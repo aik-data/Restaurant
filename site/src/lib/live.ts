@@ -1,6 +1,6 @@
 /*
  * What the kitchen app controls (sold out, pause, busy mode, tonight's
- * special, holiday hours, the home page notice...), loaded from the backend's
+ * specials, holiday hours, the home page notice...), loaded from the backend's
  * /status once per page and shared by everything on it.
  */
 import { backendUrl } from "./endpoint";
@@ -16,16 +16,21 @@ export type MenuOverlay = {
   upgrades?: { id: string; price: number }[];
 };
 export type Closure = { id: string; start: string; end?: string; type: "closed" | "hours"; open?: string; close?: string; note?: string };
+/**
+ * One of tonight's specials. id: "special-..." (the pickup page's, and for sold out tonight); price: from its
+ * Clover item, or the price typed in the kitchen app for an item priced at the register (null: none, so it can't
+ * be ordered online); sides: comes with a house salad or soup; addOns: the add-ons it can have.
+ * The kitchen app only: ref: its Clover item; typed: the price typed for it (null: Clover's); saved: which saved special it is
+ */
+export type Special = { id: string; name: string; desc: string; price: number | null; sides: boolean; addOns: string[]; ref?: string; typed?: number | null; saved?: string };
 export type Live = {
   date: string;
   soldOut: string[]; // sold out tonight: marked on the menu and pickup pages, back tomorrow morning
   outOfStock: string[]; // off the menu and pickup pages until the owners put them back
   paused: boolean;
   busyMinutes: number;
-  /** price: from its Clover item, or the price typed in the kitchen app for an item priced at the register (null: none,
-   * so it can't be ordered online); sides: comes with a house salad or soup; addOns: the add-ons it can have.
-   * The kitchen app only: ref: its Clover item; typed: the price typed for it (null: Clover's); saved: which saved special it is */
-  special: { name: string; desc: string; price: number | null; sides: boolean; addOns: string[]; ref?: string; typed?: number | null; saved?: string } | null;
+  /** Tonight's specials (several can run in one night) */
+  specials: Special[];
   /** Tonight's soup, set in the kitchen app ("" for none): on the pickup page only */
   soup?: string;
   closures: Closure[];

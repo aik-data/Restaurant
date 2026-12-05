@@ -10,8 +10,10 @@
  * name. Choosing a dish, an add-on, the upgrade or the dressings opens its
  * editor (MenuEditors.tsx). "Print
  * menu" opens the menu as an 11 × 17 page (print-menu.astro). Also: tonight's
- * special (from MenuTab), Prices from Clover (MenuClover.tsx) and the Clover
- * items that aren't on the website yet, which open the same editors.
+ * specials (from MenuTab), Prices from Clover (MenuClover.tsx) and the Clover
+ * items that aren't on the website yet, which open the same editors. Deleted
+ * dishes are listed under the menu, each with Put back. The gluten-free
+ * upcharge is listed with the add-ons.
  *
  * Phones and tablets: one column (the special, the menu, Clover, Clover items
  * to add), and the editor slides up over it. A computer (1280 px and up): the
@@ -27,7 +29,7 @@ import { asset, cn } from "@/lib/utils";
 import { fetchMenu, menuAct, SignedOut, type CloverItem, type MenuAddOn, type MenuScreen, type MenuUpgrade, type State, type Stock, type StockDish } from "./api";
 import type { Run } from "./KitchenApp";
 import { CloverCard, CloverSearch } from "./MenuClover";
-import { AddOnEditor, DishEditor, DressingEditor, LimitedEditor, UpgradeEditor } from "./MenuEditors";
+import { AddOnEditor, DishEditor, DressingEditor, GlutenFreeEditor, LimitedEditor, UpgradeEditor } from "./MenuEditors";
 import { ADD_ONS, DRESSINGS, addOnStatus, ago, cloverStatus, isHidden, keyOf, looksLikeAddOn, pagesOf, problemOf, statusOf, STOCK, usable, type Act, type Editing, type Row, type Say, type Status } from "./menu-model";
 import { Btn, Card, fieldClass, useWide } from "./ui";
 
@@ -47,6 +49,8 @@ function whereOf(r: Row) {
 type AddOnRow = { a: MenuAddOn; st: Status; problem: string; dishes: number };
 /** A side to trade up to (the Caesar salad in place of the house salad), listed with the add-ons */
 type UpgradeRow = { u: MenuUpgrade; st: Status; problem: string };
+/** The gluten-free upcharge, listed with the add-ons */
+type GfRow = { name: string; st: Status; problem: string; dishes: number };
 
 /** special: the Tonight's special card, given what it needs from the menu once that's loaded */
 export default function MenuManager({ state, run, busy, token, onSignedOut, onChanged, say, special }: {
@@ -112,8 +116,13 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const status = new Map(data.slots.map((s) => [s.slot, statusOf(s, byRef)]));
   const slotsOf = (dish: string) => data.slots.filter((s) => s.dish === dish);
   const stockById = new Map(state.stock.flatMap((s) => s.items).map((d) => [d.id, d]));
+  // Deleted dishes aren't on the list: they're under Deleted dishes, to put back
+  const deleted = [
+    ...data.dishes.filter((d) => d.edit?.deleted).map((d) => ({ key: d.id, name: d.edit?.name || d.name, action: { action: "restore", id: d.id } })),
+    ...data.added.filter((a) => a.deleted).map((a) => ({ key: a.ref, name: a.name || byRef.get(a.ref)?.name || "A dish", action: { action: "restore", ref: a.ref } })),
+  ];
   const rows: Row[] = [
-    ...data.dishes.map((d): Row => {
+    ...data.dishes.filter((d) => !d.edit?.deleted).map((d): Row => {
       const e = d.edit || {};
       const slots = slotsOf(d.id);
       const price = slots.map((s) => {
@@ -122,15 +131,15 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
       }).filter(Boolean).join(" · ");
       return {
         key: d.id, kind: "dish", id: d.id, section: e.section || d.section, name: e.name || d.name, desc: e.desc ?? d.desc,
-        veg: e.veg ?? d.veg, favorite: e.favorite ?? d.favorite, alcohol: d.alcohol, pages: pagesOf(e), limited: e.limited ?? d.limited,
+        veg: e.veg ?? d.veg, favorite: e.favorite ?? d.favorite, alcohol: d.alcohol, pages: pagesOf(e), limited: e.limited ?? d.limited, gf: e.gf ?? !!d.gf,
         price: price || "No price", problem: problemOf(slots.map((s) => status.get(s.slot)!)), stock: stockById.get(d.id), dish: d,
       };
     }),
-    ...data.added.map((a): Row => {
+    ...data.added.filter((a) => !a.deleted).map((a): Row => {
       const st = cloverStatus(byRef.get(a.ref));
       return {
         key: a.ref, kind: "added", id: a.id, section: a.section, name: a.name, desc: a.desc || "", veg: !!a.veg, favorite: !!a.favorite, alcohol: false,
-        pages: pagesOf(a), limited: !!a.limited, price: st.kind === "ok" ? money(st.cp) : "No price",
+        pages: pagesOf(a), limited: !!a.limited, gf: !!a.gf, price: st.kind === "ok" ? money(st.cp) : "No price",
         problem: st.kind === "none" ? "Not in Clover anymore" : problemOf([st]), stock: stockById.get(a.id), added: a,
       };
     }),
@@ -144,6 +153,12 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
     const st = status.get(u.slot) ?? { kind: "none" as const };
     return { u, st, problem: u.off ? "" : problemOf([st]) };
   });
+  // The gluten-free upcharge, listed with the add-ons: its price and how many dishes can be made that way
+  const gfRows: GfRow[] = data.glutenFree ? [(() => {
+    const st = status.get(data.glutenFree.slot) ?? { kind: "none" as const };
+    const dishes = rows.filter((r) => r.gf).length;
+    return { name: data.glutenFree.name, st, problem: dishes ? problemOf([st]) : "", dishes };
+  })()] : [];
 
   // What's listed: the section chosen, then sold out / needs a look, then the name typed
   const showAddOns = sec === "all" || sec === ADD_ONS;
@@ -156,7 +171,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   function match(text: string) { return !q.trim() || text.toLowerCase().includes(q.trim().toLowerCase()); }
   const visible = (r: Row) => inSec(r) && match(r.name) && (filter === "all" || (filter === "off" ? isOff(r) : needsLook(r)));
   const addOnVisible = (x: { problem: string }, name: string) => showAddOns && match(name) && (filter === "all" || (filter === "look" && !!x.problem));
-  const scope = rows.filter(inSec), addOnScope = showAddOns ? [...addOnRows, ...upgradeRows] : [];
+  const scope = rows.filter(inSec), addOnScope = showAddOns ? [...addOnRows, ...upgradeRows, ...gfRows] : [];
   const tonight = rows.filter((r) => r.stock?.stock === "tonight");
   const out = rows.filter((r) => r.stock?.stock === "out");
 
@@ -171,7 +186,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const limitedOnline = limitedRows.filter((r) => r.pages.pickup && !r.alcohol && r.price !== "No price" && r.stock?.stock !== "out");
   const lm = data.limitedMenu ?? { on: false, at: "", who: "" };
   const switchLimited = (on: boolean) => {
-    if (on && !confirm(`Switch online pickup to the limited menu? Customers can order only ${limitedOnline.length === 1 ? "this dish" : `these ${limitedOnline.length} dishes`} (and tonight's special) until you switch back.`)) return;
+    if (on && !confirm(`Switch online pickup to the limited menu? Customers can order only ${limitedOnline.length === 1 ? "this dish" : `these ${limitedOnline.length} dishes`} (and tonight's specials) until you switch back.`)) return;
     act({ action: "limitedMenu", on });
   };
 
@@ -184,16 +199,18 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
     const props = { target: t, rows, data, byRef, status, act, run, working: working || busy, inline: here, onClose: () => setEditing(null), onOpen: setEditing };
     if (t.kind === "dressings") return <DressingEditor key="dressings" {...props} />;
     if (t.kind === "limited") return <LimitedEditor key="limited" {...props} />;
+    if (t.kind === "glutenFree") return <GlutenFreeEditor key="glutenFree" {...props} />;
     if (t.kind === "upgrade") return <UpgradeEditor key={keyOf(t)} {...props} />;
     return t.kind === "addon" || (t.kind === "new" && t.as === "addon") ? <AddOnEditor key={keyOf(t)} {...props} /> : <DishEditor key={keyOf(t)} {...props} />;
   };
   const listedAddOns = addOnRows.filter((x) => addOnVisible(x, x.a.name));
   const listedUpgrades = upgradeRows.filter((x) => addOnVisible(x, `${x.u.name} upgrade`));
-  const anything = rows.some(visible) || listedAddOns.length > 0 || listedUpgrades.length > 0 || showDressings;
+  const listedGf = gfRows.filter((x) => addOnVisible(x, `${x.name} upcharge gluten free`));
+  const anything = rows.some(visible) || listedAddOns.length > 0 || listedUpgrades.length > 0 || listedGf.length > 0 || showDressings;
   const chips: [string, string, number][] = [
-    ["all", "All", rows.length + addOnRows.length + upgradeRows.length],
+    ["all", "All", rows.length + addOnRows.length + upgradeRows.length + gfRows.length],
     ...data.sections.map((s): [string, string, number] => [s.id, s.title, rows.filter((r) => r.section === s.id).length]),
-    [ADD_ONS, "Add-ons", addOnRows.length + upgradeRows.length],
+    [ADD_ONS, "Add-ons", addOnRows.length + upgradeRows.length + gfRows.length],
     [DRESSINGS, "Dressings", dressings.list.length],
   ];
   const offered = dressings.list.filter((d) => !d.off);
@@ -207,7 +224,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
 
       <Card
         title="Limited menu"
-        hint="Short on hands or ingredients? Switch online pickup to a limited menu: customers can order only the dishes on it (and tonight's special) until you switch back. Print it for the tables too: it says Limited Menu at the top."
+        hint="Short on hands or ingredients? Switch online pickup to a limited menu: customers can order only the dishes on it (and tonight's specials) until you switch back. Print it for the tables too: it says Limited Menu at the top."
         className={side("xl:row-start-2")}
       >
         {lm.on ? (
@@ -304,13 +321,29 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
           );
         })}
 
-        {showAddOns && (listedAddOns.length > 0 || listedUpgrades.length > 0 || (filter === "all" && !q.trim())) && (
+        {deleted.length > 0 && sec === "all" && filter === "all" && !q.trim() && (
+          <details className="mt-5 rounded-lg border border-ink/15 px-3.5">
+            <summary className="min-h-11 cursor-pointer py-2.5 text-[0.92rem] font-semibold text-ink-soft">Deleted dishes ({deleted.length})</summary>
+            <p className="m-0 mb-1 text-[0.86rem] leading-snug text-ink-soft">Off the menu page, the pickup page and the printed menu. Put one back and it's on the menu again just as it was.</p>
+            <ul className="m-0 mb-2 list-none divide-y divide-ink/10 p-0">
+              {deleted.map((d) => (
+                <li key={d.key} className="flex items-center justify-between gap-3 py-2 text-[0.95rem] text-ink">
+                  <span>{d.name}</span>
+                  <Btn kind="light" className="min-h-10 px-4 text-[0.86rem]" disabled={working} onClick={() => act(d.action)} aria-label={`Put ${d.name} back`}>Put back</Btn>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        {showAddOns && (listedAddOns.length > 0 || listedUpgrades.length > 0 || listedGf.length > 0 || (filter === "all" && !q.trim())) && (
           <div className="mt-5" id="add-ons">
             <h3 className="m-0 mb-1 font-sans text-[0.76rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">Add-ons</h3>
             <p className="m-0 mb-1 text-[0.86rem] leading-snug text-ink-soft">Extras customers can add to a dish when they order online (white sauce, chicken...){upgradeRows.length ? `, and the ${upgradeRows.map((x) => x.u.name).join(" and ")} upgrade in place of the ${upgradeRows[0].u.instead.toLowerCase()}` : ""}. Each one's price comes from its Clover item.</p>
             <ul className="m-0 list-none divide-y divide-ink/10 p-0">
               {listedAddOns.map((x) => <AddOnLine key={x.a.id} x={x} selected={inline && openKey === keyOf({ kind: "addon", id: x.a.id })} onOpen={() => setEditing({ kind: "addon", id: x.a.id })} />)}
               {listedUpgrades.map((x) => <UpgradeLine key={x.u.id} x={x} selected={inline && openKey === keyOf({ kind: "upgrade", id: x.u.id })} onOpen={() => setEditing({ kind: "upgrade", id: x.u.id })} />)}
+              {listedGf.map((x) => <GfLine key="gf" x={x} selected={inline && openKey === "glutenFree"} onOpen={() => setEditing({ kind: "glutenFree" })} />)}
             </ul>
             {filter === "all" && !q.trim() && (newAddOn ? (
               <CloverSearch
@@ -424,11 +457,12 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
 /** The search box's words for the section chosen */
 const findWord = (sec: string) => (sec === ADD_ONS ? "Find an add-on" : sec === DRESSINGS ? "Find a dressing" : "Find a dish");
 
-function Tags({ veg, favorite, fromClover, limited }: { veg?: boolean; favorite?: boolean; fromClover?: boolean; limited?: boolean }) {
+function Tags({ veg, favorite, fromClover, limited, gf }: { veg?: boolean; favorite?: boolean; fromClover?: boolean; limited?: boolean; gf?: boolean }) {
   return (
     <>
       {limited && <span className="ml-2 rounded bg-gold/20 px-1.5 py-0.5 align-[1px] text-[0.7rem] font-semibold tracking-[0.06em] text-gold-ink uppercase">Limited</span>}
       {veg && <IconLeaf size={15} stroke={1.6} className="ml-1.5 inline align-[-2px] text-veg" aria-label="vegetarian" />}
+      {gf && <span className="ml-1.5 rounded border border-veg/50 px-1 py-px align-[1px] text-[0.66rem] font-bold tracking-[0.04em] text-veg" title="Can be made gluten-free">GF<span className="sr-only"> (can be made gluten-free)</span></span>}
       {favorite && <IconStarFilled size={13} className="ml-1.5 inline align-[-1px] text-gold-ink" aria-label="favorite" />}
       {fromClover && <span className="ml-2 rounded bg-paper px-1.5 py-0.5 align-[1px] text-[0.7rem] font-semibold tracking-[0.06em] text-ink-soft uppercase">From Clover</span>}
     </>
@@ -444,7 +478,7 @@ function DishRow({ r, busy, selected, onOpen, onStock }: { r: Row; busy: boolean
       <button type="button" onClick={onOpen} aria-current={selected || undefined} className="min-w-0 flex-1 cursor-pointer rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold-ink">
         <span className={cn("block text-[1rem] leading-snug font-semibold", out || where === "Hidden" ? "text-ink-soft" : "text-ink")}>
           {r.name}
-          <Tags veg={r.veg} favorite={r.favorite} fromClover={r.kind === "added"} limited={r.limited} />
+          <Tags veg={r.veg} favorite={r.favorite} fromClover={r.kind === "added"} limited={r.limited} gf={r.gf} />
         </span>
         <span className="mt-0.5 block text-[0.86rem] leading-snug text-ink-soft">
           <span className="tabular-nums">{r.price}</span>
@@ -488,6 +522,23 @@ function UpgradeLine({ x, selected, onOpen }: { x: UpgradeRow; selected: boolean
           <span className="tabular-nums">{x.st.kind === "ok" ? `+${money(x.st.cp)}` : "No price"}</span>
           {" · "}
           {x.u.off ? <span className="font-semibold text-gold-ink">Not offered</span> : `in place of the ${x.u.instead.toLowerCase()}`}
+          {x.problem && <> · <span className="text-gold-ink"><IconAlertTriangle size={13} stroke={1.8} className="inline align-[-2px]" aria-hidden="true" /> {x.problem}</span></>}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** The gluten-free upcharge in the list: its price and how many dishes can be made gluten-free */
+function GfLine({ x, selected, onOpen }: { x: GfRow; selected: boolean; onOpen: () => void }) {
+  return (
+    <li className={cn("py-3", selected && "-mx-3 rounded-lg bg-gold/15 px-3")}>
+      <button type="button" onClick={onOpen} aria-current={selected || undefined} className="w-full cursor-pointer rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold-ink">
+        <span className="block text-[1rem] leading-snug font-semibold text-ink">{x.name} upcharge</span>
+        <span className="mt-0.5 block text-[0.86rem] leading-snug text-ink-soft">
+          <span className="tabular-nums">{x.st.kind === "ok" ? `+${money(x.st.cp)}` : "No price"}</span>
+          {" · "}
+          {x.dishes ? `${x.dishes} dish${x.dishes === 1 ? "" : "es"} can be made gluten-free` : <span className="font-semibold text-gold-ink">No dish marked gluten-free yet</span>}
           {x.problem && <> · <span className="text-gold-ink"><IconAlertTriangle size={13} stroke={1.8} className="inline align-[-2px]" aria-hidden="true" /> {x.problem}</span></>}
         </span>
       </button>

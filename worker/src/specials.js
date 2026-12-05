@@ -1,8 +1,11 @@
 /*
  * The specials the owners keep, like the soups: each one with everything that
  * makes it up, so running it again is one tap in the kitchen app (Menu tab,
- * Tonight's special).
+ * Tonight's specials). Several can run on one night.
  *   settings.specials = { list: [{ id, name, desc, ref, price, sides, addOns }] }
+ *   settings.special  = { date, list: [{ name, desc, ref, price, sides, addOns, saved }] }
+ *     tonight's (saved: the id of the one on the list it is; before several could run
+ *     it was one special: { date, name, ... })
  * The one last run first. Until the owners change the list it's menu-data.js's
  * (DATA.specials), each with the Clover item that has its name.
  *   ref:    its item in Clover
@@ -17,6 +20,23 @@ import { bareName, slug } from "../../site/src/lib/menu-live.js";
 import { cloverItems } from "./store.js";
 
 export const MAX_SPECIALS = 60;
+/** The specials that can run on one night */
+export const MAX_TONIGHT = 6;
+
+/** Tonight's specials, as saved (none when they were another day's) */
+export function tonightSpecials(settings, today) {
+  const v = settings.special;
+  if (!v || v.date !== today) return [];
+  const list = Array.isArray(v.list) ? v.list : v.name ? [v] : [];
+  return list.filter((x) => x && x.name).map((x) => ({
+    name: String(x.name), desc: String(x.desc || ""), ref: String(x.ref || ""),
+    price: typeof x.price === "number" && x.price > 0 ? x.price : null,
+    sides: !!x.sides, addOns: Array.isArray(x.addOns) ? x.addOns.map(String) : [], saved: String(x.saved || ""),
+  }));
+}
+
+/** A special's id on the pickup page and for sold out: "special-s-ab12cd" (no "~" or ",": cart keys use them) */
+export const specialId = (x) => "special-" + (x.saved || slug(x.name)).replace(/[~,]/g, "");
 
 const DEFAULTS = (DATA.specials || []).map((d) => ({
   id: "d-" + slug(d.name),

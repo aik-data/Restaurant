@@ -125,6 +125,8 @@ const ADDED_COLUMNS = [
   "ALTER TABLE orders ADD COLUMN refund_id TEXT",
   "ALTER TABLE orders ADD COLUMN refund_error TEXT",
   "ALTER TABLE orders ADD COLUMN pay_note TEXT",
+  // A food allergy the customer told us about (Dec 2026)
+  "ALTER TABLE orders ADD COLUMN allergy TEXT NOT NULL DEFAULT ''",
   // The most a percent-off code takes off, in dollars (0: no limit)
   "ALTER TABLE promo_codes ADD COLUMN max_off REAL NOT NULL DEFAULT 0",
   // The owners' reservation log (reservations.js): when an owner saw a reservation that came in,
@@ -290,7 +292,7 @@ function readOrderRow(r) {
   const flag = (v) => (v == null ? null : !!v);
   const { phone_key: _k, ...row } = r;
   return {
-    ...row, number: orderNumber(r.id), items, test: !!r.test, asap: !!r.asap, discount: Number(r.discount) || 0, promo_code: r.promo_code || null,
+    ...row, number: orderNumber(r.id), items, test: !!r.test, asap: !!r.asap, discount: Number(r.discount) || 0, promo_code: r.promo_code || null, allergy: r.allergy || "",
     emailed: flag(r.emailed), confirmation_sent: flag(r.confirmation_sent),
     payment_id: r.payment_id || null, paid: r.paid == null ? null : Number(r.paid), clover_order_id: r.clover_order_id || null,
     printed: r.printed || null, refund_id: r.refund_id || null, refund_error: r.refund_error || null, pay_note: r.pay_note || null,
@@ -301,12 +303,12 @@ function readOrderRow(r) {
 export async function insertOrder(env, o) {
   const d = await db(env);
   const res = await d.prepare(
-    "INSERT INTO orders (created_at, pickup_date, pickup_time, name, phone, email, items, subtotal, tax, tip, total, notes, status, test, asap, promo_code, discount, phone_key, checkout_id, payment_id, paid, clover_order_id, pay_note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"
+    "INSERT INTO orders (created_at, pickup_date, pickup_time, name, phone, email, items, subtotal, tax, tip, total, notes, status, test, asap, promo_code, discount, phone_key, checkout_id, payment_id, paid, clover_order_id, pay_note, allergy) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"
   ).bind(nowIso(), o.pickup_date, o.pickup_time, o.name, o.phone, o.email, JSON.stringify(o.items), o.subtotal, o.tax, o.tip, o.total, o.notes || "", o.test ? 1 : 0, o.asap ? 1 : 0, o.promo_code || null, o.discount || 0, phoneKey(o.phone),
-    o.checkout_id || null, o.payment_id || null, o.paid ?? null, o.clover_order_id || null, o.pay_note || null).run();
+    o.checkout_id || null, o.payment_id || null, o.paid ?? null, o.clover_order_id || null, o.pay_note || null, o.allergy || "").run();
   const id = Number(res.meta.last_row_id);
   return {
-    ...o, discount: o.discount || 0, promo_code: o.promo_code || null, id, number: orderNumber(id), status: "new",
+    ...o, allergy: o.allergy || "", discount: o.discount || 0, promo_code: o.promo_code || null, id, number: orderNumber(id), status: "new",
     payment_id: o.payment_id || null, paid: o.paid ?? null, clover_order_id: o.clover_order_id || null, printed: null, refund_id: null, refund_error: null, pay_note: o.pay_note || null,
   };
 }

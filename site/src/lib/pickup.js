@@ -5,7 +5,7 @@
  * code, so the page and the server always agree.
  *
  * "live" is what the kitchen app controls, as the Worker's /status returns it:
- *   { date, soldOut: [ids], outOfStock: [ids], paused, busyMinutes, closures: [...], special,
+ *   { date, soldOut: [ids], outOfStock: [ids], paused, busyMinutes, closures: [...], specials: [...],
  *     slotLimit, counts: { "17:15": 2 }, blackout: [dates], notice }
  *   menu: the owners' changes and Clover's prices (lib/menu-live.js)
  * Plain JavaScript (no TypeScript) because the Worker imports it too.
@@ -93,11 +93,13 @@ const orderable = (it) => typeof it.price === "number" && !it.alcohol;
  * a price except alcohol, unless the owners keep it off the pickup page or
  * it's out of stock (sold-out-tonight dishes stay listed, marked). While the
  * owners have the limited menu on (live.limited), only the dishes on it.
- * Tonight's special from the kitchen app comes first when there is one (and
- * has a price from Clover).
+ * Tonight's specials from the kitchen app come first (those with a price),
+ * each with its own id ("special-...").
  * A dish served with a side has `sides` (pick one: house salad or soup, and
  * a side to trade up to, priced in `sidePrices`: { "Caesar salad": 4 }), and
  * `addOns` lists the extras it can have ({ id: "chicken", name, price }).
+ * A dish the kitchen can make gluten-free has `gf`, and `glutenFree` (what it
+ * costs more that way, Clover's) once that can be ordered online.
  * `dressings` are the salad dressings to choose from: always, for a salad that
  * comes with a choice; for an entrée, only with the side in `dressingWith`
  * (the house salad). needsDressing() says whether a line needs one.
@@ -126,6 +128,8 @@ export function pickupMenu(data, live) {
   const sideDressing = (item) => {
     if (!item.dressings && dr?.names.length && item.sides?.includes(dr.side)) Object.assign(item, { dressings: [...dr.names], dressingWith: dr.side });
   };
+  // What making a dish gluten-free costs (Clover's), or null when it isn't offered online yet
+  const gfPrice = typeof data.glutenFree?.price === "number" ? data.glutenFree.price : null;
   // Tonight's soup, on the soup of the day and with the soup side
   const soup = typeof live?.soup === "string" ? live.soup.trim() : "";
   const withSoup = (item) => {
@@ -144,6 +148,11 @@ export function pickupMenu(data, live) {
           .map((it) => {
             const id = it.id || slug(it.name);
             const item = { id, name: it.name, desc: it.desc || "", price: it.price, veg: !!it.veg, soldOut: soldOut.has(id) };
+            // Can be made gluten-free: marked, and orderable that way once the option has a price
+            if (it.gf) {
+              item.gf = true;
+              if (gfPrice != null) item.glutenFree = gfPrice;
+            }
             if (it.dressings?.length) item.dressings = [...it.dressings];
             if (servedWithSide && served.sides?.length) withSides(item);
             sideDressing(item);
@@ -154,17 +163,20 @@ export function pickupMenu(data, live) {
       };
     })
     .filter((s) => s.items.length);
-  // The special can come with a side and have add-ons, as the owners set it
-  const sp = live?.special;
-  if (sp && sp.name && typeof sp.price === "number") {
-    const item = { id: "special", name: sp.name, desc: sp.desc || "", price: sp.price, veg: false, soldOut: soldOut.has("special"), special: true };
-    if (sp.sides && served?.sides?.length) withSides(item);
-    sideDressing(item);
-    withSoup(item);
-    const extras = data.addOns.filter((a) => (sp.addOns || []).includes(a.id));
-    if (extras.length) item.addOns = extras;
-    sections.unshift({ id: "special", title: "Tonight's special", items: [item] });
-  }
+  // Each special can come with a side and have add-ons, as the owners set it
+  const specials = (Array.isArray(live?.specials) ? live.specials : live?.special ? [{ id: "special", ...live.special }] : [])
+    .filter((sp) => sp && sp.name && typeof sp.price === "number")
+    .map((sp) => {
+      const id = String(sp.id || "special-" + slug(sp.name));
+      const item = { id, name: sp.name, desc: sp.desc || "", price: sp.price, veg: false, soldOut: soldOut.has(id), special: true };
+      if (sp.sides && served?.sides?.length) withSides(item);
+      sideDressing(item);
+      withSoup(item);
+      const extras = data.addOns.filter((a) => (sp.addOns || []).includes(a.id));
+      if (extras.length) item.addOns = extras;
+      return item;
+    });
+  if (specials.length) sections.unshift({ id: "special", title: specials.length > 1 ? "Tonight's specials" : "Tonight's special", items: specials });
   return sections;
 }
 
@@ -212,18 +224,19 @@ export function needsDressing(it, side) {
 /**
  * One way of ordering a dish, as a cart key: "chicken-marsala", or with a
  * side and extras "chicken-marsala~Soup~chicken,shrimp", and a dressing
- * "chicken-marsala~House salad~~Ranch" or "house-salad~~~Ranch". Two of the
- * same dish the same way are one line; the same dish another way is its own line.
+ * "chicken-marsala~House salad~~Ranch" or "house-salad~~~Ranch", made
+ * gluten-free "chicken-marsala~Soup~~~gf". Two of the same dish the same way
+ * are one line; the same dish another way is its own line.
  */
-export function lineKey(id, side, addOns, dressing) {
+export function lineKey(id, side, addOns, dressing, gf = false) {
   const extras = [...new Set(addOns || [])].sort();
-  if (!side && !extras.length && !dressing) return id;
-  return `${id}~${side || ""}~${extras.join(",")}` + (dressing ? `~${dressing}` : "");
+  if (!side && !extras.length && !dressing && !gf) return id;
+  return `${id}~${side || ""}~${extras.join(",")}` + (dressing || gf ? `~${dressing || ""}` : "") + (gf ? "~gf" : "");
 }
-/** A cart key back to { id, side, addOns, dressing } */
+/** A cart key back to { id, side, addOns, dressing, gf } */
 export function parseLineKey(key) {
-  const [id, side = "", extras = "", dressing = ""] = String(key).split("~");
-  return { id, side, addOns: extras ? extras.split(",") : [], dressing };
+  const [id, side = "", extras = "", dressing = "", gf = ""] = String(key).split("~");
+  return { id, side, addOns: extras ? extras.split(",") : [], dressing, gf: gf === "gf" };
 }
 
 /** The soup of the day as a dish: "Soup Of The Day", "Soup du jour", or just a size of soup ("Small Soup", "Cup of soup") */
@@ -243,9 +256,10 @@ export const sidesWords = (it) => orList((it.sides || []).map((x) => (it.sidePri
 /** "Ranch dressing" ("Ranch dressing" as it is) */
 export const dressingText = (name) => (/\bdressing$/i.test(name) ? name : `${name} dressing`);
 
-/** What comes with a line, for the order summary, emails and the kitchen: "House salad · Ranch dressing · add chicken, shrimp" ("" for a plain dish) */
+/** What comes with a line, for the order summary, emails and the kitchen: "Gluten-free · House salad · Ranch dressing · add chicken, shrimp" ("" for a plain dish) */
 export function optionsText(line) {
   const parts = [];
+  if (line?.gf) parts.push("Gluten-free");
   // The soup of the day: which soup it was
   if (line?.soup && !isSoupSide(line.side)) parts.push(line.soup);
   if (line?.side) parts.push(sideText(line));
@@ -380,10 +394,10 @@ const cents = (n) => Math.round(n * 100);
 const dollars = (c) => c / 100;
 
 /**
- * Totals for a cart. items: [{ id, qty, side?, addOns?: [ids] }];
+ * Totals for a cart. items: [{ id, qty, side?, addOns?: [ids], dressing?, gf?: true (made gluten-free) }];
  * tip: { kind: "percent" | "amount" | "none", value }.
- * Returns { lines: [{ key, id, name, price, qty, amount, side?, addOns? }], subtotal, tax, tip, tipLabel, total, problems: [text] }
- * A line's price is the dish's price plus its extras, each.
+ * Returns { lines: [{ key, id, name, price, qty, amount, side?, addOns?, gf?, gfPrice? }], subtotal, tax, tip, tipLabel, total, problems: [text] }
+ * A line's price is the dish's price plus its extras (and gluten-free), each.
  */
 /** "$5 off" or "15% off" */
 export function promoLabel(promo) {
@@ -441,14 +455,17 @@ export function pickupTotals(data, live, items, tip, promo = null) {
     const extras = Array.isArray(ids) && ids.length <= 10 ? [...new Set(ids.map(String))].map((id) => (it.addOns || []).find((a) => a.id === id)) : [undefined];
     if (extras.some((a) => !a)) { problems.push(`One of the extras you chose for ${it.name} isn't available. Please add it again.`); continue; }
     extras.sort((a, b) => (it.addOns.indexOf(a) - it.addOns.indexOf(b)));
-    const key = lineKey(it.id, side, extras.map((a) => a.id), dressing);
+    // Made gluten-free (only a dish that can be, once it has a price)
+    const gf = raw?.gf === true;
+    if (gf && typeof it.glutenFree !== "number") { problems.push(`Sorry, ${it.name} can't be ordered gluten-free online right now. Please add it again.`); continue; }
+    const key = lineKey(it.id, side, extras.map((a) => a.id), dressing, gf);
     const had = wanted.get(key);
-    wanted.set(key, { it, side, dressing, extras, qty: (had?.qty || 0) + qty });
+    wanted.set(key, { it, side, dressing, extras, gf, qty: (had?.qty || 0) + qty });
     perDish.set(it.id, (perDish.get(it.id) || 0) + qty);
   }
   const lines = [];
   const told = new Set();
-  for (const [key, { it, side, dressing, extras, qty }] of wanted) {
+  for (const [key, { it, side, dressing, extras, gf, qty }] of wanted) {
     if (perDish.get(it.id) > cfg.maxQty) {
       if (!told.has(it.id)) problems.push(`Please choose between 1 and ${cfg.maxQty} of ${it.name}.`);
       told.add(it.id);
@@ -461,8 +478,10 @@ export function pickupTotals(data, live, items, tip, promo = null) {
     }
     // A side traded up to costs more (the Caesar in place of the house salad)
     const sideCost = (side && it.sidePrices?.[side]) || 0;
-    const each = cents(it.price) + cents(sideCost) + extras.reduce((n, a) => n + cents(a.price), 0);
+    const gfCost = gf ? it.glutenFree : 0;
+    const each = cents(it.price) + cents(sideCost) + cents(gfCost) + extras.reduce((n, a) => n + cents(a.price), 0);
     const line = { key, id: it.id, name: it.name, price: dollars(each), qty, amount: dollars(each * qty) };
+    if (gf) Object.assign(line, { gf: true, gfPrice: gfCost });
     if (side) line.side = side;
     if (sideCost > 0) line.sidePrice = sideCost;
     if (dressing) line.dressing = dressing;

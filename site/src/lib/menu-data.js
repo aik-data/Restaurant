@@ -90,6 +90,11 @@ export const PERFETTO = {
       // app's Menu tab, under Add-ons); it isn't offered until it has one.
       upgrades: [{ name: "Caesar salad", instead: "House salad", names: ["Caesar Upgrade"] }],
     },
+    // Dishes the kitchen can make gluten-free (chosen in the kitchen app's Menu tab)
+    // can be ordered that way for more. The price comes from its Clover item
+    // ("Gluten Free", linked in the Menu tab under Add-ons); it isn't offered online
+    // until it has one. The menu marks those dishes GF either way.
+    glutenFree: { name: "Gluten-free", names: ["Gluten Free", "Gluten Free Upcharge", "Gluten Free Upgrade", "Gluten Free Pasta", "GF"] },
     // The extras a dish can have, until the owners choose in the kitchen app's
     // Menu tab (Add-ons): which dishes each goes with, and more add-ons made
     // from Clover items. sections: every dish there; dishes: these dishes.
@@ -192,6 +197,24 @@ export const PERFETTO = {
         { name: "Veggie Lasagna", desc: "House-made pasta layered with ricotta, spinach, zucchini, marinara and béchamel.", veg: true },
         { name: "Bolognese Lasagna", desc: "House-made pasta layered with seasoned Angus beef, tomato sauce and plenty of mozzarella, ricotta, Romano and Parmesan.", favorite: true },
         { name: "Shrimp Scampi", desc: "Garlic butter lemon sauce over pasta.", favorite: true },
+      ],
+    },
+    {
+      // Sides, on their own: each priced by its Clover item, which can be the same
+      // item an add-on uses ("Sausage" in Clover's Add On category is the extra
+      // sausage on the Italian Sausage and the side). A side with no Clover item of
+      // its name links to the add-on's modifier of that name by itself; "Side
+      // Marinara" and "Marinara Side" match too. (Garlic bread isn't here: the
+      // owners added it from Clover in the kitchen app.)
+      id: "sides",
+      title: "Sides",
+      items: [
+        { name: "Marinara", desc: "A side of our marinara sauce.", veg: true },
+        { name: "Meat Sauce", desc: "A side of our meat sauce." },
+        { name: "Alfredo Sauce", desc: "A side of our creamy Alfredo sauce.", veg: true, clover: ["White Sauce"] },
+        { name: "Meatballs", desc: "Two meatballs.", clover: ["Meat Balls", "Meat Balls (2)", "Meatballs (2)", "Meatball", "Meat Ball"] },
+        { name: "Sausage", desc: "One Italian sausage.", clover: ["Sausage (1)", "Extra Sausage"] },
+        { name: "Veggies", desc: "Sautéed vegetables.", veg: true, clover: ["Vegetables", "Veggie", "Sauteed Vegetables"] },
       ],
     },
     {

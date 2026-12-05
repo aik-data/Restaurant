@@ -7,7 +7,7 @@
  *   - photos: curtain lifts, then drift  .reveal-img, data-parallax="0.08"
  *   - hero slideshow, dish band, magnetic buttons (hero.ts, band.ts, magnet.ts)
  *   - live open/closed lines, online ordering open/closed, phone order bar after the hero, prototype notice, footer year
- *   - what the kitchen app sets: the home page notice, tonight's special, holiday hours
+ *   - what the kitchen app sets: the home page notice, tonight's specials, holiday hours
  */
 import { scroll } from "motion";
 import { openStatus } from "@/lib/status";
@@ -243,13 +243,22 @@ function showNotice(n: { text: string; href?: string; until?: string } | null) {
   noticeEl.classList.add("is-ready");
 }
 
-function showSpecial(sp: Live["special"]) {
+/** Tonight's specials (several can run in one night): each one's name, price and description */
+function showSpecials(list: Live["specials"] | undefined) {
   if (!specialEl) return;
-  specialEl.hidden = !sp;
-  if (!sp) return;
-  specialEl.querySelector("[data-special-name]")!.textContent = sp.name;
-  specialEl.querySelector("[data-special-price]")!.textContent = sp.price == null ? "" : money(sp.price);
-  specialEl.querySelector("[data-special-desc]")!.textContent = sp.desc;
+  const sps = (Array.isArray(list) ? list : []).filter((sp) => sp && sp.name);
+  specialEl.hidden = !sps.length;
+  if (!sps.length) return;
+  specialEl.querySelector("[data-special-label]")!.textContent = sps.length > 1 ? "Tonight's specials" : "Tonight's special";
+  const el = (tag: string, className: string, text = "") => Object.assign(document.createElement(tag), { className, textContent: text });
+  specialEl.querySelector("[data-special-list]")!.replaceChildren(...sps.map((sp) => {
+    const li = el("li", "");
+    const name = el("p", sps.length > 1 ? "m-0 font-display text-[1.3rem] leading-tight text-ink" : "m-0 font-display text-[1.6rem] leading-tight text-ink", sp.name);
+    if (sp.price != null) name.append(" ", el("span", "font-sans text-[1rem] text-ink-soft tabular-nums", money(sp.price)));
+    li.append(name);
+    if (sp.desc) li.append(el("p", "m-0 mt-1 max-w-[48ch] text-[0.92rem] text-ink-soft", sp.desc));
+    return li;
+  }));
 }
 
 function showHolidayHours(closures: Live["closures"]) {
@@ -279,7 +288,7 @@ if (BACKEND && (noticeEl || specialEl || hoursEl || statusLines.length || focusC
     live = l;
     showReserve(l);
     showNotice(l.notice);
-    showSpecial(l.special);
+    showSpecials(l.specials);
     showHolidayHours(l.closures);
     tickStatus();
     tickFocus();

@@ -15,7 +15,7 @@ import { builtInAddOns, builtInDressings } from "../src/lib/menu-live.js";
 const ADD_ON_PRICES = { chicken: 6, shrimp: 8, pasta: 5 };
 
 export const CLOVER_PRICES = {
-  v: 6, // worker/src/menu.js OVERLAY_VERSION
+  v: 7, // worker/src/menu.js OVERLAY_VERSION
   dishes: {
     "zucchini-sticks": {price: 13},
     "breaded-cheese-ravioli": {price: 12},
