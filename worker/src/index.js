@@ -33,6 +33,7 @@
  *   PICKUP_FROM_EMAIL    optional sender for pickup orders; unset, "Perfetto Pickup Orders <pickup@...>"
  *   PROMO_FROM_EMAIL     optional sender for promo emails and the email list; unset, "Perfetto <specials@...>"
  *   RESERVATIONS_FROM_EMAIL optional sender for reservations; unset, "Perfetto Reservations <reservations@...>"
+ *   TIMESHEET_FROM_EMAIL optional sender for the hours emailed to the accountant; unset, "Perfetto Timesheets <timesheets@...>"
  *   EMAILS_PER_DAY       variable the email plan's daily limit (wrangler.toml); "0" once the plan has none
  *   SITE_URL             variable the website, for links in emails (wrangler.toml)
  *   ALLOWED_ORIGINS      variable websites allowed to send orders (set in wrangler.toml)

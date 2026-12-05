@@ -27,6 +27,9 @@
  *                   for the Sales tab (sales.js), so a long stretch is read from Clover once
  *   pay_links       catering payment links the owners made from the Catering tab (paylinks.js),
  *                   and pay_link_sessions, the Clover payment pages opened from them
+ *   reservations    tables booked online or added in the kitchen app (reservations.js)
+ *   employees       the people on the timesheet and their 4-digit clock-in PINs (timesheet.js)
+ *   shifts          each clock-in and clock-out (or a shift the owners added)
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -84,6 +87,16 @@ const SCHEMA = [
   // guest's link to see or cancel it
   "CREATE TABLE IF NOT EXISTS reservations (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, time TEXT NOT NULL, party INTEGER NOT NULL, tables INTEGER NOT NULL, minutes INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'booked', source TEXT NOT NULL DEFAULT 'online', over TEXT NOT NULL DEFAULT '', token TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '', status_at TEXT, status_by TEXT NOT NULL DEFAULT '', reminded_at TEXT, emailed INTEGER, confirmation_sent INTEGER)",
   "CREATE INDEX IF NOT EXISTS reservations_by_date ON reservations (date, time)",
+  // The timesheet (timesheet.js). employees: pin is the 4-digit clock-in PIN, one per current
+  // employee; active 0 once the owners remove someone (their hours are kept)
+  "CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, pin TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '', updated_at TEXT)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS employees_one_pin ON employees (pin) WHERE active = 1",
+  // shifts: date is the day in Tehachapi the shift started (its hours count on it); in_at and out_at
+  // are to the minute (out_at null while on the clock); source 'clock' (the Timesheet tab, clocked_by
+  // the device's sign-in name) or 'added' (by the owners); edited_at/by: the owners' last change
+  "CREATE TABLE IF NOT EXISTS shifts (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, date TEXT NOT NULL, in_at TEXT NOT NULL, out_at TEXT, source TEXT NOT NULL DEFAULT 'clock', clocked_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, edited_at TEXT, edited_by TEXT)",
+  "CREATE INDEX IF NOT EXISTS shifts_by_date ON shifts (date)",
+  "CREATE INDEX IF NOT EXISTS shifts_by_employee ON shifts (employee_id, out_at)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there

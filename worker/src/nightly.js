@@ -6,7 +6,7 @@
  * in store, online and catering payment links (sales.js), next to the same day last week, how it was
  * paid, what sold most, the busiest hour, tomorrow's reservations, and anything that needs a look:
  * paid online orders that didn't print, refunds that didn't go through, order
- * emails that didn't arrive.
+ * emails that didn't arrive, anyone still clocked in and forgotten clock-outs (timesheet.js).
  * Sent once a day ("nightlySent" setting); skipped on a day with no sales
  * (a closed day) and when the owners turn it off in the kitchen app (Settings,
  * the "nightlyEmail" setting). The owners can also send today's right away.
@@ -15,6 +15,7 @@ import { tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js
 import { salesReport } from "./sales.js";
 import { getSettings, ordersOn, setSetting } from "./store.js";
 import { tomorrowReservations } from "./reservations.js";
+import { timesheetNotes } from "./timesheet.js";
 import { escapeHtml, layout, money, sendEmail, senderFor } from "./shared.js";
 
 export const NIGHTLY_AT = 22 * 60; // 10 p.m.
@@ -124,7 +125,10 @@ export async function nightlyEmail(env, at, { now: rightAway = false } = {}) {
   }
   let tomorrow = null;
   try { tomorrow = await tomorrowReservations(env, t.date); } catch (err) { console.error("Couldn't count tomorrow's reservations:", err.message); }
-  const m = nightlyMessage(env, report, issues, tomorrow);
+  // Anyone still clocked in, and forgotten clock-outs (not a reason to send on a day without sales)
+  let clock = [];
+  try { clock = await timesheetNotes(env, at); } catch (err) { console.error("Couldn't read the timesheet:", err.message); }
+  const m = nightlyMessage(env, report, [...issues, ...clock], tomorrow);
   await sendEmail(env.RESEND_API_KEY, { from: senderFor(env, "kitchen"), to: [env.CATERING_TO_EMAIL], subject: m.subject, html: m.html, text: m.text });
   if (!rightAway) await setSetting(env, "nightlySent", { date: t.date, at: at.toISOString() });
   return { sent: true, reason: "" };

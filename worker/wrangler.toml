@@ -28,6 +28,8 @@ PICKUP_FROM_EMAIL = "Perfetto Pickup Orders <pickup@perfettotehachapi.com>"
 PROMO_FROM_EMAIL = "Perfetto <specials@perfettotehachapi.com>"
 # Reservation emails (the guest's confirmation and reminder, and the restaurant's alert)
 RESERVATIONS_FROM_EMAIL = "Perfetto Reservations <reservations@perfettotehachapi.com>"
+# The pay period's hours, emailed to the accountant from the kitchen app's Employees tab
+TIMESHEET_FROM_EMAIL = "Perfetto Timesheets <timesheets@perfettotehachapi.com>"
 # Links in emails (unsubscribe, order pickup with a code filled in)
 SITE_URL = "https://perfettotehachapi.com"
 # The email plan's daily limit, shared by order emails and promo emails. On a

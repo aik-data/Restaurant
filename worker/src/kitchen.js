@@ -34,6 +34,11 @@
  *   POST /kitchen/reservations { action, ... } -> add, edit, seat, cancel, confirm or decline one;
  *                                              the settings and a night's tables (owner). Past the
  *                                              limits: 409 { error, over } unless override: true
+ *   GET  /kitchen/timesheet                 -> who's on the clock (both views; timesheet.js)
+ *   POST /kitchen/timesheet { kind, pin }   -> an employee clocks in or out with their own PIN
+ *   GET  /kitchen/employees?period          -> employees, their PINs and a pay period's hours (owner)
+ *   POST /kitchen/employees { action, ... } -> add, change or remove employees and shifts; the
+ *                                              accountant's email; email a pay period to them (owner)
  *   GET  /kitchen/menu                      -> the website menu and its links to Clover (owner, menu.js)
  *   POST /kitchen/menu    { action, ... }   -> refresh from Clover, link, edit, add, hide... (owner)
  *   GET  /kitchen/push/key                  -> the key a phone needs to turn notifications on
@@ -55,6 +60,7 @@ import { addOnList, menuScreen, menuChange } from "./menu.js";
 import { salesReport } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
+import { clockScreen, employeeAction, employeesScreen, missingClockOuts, punch } from "./timesheet.js";
 
 const PASS_DAYS = 180;
 const UNLOCK_MINUTES = 60;
@@ -209,6 +215,8 @@ async function state(env, { who, role }) {
     cloverPay: cloverReady(env),
     // The nightly sales email (nightly.js): on unless turned off, and whether email is set up
     nightly: { on: settings.nightlyEmail !== false, ready: !!(env.RESEND_API_KEY && env.CATERING_TO_EMAIL && env.CATERING_FROM_EMAIL), sent: settings.nightlySent?.at ? settings.nightlySent.date : null },
+    // Forgotten clock-outs to fix (the Employees tab's badge; timesheet.js)
+    timesheet: { missing: await missingClockOuts(env, now) },
   };
 }
 
@@ -652,6 +660,41 @@ export async function handleKitchen(request, env, origin, path, ctx) {
       }
       const date = isDate(String(body.show || "")) ? body.show : isDate(String(body.date || "")) ? body.date : "";
       return respond(200, { ...(await reservationsScreen(env, user.role, date, now)), done }, origin);
+    }
+  }
+
+  // The timesheet: anyone clocks in and out with their own PIN; employees and hours are the owners' (timesheet.js)
+  if (path === "/kitchen/timesheet") {
+    const now = nowFor(env);
+    if (request.method === "GET") return respond(200, await clockScreen(env, now), origin);
+    if (request.method === "POST") {
+      const body = await readJson(request, 1000);
+      if (!body) return respond(400, { error: "Invalid request." }, origin);
+      let done;
+      try {
+        done = await punch(env, user, body, refuse, now, request.headers.get("CF-Connecting-IP") || "unknown");
+      } catch (err) {
+        if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+        throw err;
+      }
+      return respond(200, { ...(await clockScreen(env, now)), done }, origin);
+    }
+  }
+  if (path === "/kitchen/employees") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can see employees and their hours." }, origin);
+    const now = nowFor(env);
+    if (request.method === "GET") return respond(200, await employeesScreen(env, new URL(request.url).searchParams.get("period") || "", now), origin);
+    if (request.method === "POST") {
+      const body = await readJson(request, 2000);
+      if (!body || typeof body.action !== "string") return respond(400, { error: "Invalid request." }, origin);
+      let done;
+      try {
+        done = await employeeAction(env, user, body, refuse, now);
+      } catch (err) {
+        if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+        throw err;
+      }
+      return respond(200, { ...(await employeesScreen(env, String(body.show || body.period || ""), now)), done }, origin);
     }
   }
 
