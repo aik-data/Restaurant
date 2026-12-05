@@ -5,12 +5,15 @@
  * Clover's prices; dishes kept off the menu page or out of stock are left off;
  * dishes sold out tonight stay on). The type size is picked so it all fits on
  * the one page. Printing (or Save as PDF) gives the page by itself.
+ * With ?limited (the Menu tab's Print limited menu): only the dishes on the
+ * limited menu, on either page, titled Limited Menu so nobody takes it for the
+ * whole menu.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconLeaf, IconPrinter } from "@tabler/icons-react";
 import { D, type MenuItem, type MenuSection } from "@/lib/data";
 import { loadLive } from "@/lib/live";
-import { menuPage, priceText } from "@/lib/menu-live.js";
+import { menuPage, priceText, withMenu } from "@/lib/menu-live.js";
 
 const PAGE_W = 1056; // 11in at 96 px to the inch
 const PAGE_H = 1632; // 17in
@@ -20,7 +23,16 @@ type Menu = { sections: MenuSection[]; live: boolean };
 /** A dish's price as the page prints it: "$26", "Glass $9 · Bottle $34", or nothing */
 const priceOf = (it: MenuItem) => (it.prices?.length ? it.prices.map((p) => `${p.label} ${priceText(p.price)}`).join(" · ") : typeof it.price === "number" ? priceText(it.price) : "");
 
+/** The limited menu: the dishes on it that are on either page and in stock, by section */
+function limitedMenu(live: Awaited<ReturnType<typeof loadLive>>): MenuSection[] {
+  const out = new Set(live?.outOfStock || []);
+  return (withMenu(D, live?.menu || null).menu as MenuSection[])
+    .map((s) => ({ ...s, items: s.items.filter((it) => it.limited && !out.has(it.id ?? "")) }))
+    .filter((s) => s.items.length);
+}
+
 export default function PrintMenu() {
+  const [limited] = useState(() => new URLSearchParams(window.location.search).has("limited"));
   const [menu, setMenu] = useState<Menu | null>(null);
   const [scale, setScale] = useState(1);
   const [fitted, setFitted] = useState(false);
@@ -28,8 +40,9 @@ export default function PrintMenu() {
   const body = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    loadLive(true).then((l) => setMenu({ sections: menuPage(D, l) as MenuSection[], live: !!l }));
-  }, []);
+    if (limited) document.title = "Perfetto Limited Menu";
+    loadLive(true).then((l) => setMenu({ sections: limited ? limitedMenu(l) : (menuPage(D, l) as MenuSection[]), live: !!l }));
+  }, [limited]);
 
   // The preview fits the screen's width; on paper it's full size
   useEffect(() => {
@@ -49,7 +62,8 @@ export default function PrintMenu() {
       return inner.scrollHeight <= inner.clientHeight + 1;
     };
     const run = () => {
-      let lo = 8, hi = 18;
+      // A limited menu is short, so its type can be bigger
+      let lo = 8, hi = limited ? 22 : 18;
       for (let i = 0; i < 14; i++) {
         const mid = (lo + hi) / 2;
         if (fits(mid)) lo = mid;
@@ -62,7 +76,7 @@ export default function PrintMenu() {
     // Again once the menu's fonts are in, since they change how much fits
     document.fonts?.ready.then(() => { if (alive) run(); });
     return () => { alive = false; };
-  }, [menu]);
+  }, [menu, limited]);
 
   const food = menu?.sections.filter((s) => s.id !== "drinks") ?? [];
   const drinks = menu?.sections.find((s) => s.id === "drinks");
@@ -75,9 +89,11 @@ export default function PrintMenu() {
       <header className="pm-bar">
         <div className="pm-bar-in">
           <div>
-            <h1>Printed menu</h1>
+            <h1>{limited ? "Printed limited menu" : "Printed menu"}</h1>
             <p>
               {!menu ? "Loading tonight's menu…"
+                : limited && !count ? "No dishes are on the limited menu yet. Choose them in the kitchen app's Menu tab (Limited menu), then reload this page."
+                : limited && menu.live ? `${count} dishes on the limited menu, titled Limited Menu. Dishes out of stock are left off; dishes sold out tonight stay on.`
                 : menu.live ? `${count} dishes, as the menu page shows them right now. Dishes out of stock or kept off the menu page are left off; dishes sold out tonight stay on.`
                 : `Couldn't reach the live menu, so this is the menu built into the website (${count} dishes). Check the connection and reload.`}
             </p>
@@ -92,13 +108,14 @@ export default function PrintMenu() {
 
       <div className="pm-stage" style={{ height: PAGE_H * scale + 48 }}>
         <div className="pm-scale" style={{ transform: `scale(${scale})`, width: PAGE_W }}>
-          <div ref={page} className="pm-page" aria-label="The printed menu">
-            <div ref={body} className="pm-body">
+          <div ref={page} className="pm-page" aria-label={limited ? "The printed limited menu" : "The printed menu"}>
+            <div ref={body} className={limited ? "pm-body pm-short" : "pm-body"}>
               <div className="pm-head">
                 <p className="pm-eyebrow">Downtown Tehachapi</p>
                 <p className="pm-mark">Perfetto</p>
                 <p className="pm-sub">Italian Restaurant</p>
                 <Ornament />
+                {limited && <p className="pm-limited">Limited Menu</p>}
               </div>
 
               {menu && (
@@ -116,7 +133,7 @@ export default function PrintMenu() {
                   <span><Leaf /> Vegetarian</span>
                   <span><span className="pm-fav">House favorite</span> Our regulars' favorites</span>
                 </p>
-                <p className="pm-note">{D.menuNote} Ask your server about tonight's special.</p>
+                <p className="pm-note">{limited ? "Tonight we're serving a limited menu. Thank you for understanding! " : ""}{D.menuNote} Ask your server about tonight's special.</p>
                 <p className="pm-info">
                   {info.address} · {info.city.replace(/ \d{5}$/, "")} · {info.phone}
                   <br />

@@ -9,9 +9,11 @@
  * modifier in menu_links: by the owners in the kitchen app's Menu tab, or by
  * itself when the names are exactly the same. The owners' other changes are
  * in menu_edits:
- *   "<dish id>"       { name, desc, section, veg, favorite, hidden | offMenu | offPickup }: only what differs from menu-data.js
- *   "new:<ref>"       a dish added from Clover: { section, name, desc, veg, favorite, hidden, offMenu?, offPickup? }
+ *   "<dish id>"       { name, desc, section, veg, favorite, hidden | offMenu | offPickup, limited }: only what differs from menu-data.js
+ *   "new:<ref>"       a dish added from Clover: { section, name, desc, veg, favorite, hidden, offMenu?, offPickup?, limited? }
  * hidden: on neither page; offMenu: on the pickup page only; offPickup: on the menu page only.
+ * limited: on the limited menu, which the owners switch on for the pickup page when the
+ * kitchen can only make some dishes (the "limitedMenu" setting: { on, at, who }), and print.
  *   "addon:<id>"      an add-on in menu-data.js: { name?, dishes? } (dishes: the dish ids it goes with,
  *                     once the owners chose; until then menu-data.js's)
  *   "newaddon:<ref>"  an add-on made from a Clover item (White Sauce): { name, dishes }; its price is the item's
@@ -30,6 +32,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { bareName, builtInAddOns, builtInDressings, builtInUpgrades, menuSlots, slug } from "../../site/src/lib/menu-live.js";
+import { pickupMenu } from "../../site/src/lib/pickup.js";
 import { cloverMenu } from "./clover.js";
 import { addLog, cloverItems, getSettings, hasDatabase, menuEdits, menuLinks, saveCloverItems, setMenuEdit, setMenuLink, setSetting } from "./store.js";
 import { clean, money, oneLine } from "./shared.js";
@@ -55,7 +58,7 @@ const usable = (c) => !!c && !c.gone && c.priceType === "FIXED" && c.price > 0;
 const cloverReadable = (env) => !!(env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN);
 
 /** How the overlay is worked out; a saved one from an older way is worked out again (menuOverlay) */
-export const OVERLAY_VERSION = 5; // 5: sides to trade up to (the Caesar); 4: salad dressings; 3: add-ons as a list, each with its dishes; 2: every price from Clover; 1 (unnumbered): only with "Prices from Clover" on
+export const OVERLAY_VERSION = 6; // 6: the limited menu; 5: sides to trade up to (the Caesar); 4: salad dressings; 3: add-ons as a list, each with its dishes; 2: every price from Clover; 1 (unnumbered): only with "Prices from Clover" on
 
 /**
  * Every add-on: the ones in menu-data.js (priced by their link, slot "addon:<id>")
@@ -101,7 +104,7 @@ export function overlayFrom({ links, clover, edits }) {
     if (key.includes(":") || !DISH_BY_ID.has(key)) continue;
     const d = {};
     for (const f of ["name", "desc", "section"]) if (typeof e[f] === "string") d[f] = e[f];
-    for (const f of ["veg", "favorite", "hidden", "offMenu", "offPickup"]) if (typeof e[f] === "boolean") d[f] = e[f];
+    for (const f of ["veg", "favorite", "hidden", "offMenu", "offPickup", "limited"]) if (typeof e[f] === "boolean") d[f] = e[f];
     if (Object.keys(d).length) Object.assign(dish(key), d);
   }
   for (const s of SLOTS) {
@@ -121,7 +124,7 @@ export function overlayFrom({ links, clover, edits }) {
     if (!key.startsWith("new:") || e.hidden) continue;
     const c = byRef.get(key.slice(4));
     if (!usable(c) || !SECTION_IDS.has(e.section)) continue;
-    added.push({ id: addedId(c.ref), section: e.section, name: e.name || c.name, desc: e.desc || "", price: c.price / 100, veg: !!e.veg, favorite: !!e.favorite, ...pageFlags(e) });
+    added.push({ id: addedId(c.ref), section: e.section, name: e.name || c.name, desc: e.desc || "", price: c.price / 100, veg: !!e.veg, favorite: !!e.favorite, ...pageFlags(e), ...(e.limited ? { limited: true } : {}) });
   }
   // Each add-on with a price and at least one dish
   const known = dishIdsOf(edits);
@@ -217,6 +220,9 @@ export async function syncMenu(env, now = new Date()) {
   return { ...sync, ...changes, linked };
 }
 
+/** How many dishes on the limited menu can be ordered for pickup (with a price, on the pickup page) */
+const limitedCount = (overlay) => pickupMenu(DATA, { menu: overlay, limited: true }).reduce((n, sec) => n + sec.items.length, 0);
+
 /* ---------- the Menu tab ---------- */
 
 /** Everything the Menu tab shows */
@@ -226,13 +232,15 @@ export async function menuScreen(env) {
     ready: cloverReadable(env),
     sync: s.cloverMenuSync || null,
     sections: SECTIONS,
-    dishes: DISHES.map((d) => ({ id: d.id, section: d.section, name: d.name, desc: d.desc || "", veg: !!d.veg, favorite: !!d.favorite, alcohol: !!d.alcohol, edit: edits.get(d.id) || null })),
+    dishes: DISHES.map((d) => ({ id: d.id, section: d.section, name: d.name, desc: d.desc || "", veg: !!d.veg, favorite: !!d.favorite, alcohol: !!d.alcohol, limited: !!d.limited, edit: edits.get(d.id) || null })),
     slots: SLOTS.map((x) => ({ slot: x.slot, kind: x.kind, dish: x.dish, label: x.label, names: x.names, link: links.get(x.slot)?.ref ? links.get(x.slot) : null })),
     added: [...edits].filter(([k]) => k.startsWith("new:")).map(([k, e]) => ({ ref: k.slice(4), id: addedId(k.slice(4)), ...e })),
     addOns: addOnList(edits).map(({ baseName: _b, ...a }) => a),
     dressings: dressingList(edits),
     upgrades: UPGRADES.map((u) => ({ id: u.id, name: u.name, instead: u.instead, slot: "upgrade:" + u.id, off: !!edits.get("upgrade:" + u.id)?.off })),
     ignored: [...edits.keys()].filter((k) => k.startsWith("ignore:")).map((k) => k.slice(7)),
+    // The limited menu: on (the pickup page has only the dishes on it) since when, and who switched it
+    limitedMenu: s.limitedMenu?.on ? { on: true, at: s.limitedMenu.at || "", who: s.limitedMenu.who || "" } : { on: false, at: "", who: "" },
     clover,
   };
 }
@@ -325,6 +333,9 @@ export async function menuChange(env, who, a, refuse) {
       if (section !== d.section) e.section = section;
       if (typeof a.veg === "boolean" && a.veg !== !!d.veg) e.veg = a.veg;
       if (typeof a.favorite === "boolean" && a.favorite !== !!d.favorite) e.favorite = a.favorite;
+      // On the limited menu: as sent, else as it was
+      const limited = typeof a.limited === "boolean" ? a.limited : edits.get(d.id)?.limited ?? !!d.limited;
+      if (limited !== !!d.limited) e.limited = limited;
       const pages = pagesFrom(a);
       Object.assign(e, pages);
       await setMenuEdit(env, d.id, Object.keys(e).length ? e : null);
@@ -342,7 +353,8 @@ export async function menuChange(env, who, a, refuse) {
       if (!SECTION_IDS.has(section)) refuse("Choose a section of the menu.");
       const name = clean(a.name, TEXT.name) || c.name;
       const pages = pagesFrom(a);
-      await setMenuEdit(env, "new:" + ref, { section, name, desc: clean(a.desc, TEXT.desc), veg: a.veg === true, favorite: a.favorite === true, hidden: !!pages.hidden, ...pageFlags(pages) });
+      const limited = typeof a.limited === "boolean" ? a.limited : !!edits.get("new:" + ref)?.limited;
+      await setMenuEdit(env, "new:" + ref, { section, name, desc: clean(a.desc, TEXT.desc), veg: a.veg === true, favorite: a.favorite === true, hidden: !!pages.hidden, ...pageFlags(pages), ...(limited ? { limited: true } : {}) });
       await setMenuEdit(env, "ignore:" + ref, null);
       // An add-on made from this item is a dish now
       await setMenuEdit(env, "newaddon:" + ref, null);
@@ -417,6 +429,41 @@ export async function menuChange(env, who, a, refuse) {
       await setMenuEdit(env, DRESSINGS_KEY, { list, dishes });
       const on = list.filter((x) => !x.off).length;
       words = `Saved the salad dressings: ${on ? `${on} offered` : "none offered"}, ${dishes.length ? `with ${dishes.length} dish${dishes.length === 1 ? "" : "es"}` : "with no dishes"} and the house salad side`;
+      break;
+    }
+    case "limited": {
+      // The dishes on the limited menu, all at once (ids: every dish that's on it)
+      const want = new Set(dishList(a.ids, edits));
+      const s = await getSettings(env);
+      if (s.limitedMenu?.on && !want.size) refuse("The limited menu is on, so keep at least one dish on it, or switch back to the full menu first.");
+      for (const d of DISHES) {
+        const e = { ...(edits.get(d.id) || {}) };
+        const on = want.has(d.id);
+        if (on === (e.limited ?? !!d.limited)) continue;
+        if (on === !!d.limited) delete e.limited; else e.limited = on;
+        await setMenuEdit(env, d.id, Object.keys(e).length ? e : null);
+      }
+      for (const [k, e] of edits) {
+        if (!k.startsWith("new:") || !!e.limited === want.has(addedId(k.slice(4)))) continue;
+        const { limited: _l, ...rest } = e;
+        await setMenuEdit(env, k, want.has(addedId(k.slice(4))) ? { ...rest, limited: true } : rest);
+      }
+      words = want.size ? `Saved the limited menu: ${want.size} dish${want.size === 1 ? "" : "es"}` : "Emptied the limited menu";
+      break;
+    }
+    case "limitedMenu": {
+      // The pickup page with only the dishes on the limited menu (and tonight's special), until switched back
+      const s = await getSettings(env);
+      if (a.on === true) {
+        const n = limitedCount(await saveOverlay(env));
+        if (!n) refuse("No dish that can be ordered online is on the limited menu yet. Choose the dishes first.");
+        await setSetting(env, "limitedMenu", { on: true, at: new Date().toISOString(), who });
+        words = `Switched online pickup to the limited menu (${n} dish${n === 1 ? "" : "es"})`;
+      } else {
+        if (!s.limitedMenu?.on) refuse("Online pickup already has the full menu.");
+        await setSetting(env, "limitedMenu", null);
+        words = "Switched online pickup back to the full menu";
+      }
       break;
     }
     case "ignore": {

@@ -55,6 +55,11 @@ import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
       .pm-orn { display: flex; align-items: center; justify-content: center; gap: 0.8em; color: #87652A; margin: 1.1em auto 0; width: 62%; }
       .pm-orn span { flex: 1; height: 0; border-top: 0.75px solid currentColor; opacity: 0.55; }
       .pm-foot .pm-orn { margin: 0 auto 0.9em; }
+      /* The limited menu says so at the top, big enough to read across the table */
+      /* A short (limited) menu sits right under its title, with the footer at the bottom of the page */
+      .pm-short { justify-content: flex-start; gap: 2em; }
+      .pm-short .pm-foot { margin-top: auto; }
+      .pm-limited { font: 600 1.7em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.3em; text-transform: uppercase; color: #A33A22; margin-top: 0.75em !important; padding-left: 0.3em; }
 
       .pm-cols { columns: 2; column-gap: 0.5in; column-rule: 0.75px solid rgb(135 101 42 / 0.3); }
       .pm-sec { margin-bottom: 1.15em; }

@@ -103,6 +103,8 @@ export type State = {
   soldOutTonight: string[]; // dish ids sold out for tonight (back by themselves tomorrow morning)
   /** The soups made before (newest first) and tonight's ("" for none yet) */
   soups?: { list: string[]; tonight: string };
+  /** Owners only: the specials saved to pick from, the one run last first (worker/src/specials.js) */
+  specials?: SavedSpecial[];
   done?: string; // after a change: what was saved, in words
   ownerPin?: boolean; // owners only: is an owner PIN set, so the staff PIN opens only the kitchen view?
   staffPinChanged?: boolean;
@@ -117,6 +119,15 @@ export type State = {
   reservations?: { on: boolean; tonight: number; guests: number; requests: number; unseen?: ReservationNews[]; unseenCount?: number; badge?: number };
   /** Owners only: forgotten clock-outs to fix in the Employees tab */
   timesheet?: { missing: number };
+};
+
+/**
+ * A special saved to pick from: price is the price typed for it (null: its Clover item's); item: its Clover item
+ * (null: none yet, or gone) with Clover's set price (null: none); cost: tonight's price if it's picked (null: it can't be as is)
+ */
+export type SavedSpecial = {
+  id: string; name: string; desc: string; ref: string; price: number | null; sides: boolean; addOns: string[];
+  item: { name: string; price: number | null } | null; cost: number | null;
 };
 
 /* ---------- the Reservations tab (worker/src/reservations.js) ---------- */
@@ -285,9 +296,9 @@ export const reservationsAct = (token: string, action: Record<string, unknown>) 
 /* ---------- the website menu and Clover's prices (worker/src/menu.js) ---------- */
 export type CloverItem = { ref: string; kind: "item" | "modifier"; name: string; altName: string; price: number; priceType: string; hidden: boolean; category: string; group: string; gone: boolean };
 export type MenuSlot = { slot: string; kind: "dish" | "size" | "addOn" | "upgrade"; dish: string; label: string; names: string[]; link: { ref: string; auto: boolean } | null };
-export type MenuDishEdit = { name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean };
-export type MenuDish = { id: string; section: string; name: string; desc: string; veg: boolean; favorite: boolean; alcohol: boolean; edit: MenuDishEdit | null };
-export type AddedDish = { ref: string; id: string; section: string; name: string; desc: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean };
+export type MenuDishEdit = { name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean; limited?: boolean };
+export type MenuDish = { id: string; section: string; name: string; desc: string; veg: boolean; favorite: boolean; alcohol: boolean; limited: boolean; edit: MenuDishEdit | null };
+export type AddedDish = { ref: string; id: string; section: string; name: string; desc: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean; limited?: boolean };
 /**
  * An add-on and the dishes it goes with: one in menu-data.js (builtIn: priced by
  * its link, slot "addon:<id>") or one made from a Clover item (priced by it, ref)
@@ -308,6 +319,8 @@ export type MenuScreen = {
   dressings: MenuDressings;
   upgrades: MenuUpgrade[];
   ignored: string[];
+  /** The limited menu: on (the pickup page has only the dishes on it), since when and who switched it */
+  limitedMenu: { on: boolean; at: string; who: string };
   clover: CloverItem[];
   done?: string;
 };

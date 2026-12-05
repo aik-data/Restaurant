@@ -163,23 +163,16 @@ export const PERFETTO = {
         { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella.", favorite: true, veg: true },
         { name: "Melanzane a Barchetta", desc: "Two layers of lightly breaded eggplant with your choice of sautéed vegetables or meat, topped with marinara sauce, mozzarella and Parmesan." },
         { name: "Veal Scallopini with Lemon", desc: "Veal cutlets with garlic lemon sauce and capers over pasta." },
-        { name: "Veal Parmesan", desc: "Lightly breaded veal baked with mozzarella, Parmesan and marinara sauce. Served with pasta." },
-        { name: "Veal Marsala", desc: "Pan-seared veal cutlets sautéed with onion and mushrooms in a Marsala wine sauce, over pasta." },
-        { name: "Grilled Salmon", desc: "Lightly breaded, grilled wild salmon with our lemon sauce, served with seasonal vegetables and rice.", clover: ["Grill Salmon"] },
-        { name: "Beef Bourguignon", desc: "Beef braised in red wine with onion, mushroom and carrots, over pasta or rice." },
         { name: "Lamb Marsala", desc: "Chunks of lamb with fresh mushrooms, onion and Marsala wine." },
         { name: "Lamb Piccata", desc: "Chunks of lamb in a lemony garlic white wine sauce over pasta." },
         { name: "Ravioli", desc: "Homemade meat or four-cheese ravioli with marinara or meat sauce." },
         { name: "Lobster Ravioli", desc: "Homemade, with garlic butter lemon sauce." },
         { name: "Spinach Ravioli", desc: "With creamy pesto sauce and Parmesan.", veg: true },
         { name: "Chicken Marsala", desc: "Lightly breaded chicken breast sautéed with fresh mushrooms, onion and Marsala wine.", favorite: true },
-        { name: "Aegean Skillet Chicken", desc: "Tender chicken breast with pesto sauce and tomato, topped with crumbled goat cheese and toasted almonds, over pasta." },
         { name: "Chicken a la Cacciatore", desc: "Chicken breast with tomato, bell pepper and herbs." },
         { name: "Chicken Parmesan", desc: "Lightly breaded chicken cutlet baked with mozzarella, Parmesan and marinara sauce.", favorite: true },
         { name: "Chicken Piccata", desc: "Simmered chicken breast with garlic lemon sauce and capers." },
-        { name: "Chicken Cordon Bleu", desc: "Chicken breast stuffed with provolone and smoked ham, breaded and baked, topped with Alfredo sauce and Parmesan. Served with pasta or vegetables." },
         { name: "Italian Chicken Gumbo", desc: "Italian sausage and chicken with sautéed bell pepper, onion and herbs, over rice or pasta." },
-        { name: "Creamy Spinach Artichoke Chicken", desc: "Baked with our homemade rigatoni, topped with mozzarella and Parmesan." },
       ],
     },
     {
@@ -187,16 +180,12 @@ export const PERFETTO = {
       title: "Pasta",
       subtitle: "House-made pasta · Served with a house salad or soup",
       items: [
-        { name: "Tuscan Pasta", desc: "Creamy sun-dried tomato and spinach with pasta, topped with Parmesan.", veg: true },
         { name: "Pasta Bolognese", desc: "Our meat sauce over fresh homemade pasta, with Parmesan." },
-        { name: "Pasta Perfetto", desc: "Homemade pasta tossed with sun-dried tomatoes and garlic sauce, topped with crumbled goat cheese.", veg: true },
         { name: "Spaghetti Meatball", desc: "Homemade spaghetti with a freshly made Angus beef meatball." },
         { name: "Italian Sausage", desc: "Italian sausage sautéed with bell pepper and onion." },
-        { name: "Vodka Sausage", desc: "Creamy vodka sauce over pasta, topped with Parmesan." },
         { name: "Rigatoni", desc: "Rigatoni with your choice of marinara or meat sauce, topped with Parmesan and mozzarella and baked." },
         { name: "Pasta Primavera", desc: "Pasta with seasonal mixed vegetables, sautéed in a white wine sauce.", veg: true },
         { name: "Pesto Pasta", desc: "Homemade pesto, topped with fresh tomato, Parmesan and toasted almonds.", veg: true },
-        { name: "Eggplant Pomodoro Pasta", desc: "Eggplant sautéed with garlic, onion and fresh Roma tomatoes, topped with goat cheese and served over pasta.", veg: true },
         { name: "Fresh Linguine", desc: "House-made linguine tossed in olive oil and a white wine garlic sauce, topped with shredded Parmesan.", favorite: true, veg: true },
         { name: "Fettuccine Alfredo", desc: "House-made fettuccine in our special creamy Alfredo sauce, topped with shredded Parmesan.", favorite: true, veg: true },
         { name: "Carbonara", desc: "Pancetta and egg cream sauce over pasta, topped with crushed black pepper and Parmesan." },
@@ -239,6 +228,27 @@ export const PERFETTO = {
         { name: "Coffee", desc: "" },
       ],
     },
+  ],
+
+  /* ---------------- SPECIALS ----------------
+   * The specials the owners keep to pick from in the kitchen app (Menu tab,
+   * Tonight's special), until they change the list there: one tap makes one
+   * tonight's special. Each comes with a house salad or soup and can have
+   * chicken or shrimp added, until the owners change that. Its price comes
+   * from the Clover item with its name (clover: its name in Clover when that's
+   * spelled differently). These aren't on the regular menu. */
+  specials: [
+    { name: "Pasta Perfetto", desc: "Homemade pasta tossed with sun-dried tomatoes and garlic sauce, topped with crumbled goat cheese." },
+    { name: "Eggplant Pomodoro Pasta", desc: "Eggplant sautéed with garlic, onion and fresh Roma tomatoes, topped with goat cheese and served over pasta." },
+    { name: "Tuscan Pasta", desc: "Creamy sun-dried tomato and spinach with pasta, topped with Parmesan." },
+    { name: "Vodka Sausage", desc: "Creamy vodka sauce over pasta, topped with Parmesan." },
+    { name: "Veal Parmesan", desc: "Lightly breaded veal baked with mozzarella, Parmesan and marinara sauce. Served with pasta." },
+    { name: "Veal Marsala", desc: "Pan-seared veal cutlets sautéed with onion and mushrooms in a Marsala wine sauce, over pasta." },
+    { name: "Grilled Salmon", desc: "Lightly breaded, grilled wild salmon with our lemon sauce, served with seasonal vegetables and rice.", clover: ["Grill Salmon"] },
+    { name: "Beef Bourguignon", desc: "Beef braised in red wine with onion, mushroom and carrots, over pasta or rice." },
+    { name: "Aegean Skillet Chicken", desc: "Tender chicken breast with pesto sauce and tomato, topped with crumbled goat cheese and toasted almonds, over pasta." },
+    { name: "Chicken Cordon Bleu", desc: "Chicken breast stuffed with provolone and smoked ham, breaded and baked, topped with Alfredo sauce and Parmesan. Served with pasta or vegetables." },
+    { name: "Creamy Spinach Artichoke Chicken", desc: "Baked with our homemade rigatoni, topped with mozzarella and Parmesan.", clover: ["Spinach Artichoke"] },
   ],
 
   /* ---------------- PHOTOS ----------------

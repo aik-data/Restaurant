@@ -91,7 +91,8 @@ const orderable = (it) => typeof it.price === "number" && !it.alcohol;
 /**
  * The dishes that can be ordered for pickup, by menu section: everything with
  * a price except alcohol, unless the owners keep it off the pickup page or
- * it's out of stock (sold-out-tonight dishes stay listed, marked).
+ * it's out of stock (sold-out-tonight dishes stay listed, marked). While the
+ * owners have the limited menu on (live.limited), only the dishes on it.
  * Tonight's special from the kitchen app comes first when there is one (and
  * has a price from Clover).
  * A dish served with a side has `sides` (pick one: house salad or soup, and
@@ -110,6 +111,8 @@ export function pickupMenu(data, live) {
   data = withMenu(data, live?.menu || null, "pickup");
   const soldOut = new Set(live?.soldOut || []);
   const out = new Set(live?.outOfStock || []);
+  // The limited menu (on in the kitchen app): only the dishes the owners put on it
+  const limited = !!live?.limited;
   const served = data.pickup?.servedWith;
   // The sides, with each one to trade up to after the side it takes the place of (a Caesar for the house salad)
   const ups = data.upgrades || [];
@@ -137,7 +140,7 @@ export function pickupMenu(data, live) {
         id: s.id,
         title: s.title,
         items: s.items
-          .filter((it) => orderable(it) && !out.has(it.id || slug(it.name)))
+          .filter((it) => orderable(it) && !out.has(it.id || slug(it.name)) && (!limited || it.limited))
           .map((it) => {
             const id = it.id || slug(it.name);
             const item = { id, name: it.name, desc: it.desc || "", price: it.price, veg: !!it.veg, soldOut: soldOut.has(id) };

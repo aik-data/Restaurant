@@ -4,8 +4,11 @@
  * only on the day they were set, so they reset themselves the next morning.
  * Tonight's soup is the pickup page's (on the soup of the day and the soup side),
  * picked in the kitchen app from the soups saved there (soupsFrom()).
- * Tonight's special is priced by its Clover item, like a dish, and can come
- * with a house salad or soup and have add-ons.
+ * Tonight's special is priced by its Clover item, like a dish (or by the price
+ * typed for it, for an item priced at the register), and can come with a house
+ * salad or soup and have add-ons. The specials saved to pick from are specials.js's.
+ * The limited menu, while the owners have it on, narrows the pickup page to the
+ * dishes on it.
  * What's in stock (set in the kitchen app's Menu tab):
  *   soldOutTonight  dishes sold out for the rest of tonight, marked by the
  *                   kitchen or the owners: marked sold out on the pickup page (the
@@ -18,6 +21,7 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { tehachapiNow } from "../../site/src/lib/pickup.js";
 import { reservationSettings } from "../../site/src/lib/reservations.js";
 import { menuOverlay } from "./menu.js";
+import { specialPrice } from "./specials.js";
 import { cloverItem, getSettings, slotCounts } from "./store.js";
 
 /** The home page notice: the kitchen app's once it has set one, else menu-data.js's */
@@ -58,12 +62,14 @@ export const welcomeOffer = (settings) => ({ ...WELCOME_DEFAULT, ...(settings.we
 
 /**
  * Tonight's special as the website sees it: { name, desc, price, sides, addOns }.
- * price: its Clover item's, or null (none: it can't be ordered online), as for a dish.
+ * price: its Clover item's, or the price typed in the kitchen app when that item's price
+ * is set at the register (a generic "Special"; specials.js), or null (none: it can't be
+ * ordered online), as for a dish.
  * sides: comes with a house salad or soup; addOns: the add-ons it can have (ids).
  */
 async function specialFor(env, sp) {
   const c = sp.ref ? await cloverItem(env, sp.ref) : null;
-  const price = c && !c.gone && c.priceType === "FIXED" && c.price > 0 ? c.price / 100 : null;
+  const price = specialPrice(c, sp.price);
   return { name: sp.name, desc: sp.desc || "", price, sides: !!sp.sides, addOns: Array.isArray(sp.addOns) ? sp.addOns.map(String) : [] };
 }
 
@@ -95,6 +101,9 @@ export async function liveStatus(env, now = new Date()) {
     reservations: reservationSettings(s.reservations).on,
     // The welcome code for joining the email list, for the sign-up forms to mention (null: turned off)
     welcome: welcomeFor(s),
+    // The limited menu is on: the pickup page has only the dishes on it (and tonight's special;
+    // the owners switch it in the kitchen app's Menu tab, menu.js)
+    limited: !!s.limitedMenu?.on,
     // Clover's prices and the owners' menu changes, laid over menu-data.js by lib/menu-live.js (menu.js)
     menu: await menuOverlay(env, s),
   };

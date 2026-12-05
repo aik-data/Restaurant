@@ -27,8 +27,8 @@ import { asset, cn } from "@/lib/utils";
 import { fetchMenu, menuAct, SignedOut, type CloverItem, type MenuAddOn, type MenuScreen, type MenuUpgrade, type State, type Stock, type StockDish } from "./api";
 import type { Run } from "./KitchenApp";
 import { CloverCard, CloverSearch } from "./MenuClover";
-import { AddOnEditor, DishEditor, DressingEditor, UpgradeEditor } from "./MenuEditors";
-import { ADD_ONS, DRESSINGS, addOnStatus, cloverStatus, isHidden, keyOf, looksLikeAddOn, pagesOf, problemOf, statusOf, STOCK, usable, type Act, type Editing, type Row, type Say, type Status } from "./menu-model";
+import { AddOnEditor, DishEditor, DressingEditor, LimitedEditor, UpgradeEditor } from "./MenuEditors";
+import { ADD_ONS, DRESSINGS, addOnStatus, ago, cloverStatus, isHidden, keyOf, looksLikeAddOn, pagesOf, problemOf, statusOf, STOCK, usable, type Act, type Editing, type Row, type Say, type Status } from "./menu-model";
 import { Btn, Card, fieldClass, useWide } from "./ui";
 
 export type { Say };
@@ -122,7 +122,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
       }).filter(Boolean).join(" · ");
       return {
         key: d.id, kind: "dish", id: d.id, section: e.section || d.section, name: e.name || d.name, desc: e.desc ?? d.desc,
-        veg: e.veg ?? d.veg, favorite: e.favorite ?? d.favorite, alcohol: d.alcohol, pages: pagesOf(e),
+        veg: e.veg ?? d.veg, favorite: e.favorite ?? d.favorite, alcohol: d.alcohol, pages: pagesOf(e), limited: e.limited ?? d.limited,
         price: price || "No price", problem: problemOf(slots.map((s) => status.get(s.slot)!)), stock: stockById.get(d.id), dish: d,
       };
     }),
@@ -130,7 +130,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
       const st = cloverStatus(byRef.get(a.ref));
       return {
         key: a.ref, kind: "added", id: a.id, section: a.section, name: a.name, desc: a.desc || "", veg: !!a.veg, favorite: !!a.favorite, alcohol: false,
-        pages: pagesOf(a), price: st.kind === "ok" ? money(st.cp) : "No price",
+        pages: pagesOf(a), limited: !!a.limited, price: st.kind === "ok" ? money(st.cp) : "No price",
         problem: st.kind === "none" ? "Not in Clover anymore" : problemOf([st]), stock: stockById.get(a.id), added: a,
       };
     }),
@@ -161,8 +161,19 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const out = rows.filter((r) => r.stock?.stock === "out");
 
   const linkedRefs = new Set(data.slots.map((s) => s.link?.ref).filter(Boolean) as string[]);
-  const usedRefs = new Set([...data.added.map((a) => a.ref), ...data.addOns.map((a) => a.ref).filter(Boolean) as string[], ...data.ignored, ...linkedRefs]);
-  const notOnSite = data.clover.filter((c) => c.kind === "item" && !c.gone && !c.hidden && !usedRefs.has(c.ref));
+  // The specials' items (on the specials list, or in a Specials category in Clover) are for tonight's special, not the menu
+  const specialRefs = (state.specials ?? []).map((x) => x.ref).filter(Boolean);
+  const usedRefs = new Set([...data.added.map((a) => a.ref), ...data.addOns.map((a) => a.ref).filter(Boolean) as string[], ...data.ignored, ...linkedRefs, ...specialRefs]);
+  const notOnSite = data.clover.filter((c) => c.kind === "item" && !c.gone && !c.hidden && !usedRefs.has(c.ref) && !/special/i.test(c.category));
+
+  // The limited menu: the dishes on it, the ones customers could order online, and whether it's on
+  const limitedRows = rows.filter((r) => r.limited);
+  const limitedOnline = limitedRows.filter((r) => r.pages.pickup && !r.alcohol && r.price !== "No price" && r.stock?.stock !== "out");
+  const lm = data.limitedMenu ?? { on: false, at: "", who: "" };
+  const switchLimited = (on: boolean) => {
+    if (on && !confirm(`Switch online pickup to the limited menu? Customers can order only ${limitedOnline.length === 1 ? "this dish" : `these ${limitedOnline.length} dishes`} (and tonight's special) until you switch back.`)) return;
+    act({ action: "limitedMenu", on });
+  };
 
   const setStock = (r: Row, stock: Stock) => run({ action: "stock", id: r.id, stock });
   const targetOf = (r: Row): Editing => (r.kind === "dish" ? { kind: "dish", id: r.id } : { kind: "added", ref: r.key });
@@ -172,6 +183,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const editor = (t: Editing, here: boolean) => {
     const props = { target: t, rows, data, byRef, status, act, run, working: working || busy, inline: here, onClose: () => setEditing(null), onOpen: setEditing };
     if (t.kind === "dressings") return <DressingEditor key="dressings" {...props} />;
+    if (t.kind === "limited") return <LimitedEditor key="limited" {...props} />;
     if (t.kind === "upgrade") return <UpgradeEditor key={keyOf(t)} {...props} />;
     return t.kind === "addon" || (t.kind === "new" && t.as === "addon") ? <AddOnEditor key={keyOf(t)} {...props} /> : <DishEditor key={keyOf(t)} {...props} />;
   };
@@ -188,15 +200,44 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const dressed = new Set(dressings.dishes.filter((id) => dishIds.has(id))).size;
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] xl:grid-rows-[auto_auto_auto_1fr] xl:items-start">
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] xl:grid-rows-[auto_auto_auto_auto_1fr] xl:items-start">
       <div className={side("xl:row-start-1")}>
         {special({ clover: data.clover, byRef, addOns: addOnRows.map((x) => ({ id: x.a.id, name: x.a.name, price: x.st.kind === "ok" ? x.st.cp : null })) })}
       </div>
 
       <Card
+        title="Limited menu"
+        hint="Short on hands or ingredients? Switch online pickup to a limited menu: customers can order only the dishes on it (and tonight's special) until you switch back. Print it for the tables too: it says Limited Menu at the top."
+        className={side("xl:row-start-2")}
+      >
+        {lm.on ? (
+          <div role="status" className="mb-3 rounded-lg bg-tomato/10 px-3.5 py-3">
+            <p className="m-0 text-[0.95rem] text-ink"><strong className="text-tomato">On:</strong> online pickup has only the limited menu ({limitedOnline.length} dish{limitedOnline.length === 1 ? "" : "es"}).</p>
+            <p className="m-0 mt-0.5 text-[0.84rem] text-ink-soft">{lm.at ? `Switched on ${ago(lm.at)}${lm.who ? ` by ${lm.who}` : ""}. ` : ""}It stays on until you switch back.</p>
+          </div>
+        ) : (
+          <p className="mt-0 mb-3 text-[0.95rem] text-ink">Off: online pickup has the full menu.</p>
+        )}
+        <p className="mt-0 mb-3 text-[0.9rem] leading-snug text-ink-soft">
+          {limitedRows.length ? <><span className="font-semibold text-ink">On it ({limitedRows.length}):</span> {limitedRows.map((r) => r.name).join(", ")}</> : "No dishes on it yet. Choose the dishes first."}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {lm.on ? (
+            <Btn kind="danger" disabled={working} onClick={() => switchLimited(false)}>Back to the full menu</Btn>
+          ) : (
+            <Btn kind="dark" disabled={working || !limitedOnline.length} onClick={() => switchLimited(true)}>Switch to the limited menu</Btn>
+          )}
+          <Btn kind="light" onClick={() => setEditing({ kind: "limited" })}>Choose the dishes</Btn>
+          <a href={asset("print-menu") + "?limited"} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-ink/20 bg-white px-5 text-[0.95rem] font-semibold text-ink no-underline hover:border-ink">
+            <IconPrinter size={18} stroke={1.7} aria-hidden="true" /> Print limited menu
+          </a>
+        </div>
+      </Card>
+
+      <Card
         title="Menu"
         hint="Everything on your menu, the way customers see it, the add-ons and the salad dressings. Choose a dish to change its name, description, section, price, add-ons, tags and where it shows; choose an add-on to change which dishes it goes with. Set what's sold out right from the list."
-        className="xl:col-start-1 xl:row-span-4 xl:row-start-1"
+        className="xl:col-start-1 xl:row-span-5 xl:row-start-1"
       >
         <div className="mb-4 flex flex-wrap gap-2">
           <a href={asset("print-menu")} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-ink px-5 text-[0.95rem] font-semibold text-cream no-underline hover:bg-ink/90">
@@ -357,7 +398,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
 
       {inline && editing && (
         <div
-          className="sticky top-24 col-start-2 row-span-4 row-start-1 flex max-h-[calc(100dvh-7.5rem)] min-h-0 flex-col self-start overflow-hidden rounded-xl bg-white shadow-[0_1px_0_rgb(28_22_18/.06),0_14px_30px_-24px_rgb(28_22_18/.5)]"
+          className="sticky top-24 col-start-2 row-span-5 row-start-1 flex max-h-[calc(100dvh-7.5rem)] min-h-0 flex-col self-start overflow-hidden rounded-xl bg-white shadow-[0_1px_0_rgb(28_22_18/.06),0_14px_30px_-24px_rgb(28_22_18/.5)]"
           onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); }}
         >
           {editor(editing, true)}
@@ -383,9 +424,10 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
 /** The search box's words for the section chosen */
 const findWord = (sec: string) => (sec === ADD_ONS ? "Find an add-on" : sec === DRESSINGS ? "Find a dressing" : "Find a dish");
 
-function Tags({ veg, favorite, fromClover }: { veg?: boolean; favorite?: boolean; fromClover?: boolean }) {
+function Tags({ veg, favorite, fromClover, limited }: { veg?: boolean; favorite?: boolean; fromClover?: boolean; limited?: boolean }) {
   return (
     <>
+      {limited && <span className="ml-2 rounded bg-gold/20 px-1.5 py-0.5 align-[1px] text-[0.7rem] font-semibold tracking-[0.06em] text-gold-ink uppercase">Limited</span>}
       {veg && <IconLeaf size={15} stroke={1.6} className="ml-1.5 inline align-[-2px] text-veg" aria-label="vegetarian" />}
       {favorite && <IconStarFilled size={13} className="ml-1.5 inline align-[-1px] text-gold-ink" aria-label="favorite" />}
       {fromClover && <span className="ml-2 rounded bg-paper px-1.5 py-0.5 align-[1px] text-[0.7rem] font-semibold tracking-[0.06em] text-ink-soft uppercase">From Clover</span>}
@@ -402,7 +444,7 @@ function DishRow({ r, busy, selected, onOpen, onStock }: { r: Row; busy: boolean
       <button type="button" onClick={onOpen} aria-current={selected || undefined} className="min-w-0 flex-1 cursor-pointer rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold-ink">
         <span className={cn("block text-[1rem] leading-snug font-semibold", out || where === "Hidden" ? "text-ink-soft" : "text-ink")}>
           {r.name}
-          <Tags veg={r.veg} favorite={r.favorite} fromClover={r.kind === "added"} />
+          <Tags veg={r.veg} favorite={r.favorite} fromClover={r.kind === "added"} limited={r.limited} />
         </span>
         <span className="mt-0.5 block text-[0.86rem] leading-snug text-ink-soft">
           <span className="tabular-nums">{r.price}</span>

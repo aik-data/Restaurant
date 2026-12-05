@@ -435,6 +435,12 @@ export default function PickupOrder() {
               <p className="mb-3 rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3 text-[0.95rem] text-ink">Add at least one dish to your order first.</p>
             )}
             {/* Every price comes from Clover, so the dishes come with tonight's status (the page as built has none) */}
+            {/* The owners switched online pickup to the limited menu (kitchen app, Menu tab) */}
+            {live?.limited && menu.length > 0 && (
+              <p role="status" className="mb-3 rounded-md border border-gold/45 bg-gold/10 px-4 py-3 text-[0.95rem] text-ink">
+                <strong className="font-semibold">Limited menu tonight.</strong> We're serving a shorter menu right now, so these are the dishes we can make for pickup.
+              </p>
+            )}
             {menu.length ? (
               <MenuPager menu={menu} cart={cart} onQty={setQty} onPick={setPicking} />
             ) : (

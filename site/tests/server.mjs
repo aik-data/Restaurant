@@ -50,6 +50,7 @@ const MENU = () => ({
     { id: "I-WSAUCE", name: "White Sauce", price: 400, priceType: "FIXED", categories: { elements: [{ name: "Add On" }] } },
     { id: "I-MEATBALL", name: "Meat Ball", price: 1000, priceType: "FIXED", categories: { elements: [{ name: "Add On" }] } },
     { id: "I-OSSO", name: "Osso Buco", price: 3200, priceType: "FIXED", categories: { elements: [{ name: "Specials" }] } },
+    { id: "I-SPECIAL", name: "Special", price: 0, priceType: "VARIABLE", categories: { elements: [{ name: "Specials" }] } },
     { id: "I-CUPGRADE", name: "Caesar Upgrade", price: 400, priceType: "FIXED", categories: { elements: [{ name: "Add On" }] } },
   ],
   groups: [

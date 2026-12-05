@@ -59,6 +59,7 @@ import { refundPayment, checkClover, recentOrders, cloverReady } from "./clover.
 import { ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { addOnList, menuScreen, menuChange } from "./menu.js";
+import { keepSpecial, savedSpecials, specialPrice, specialsScreen } from "./specials.js";
 import { salesReport } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
@@ -187,8 +188,9 @@ async function state(env, { who, role }) {
     who,
     role,
     today: live.date,
-    // Which Clover item tonight's special is (its editor shows it)
-    live: live.special ? { ...live, special: { ...live.special, ref: settings.special?.ref || "" } } : live,
+    // Which Clover item tonight's special is, the price typed for it (null: Clover's) and which saved
+    // special it is (its editor shows them)
+    live: live.special ? { ...live, special: { ...live.special, ref: settings.special?.ref || "", typed: typeof settings.special?.price === "number" ? settings.special.price : null, saved: settings.special?.saved || "" } } : live,
     menu: pickupMenu(DATA, live),
     // Every dish on the menu or pickup page, with whether it's in stock (the Menu tab's stock picker)
     stock: stockList(DATA, live),
@@ -211,6 +213,8 @@ async function state(env, { who, role }) {
     orders: orders.map((o) => ({ ...o, ticket: ticketLines(o) })),
     requests: await withPayLinks(env, await listRequests(env)),
     log: await recentLog(env, 30),
+    // The specials saved to pick from (specials.js)
+    specials: await specialsScreen(env, settings),
     // So the owners' settings can say whether the staff really are kept out of them
     ownerPin: !!env.OWNER_PIN,
     staffPinChanged: !!(await storedStaffPin(env)),
@@ -242,6 +246,8 @@ const refuse = (msg) => { throw new Refusal(msg); };
 // What kitchen staff may change; everything else is for the owners
 const KITCHEN_CAN = new Set(["order.status", "pause", "busy", "soldOut.tonight", "soup", "soup.clear", "soup.remove"]);
 const MAX_SOUPS = 60; // the soups kept to pick from (the oldest drop off)
+const SPECIAL_DESC = 300; // as long as a dish's description
+const MAX_SPECIAL_PRICE = 500;
 class NotAllowed extends Error {}
 
 async function apply(env, { who, role }, a, today) {
@@ -258,6 +264,43 @@ async function apply(env, { who, role }, a, today) {
     if (id === "special") return live.special ? { id, name: live.special.name, special: true } : null;
     return stockList(DATA, live).flatMap((sec) => sec.items).find((it) => it.id === id) || null;
   };
+  // A special from its editor, checked: { sp: what's saved, cost: tonight's price, fixed: the price is Clover's }
+  const readSpecial = async () => {
+    const name = oneLine(clean(a.name, 60));
+    const desc = oneLine(clean(a.desc, SPECIAL_DESC));
+    if (!name) refuse("Give the special a name.");
+    // Priced by its item in Clover, like every dish (live.js); an item priced at the register
+    // (a generic "Special") takes the price typed in the app
+    const c = await cloverItem(env, String(a.ref || ""));
+    if (!c || c.gone || c.kind !== "item") refuse("Choose the special's item in Clover: its price comes from there.");
+    const fixed = c.priceType === "FIXED" && c.price > 0;
+    let price = null;
+    if (!fixed) {
+      if (a.price == null || a.price === "") refuse(`${c.name} has no set price in Clover, so type the special's price.`);
+      price = Math.round(Number(a.price) * 100) / 100;
+      if (!(price >= 1 && price <= MAX_SPECIAL_PRICE)) refuse(`Type a price from $1 to $${MAX_SPECIAL_PRICE}.`);
+    }
+    return { sp: { name, desc, ref: c.ref, price, sides: a.sides === true, addOns: await knownAddOns(a.addOns) }, cost: fixed ? c.price / 100 : price, fixed };
+  };
+  // Only the add-ons that are on the menu
+  const knownAddOns = async (ids) => {
+    const known = new Set(addOnList(await menuEdits(env)).map((x) => x.id));
+    return [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter((id) => known.has(id));
+  };
+  // Saves the specials list; two specials can't have the same name
+  const keepOnList = async (list, sp, opts) => {
+    const kept = keepSpecial(list, sp, opts);
+    if (kept.clash) refuse(`${kept.clash.name} is already on your specials list. Pick it there, or give this one another name.`);
+    await setSetting(env, "specials", { list: kept.list });
+    return kept.entry;
+  };
+  // Makes a saved special tonight's
+  const setTonight = async (x) => {
+    // A new special starts out available (yesterday's may have sold out)
+    if (s.special?.date !== today || s.special?.name !== x.name) await clearSpecialSoldOut(env, s, today);
+    await setSetting(env, "special", { date: today, name: x.name, desc: x.desc, ref: x.ref, price: x.price, sides: x.sides, addOns: x.addOns, saved: x.id });
+  };
+  const priceWords = (cost, fixed) => `${money(cost)}${fixed ? " from Clover" : ""}`;
   const setStock = async (dish, stock) => {
     const tonight = new Set(tonightSoldOut(s, today)), out = new Set(outOfStock(s));
     if (stock === "tonight") tonight.add(dish.id); else tonight.delete(dish.id);
@@ -319,20 +362,42 @@ async function apply(env, { who, role }, a, today) {
         await clearSpecialSoldOut(env, s, today);
         return log("Removed tonight's special");
       }
-      const name = oneLine(clean(a.name, 60));
-      const desc = oneLine(clean(a.desc, 160));
-      if (!name) refuse("Give the special a name.");
-      // Priced by its item in Clover, like every dish (live.js)
-      const c = await cloverItem(env, String(a.ref || ""));
-      if (!c || c.gone) refuse("Choose the special's item in Clover: its price comes from there.");
-      if (!(c.priceType === "FIXED" && c.price > 0)) refuse(`${c.name} has no set price in Clover. Give it a price in Clover first.`);
-      // Comes with a house salad or soup (as entrées do), and the add-ons it can have
-      const known = new Set(addOnList(await menuEdits(env)).map((x) => x.id));
-      const addOns = [...new Set((Array.isArray(a.addOns) ? a.addOns : []).map(String))].filter((id) => known.has(id));
-      // A new special starts out available (yesterday's may have sold out)
-      if (s.special?.date !== today || s.special?.name !== name) await clearSpecialSoldOut(env, s, today);
-      await setSetting(env, "special", { date: today, name, desc, ref: c.ref, sides: a.sides === true, addOns });
-      return log(`Set tonight's special: ${name}, ${money(c.price / 100)} from Clover`);
+      // Tonight's special, kept on the specials list (saved: the one on the list it was opened from).
+      // It comes with a house salad or soup (as entrées do), or not, and has the add-ons chosen.
+      const { sp, cost, fixed } = await readSpecial();
+      await setTonight(await keepOnList(await savedSpecials(env, s), sp, { id: String(a.saved || ""), front: true }));
+      return log(`Set tonight's special: ${sp.name}, ${priceWords(cost, fixed)}`);
+    }
+    case "special.pick": {
+      // One tap on the specials list: that one is tonight's, just as it was saved
+      const list = await savedSpecials(env, s);
+      const x = list.find((y) => y.id === String(a.id || ""));
+      if (!x) refuse("That special isn't on the list anymore.");
+      const c = await cloverItem(env, x.ref);
+      const cost = specialPrice(c, x.price);
+      if (cost == null) {
+        refuse(!c || c.gone || c.kind !== "item" ? `${x.name} doesn't have its item in Clover yet. Tap Edit and choose it.` : `${c.name} has no set price in Clover. Tap Edit and type ${x.name}'s price.`);
+      }
+      const fixed = c.priceType === "FIXED" && c.price > 0;
+      await setTonight(await keepOnList(list, { ...x, price: fixed ? null : x.price, addOns: await knownAddOns(x.addOns) }, { id: x.id, front: true }));
+      return log(`Set tonight's special: ${x.name}, ${priceWords(cost, fixed)}`);
+    }
+    case "special.keep": {
+      // A special saved or changed on the list without making it tonight's (unless it already is)
+      const { sp } = await readSpecial();
+      const list = await savedSpecials(env, s);
+      const entry = await keepOnList(list, sp, { id: String(a.saved || "") });
+      const had = list.some((y) => y.id === entry.id);
+      const tonight = s.special?.date === today && s.special.saved === entry.id;
+      if (tonight) await setTonight(entry);
+      return log(`${had ? "Saved" : "Added"} ${sp.name} ${had ? "on" : "to"} the specials list${tonight ? ", and tonight's special" : ""}`);
+    }
+    case "special.forget": {
+      const list = await savedSpecials(env, s);
+      const x = list.find((y) => y.id === String(a.id || ""));
+      if (!x) refuse("That special was already taken off the list.");
+      await setSetting(env, "specials", { list: list.filter((y) => y.id !== x.id) });
+      return log(`Took ${x.name} off the specials list`);
     }
     case "soup": {
       // Tonight's soup: one from the list, or a new one (kept on the list for next time)

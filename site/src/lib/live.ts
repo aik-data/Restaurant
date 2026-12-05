@@ -7,9 +7,9 @@ import { backendUrl } from "./endpoint";
 
 export type MenuOverlay = {
   v?: number;
-  dishes?: Record<string, { price?: number; prices?: Record<string, number>; name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean }>;
+  dishes?: Record<string, { price?: number; prices?: Record<string, number>; name?: string; desc?: string; section?: string; veg?: boolean; favorite?: boolean; hidden?: boolean; offMenu?: boolean; offPickup?: boolean; limited?: boolean }>;
   addOns?: { id: string; name: string; price: number; dishes: string[] }[];
-  added?: { id: string; section: string; name: string; desc: string; price: number; veg?: boolean; favorite?: boolean; offMenu?: boolean; offPickup?: boolean }[];
+  added?: { id: string; section: string; name: string; desc: string; price: number; veg?: boolean; favorite?: boolean; offMenu?: boolean; offPickup?: boolean; limited?: boolean }[];
   /** The salad dressings offered, and the dishes that come with a choice of one */
   dressings?: { names: string[]; dishes: string[] };
   /** The sides to trade up to that are offered, with their Clover prices */
@@ -22,9 +22,10 @@ export type Live = {
   outOfStock: string[]; // off the menu and pickup pages until the owners put them back
   paused: boolean;
   busyMinutes: number;
-  /** price: from its Clover item (null: none, so it can't be ordered online); sides: comes with a house salad or soup;
-   * addOns: the add-ons it can have; ref: its Clover item (the kitchen app only) */
-  special: { name: string; desc: string; price: number | null; sides: boolean; addOns: string[]; ref?: string } | null;
+  /** price: from its Clover item, or the price typed in the kitchen app for an item priced at the register (null: none,
+   * so it can't be ordered online); sides: comes with a house salad or soup; addOns: the add-ons it can have.
+   * The kitchen app only: ref: its Clover item; typed: the price typed for it (null: Clover's); saved: which saved special it is */
+  special: { name: string; desc: string; price: number | null; sides: boolean; addOns: string[]; ref?: string; typed?: number | null; saved?: string } | null;
   /** Tonight's soup, set in the kitchen app ("" for none): on the pickup page only */
   soup?: string;
   closures: Closure[];
@@ -35,6 +36,8 @@ export type Live = {
   pickupMode: "test" | "live";
   /** Clover's prices and the owners' menu changes, laid over the menu by lib/menu-live.js (null: none yet) */
   menu?: MenuOverlay | null;
+  /** The limited menu is on: the pickup page has only the dishes on it (the owners switch it in the kitchen app) */
+  limited?: boolean;
   /** Online reservations are on (the owners turn them on in the kitchen app) */
   reservations?: boolean;
   /** The welcome code for joining the email list, for a first online order (null: the owners turned it off) */

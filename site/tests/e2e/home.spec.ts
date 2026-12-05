@@ -39,7 +39,7 @@ test("menu tabs, prices and vegetarian marks", async ({ page }) => {
   const panel = page.getByRole("tabpanel");
   await expect(panel).toContainText("Bolognese Lasagna");
   await expect(panel).toContainText("$26");
-  await expect(panel.getByText("(vegetarian)")).toHaveCount(8);
+  await expect(panel.getByText("(vegetarian)")).toHaveCount(5);
   await page.getByRole("tab", { name: "Drinks" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("Glass $9 · Bottle $34");
   await expect(page.getByRole("link", { name: /leave one on Google/ })).toHaveAttribute("href", /google\.com\/maps/);

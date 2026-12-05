@@ -22,12 +22,12 @@
  * settings load, or with no backend), there are no prices.
  *
  *   overlay = {
- *     v: 4,
+ *     v: 6,
  *     dishes: { "<dish id>": { price?, prices?: { Glass: 9 },
  *                             name?, desc?, section?, veg?, favorite?,
- *                             hidden?, offMenu?, offPickup? } },
+ *                             hidden?, offMenu?, offPickup?, limited? } },
  *     addOns: [{ id: "chicken", name: "Chicken", price: 6, dishes: ["chicken-marsala", ...] }],
- *     added: [{ id, section, name, desc, price, veg, favorite, offMenu?, offPickup? }],
+ *     added: [{ id, section, name, desc, price, veg, favorite, offMenu?, offPickup?, limited? }],
  *     dressings: { names: ["Ranch", ...], dishes: ["house-salad", ...] },
  *     upgrades: [{ id: "caesar-salad", price: 4 }],
  *   }
@@ -37,7 +37,9 @@
  * upgrades: the sides customers can trade up to that have a price and are
  * offered (the Caesar in place of the house salad, menu-data.js servedWith).
  * hidden: on neither page; offMenu: not on the menu page (pickup only);
- * offPickup: not on the pickup page (menu page only).
+ * offPickup: not on the pickup page (menu page only). limited: on the limited
+ * menu (the pickup page while the owners have it on, lib/pickup.js; the printed
+ * Limited Menu).
  *
  * What's in stock is separate (set in the kitchen app's Menu tab, live.js):
  * live.soldOut dishes are marked sold out on the pickup page (the menu page shows them as usual), and
@@ -148,6 +150,7 @@ export function withMenu(data, overlay, page) {
       if (typeof e.desc === "string") item.desc = e.desc;
       if (typeof e.veg === "boolean") item.veg = e.veg;
       if (typeof e.favorite === "boolean") item.favorite = e.favorite;
+      if (typeof e.limited === "boolean") item.limited = e.limited;
       // Prices only from Clover: null (no price) when the overlay has none
       item.price = num(e.price) ? e.price : null;
       if (it.sizes) item.prices = it.sizes.filter((l) => num(e.prices?.[l])).map((l) => ({ label: l, price: e.prices[l] }));
@@ -161,7 +164,7 @@ export function withMenu(data, overlay, page) {
     const sec = byId.get(a?.section);
     if (!sec || !a.id || !a.name || !num(a.price) || offPage(a, page) || (!page && a.offMenu && a.offPickup)) continue;
     const extras = addOnsOf(String(a.id));
-    sec.items.push({ id: String(a.id), name: String(a.name), desc: String(a.desc || ""), price: a.price, ...(a.veg ? { veg: true } : {}), ...(a.favorite ? { favorite: true } : {}), ...(extras.length ? { addOns: extras } : {}), ...dressingsOf(String(a.id)) });
+    sec.items.push({ id: String(a.id), name: String(a.name), desc: String(a.desc || ""), price: a.price, ...(a.veg ? { veg: true } : {}), ...(a.favorite ? { favorite: true } : {}), ...(a.limited ? { limited: true } : {}), ...(extras.length ? { addOns: extras } : {}), ...dressingsOf(String(a.id)) });
   }
   // The wording that carries the add-ons' prices follows them, and the dressings' follows the list
   const has = (it, a) => !!it.addOns?.some((x) => x.id === a.id);

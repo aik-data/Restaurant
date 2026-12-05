@@ -92,7 +92,7 @@ const idOf = (t: Editing) => "ed-" + keyOf(t).replace(/[^a-z0-9]/gi, "-");
 
 /* ---------- a dish ---------- */
 
-type Words = { name: string; desc: string; section: string; veg: boolean; favorite: boolean; menu: boolean; pickup: boolean };
+type Words = { name: string; desc: string; section: string; veg: boolean; favorite: boolean; menu: boolean; pickup: boolean; limited: boolean };
 
 export function DishEditor({ target, rows, data, byRef, status, act, run, working, inline, onClose, onOpen }: EditorProps) {
   const row = target.kind === "new" ? undefined : rows.find((r) => (target.kind === "dish" ? r.kind === "dish" && r.id === target.id : r.kind === "added" && r.key === (target as { ref: string }).ref));
@@ -104,8 +104,8 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
     return ids.length ? data.addOns.filter((a) => ids.filter((id) => a.dishes.includes(id)).length * 2 > ids.length).map((a) => a.id) : [];
   };
   const init: Words = row
-    ? { name: row.name, desc: row.desc, section: row.section, veg: row.veg, favorite: row.favorite, ...row.pages }
-    : { name: clover?.name ?? "", desc: "", section: clover ? guessSection(clover, data.sections) : data.sections[0]?.id ?? "", veg: false, favorite: false, menu: true, pickup: true };
+    ? { name: row.name, desc: row.desc, section: row.section, veg: row.veg, favorite: row.favorite, ...row.pages, limited: row.limited }
+    : { name: clover?.name ?? "", desc: "", section: clover ? guessSection(clover, data.sections) : data.sections[0]?.id ?? "", veg: false, favorite: false, menu: true, pickup: true, limited: false };
   const [w, setW] = useState<Words>(init);
   const [addOns, setAddOns] = useState<string[]>(() => (row ? data.addOns.filter((a) => a.dishes.includes(row.id)).map((a) => a.id) : sectionAddOns(init.section)));
   // A choice of dressing: as it is, or for a new dish, as most of its section's dishes have
@@ -133,7 +133,7 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
     e.preventDefault();
     setErr("");
     if (!w.name.trim()) return setErr("Give the dish a name.");
-    const words = { name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, menu: w.menu, pickup: alcohol || w.pickup, ...(alcohol ? {} : { addOns, dressing }) };
+    const words = { name: w.name, desc: w.desc, section: w.section, veg: w.veg, favorite: w.favorite, menu: w.menu, pickup: alcohol || w.pickup, limited: w.limited, ...(alcohol ? {} : { addOns, dressing }) };
     const problem = await actHere(target.kind === "dish" ? { action: "edit", id: target.id, ...words } : { action: "add", ref, ...words });
     if (problem) return;
     if (row?.stock && stock && stock !== row.stock.stock && !(await run({ action: "stock", id: row.id, stock }))) {
@@ -251,6 +251,12 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
                   onChange={(v) => setW({ ...w, pickup: v })}
                 />
               )}
+              <Toggle
+                label="On the limited menu"
+                detail={w.limited ? (alcohol ? "On the printed Limited Menu." : "Stays on the pickup page when you switch to the limited menu, and is on the printed Limited Menu.") : "Not on the limited menu."}
+                on={w.limited}
+                onChange={(v) => setW({ ...w, limited: v })}
+              />
             </div>
           </Group>
 
@@ -539,8 +545,47 @@ export function DressingEditor({ target, rows, data, act, working, inline, onClo
   );
 }
 
+/* ---------- the limited menu ---------- */
+
+/**
+ * The dishes on the limited menu, all at once: the pickup page has only these
+ * while the owners have it on (MenuManager's Limited menu card), and the
+ * printed Limited Menu has them (wine and beer too, though they're never online).
+ */
+export function LimitedEditor({ target, rows, data, act, working, inline, onClose }: EditorProps) {
+  const [dishes, setDishes] = useState<string[]>(() => rows.filter((r) => r.limited).map((r) => r.id));
+  const [err, setErr] = useState("");
+  const id = idOf(target);
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setErr("");
+    const m = await act({ action: "limited", ids: dishes }, true);
+    if (m) setErr(m); else onClose();
+  }
+  return (
+    <Shell
+      id={id}
+      title="Dishes on the limited menu"
+      sub={`${dishes.length} chosen`}
+      inline={inline}
+      onClose={onClose}
+      onSubmit={save}
+      err={err}
+      footer={<>
+        <Btn type="submit" kind="dark" disabled={working}>Save</Btn>
+        <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
+      </>}
+    >
+      <div className="grid gap-3">
+        <DishPicker id={id} rows={rows} sections={data.sections} value={dishes} onChange={setDishes} wine />
+        <Hint>When you switch online pickup to the limited menu, only these dishes (and tonight's special) can be ordered. Choose drinks too if you'll sell them. The printed Limited Menu lists these.</Hint>
+      </div>
+    </Shell>
+  );
+}
+
 /** Which dishes an add-on goes with (or which come with a choice of dressing): a section at a time, each with All and None */
-function DishPicker({ id, rows, sections, value, onChange }: { id: string; rows: Row[]; sections: MenuScreen["sections"]; value: string[]; onChange: (ids: string[]) => void }) {
+function DishPicker({ id, rows, sections, value, onChange, wine }: { id: string; rows: Row[]; sections: MenuScreen["sections"]; value: string[]; onChange: (ids: string[]) => void; wine?: boolean }) {
   const on = new Set(value);
   // The sections with a dish chosen start open; the rest open with a tap
   const [opened] = useState(() => new Set(rows.filter((r) => on.has(r.id)).map((r) => r.section)));
@@ -552,7 +597,7 @@ function DishPicker({ id, rows, sections, value, onChange }: { id: string; rows:
   return (
     <div className="grid gap-2">
       {sections.map((s) => {
-        const list = rows.filter((r) => r.section === s.id && !r.alcohol);
+        const list = rows.filter((r) => r.section === s.id && (wine || !r.alcohol));
         if (!list.length) return null;
         const ids = list.map((r) => r.id);
         const n = ids.filter((x) => on.has(x)).length;

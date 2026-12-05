@@ -77,6 +77,11 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, o
             <strong>Test mode:</strong> online payment isn't connected yet, so no cards are charged and every order is marked TEST.
           </p>
         )}
+        {live.limited && (
+          <p className="mt-3 mb-0 rounded-lg bg-gold/18 px-3.5 py-2.5 text-[0.88rem] text-ink">
+            <strong>Limited menu:</strong> online pickup has only the dishes on the limited menu (and tonight's special).{owner ? " Switch back to the full menu on the Menu tab." : ""}
+          </p>
+        )}
         {owner && soldOut.length > 0 && (
           <p className="mt-3 mb-0 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.9rem] text-ink">
             <strong className="text-tomato">Sold out:</strong> {soldOut.join(", ")}. Change this on the Menu tab.

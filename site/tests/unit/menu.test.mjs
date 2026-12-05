@@ -133,8 +133,8 @@ test("the overlay changes prices, words and sections, hides dishes and adds new 
     addOns: [
       { id: "chicken", name: "Chicken", price: 7, dishes: ENTREES_AND_PASTA },
       { id: "pasta", name: "Pasta", price: 6, dishes: ["eggplant-parmesan"] },
-      { id: "x-wsauce", name: "White Sauce", price: 4, dishes: ["tuscan-pasta", "c-garlic"] },
-      { id: "x-nope", name: "No Price", dishes: ["tuscan-pasta"] },
+      { id: "x-wsauce", name: "White Sauce", price: 4, dishes: ["carbonara", "c-garlic"] },
+      { id: "x-nope", name: "No Price", dishes: ["carbonara"] },
     ],
     added: [{ id: "c-garlic", section: "appetizers", name: "Garlic Bread", desc: "", price: 6 }],
   });
@@ -148,8 +148,8 @@ test("the overlay changes prices, words and sections, hides dishes and adds new 
   assert.match(dish(d, "eggplant-parmesan").desc, /Add pasta \+\$6\.$/);
   assert.equal(d.menu.find((s) => s.id === "pasta").subtitle, "House-made pasta · Served with a house salad or soup · Add chicken $7", "shrimp isn't in the overlay (no Clover price), so it isn't offered");
   // An add-on only some of a section's dishes have goes with each of those dishes
-  assert.match(dish(d, "tuscan-pasta").desc, /\. Add white sauce \+\$4\.$/);
-  assert.deepEqual(dish(d, "tuscan-pasta").addOns, [{ id: "chicken", name: "Chicken", price: 7 }, { id: "x-wsauce", name: "White Sauce", price: 4 }], "one without a price is left out");
+  assert.match(dish(d, "carbonara").desc, /\. Add white sauce \+\$4\.$/);
+  assert.deepEqual(dish(d, "carbonara").addOns, [{ id: "chicken", name: "Chicken", price: 7 }, { id: "x-wsauce", name: "White Sauce", price: 4 }], "one without a price is left out");
   assert.equal(dish(d, "c-garlic").price, 6);
   assert.deepEqual(dish(d, "c-garlic").addOns, [{ id: "x-wsauce", name: "White Sauce", price: 4 }], "a dish added from Clover can have add-ons too");
   assert.equal(dish(d, "c-garlic").desc, "Add white sauce +$4.");
@@ -406,19 +406,19 @@ dbTest("add-ons: switched on and off for each dish, made from Clover items, rena
   const chicken = s.addOns.find((a) => a.id === "chicken");
   assert.equal(chicken.builtIn, true);
   assert.equal(chicken.slot, "addon:chicken");
-  assert.ok(chicken.dishes.includes("tuscan-pasta") && chicken.dishes.includes("chicken-marsala") && !chicken.dishes.includes("caesar-salad"));
+  assert.ok(chicken.dishes.includes("carbonara") && chicken.dishes.includes("chicken-marsala") && !chicken.dishes.includes("caesar-salad"));
   assert.deepEqual(s.addOns.find((a) => a.id === "pasta").dishes, ["eggplant-parmesan"]);
 
-  // White Sauce, an item in Clover's Add On category, made an add-on for Tuscan Pasta and the lasagna
-  [code, s] = await menuAct(token, { action: "addAddon", ref: "item:WSAUCE", name: "White Sauce", dishes: ["tuscan-pasta", "bolognese-lasagna", "not-a-dish"] });
+  // White Sauce, an item in Clover's Add On category, made an add-on for Carbonara and the lasagna
+  [code, s] = await menuAct(token, { action: "addAddon", ref: "item:WSAUCE", name: "White Sauce", dishes: ["carbonara", "bolognese-lasagna", "not-a-dish"] });
   assert.equal(code, 200, JSON.stringify(s));
   assert.equal(s.done, "Made White Sauce an add-on ($4, from Clover): with 2 dishes");
-  assert.deepEqual(s.addOns.find((a) => a.ref === "item:WSAUCE"), { id: "x-wsauce", name: "White Sauce", dishes: ["tuscan-pasta", "bolognese-lasagna"], builtIn: false, ref: "item:WSAUCE" });
+  assert.deepEqual(s.addOns.find((a) => a.ref === "item:WSAUCE"), { id: "x-wsauce", name: "White Sauce", dishes: ["carbonara", "bolognese-lasagna"], builtIn: false, ref: "item:WSAUCE" });
   let live = await status();
-  assert.deepEqual(live.menu.addOns.find((a) => a.id === "x-wsauce"), { id: "x-wsauce", name: "White Sauce", price: 4, dishes: ["tuscan-pasta", "bolognese-lasagna"] });
+  assert.deepEqual(live.menu.addOns.find((a) => a.id === "x-wsauce"), { id: "x-wsauce", name: "White Sauce", price: 4, dishes: ["carbonara", "bolognese-lasagna"] });
   const pickupDish = (l, id) => pickupMenu(DATA, l).flatMap((x) => x.items).find((i) => i.id === id);
   assert.deepEqual(pickupDish(live, "bolognese-lasagna").addOns.map((a) => a.id), ["chicken", "shrimp", "x-wsauce"]);
-  assert.match(menuPage(DATA, live).flatMap((x) => x.items).find((i) => i.id === "tuscan-pasta").desc, /Add white sauce \+\$4\.$/);
+  assert.match(menuPage(DATA, live).flatMap((x) => x.items).find((i) => i.id === "carbonara").desc, /Add white sauce \+\$4\.$/);
   let [c2, placed] = await call("POST", "/pickup", order({ items: [{ id: "bolognese-lasagna", qty: 1, side: "Soup", addOns: ["x-wsauce"] }] }));
   assert.equal(c2, 200, JSON.stringify(placed));
   assert.equal(placed.subtotal, 30, "26 + 4");
@@ -602,4 +602,67 @@ dbTest("the Caesar salad upgrade: priced by Clover's Caesar Upgrade item, offere
   clover.items = clover.items.filter((x) => x.id !== "CUP");
   await menuAct(token, { action: "sync" });
   assert.deepEqual((await status()).menu.upgrades, []);
+});
+
+dbTest("the limited menu: the owners choose its dishes, switch online pickup to it and back; orders follow", async () => {
+  const token = await login();
+  await menuAct(token, { action: "sync" });
+  const base = (name) => DATA.menu.flatMap((x) => x.items).find((i) => i.name === name);
+  // Nothing on it yet, so it can't be switched on
+  let [code, s] = await menuAct(token, { action: "limitedMenu", on: true });
+  assert.equal(code, 400);
+  assert.match(s.error, /Choose the dishes first/);
+  assert.deepEqual(s.limitedMenu ?? (await call("GET", "/kitchen/menu", null, token))[1].limitedMenu, { on: false, at: "", who: "" });
+  // Chosen all at once (Fettuccine Alfredo has no price, so it can't be ordered online anyway)
+  [code, s] = await menuAct(token, { action: "limited", ids: ["chicken-marsala", "tiramisu", "fettuccine-alfredo", "not-a-dish"] });
+  assert.equal(code, 200);
+  assert.equal(s.done, "Saved the limited menu: 3 dishes");
+  assert.deepEqual(s.dishes.find((d) => d.id === "tiramisu").edit, { limited: true });
+  // ...and in a dish's editor; a save that doesn't send it keeps it
+  [, s] = await menuAct(token, { action: "edit", id: "pesto-pasta", name: "Pesto Pasta", desc: base("Pesto Pasta").desc, limited: true });
+  assert.equal(s.dishes.find((d) => d.id === "pesto-pasta").edit.limited, true);
+  [, s] = await menuAct(token, { action: "edit", id: "chicken-marsala", name: "Chicken Marsala", desc: "New words." });
+  assert.deepEqual(s.dishes.find((d) => d.id === "chicken-marsala").edit, { desc: "New words.", limited: true });
+  let live = await status();
+  assert.equal(live.limited, false);
+  assert.equal(live.menu.dishes.tiramisu.limited, true);
+  assert.ok(pickupMenu(DATA, live).flatMap((x) => x.items).some((i) => i.id === "bolognese-lasagna"), "off: the whole menu online");
+
+  // Switched on: only those dishes can be ordered online
+  [code, s] = await menuAct(token, { action: "limitedMenu", on: true });
+  assert.equal(code, 200);
+  assert.equal(s.done, "Switched online pickup to the limited menu (3 dishes)");
+  assert.deepEqual([s.limitedMenu.on, s.limitedMenu.who], [true, "Mom"]);
+  live = await status();
+  assert.equal(live.limited, true);
+  assert.deepEqual(pickupMenu(DATA, live).flatMap((x) => x.items).map((i) => i.id).sort(), ["chicken-marsala", "pesto-pasta", "tiramisu"]);
+  assert.ok(menuPage(DATA, live).flatMap((x) => x.items).some((i) => i.id === "bolognese-lasagna"), "the menu page still has every dish");
+  const [c1] = await call("POST", "/pickup", order({ items: [{ id: "bolognese-lasagna", qty: 1, side: "Soup" }] }));
+  assert.equal(c1, 400, "a dish that isn't on it can't be ordered");
+  const [c2, b2] = await call("POST", "/pickup", order({ items: [{ id: "tiramisu", qty: 2 }] }));
+  assert.equal(c2, 200, JSON.stringify(b2));
+  assert.equal(b2.subtotal, 18);
+  const [, st] = await call("GET", "/kitchen/state", null, token);
+  assert.equal(st.live.limited, true, "the kitchen app says so");
+  assert.equal((await menuAct(token, { action: "limited", ids: [] }))[0], 400, "it can't be emptied while it's on");
+
+  // Back to the full menu
+  [, s] = await menuAct(token, { action: "limitedMenu", on: false });
+  assert.equal(s.done, "Switched online pickup back to the full menu");
+  assert.equal(s.limitedMenu.on, false);
+  assert.equal((await status()).limited, false);
+  assert.equal((await menuAct(token, { action: "limitedMenu", on: false }))[0], 400, "already the full menu");
+  // A dish taken off it loses the flag (and only that)
+  [, s] = await menuAct(token, { action: "limited", ids: ["tiramisu"] });
+  assert.equal(s.dishes.find((d) => d.id === "pesto-pasta").edit, null);
+  assert.deepEqual(s.dishes.find((d) => d.id === "chicken-marsala").edit, { desc: "New words." });
+  // A dish added from Clover can be on it too
+  await menuAct(token, { action: "add", ref: "item:GARLIC", section: "appetizers", name: "Garlic Bread", desc: "" });
+  [, s] = await menuAct(token, { action: "limited", ids: ["tiramisu", "c-garlic"] });
+  assert.equal(s.added[0].limited, true);
+  assert.equal((await status()).menu.added[0].limited, true);
+  [, s] = await menuAct(token, { action: "add", ref: "item:GARLIC", section: "appetizers", name: "Garlic Bread", desc: "Toasted." });
+  assert.equal(s.added[0].limited, true, "saving it again keeps it");
+  [, s] = await menuAct(token, { action: "limited", ids: ["tiramisu"] });
+  assert.equal(s.added[0].limited, undefined);
 });
