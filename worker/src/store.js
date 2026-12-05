@@ -31,7 +31,6 @@
  *   employees       the people on the timesheet and their 4-digit clock-in PINs (timesheet.js)
  *   employee_rates  each employee's hourly rate, and the pay period it counts from
  *   shifts          each clock-in and clock-out (or a shift the owners added)
- *   soup_photos     a photo of each soup on the kitchen's soup list (soup-photos.js)
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -103,9 +102,6 @@ const SCHEMA = [
   // on `starts` on, '' for every pay period (their first rate); set_at/by: who set it, and when
   "CREATE TABLE IF NOT EXISTS employee_rates (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, starts TEXT NOT NULL, cents INTEGER, set_at TEXT NOT NULL, set_by TEXT NOT NULL DEFAULT '')",
   "CREATE UNIQUE INDEX IF NOT EXISTS employee_rates_one ON employee_rates (employee_id, starts)",
-  // soup_photos: a photo of each soup on the soup list (soup-photos.js): soup is its name in lower
-  // case; data the picture (base64) and type its kind (image/jpeg); set_at/by: who added it, and when
-  "CREATE TABLE IF NOT EXISTS soup_photos (soup TEXT PRIMARY KEY, type TEXT NOT NULL, data TEXT NOT NULL, v TEXT NOT NULL DEFAULT '', set_at TEXT NOT NULL, set_by TEXT NOT NULL DEFAULT '')",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there
@@ -130,6 +126,10 @@ const ADDED_COLUMNS = [
   "ALTER TABLE orders ADD COLUMN pay_note TEXT",
   // The most a percent-off code takes off, in dollars (0: no limit)
   "ALTER TABLE promo_codes ADD COLUMN max_off REAL NOT NULL DEFAULT 0",
+  // The owners' reservation log (reservations.js): when an owner saw a reservation that came in,
+  // and who (null: new to them; a guest cancelling online makes it new again)
+  "ALTER TABLE reservations ADD COLUMN seen_at TEXT",
+  "ALTER TABLE reservations ADD COLUMN seen_by TEXT NOT NULL DEFAULT ''",
 ];
 
 // Prices that moved to another slot (lib/menu-live.js menuSlots): [from, to]. Each moves

@@ -4,20 +4,19 @@
  * Ready and Picked up are just for the kitchen; customers aren't emailed.
  * Kitchen staff (role "kitchen") see no prices or sales, can't cancel, and
  * mark dishes "sold out tonight" here; the owners see it all. Both set
- * tonight's soup here, from the soups made before or a new one.
+ * tonight's soup here, from the soups made before or a new one. The owners
+ * also see a note here when reservations come in (the Reservations tab's log).
  */
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { IconAlertTriangle, IconBowl, IconCamera, IconLoader2, IconLogout, IconPhone, IconPrinter, IconReceipt, IconSearch, IconX } from "@tabler/icons-react";
+import { useState, type FormEvent } from "react";
+import { IconAlertTriangle, IconCalendarUser, IconLogout, IconPhone, IconPrinter, IconReceipt, IconSearch, IconX } from "@tabler/icons-react";
 import { optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { saveSoupPhoto, soupPhotoUrl, type Order, type State } from "./api";
+import type { Order, State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, Toggle } from "./ui";
 import { usePush, useWakeLock } from "./device";
-import { shrinkPhoto } from "./photo";
-
-type Say = (kind: "ok" | "err" | "new", text: string) => void;
+import soupPhoto from "@/assets/img/soup-of-the-day.webp";
 
 const STATUS: Record<Order["status"], { label: string; cls: string }> = {
   new: { label: "New", cls: "bg-tomato text-white" },
@@ -26,7 +25,7 @@ const STATUS: Record<Order["status"], { label: string; cls: string }> = {
   cancelled: { label: "Cancelled", cls: "bg-ink/10 text-ink-soft line-through" },
 };
 
-export default function Tonight({ state, run, busy, onPrint, token, onSignOut, say, onChanged }: { state: State; run: Run; busy: boolean; onPrint: (lines: string[]) => void; token: string; onSignOut: () => void; say: Say; onChanged: () => void }) {
+export default function Tonight({ state, run, busy, onPrint, token, onSignOut, onReservations }: { state: State; run: Run; busy: boolean; onPrint: (lines: string[]) => void; token: string; onSignOut: () => void; onReservations: () => void }) {
   const { live, slots } = state;
   const owner = state.role === "owner";
   const [view, setView] = useState<"todo" | "done">("todo");
@@ -36,6 +35,9 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, s
   const shown = view === "todo" ? todo : done;
   const soldOut = state.menu.flatMap((s) => s.items).filter((d) => d.soldOut).map((d) => d.name);
   const sales = state.orders.filter((o) => o.status !== "cancelled").reduce((n, o) => n + (o.total ?? 0), 0);
+  // Owners: reservations that came in since they last looked (Got it is on the Reservations tab)
+  const news = state.reservations?.unseen ?? [];
+  const newCount = state.reservations?.unseenCount ?? news.length;
 
   const headline =
     slots.open ? { text: "Taking online orders", tone: "text-[#2F7A47]", dot: "bg-[#3DA35D]" }
@@ -47,6 +49,19 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, s
   return (
     // A computer: tonight's orders on the left; the status, busy, how soon and this phone on the right
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(340px,380px)] xl:grid-rows-[auto_auto_auto_auto_1fr] xl:items-start">
+      {news.length > 0 && (
+        <button
+          type="button" onClick={onReservations}
+          className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-gold-ink/35 bg-[#FBF3E2] px-4 py-3.5 text-left text-ink hover:border-gold-ink xl:col-start-2"
+        >
+          <IconCalendarUser size={24} stroke={1.7} className="shrink-0 text-gold-ink" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">{newCount === 1 ? "1 new reservation" : `${newCount} new reservations`}</span>
+            <span className="block text-[0.88rem] text-ink-soft">{newCount === 1 ? news[0].text : `Latest: ${news[0].text}`}</span>
+          </span>
+          <span className="shrink-0 text-[0.9rem] font-semibold text-gold-ink">See {newCount === 1 ? "it" : "them"}</span>
+        </button>
+      )}
       <Card className="xl:col-start-2">
         <p className={cn("m-0 flex items-center gap-2.5 text-[1.15rem] font-semibold", headline.tone)}>
           <span className={cn("size-2.5 rounded-full", headline.dot)} aria-hidden="true" />
@@ -131,7 +146,7 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, s
             </>
           )}
         </Card>
-        <SoupTonight state={state} run={run} busy={busy} token={token} say={say} onChanged={onChanged} />
+        <SoupTonight state={state} run={run} busy={busy} />
         {!owner && <SoldOutTonight state={state} run={run} busy={busy} />}
       </div>
       <ThisPhone token={token} who={owner ? "" : state.who} onSignOut={onSignOut} className="xl:col-start-2" />
@@ -142,108 +157,55 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, s
 /**
  * Tonight's soup, for the pickup page (the soup of the day and the soup side):
  * a tap on one made before, or a new one, which is kept on the list for next time.
- * Picked again each day. Each soup can have a photo (taken or picked on the tablet, in
- * "Edit the list", or straight from tonight's), so they're easy to tell apart.
+ * Picked again each day. A photo of a bowl of soup across the top of the card, so
+ * it's easy to spot on the screen (the same photo whatever the soup).
  */
-function SoupTonight({ state, run, busy, token, say, onChanged }: { state: State; run: Run; busy: boolean; token: string; say: Say; onChanged: () => void }) {
-  const { list, tonight, photos = {} } = state.soups ?? { list: [], tonight: "" };
+function SoupTonight({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
+  const { list, tonight } = state.soups ?? { list: [], tonight: "" };
   const [name, setName] = useState("");
   const [editing, setEditing] = useState(false);
   const [all, setAll] = useState(false);
-  // The soup whose photo is being sent
-  const [sending, setSending] = useState("");
-  const file = useRef<HTMLInputElement>(null);
-  const forSoup = useRef("");
   const FEW = 8;
   const shown = all || editing ? list : list.slice(0, FEW);
-  const photoOf = (s: string) => soupPhotoUrl(s, photos[s.trim().toLowerCase()]);
   async function add(e: FormEvent) {
     e.preventDefault();
     if (name.trim() && (await run({ action: "soup", name }))) setName("");
   }
-  const pick = (s: string) => { forSoup.current = s; file.current?.click(); };
-  async function save(soup: string, photo: string | null) {
-    setSending(soup);
-    try {
-      const r = await saveSoupPhoto(token, soup, photo);
-      say("ok", `Saved: ${r.done}`);
-      onChanged();
-    } catch (x) {
-      say("err", x instanceof Error ? x.message : "The photo didn't save. Try again.");
-    } finally {
-      setSending("");
-    }
-  }
-  async function picked(e: ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    e.target.value = ""; // the same photo can be picked again
-    if (!f || !forSoup.current) return;
-    const soup = forSoup.current;
-    setSending(soup);
-    try {
-      await save(soup, await shrinkPhoto(f));
-    } catch (x) {
-      setSending("");
-      say("err", x instanceof Error ? x.message : "That photo couldn't be used. Try another one.");
-    }
-  }
-  const tonightPhoto = tonight ? photoOf(tonight) : "";
   return (
-    <Card title="Soup of the day" hint="Shows on the pickup page with the soup of the day and the soup side. Pick it again each day; the soups you've made stay here.">
-      <input ref={file} type="file" accept="image/*" className="hidden" onChange={picked} aria-hidden="true" tabIndex={-1} data-testid="soup-photo-file" />
+    <Card
+      media={
+        // Stock photo (Pexels photo 1703272, free to use under the Pexels license), cut to a band
+        <img src={soupPhoto.src} width={soupPhoto.width} height={soupPhoto.height} alt="" loading="lazy" decoding="async" className="block h-28 w-full object-cover object-[35%_55%] sm:h-32" />
+      }
+      title="Soup of the day"
+      hint="Shows on the pickup page with the soup of the day and the soup side. Pick it again each day; the soups you've made stay here."
+    >
       {tonight ? (
-        <div className="mb-4 flex items-center gap-3 rounded-lg bg-gold/15 p-2.5 pr-3.5">
-          {tonightPhoto ? (
-            <img src={tonightPhoto} alt="" className="size-16 shrink-0 rounded-md object-cover" />
-          ) : (
-            <button type="button" onClick={() => pick(tonight)} disabled={!!sending} className="grid size-16 shrink-0 cursor-pointer place-items-center rounded-md border border-dashed border-ink/30 bg-white/70 text-ink-soft hover:border-ink hover:text-ink disabled:cursor-wait">
-              {sending === tonight ? <IconLoader2 size={22} className="animate-spin" aria-hidden="true" /> : <IconCamera size={24} stroke={1.6} aria-hidden="true" />}
-              <span className="sr-only">Add a photo of {tonight}</span>
-            </button>
-          )}
-          <p className="m-0 min-w-0 flex-1 text-[1rem] text-ink">Tonight: <strong className="font-semibold">{tonight}</strong></p>
-          <Btn kind="ghost" className="min-h-10 shrink-0 px-3 text-[0.86rem]" disabled={busy} onClick={() => run({ action: "soup.clear" })}>Take it off</Btn>
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-gold/15 px-3.5 py-2.5">
+          <p className="m-0 text-[1rem] text-ink">Tonight: <strong className="font-semibold">{tonight}</strong></p>
+          <Btn kind="ghost" className="min-h-10 px-3 text-[0.86rem]" disabled={busy} onClick={() => run({ action: "soup.clear" })}>Take it off</Btn>
         </div>
       ) : (
         <p className="mt-0 mb-4 text-[0.95rem] text-ink">Not set for tonight, so the pickup page just says soup.</p>
       )}
       {list.length > 0 && (
         <>
-          <ul className="m-0 mb-2 grid list-none grid-cols-2 gap-2.5 p-0 sm:grid-cols-4" aria-label="Soups made before">
-            {shown.map((s) => {
-              const src = photoOf(s);
-              const on = s === tonight;
-              return (
-                <li key={s} className={cn("overflow-hidden rounded-xl border bg-white", on ? "border-gold-ink ring-2 ring-gold/45" : "border-ink/15")}>
-                  {editing ? (
-                    <div>
-                      <SoupPicture src={src} sending={sending === s} />
-                      <p className="m-0 truncate px-2.5 pt-2 text-[0.92rem] font-medium text-ink">{s}</p>
-                      <div className="grid justify-items-start px-1 pb-1.5 text-[0.84rem]">
-                        <button type="button" disabled={!!sending} onClick={() => pick(s)} className="min-h-9 cursor-pointer px-1.5 font-medium text-gold-ink hover:underline disabled:cursor-wait">
-                          {src ? "Change photo" : "Add photo"}<span className="sr-only"> of {s}</span>
-                        </button>
-                        {src && (
-                          <button type="button" disabled={!!sending} onClick={() => save(s, null)} className="min-h-9 cursor-pointer px-1.5 text-ink-soft hover:underline disabled:cursor-wait">
-                            Remove photo<span className="sr-only"> of {s}</span>
-                          </button>
-                        )}
-                        <button type="button" disabled={busy} onClick={() => run({ action: "soup.remove", name: s })} aria-label={`Take ${s} off the list`}
-                          className="inline-flex min-h-9 cursor-pointer items-center gap-1 px-1.5 text-tomato hover:underline disabled:cursor-wait">
-                          <IconX size={14} stroke={2} aria-hidden="true" /> Off the list
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button type="button" disabled={busy} aria-pressed={on} onClick={() => !on && run({ action: "soup", name: s })}
-                      className="block w-full cursor-pointer text-left disabled:cursor-wait">
-                      <SoupPicture src={src} sending={sending === s} />
-                      <span className={cn("block truncate px-2.5 py-2 text-[0.92rem] text-ink", on && "font-semibold")}>{s}</span>
-                    </button>
-                  )}
-                </li>
-              );
-            })}
+          <ul className="m-0 mb-2 flex list-none flex-wrap gap-2 p-0" aria-label="Soups made before">
+            {shown.map((s) => (
+              <li key={s} className="flex">
+                {editing ? (
+                  <button type="button" disabled={busy} onClick={() => run({ action: "soup.remove", name: s })} aria-label={`Take ${s} off the list`}
+                    className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border border-ink/20 bg-white py-0 pr-3 pl-4 text-[0.9rem] text-ink hover:border-tomato hover:text-tomato disabled:cursor-wait">
+                    {s} <IconX size={15} stroke={2} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button type="button" disabled={busy} aria-pressed={s === tonight} onClick={() => s !== tonight && run({ action: "soup", name: s })}
+                    className={cn("min-h-10 cursor-pointer rounded-full border border-ink/20 bg-white px-4 text-[0.9rem] text-ink disabled:cursor-wait", s === tonight && "border-gold-ink bg-gold/20 font-semibold")}>
+                    {s}
+                  </button>
+                )}
+              </li>
+            ))}
           </ul>
           <div className="mb-3 flex flex-wrap gap-x-4">
             {!editing && list.length > FEW && (
@@ -258,18 +220,6 @@ function SoupTonight({ state, run, busy, token, say, onChanged }: { state: State
         <Btn type="submit" kind="dark" className="shrink-0" disabled={busy || !name.trim()}>Set</Btn>
       </form>
     </Card>
-  );
-}
-
-/** A soup's photo on its tile, or a plain bowl when it has none */
-function SoupPicture({ src, sending }: { src: string; sending?: boolean }) {
-  return (
-    <span className="relative block aspect-[4/3] bg-paper">
-      {src ? <img src={src} alt="" loading="lazy" className="size-full object-cover" /> : (
-        <span className="grid size-full place-items-center text-ink-soft/60"><IconBowl size={34} stroke={1.3} aria-hidden="true" /></span>
-      )}
-      {sending && <span className="absolute inset-0 grid place-items-center bg-white/70"><IconLoader2 size={26} className="animate-spin text-ink" aria-label="Saving the photo" /></span>}
-    </span>
   );
 }
 
@@ -335,8 +285,8 @@ function ThisPhone({ token, who, onSignOut, className }: { token: string; who: s
     unsupported: "This phone's browser can't show notifications from the kitchen app.",
     install: "On iPhone, add the kitchen app to your home screen first (Share, then Add to Home Screen), and open it from there.",
     blocked: "Notifications are blocked for the kitchen app. Turn them on in the phone's Settings, under Notifications.",
-    off: "A notification for each new order and catering request, even when the app is closed.",
-    on: "On. A notification comes for each new order and catering request, even when the app is closed.",
+    off: "A notification for each new order, catering request and reservation, even when the app is closed.",
+    on: "On. A notification comes for each new order, catering request and reservation, even when the app is closed.",
   };
   return (
     <Card title="On this phone" hint="These are set on each phone separately." className={className}>

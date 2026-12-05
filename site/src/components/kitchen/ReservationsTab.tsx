@@ -5,11 +5,14 @@
  * or changing a reservation from a phone call. Past the limits the server asks first
  * ("Add anyway?"), and a booking added anyway is flagged. The owners also turn online
  * booking on or off and set the tables: the usual number, and any one night's.
+ * The owners also get the reservation log: each reservation that came in (booked or cancelled
+ * online, or added by the kitchen) is new until they tap Got it. New ones are at the top of the
+ * tab; once they're seen, the log moves to the side (on a phone, below the night).
  * The rules are in lib/reservations.js; the backend (worker/src/reservations.js) checks every change.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { IconAlertTriangle, IconChevronLeft, IconChevronRight, IconLoader2, IconMail, IconPhone, IconPlus } from "@tabler/icons-react";
-import { fetchReservations, reservationsAct, Refused, SignedOut, type OverInfo, type Reservation, type ReservationsScreen, type State } from "./api";
+import { fetchReservations, reservationsAct, Refused, SignedOut, type LogEntry, type OverInfo, type Reservation, type ReservationsScreen, type State } from "./api";
 import { Btn, Card, Dialog, Label, Toggle, fieldClass, longDate, shortDate } from "./ui";
 import { addDays, timeLabel, toHHMM, toMinutes } from "@/lib/pickup.js";
 import { fits, minutesText, seating } from "@/lib/reservations.js";
@@ -20,6 +23,8 @@ type Say = (kind: "ok" | "err" | "new", text: string) => void;
 type Props = {
   token: string; owner: boolean; today: string; schedule: State["schedule"]; live: State["live"];
   say: Say; onSignedOut: (why?: string) => void; onChanged: () => void;
+  /** The reservations new to the owners, from the app's state: when it changes, the log loads again */
+  news?: string;
 };
 type Ask = { body: Record<string, unknown>; message: string; over: OverInfo; verb: string };
 type FormState = { mode: "add" } | { mode: "edit"; r: Reservation };
@@ -32,7 +37,7 @@ const STATUS_LABEL: Record<Reservation["status"], string> = {
 };
 const dayName = (date: string, today: string) => (date === today ? "Tonight" : date === addDays(today, 1) ? "Tomorrow" : longDate(date));
 
-export default function ReservationsTab({ token, owner, today, schedule, live, say, onSignedOut, onChanged }: Props) {
+export default function ReservationsTab({ token, owner, today, schedule, live, say, onSignedOut, onChanged, news = "" }: Props) {
   const [date, setDate] = useState(today);
   const [screen, setScreen] = useState<ReservationsScreen | null>(null);
   const [error, setError] = useState("");
@@ -40,6 +45,7 @@ export default function ReservationsTab({ token, owner, today, schedule, live, s
   const [form, setForm] = useState<FormState | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const asked = useRef(0);
+  const dayRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (d: string) => {
     const n = ++asked.current;
@@ -59,6 +65,14 @@ export default function ReservationsTab({ token, owner, today, schedule, live, s
     const id = window.setInterval(() => { if (document.visibilityState === "visible") load(date); }, REFRESH_MS);
     return () => window.clearInterval(id);
   }, [date, load]);
+
+  // A reservation came in (the app's state saw it first): the log shows it now
+  const firstNews = useRef(true);
+  useEffect(() => {
+    if (firstNews.current) { firstNews.current = false; return; }
+    if (owner) load(date);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [news]);
 
   /** Sends a change; past the limits it asks first. Returns true when saved. */
   const act = useCallback(async (body: Record<string, unknown>, verb = "Add anyway"): Promise<boolean> => {
@@ -89,11 +103,20 @@ export default function ReservationsTab({ token, owner, today, schedule, live, s
   const holding = shown.filter((r) => r.status === "booked" || r.status === "seated");
   // Booked before the night got special hours that leave them out
   const outside = s?.hours ? holding.filter((r) => r.status === "booked" && (r.time < s.hours!.open || r.time >= s.hours!.close)) : [];
+  // The owners' reservation log: at the top while some are new, otherwise at the side
+  const log = owner ? screen?.log : undefined;
+  const fresh = log?.some((e) => !e.seen_at) ?? false;
+  const logCard = log && (
+    <ReservationLog log={log} today={today} busy={busy} act={act}
+      onOpen={(d) => { setDate(d); window.requestAnimationFrame(() => dayRef.current?.scrollIntoView({ block: "start" })); }} />
+  );
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 pb-6 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start">
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
-        <DayPicker date={date} today={today} week={screen?.week ?? []} onPick={setDate} />
+        {fresh && logCard}
+
+        <div ref={dayRef}><DayPicker date={date} today={today} week={screen?.week ?? []} onPick={setDate} /></div>
 
         {error && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-4 py-3 text-[0.92rem] text-tomato">{error}</p>}
 
@@ -142,6 +165,7 @@ export default function ReservationsTab({ token, owner, today, schedule, live, s
       </div>
 
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+        {!fresh && logCard}
         {s && owner && <OwnerSettings s={s} busy={busy} act={act} date={date} today={today} />}
         {s && <Rules s={s} owner={owner} />}
       </div>
@@ -160,6 +184,104 @@ export default function ReservationsTab({ token, owner, today, schedule, live, s
       )}
       {ask && <OverDialog ask={ask} busy={busy} onCancel={() => setAsk(null)} onGo={async () => { const ok = await act({ ...ask.body, override: true }); if (ok) setForm(null); }} />}
     </div>
+  );
+}
+
+/* ---------- the owners' reservation log ---------- */
+
+const cameWords = (e: LogEntry) =>
+  e.came.kind === "cancelled" ? "Cancelled online" : e.came.kind === "added" ? `Added by ${e.came.by || "the kitchen"}`
+    : e.status === "requested" || e.status === "declined" ? "Online request" : "Booked online";
+/** What's happened since it came in ("" while it's as it came in) */
+const statusNote = (e: LogEntry) => (e.status === "booked" || e.status === "requested" || e.came.kind === "cancelled" ? "" : STATUS_LABEL[e.status]);
+
+/** When it came in, in Tehachapi: "Today 3:14 PM", "Yesterday 9:43 PM", "Thu, Dec 3, 9:43 PM" */
+function cameAt(iso: string, today: string) {
+  const d = new Date(iso);
+  const day = d.toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" });
+  return day === today ? `Today ${time}` : day === addDays(today, -1) ? `Yesterday ${time}` : `${shortDate(day)}, ${time}`;
+}
+
+/** The night it's for: "Tonight at 6:00 PM", "Tomorrow at 6:00 PM", "Tue, Dec 8 at 6:00 PM" */
+const nightOf = (r: Reservation, today: string) => `${r.date === today ? "Tonight" : r.date === addDays(today, 1) ? "Tomorrow" : shortDate(r.date)} at ${r.label}`;
+
+/**
+ * Reservations as they came in: the new ones (with Got it, and a way to the night), then the
+ * ones already seen, with who saw them. A guest cancelling online comes in again, as cancelled.
+ */
+function ReservationLog({ log, today, busy, act, onOpen }: {
+  log: LogEntry[]; today: string; busy: boolean; act: (b: Record<string, unknown>) => Promise<boolean>; onOpen: (date: string) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const fresh = log.filter((e) => !e.seen_at);
+  const earlier = log.filter((e) => e.seen_at);
+  const FEW = 4;
+  const shown = all ? earlier : earlier.slice(0, FEW);
+  return (
+    <Card
+      title={fresh.length ? `New reservations (${fresh.length})` : "Reservation log"}
+      hint={fresh.length
+        ? "Booked or cancelled on the website, or added by the kitchen, since you last looked. Tap Got it once you've seen one."
+        : "Reservations as they come in (booked or cancelled on the website, or added in the app), newest first."}
+      action={fresh.length > 1 ? (
+        <Btn kind="light" className="min-h-10 shrink-0 px-3.5 text-[0.88rem]" disabled={busy} onClick={() => act({ action: "seen", ids: fresh.map((e) => e.id) })}>Got it, all</Btn>
+      ) : undefined}
+      className={cn(fresh.length > 0 && "border-l-4 border-gold-ink")}
+    >
+      {fresh.length > 0 && (
+        <ul className="m-0 grid list-none gap-3 p-0" aria-label="New reservations">
+          {fresh.map((e) => (
+            <li key={e.id} className="rounded-lg border border-gold-ink/25 bg-gold/10 p-3.5">
+              <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.82rem] text-ink-soft">
+                <span className={cn("rounded-full px-2.5 py-0.5 text-[0.74rem] font-semibold", e.came.kind === "cancelled" ? "bg-tomato text-white" : "bg-ink text-cream")}>{cameWords(e)}</span>
+                <span>{cameAt(e.came.at, today)}</span>
+              </p>
+              <p className={cn("m-0 mt-2 font-semibold text-ink", e.came.kind === "cancelled" && "line-through decoration-1")}>{e.name} <span className="font-normal text-ink-soft">· {guests(e.party)}</span></p>
+              <p className="m-0 text-[0.95rem] text-ink">
+                {nightOf(e, today)} <span className="text-ink-soft">· {e.number}{statusNote(e) && <> · {statusNote(e)}</>}</span>
+              </p>
+              {(e.phone || e.notes) && (
+                <p className="m-0 mt-0.5 text-[0.88rem] text-ink-soft">
+                  {e.phone && <a href={`tel:${e.phone}`} className="inline-flex items-center gap-0.5 text-ink underline underline-offset-2"><IconPhone size={13} />{e.phone}</a>}
+                  {e.phone && e.notes && " · "}{e.notes && <>“{e.notes}”</>}
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Btn className="min-h-10 px-4" disabled={busy} onClick={() => act({ action: "seen", ids: [e.id] })}>
+                  Got it<span className="sr-only"> ({e.number}, {e.name})</span>
+                </Btn>
+                {e.date >= today && (
+                  <Btn kind="light" className="min-h-10 px-4" onClick={() => onOpen(e.date)}>
+                    See the night<span className="sr-only"> ({nightOf(e, today)})</span>
+                  </Btn>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {fresh.length > 0 && earlier.length > 0 && <h3 className="m-0 mt-5 mb-1 font-sans text-[0.78rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">Earlier</h3>}
+      {earlier.length > 0 ? (
+        <ul className="m-0 list-none divide-y divide-ink/8 p-0" aria-label="Reservations already seen">
+          {shown.map((e) => (
+            <li key={e.id} className="py-2.5">
+              <p className="m-0 text-[0.94rem] text-ink">
+                <span className={cn("font-medium", (e.status === "cancelled" || e.status === "declined") && "line-through decoration-1")}>{e.name}</span>
+                <span className="text-ink-soft"> · {guests(e.party)} · </span>{nightOf(e, today)}
+                {statusNote(e) && <span className="text-ink-soft"> · {statusNote(e)}</span>}
+              </p>
+              <p className="m-0 mt-0.5 text-[0.8rem] text-ink-soft">{cameWords(e)} {cameAt(e.came.at, today)} · {e.number} · seen by {e.seen_by || "the owners"}</p>
+            </li>
+          ))}
+        </ul>
+      ) : fresh.length === 0 && (
+        <p className="m-0 text-[0.92rem] text-ink-soft">None in the last two weeks. New ones show here as they come in, with a note on the screen and a number on the Reservations tab.</p>
+      )}
+      {earlier.length > FEW && (
+        <Btn kind="ghost" className="mt-1 min-h-9 px-0 text-[0.86rem] underline underline-offset-2" onClick={() => setAll((v) => !v)}>{all ? "Fewer" : `All ${earlier.length} from the last two weeks`}</Btn>
+      )}
+    </Card>
   );
 }
 

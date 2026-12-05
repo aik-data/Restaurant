@@ -373,6 +373,12 @@ test("kitchen view (staff PIN): orders without prices, sold out tonight, upcomin
   // Tonight's soup: a new one is kept on the list, so a repeat is a tap
   const soup = page.locator("section").filter({ has: page.getByRole("heading", { name: "Soup of the day" }) });
   await expect(soup).toContainText("Not set for tonight");
+  // A photo of a bowl of soup across the top, so the card is easy to spot (the same whatever the soup)
+  const banner = soup.locator("img");
+  await expect(banner).toHaveCount(1);
+  await expect(banner).toHaveAttribute("alt", "");
+  await banner.scrollIntoViewIfNeeded();
+  await expect.poll(() => banner.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
   await soup.getByLabel("New soup").fill("Minestrone");
   await soup.getByRole("button", { name: "Set" }).click();
   await saved(page, "Set tonight's soup: Minestrone");
@@ -384,6 +390,14 @@ test("kitchen view (staff PIN): orders without prices, sold out tonight, upcomin
   await expect(soup).toContainText("Tonight: Minestrone");
   await expect(soup.getByRole("button", { name: "Minestrone", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(soup.getByRole("list", { name: "Soups made before" }).getByRole("button")).toHaveText(["Minestrone", "Italian Wedding"]);
+  // Edit the list: one taken off (tonight's stays)
+  await soup.getByRole("button", { name: "Edit the list" }).click();
+  await soup.getByRole("button", { name: "Take Italian Wedding off the list" }).click();
+  await saved(page, "Took Italian Wedding off the soup list");
+  await soup.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(soup.getByRole("list", { name: "Soups made before" }).getByRole("button")).toHaveText(["Minestrone"]);
+  await expect(soup).toContainText("Tonight: Minestrone");
+  await expect(soup.locator("img")).toHaveCount(1);
 
   // Catering: what to make, no prices, quotes or status buttons
   await nav.getByRole("button", { name: /^Catering/ }).click();
@@ -413,63 +427,6 @@ test("kitchen view (staff PIN): orders without prices, sold out tonight, upcomin
   await page.getByRole("tab", { name: /^Entrées/ }).click();
   await page.getByRole("button", { name: "Add Chicken Marsala" }).click();
   await expect(page.getByRole("dialog", { name: "Chicken Marsala" }).getByRole("radio", { name: "Soup · Minestrone" })).toBeVisible();
-});
-
-test("soup photos: taken or picked on the tablet, made smaller, shown on each soup; changed and taken off in Edit the list", async ({ page }) => {
-  await resetEmails();
-  await setNow(page);
-  await signIn(page, STAFF);
-  const soup = page.locator("section").filter({ has: page.getByRole("heading", { name: "Soup of the day" }) });
-  await soup.getByLabel("New soup").fill("Italian Wedding");
-  await soup.getByRole("button", { name: "Set" }).click();
-  await saved(page, "Set tonight's soup: Italian Wedding");
-  await soup.getByLabel("New soup").fill("Minestrone");
-  await soup.getByRole("button", { name: "Set" }).click();
-  await saved(page, "Set tonight's soup: Minestrone");
-  await expect(soup.locator("img")).toHaveCount(0);
-
-  // Tonight's soup has no photo: a shortcut to take one
-  const photo = "src/assets/img/hero-pasta.jpg";
-  let chooser = page.waitForEvent("filechooser");
-  await soup.getByRole("button", { name: "Add a photo of Minestrone" }).click();
-  await (await chooser).setFiles(photo);
-  await saved(page, "Saved: Added a photo of Minestrone");
-  // On tonight's banner and on its tile, loaded from its own address, at most 800 pixels across
-  const pics = soup.locator('img[src*="soup-photo?soup=minestrone&v="]');
-  await expect(pics).toHaveCount(2);
-  await expect.poll(() => pics.first().evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
-  const size = await pics.first().evaluate((i: HTMLImageElement) => Math.max(i.naturalWidth, i.naturalHeight));
-  expect(size).toBeLessThanOrEqual(800);
-  await expect(soup.getByRole("button", { name: "Add a photo of Minestrone" })).toHaveCount(0);
-  const tiles = soup.getByRole("list", { name: "Soups made before" });
-  await expect(tiles.getByRole("button")).toHaveText(["Minestrone", "Italian Wedding"]);
-  await expect(tiles.getByRole("button", { name: "Minestrone", exact: true }).locator("img")).toHaveCount(1);
-
-  // Another soup's photo, from Edit the list
-  await soup.getByRole("button", { name: "Edit the list" }).click();
-  chooser = page.waitForEvent("filechooser");
-  await tiles.getByRole("button", { name: "Add photo of Italian Wedding" }).click();
-  await (await chooser).setFiles("src/assets/img/tiramisu.jpg");
-  await saved(page, "Saved: Added a photo of Italian Wedding");
-  await expect(tiles.locator('img[src*="soup-photo?soup=italian+wedding&v="]')).toHaveCount(1);
-  // Changed: a new address, so the tablet shows the new one
-  const before = await pics.first().getAttribute("src");
-  chooser = page.waitForEvent("filechooser");
-  await tiles.getByRole("button", { name: "Change photo of Minestrone" }).click();
-  await (await chooser).setFiles("src/assets/img/catering.jpg");
-  await saved(page, "Saved: Changed the photo of Minestrone");
-  await expect(pics.first()).not.toHaveAttribute("src", before!);
-  // Taken off
-  await tiles.getByRole("button", { name: "Remove photo of Minestrone" }).click();
-  await saved(page, "Saved: Took the photo off Minestrone");
-  await expect(soup.locator('img[src*="soup=minestrone"]')).toHaveCount(0);
-  await expect(soup.getByRole("button", { name: "Add a photo of Minestrone" })).toBeVisible();
-  // A soup taken off the list takes its photo with it
-  await tiles.getByRole("button", { name: "Take Italian Wedding off the list" }).click();
-  await saved(page, "Took Italian Wedding off the soup list");
-  await expect(soup.locator("img")).toHaveCount(0);
-  await soup.getByRole("button", { name: "Done" }).click();
-  await expect(tiles.getByRole("button")).toHaveText(["Minestrone"]);
 });
 
 test("the owner view on the kitchen tablet: unlock with the owner PIN, then it locks again", async ({ page }) => {

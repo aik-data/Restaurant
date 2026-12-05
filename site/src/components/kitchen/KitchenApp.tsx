@@ -74,6 +74,8 @@ export default function KitchenApp() {
   const [printing, setPrinting] = useState<string[] | null>(null);
   const known = useRef<Set<number> | null>(null);
   const knownRequests = useRef<Set<number> | null>(null);
+  // Owners: the reservations new to them, as "id:how" (a booking, then its cancellation, are two notes)
+  const knownNews = useRef<Set<string> | null>(null);
   const toastTimer = useRef(0);
   // Goes up each time a change is saved, so a refresh that started before it can't show the old state
   const saves = useRef(0);
@@ -113,6 +115,7 @@ export default function KitchenApp() {
     setState(null);
     known.current = null;
     knownRequests.current = null;
+    knownNews.current = null;
     if (why) say("err", why);
   }, [say]);
 
@@ -141,6 +144,20 @@ export default function KitchenApp() {
       }
     }
     knownRequests.current = reqIds;
+    // ...and, for the owners, reservations that came in (booked or cancelled online, or added by the kitchen)
+    const news = s.role === "owner" ? s.reservations?.unseen : undefined;
+    if (!news) knownNews.current = null;
+    else {
+      const key = (n: { id: number; kind: string }) => `${n.id}:${n.kind}`;
+      if (knownNews.current) {
+        const fresh = news.filter((n) => !knownNews.current!.has(key(n)));
+        if (fresh.length) {
+          say("new", fresh.length === 1 ? fresh[0].text : `${fresh.length} new reservations. See them in the Reservations tab.`);
+          chime();
+        }
+      }
+      knownNews.current = new Set(news.map(key));
+    }
   }, [say]);
 
   const refresh = useCallback(async (token: string) => {
@@ -280,8 +297,8 @@ export default function KitchenApp() {
   const badges: Partial<Record<Tab, number>> = {
     tonight: state ? state.orders.filter((o) => o.status === "new").length : 0,
     catering: state ? state.requests.filter((r) => r.status === "new").length : 0,
-    // Big-party reservation requests waiting for an answer
-    reservations: state?.reservations?.requests ?? 0,
+    // Big-party reservation requests waiting for an answer; for the owners, also the ones new to them
+    reservations: state?.reservations?.badge ?? state?.reservations?.requests ?? 0,
     // Forgotten clock-outs to fix
     employees: state?.timesheet?.missing ?? 0,
   };
@@ -323,9 +340,12 @@ export default function KitchenApp() {
         {!state || (state.role === "owner") !== owner ? (
           <p className="mt-16 text-center text-ink-soft">{offline ? "Waiting for the connection…" : "Loading tonight…"}</p>
         ) : view === "tonight" ? (
-          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} onSignOut={() => signOut()} say={say} onChanged={() => refresh(token)} />
+          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} onSignOut={() => signOut()} onReservations={() => go("reservations")} />
         ) : view === "reservations" ? (
-          <ReservationsTab token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)} />
+          <ReservationsTab
+            token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)}
+            news={(state.reservations?.unseen ?? []).map((n) => `${n.id}:${n.kind}`).join(",")}
+          />
         ) : view === "timesheet" ? (
           <TimesheetTab token={token} onSignedOut={signedOutOwner} />
         ) : !owner ? (

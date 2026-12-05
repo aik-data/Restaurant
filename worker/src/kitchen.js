@@ -32,12 +32,12 @@
  *   GET  /kitchen/promos?q                  -> the thank-you offer, promo emails and codes (owner)
  *   GET  /kitchen/reservations?date         -> a night's reservations and tables held (reservations.js)
  *   POST /kitchen/reservations { action, ... } -> add, edit, seat, cancel, confirm or decline one;
- *                                              the settings and a night's tables (owner). Past the
- *                                              limits: 409 { error, over } unless override: true
+ *                                              the settings, a night's tables and Got it in the
+ *                                              reservation log (owner). Past the limits:
+ *                                              409 { error, over } unless override: true
  *   GET  /kitchen/timesheet                 -> who's on the clock (both views; timesheet.js)
  *   POST /kitchen/timesheet { kind, pin }   -> an employee clocks in or out with their own PIN
  *   POST /kitchen/timesheet/hours { pin }   -> an employee's own shifts, this pay period and the last
- *   POST /kitchen/soup-photo { soup, photo } -> add, change or take off a soup's photo (both views; soup-photos.js)
  *   GET  /kitchen/employees?period          -> employees, their PINs and a pay period's hours (owner)
  *   POST /kitchen/employees { action, ... } -> add, change or remove employees and shifts; the
  *                                              accountant's email; email a pay period to them (owner)
@@ -63,7 +63,6 @@ import { salesReport } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
 import { clockScreen, employeeAction, employeesScreen, missingClockOuts, myHours, punch } from "./timesheet.js";
-import { pruneSoupPhotos, soupKey, soupPhotoAction, soupPhotoVersions } from "./soup-photos.js";
 
 const PASS_DAYS = 180;
 const UNLOCK_MINUTES = 60;
@@ -196,12 +195,13 @@ async function state(env, { who, role }) {
     slots,
     rush: await rush(env, settings, now, live, slots, orders),
     soldOutTonight: tonightSoldOut(settings, live.date),
-    // Tonight's soup, the soups saved to pick from, and which have a photo ({ soup in lower case: version })
-    soups: { ...soupsFrom(settings, live.date), photos: await soupPhotoVersions(env) },
+    // Tonight's soup and the soups saved to pick from
+    soups: soupsFrom(settings, live.date),
     schedule: DATA.info.schedule,
     pickup: { leadMinutes: DATA.pickup.leadMinutes },
-    // Online reservations on or off, tonight's, and big-party requests waiting (the tab's badge)
-    reservations: await reservationSummary(env, settings.reservations, live.date),
+    // Online reservations on or off, tonight's, and big-party requests waiting (the tab's badge);
+    // for the owners, the reservations new to them (the reservation log)
+    reservations: await reservationSummary(env, settings.reservations, live.date, role),
   };
   if (role === "kitchen") {
     return { ...common, orders: orders.map(forKitchen), requests: cateringForKitchen(await listRequests(env), live.date), log: [] };
@@ -343,7 +343,6 @@ async function apply(env, { who, role }, a, today) {
       const kept = same || name;
       const next = [kept, ...list.filter((x) => x !== same)].slice(0, MAX_SOUPS);
       await setSetting(env, "soups", { list: next, today: { date: today, name: kept } });
-      if (next.length < list.length + (same ? 0 : 1)) await pruneSoupPhotos(env, next); // the oldest dropped off the list
       return log(`Set tonight's soup: ${kept}`);
     }
     case "soup.clear": {
@@ -357,8 +356,6 @@ async function apply(env, { who, role }, a, today) {
       if (!list.includes(name)) refuse("That soup isn't on the list.");
       const next = list.filter((x) => x !== name);
       await setSetting(env, "soups", { list: next, today: tonight ? s.soups.today : null });
-      // Its photo goes too (unless another soup on the list has the same name in other letters)
-      if (!next.some((x) => soupKey(x) === soupKey(name))) await pruneSoupPhotos(env, next);
       return log(`Took ${name} off the soup list`);
     }
     case "notice": {
@@ -698,17 +695,6 @@ export async function handleKitchen(request, env, origin, path, ctx) {
       return respond(200, { ...(await clockScreen(env, now)), done }, origin);
     }
   }
-  // A soup's photo, from the Soup of the day card (both views; soup-photos.js)
-  if (path === "/kitchen/soup-photo" && request.method === "POST") {
-    const body = await readJson(request, 1_000_000);
-    if (!body) return respond(400, { error: "That photo is too big. Try another one." }, origin);
-    try {
-      return respond(200, { ok: true, done: await soupPhotoAction(env, user, body, refuse, nowFor(env)) }, origin);
-    } catch (err) {
-      if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
-      throw err;
-    }
-  }
   if (path === "/kitchen/timesheet/hours" && request.method === "POST") {
     const body = await readJson(request, 1000);
     if (!body) return respond(400, { error: "Invalid request." }, origin);
@@ -769,7 +755,7 @@ export async function handleKitchen(request, env, origin, path, ctx) {
       return respond(200, { ok: true }, origin);
     }
     if (path === "/kitchen/push/test") {
-      const [status] = await notify(env, { title: "Notifications are on", body: `New orders and catering requests will show up here, ${who}.`, tag: "test" }, endpoint);
+      const [status] = await notify(env, { title: "Notifications are on", body: `New orders, catering requests and reservations will show up here, ${who}.`, tag: "test" }, endpoint);
       if (!status) return respond(400, { error: "Turn notifications on first." }, origin);
       if (status >= 300) return respond(502, { error: "The phone's notification service didn't take it. Try turning notifications off and on again." }, origin);
       return respond(200, { ok: true }, origin);

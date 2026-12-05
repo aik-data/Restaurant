@@ -494,12 +494,12 @@ test("tonight's soup: the kitchen or the owners pick it from the soups made befo
   let [code, st] = await act(staff, { action: "soup", name: "  Minestrone " });
   assert.equal(code, 200, JSON.stringify(st));
   assert.equal(st.done, "Set tonight's soup: Minestrone");
-  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "Minestrone", photos: {} });
+  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "Minestrone" });
   assert.equal((await status()).soup, "Minestrone");
   [, st] = await act(staff, { action: "soup", name: "Italian Wedding" });
   // A repeat is the saved one (as first typed), back at the front of the list
   [, st] = await act(staff, { action: "soup", name: "minestrone" });
-  assert.deepEqual(st.soups, { list: ["Minestrone", "Italian Wedding"], tonight: "Minestrone", photos: {} });
+  assert.deepEqual(st.soups, { list: ["Minestrone", "Italian Wedding"], tonight: "Minestrone" });
   assert.equal((await act(staff, { action: "soup", name: "   " }))[0], 400);
 
   // On the order and the kitchen ticket
@@ -510,10 +510,10 @@ test("tonight's soup: the kitchen or the owners pick it from the soups made befo
   // Off the list (tonight's stays); taken off tonight (the list stays)
   const owner = (await signIn(OWNER))[1].token;
   [, st] = await act(owner, { action: "soup.remove", name: "Italian Wedding" });
-  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "Minestrone", photos: {} });
+  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "Minestrone" });
   assert.equal((await act(owner, { action: "soup.remove", name: "Nope" }))[0], 400);
   [, st] = await act(staff, { action: "soup.clear" });
-  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "", photos: {} });
+  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "" });
   assert.equal((await status()).soup, "");
 
   // Picked again each day: tomorrow it isn't set, and the list is kept
@@ -521,72 +521,5 @@ test("tonight's soup: the kitchen or the owners pick it from the soups made befo
   env.TEST_NOW = "2026-12-02T23:00:00Z";
   assert.equal((await status()).soup, "");
   [, st] = await call("GET", "/kitchen/state", null, staff);
-  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "", photos: {} });
-});
-
-test("soup photos: the kitchen or the owners add one to a soup on the list; the picture is served by its own address; a soup taken off the list loses it", async () => {
-  env.OWNER_PIN = OWNER;
-  const staff = (await signIn("246810"))[1].token;
-  const owner = (await signIn(OWNER))[1].token;
-  await act(staff, { action: "soup", name: "Italian Wedding" });
-  await act(staff, { action: "soup", name: "Minestrone" });
-  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1]);
-  const jpeg = "data:image/jpeg;base64," + bytes.toString("base64");
-  const photo = (token, soup, p) => call("POST", "/kitchen/soup-photo", { soup, photo: p }, token);
-  const picture = (q) => worker.fetch(new Request("https://w.example/soup-photo?" + q), env); // an <img>: no Origin, no sign-in
-
-  let [code, body] = await photo(staff, " minestrone ", jpeg);
-  assert.equal(code, 200, JSON.stringify(body));
-  assert.equal(body.done, "Added a photo of Minestrone");
-  let [, st] = await call("GET", "/kitchen/state", null, staff);
-  const v1 = st.soups.photos.minestrone;
-  assert.match(v1, /^[0-9a-z]+$/);
-  assert.deepEqual(Object.keys(st.soups.photos), ["minestrone"]);
-
-  let r = await picture("soup=Minestrone&v=" + v1);
-  assert.equal(r.status, 200);
-  assert.equal(r.headers.get("Content-Type"), "image/jpeg");
-  assert.equal(r.headers.get("Cache-Control"), "public, max-age=31536000, immutable");
-  assert.equal(r.headers.get("X-Content-Type-Options"), "nosniff");
-  assert.deepEqual(Buffer.from(await r.arrayBuffer()), bytes);
-  assert.equal((await picture("soup=minestrone")).headers.get("Cache-Control"), "no-cache", "no version: always checked");
-  assert.equal((await picture("soup=italian%20wedding&v=1")).status, 404);
-  assert.equal((await picture("")).status, 404);
-  assert.equal((await worker.fetch(new Request("https://w.example/soup-photo?soup=minestrone", { method: "POST" }), env)).status, 405);
-
-  // A new photo (even the same moment): a new address, so the old copy isn't shown
-  [, body] = await photo(owner, "Minestrone", jpeg);
-  assert.equal(body.done, "Changed the photo of Minestrone");
-  [, st] = await call("GET", "/kitchen/state", null, owner);
-  assert.notEqual(st.soups.photos.minestrone, v1);
-
-  // Only real photos, of soups on the list, and not too big
-  const png = "data:image/png;base64," + Buffer.from("\x89PNG\r\n\x1a\n0000", "latin1").toString("base64");
-  assert.equal((await photo(staff, "Italian Wedding", png))[0], 200, "a PNG is fine too");
-  assert.match((await photo(staff, "Clam Chowder", jpeg))[1].error, /That soup isn't on the list/);
-  assert.match((await photo(staff, "Minestrone", "data:text/html;base64,PGgxPmhpPC9oMT4="))[1].error, /didn't come through/);
-  assert.match((await photo(staff, "Minestrone", "data:image/jpeg;base64," + Buffer.from("<svg>hi</svg>").toString("base64")))[1].error, /didn't come through/, "not what it says it is");
-  assert.match((await photo(staff, "Minestrone", "https://example.com/soup.jpg"))[1].error, /didn't come through/);
-  const big = Buffer.alloc(610_000, 7);
-  big.set(bytes);
-  assert.match((await photo(staff, "Minestrone", "data:image/jpeg;base64," + big.toString("base64")))[1].error, /too big/);
-  const huge = Buffer.alloc(800_000, 7);
-  huge.set(bytes);
-  assert.match((await photo(staff, "Minestrone", "data:image/jpeg;base64," + huge.toString("base64")))[1].error, /too big/);
-  assert.equal((await call("POST", "/kitchen/soup-photo", { soup: "Minestrone", photo: jpeg }))[0], 401, "signed-in devices only");
-
-  // Taken off
-  [code, body] = await photo(staff, "Minestrone", null);
-  assert.equal(body.done, "Took the photo off Minestrone");
-  assert.match((await photo(staff, "Minestrone", null))[1].error, /Minestrone has no photo/);
-  assert.equal((await picture("soup=minestrone&v=" + v1)).status, 404);
-
-  // A soup taken off the list loses its photo
-  [, st] = await act(owner, { action: "soup.remove", name: "Italian Wedding" });
-  assert.deepEqual(st.soups.photos, {});
-  assert.equal((await picture("soup=italian%20wedding")).status, 404);
-  // ...and in the owners' log, with who did it
-  [, st] = await call("GET", "/kitchen/state", null, owner);
-  const said = st.log.map((l) => `${l.who}: ${l.action}`);
-  for (const w of ["Added a photo of Minestrone", "Changed the photo of Minestrone", "Took the photo off Minestrone"]) assert.ok(said.includes("Rosa: " + w), w);
+  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "" });
 });

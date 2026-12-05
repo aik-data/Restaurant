@@ -413,6 +413,82 @@ test("closing a night, or special hours, with reservations booked: the owners ar
   assert.equal(s.list.length, 1);
 });
 
+test("the owners' reservation log: each one that comes in is new to them until they say Got it", async () => {
+  env.OWNER_PIN = OWNER;
+  const owner = await login(OWNER);
+  const staff = await login(STAFF, "Luis");
+  await turnOn(owner);
+  const summary = async (token) => (await call("GET", "/kitchen/state", null, token))[1].reservations;
+  const log = async () => (await call("GET", "/kitchen/reservations?date=2026-12-02", null, owner))[1].log;
+
+  // Booked online, a big party's request, added by the kitchen, added by an owner
+  const [, ana] = await book();
+  env.TEST_NOW = "2026-12-01T23:05:00Z";
+  await book({ party: 10, name: "Dee", email: "dee@example.com", time: "18:00" });
+  env.TEST_NOW = "2026-12-01T23:10:00Z";
+  assert.equal((await act(staff, { action: "add", date: "2026-12-03", time: "18:00", party: 4, name: "Bo", phone: "661-555-0102" }))[0], 200);
+  env.TEST_NOW = "2026-12-01T23:15:00Z";
+  assert.equal((await act(owner, { action: "add", date: "2026-12-03", time: "19:00", party: 2, name: "Cy", phone: "661-555-0103" }))[0], 200);
+
+  // New to the owners, newest first (an owner's own isn't); the badge counts the request once
+  let s = await summary(owner);
+  assert.deepEqual(s.unseen.map((n) => n.text), [
+    "Luis added reservation R-1003: Bo, 4 guests, Thu, Dec 3 at 6:00 PM",
+    "Reservation request R-1002: party of 10, Wed, Dec 2 at 6:00 PM (Dee)",
+    "New reservation R-1001: Ana Rossi, 2 guests, Wed, Dec 2 at 5:00 PM",
+  ]);
+  assert.deepEqual(s.unseen.map((n) => n.kind), ["added", "online", "online"]);
+  assert.equal(s.unseen[0].at, "2026-12-01T23:10:00.000Z");
+  assert.deepEqual([s.unseenCount, s.badge, s.requests], [3, 3, 1]);
+  // Not in the kitchen view
+  const k = await summary(staff);
+  assert.deepEqual([k.unseen, k.unseenCount, k.badge, k.requests], [undefined, undefined, undefined, 1]);
+  assert.equal((await call("GET", "/kitchen/reservations?date=2026-12-02", null, staff))[1].log, undefined);
+  let [code, body] = await act(staff, { action: "seen", ids: [1] });
+  assert.equal(code, 400);
+  assert.match(body.error, /Only the owners/);
+
+  // The log: the new ones first, then the rest, each with how it came in and who saw it
+  let l = await log();
+  assert.deepEqual(l.map((e) => [e.number, e.came.kind, e.came.by, e.seen_at ? e.seen_by : "new"]), [
+    ["R-1003", "added", "Luis", "new"], ["R-1002", "online", "", "new"], ["R-1001", "online", "", "new"], ["R-1004", "added", "Mom", "Mom"],
+  ]);
+  assert.equal(l[1].status, "requested");
+  assert.equal(l[2].email, "ana@example.com");
+  assert.ok(l.every((e) => !("token" in e)), "never the guest's link");
+
+  // Got it: one; confirming a request counts too; then the rest shown
+  [code, body] = await act(owner, { action: "seen", ids: [3], show: "2026-12-02" });
+  assert.equal(code, 200, body.error);
+  assert.equal(body.done, "Marked reservation R-1003 (Bo) as seen");
+  assert.deepEqual(body.log.filter((e) => !e.seen_at).map((e) => e.number), ["R-1002", "R-1001"]);
+  assert.equal((await act(owner, { action: "confirm", id: 2 }))[0], 200);
+  s = await summary(owner);
+  assert.deepEqual([s.unseen.map((n) => n.number), s.badge], [["R-1001"], 1]);
+  [, body] = await act(owner, { action: "seen", ids: [1, 3] });
+  assert.equal(body.done, "Marked reservation R-1001 (Ana Rossi) as seen");
+  assert.equal((await act(owner, { action: "seen", ids: [1] }))[1].done, "Already marked as seen");
+  assert.equal((await act(owner, { action: "seen", ids: [] }))[0], 400);
+  s = await summary(owner);
+  assert.deepEqual([s.unseen, s.unseenCount, s.badge], [[], 0, 0]);
+  // ...and none of it in the change log
+  const [, st] = await call("GET", "/kitchen/state", null, owner);
+  assert.ok(!st.log.some((x) => /as seen/.test(x.action)));
+
+  // A guest cancelling online comes in too: new again, as cancelled
+  env.TEST_NOW = "2026-12-02T01:00:00Z";
+  const t = new URLSearchParams(ana.manage.split("?")[1]).get("t");
+  assert.equal((await call("POST", "/reservations/cancel", { r: 1, t }))[0], 200);
+  s = await summary(owner);
+  assert.deepEqual(s.unseen.map((n) => [n.kind, n.text]), [["cancelled", "Cancelled online: reservation R-1001 (Ana Rossi, 2 guests, Wed, Dec 2 at 5:00 PM)"]]);
+  l = await log();
+  assert.deepEqual([l[0].number, l[0].came.kind, l[0].came.at, l[0].status, l[0].seen_at], ["R-1001", "cancelled", "2026-12-02T01:00:00.000Z", "cancelled", null]);
+
+  // Two weeks on, the ones seen drop off the log; a new one stays
+  env.TEST_NOW = "2026-12-16T23:00:00Z";
+  assert.deepEqual((await log()).map((e) => e.number), ["R-1001"]);
+});
+
 test("the morning reminder, and tomorrow's count in the nightly email", async () => {
   const token = await login();
   await turnOn(token);

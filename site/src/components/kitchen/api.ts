@@ -101,16 +101,20 @@ export type State = {
   schedule: { days: number[]; open: string; close: string };
   pickup: { leadMinutes: number };
   soldOutTonight: string[]; // dish ids sold out for tonight (back by themselves tomorrow morning)
-  /** The soups made before (newest first), tonight's ("" for none yet), and which have a photo ({ name in lower case: version }) */
-  soups?: { list: string[]; tonight: string; photos?: Record<string, string> };
+  /** The soups made before (newest first) and tonight's ("" for none yet) */
+  soups?: { list: string[]; tonight: string };
   done?: string; // after a change: what was saved, in words
   ownerPin?: boolean; // owners only: is an owner PIN set, so the staff PIN opens only the kitchen view?
   staffPinChanged?: boolean;
   nightly?: { on: boolean; ready: boolean; sent: string | null }; // owners only: the nightly sales email
   cloverPay?: boolean; // owners only: can payment links take cards (Clover keys saved)?
   rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
-  /** Online reservations on or off, tonight's count, and big-party requests waiting for an answer */
-  reservations?: { on: boolean; tonight: number; guests: number; requests: number };
+  /**
+   * Online reservations on or off, tonight's count, and big-party requests waiting for an answer.
+   * Owners only: the reservations new to them (newest first, up to 20), how many, and the tab's
+   * badge (new ones and requests waiting, each counted once)
+   */
+  reservations?: { on: boolean; tonight: number; guests: number; requests: number; unseen?: ReservationNews[]; unseenCount?: number; badge?: number };
   /** Owners only: forgotten clock-outs to fix in the Employees tab */
   timesheet?: { missing: number };
 };
@@ -125,7 +129,13 @@ export type Reservation = {
   status: ReservationStatus; source: "online" | "phone"; over: string;
   created_at: string; created_by: string; status_at: string | null; status_by: string; reminded_at: string | null;
   emailed: boolean | null; confirmation_sent: boolean | null;
+  seen_at?: string | null; seen_by?: string; // the owners' reservation log: when an owner saw it (null: new to them)
 };
+/** How a reservation came in: booked online (or a request), added in the app (by whom), or cancelled online by the guest */
+export type CameIn = { kind: "online" | "added" | "cancelled"; at: string; by: string };
+/** A reservation new to the owners, with the words for the note on the screen */
+export type ReservationNews = { id: number; number: string; kind: CameIn["kind"]; at: string; text: string };
+export type LogEntry = Reservation & { came: CameIn };
 export type ReservationSettings = { on: boolean; tables: number; perStart: number; maxOnline: number; days: number; cutoff: string };
 export type ReservationsScreen = {
   date: string; today: string;
@@ -142,6 +152,7 @@ export type ReservationsScreen = {
   requests: Reservation[];
   rules: { party: number; tables: number; minutes: number; text: string }[];
   canOnline: boolean; // can the Worker send email (confirmations, reminders)?
+  log?: LogEntry[]; // owners only: the reservation log (the new ones first, then the last two weeks')
   done?: string;
 };
 /** Past the limits: what the server says (409), for "Add anyway?" */
@@ -333,14 +344,6 @@ export type MyHours = {
   periods: { start: string; end: string; label: string; long: string; current: boolean; minutes: number; missing: number; days: ReportDay[] }[];
 };
 export const fetchClock = (token: string) => call<ClockScreen>("GET", "kitchen/timesheet", undefined, token);
-
-/* ---------- soup photos (worker/src/soup-photos.js) ---------- */
-/** A soup's photo: its address (version: from state.soups.photos), "" if it has none */
-export const soupPhotoUrl = (name: string, version?: string) =>
-  version ? backendUrl(`soup-photo?${new URLSearchParams({ soup: name.trim().toLowerCase(), v: version })}`) : "";
-/** Add or change a soup's photo ("data:image/jpeg;base64,…"), or take it off (null) */
-export const saveSoupPhoto = (token: string, soup: string, photo: string | null) =>
-  call<{ ok: true; done: string }>("POST", "kitchen/soup-photo", { soup, photo }, token);
 /** An employee's own hours with their PIN (a wrong one throws Refused with the server's words) */
 export const fetchMyHours = (token: string, pin: string) => call<MyHours>("POST", "kitchen/timesheet/hours", { pin }, token);
 /** Clock in or out with an employee's PIN (a wrong one throws Refused with the server's words) */

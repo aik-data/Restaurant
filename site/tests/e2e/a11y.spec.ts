@@ -1,6 +1,6 @@
 /* Accessibility: axe checks every page against WCAG 2.2 AA after scrolling it all into view. */
 import AxeBuilder from "@axe-core/playwright";
-import { test, expect, scrollThrough, setNow, resetEmails } from "./helpers";
+import { test, expect, scrollThrough, setNow, resetEmails, WORKER } from "./helpers";
 
 for (const path of ["", "pickup", "reserve", "reservation.html?r=1&t=x", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "email.html?a=unsubscribe&c=1&t=x", "pay.html?l=AAAAAAAAAAAAAAAAAAAAAAAA", "404.html"]) {
   test(`no accessibility problems on /${path}`, async ({ page }) => {
@@ -40,16 +40,16 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("Taking online orders")).toBeVisible();
   await check();
-  // The soup card with a soup on its list: its tile, tonight's photo shortcut, and Edit the list
+  // The soup card (its photo across the top) with a soup on its list, and Edit the list
   const soup = page.locator("section").filter({ has: page.getByRole("heading", { name: "Soup of the day" }) });
   await soup.getByLabel("New soup").fill("Minestrone");
   await soup.getByRole("button", { name: "Set", exact: true }).click();
-  await expect(soup.getByRole("button", { name: "Add a photo of Minestrone" })).toBeVisible();
+  await expect(soup).toContainText("Tonight: Minestrone");
   await expect(page.getByRole("status").filter({ hasText: "Set tonight's soup" })).toBeVisible();
   await page.waitForTimeout(400); // the note has faded in
   await check();
   await soup.getByRole("button", { name: "Edit the list" }).click();
-  await expect(soup.getByRole("button", { name: "Add photo of Minestrone" })).toBeVisible();
+  await expect(soup.getByRole("button", { name: "Take Minestrone off the list" })).toBeVisible();
   await check();
   await soup.getByRole("button", { name: "Done", exact: true }).click();
   await nav("Catering").click();
@@ -58,6 +58,13 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: /Reservations/ }).click();
   await expect(page.getByRole("button", { name: "Add reservation" })).toBeVisible();
   await check();
+  // A phone booking the kitchen adds: new to the owners (their reservation log, below)
+  const pass = await page.evaluate(() => JSON.parse(localStorage.getItem("perfetto-kitchen-pass") || "{}").token as string);
+  const added = await fetch(WORKER + "/kitchen/reservations", {
+    method: "POST", headers: { Authorization: "Bearer " + pass, Origin: "http://localhost:8788", "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "add", date: "2026-12-02", time: "18:00", party: 4, name: "Rossi", phone: "661-555-0110", notes: "Birthday" }),
+  });
+  expect(added.status).toBe(200);
   await nav("Timesheet").click();
   await expect(page.getByText("Nobody is on the timesheet yet")).toBeVisible();
   await check();
@@ -74,9 +81,14 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
     await page.waitForTimeout(300);
     await check();
   }
-  // Reservations, with the owners' settings
+  // Reservations, with the owners' settings, and the kitchen's booking new in the reservation log
   await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: /Reservations/ }).click();
   await expect(page.getByRole("switch", { name: /Guests can book/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New reservations (1)" })).toBeVisible();
+  await check();
+  await page.getByRole("button", { name: "Got it (R-1001, Rossi)" }).click();
+  await expect(page.getByRole("heading", { name: "Reservation log" })).toBeVisible();
+  await page.waitForTimeout(400); // the note has faded in
   await check();
   // Employees: adding one (with an hourly rate); then, locked, the kitchen's Timesheet tab, its
   // keypad, a clock-in and My hours; then unlocked again, the hours and pay

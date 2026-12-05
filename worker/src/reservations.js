@@ -13,6 +13,9 @@
  * on the morning of (bookings made that day don't need one).
  * The kitchen app can add a reservation (a phone call) and change or cancel one. Past
  * the limits it asks first, and a booking added anyway is flagged with how far over it went.
+ * The owners' view keeps a reservation log: each reservation that comes in (booked or cancelled
+ * online, or added by the kitchen staff) is new to them, with a badge on the tab and a note on
+ * the screen, until an owner taps Got it (or changes, confirms or declines it).
  *
  *   GET  /reservations/times?date&party  -> { on, dates, date, party, times, maxOnline, ... }
  *   POST /reservations         { date, time, party, name, phone, email, notes, specials }
@@ -20,7 +23,7 @@
  *   POST /reservations/cancel  { r, t }  -> the guest cancels it
  *   GET  /kitchen/reservations?date      -> a night's reservations, its timeline, the next two weeks
  *   POST /kitchen/reservations { action, ... } -> add, edit, status, confirm, decline;
- *                                           settings and night (the owners)
+ *                                           settings, night and seen (the owners)
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, hoursOn, tehachapiNow, timeLabel, toHHMM, toMinutes } from "../../site/src/lib/pickup.js";
@@ -77,12 +80,12 @@ export async function getReservation(env, id) {
 async function insertReservation(env, r) {
   const d = await database(env);
   const res = await d.prepare(
-    "INSERT INTO reservations (date, time, party, tables, minutes, name, phone, email, notes, status, source, over, token, created_at, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
-  ).bind(r.date, r.time, r.party, r.tables, r.minutes, r.name, r.phone, r.email, r.notes, r.status, r.source, r.over || "", r.token, r.created_at, r.created_by || "").run();
+    "INSERT INTO reservations (date, time, party, tables, minutes, name, phone, email, notes, status, source, over, token, created_at, created_by, seen_at, seen_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+  ).bind(r.date, r.time, r.party, r.tables, r.minutes, r.name, r.phone, r.email, r.notes, r.status, r.source, r.over || "", r.token, r.created_at, r.created_by || "", r.seen_at || null, r.seen_by || "").run();
   return getReservation(env, Number(res.meta.last_row_id));
 }
 
-const FIELDS = new Set(["date", "time", "party", "tables", "minutes", "name", "phone", "email", "notes", "status", "over", "status_at", "status_by", "reminded_at", "emailed", "confirmation_sent"]);
+const FIELDS = new Set(["date", "time", "party", "tables", "minutes", "name", "phone", "email", "notes", "status", "over", "status_at", "status_by", "reminded_at", "emailed", "confirmation_sent", "seen_at", "seen_by"]);
 
 async function setFields(env, id, fields) {
   const keys = Object.keys(fields).filter((k) => FIELDS.has(k));
@@ -351,7 +354,8 @@ async function cancelOnline(request, env, origin, ctx, now) {
   if (!r) return respond(404, { error: "We couldn't find that reservation. Please call us." }, origin);
   if (r.status === "cancelled") return respond(200, { ok: true, ...forGuest(r, now) }, origin);
   if (!canCancel(r, now)) return respond(400, { error: `This reservation can't be cancelled online anymore. Please call us at ${DATA.info.phone}.` }, origin);
-  await setFields(env, r.id, { status: "cancelled", status_at: now.toISOString(), status_by: "guest" });
+  // New to the owners again: it shows in their reservation log as cancelled online
+  await setFields(env, r.id, { status: "cancelled", status_at: now.toISOString(), status_by: "guest", seen_at: null, seen_by: "" });
   const done = { ...r, status: "cancelled" };
   await addLog(env, "Website", `${r.name} cancelled reservation ${number(r)} (${at(r)}, ${guests(r.party)}) online`);
   const pushed = notify(env, { title: `Cancelled: reservation ${number(r)}`, body: `${at(r)} · ${guests(r.party)} · ${r.name}`, tag: number(r), url: "#reservations" });
@@ -391,13 +395,58 @@ function forApp(r, role) {
   return out;
 }
 
-/** The Reservations tab's summary in the app's state: is it on, tonight's count, requests waiting */
-export async function reservationSummary(env, settingsRaw, today) {
+/**
+ * The Reservations tab's summary in the app's state: is it on, tonight's count, requests waiting.
+ * For the owners, also the reservations new to them (newest first, for the note on the screen),
+ * how many, and the tab's badge: new ones and requests waiting, each counted once.
+ */
+export async function reservationSummary(env, settingsRaw, today, role) {
   const settings = reservationSettings(settingsRaw);
   const d = await database(env);
   const tonight = await d.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(party), 0) AS g FROM reservations WHERE date = ?1 AND status IN ('booked', 'seated')").bind(today).first();
   const asks = await d.prepare("SELECT COUNT(*) AS n FROM reservations WHERE date >= ?1 AND status = 'requested'").bind(today).first();
-  return { on: settings.on, tonight: Number(tonight?.n || 0), guests: Number(tonight?.g || 0), requests: Number(asks?.n || 0) };
+  const out = { on: settings.on, tonight: Number(tonight?.n || 0), guests: Number(tonight?.g || 0), requests: Number(asks?.n || 0) };
+  if (role !== "owner") return out;
+  const { results } = await d.prepare(`SELECT * FROM reservations WHERE seen_at IS NULL ORDER BY ${CAME_AT} DESC, id DESC LIMIT 20`).all();
+  const counts = await d.prepare(
+    "SELECT SUM(CASE WHEN seen_at IS NULL THEN 1 ELSE 0 END) AS fresh, COUNT(*) AS badge FROM reservations WHERE seen_at IS NULL OR (status = 'requested' AND date >= ?1)"
+  ).bind(today).first();
+  return { ...out, unseen: results.map((r) => news(row(r))), unseenCount: Number(counts?.fresh || 0), badge: Number(counts?.badge || 0) };
+}
+
+/* ---------- the owners' reservation log ---------- */
+
+// The log shows the last two weeks (a new one stays until an owner taps Got it, however old)
+const LOG_DAYS = 14;
+const LOG_MAX = 40;
+// When it came in: a guest's cancellation online comes in when they cancel
+const CAME_AT = "(CASE WHEN status = 'cancelled' AND status_by = 'guest' THEN status_at ELSE created_at END)";
+
+/** How a reservation came in: booked online (or a big party's request), added in the app (by whom), or cancelled online */
+function came(r) {
+  if (r.status === "cancelled" && r.status_by === "guest") return { kind: "cancelled", at: r.status_at || r.created_at, by: "" };
+  return r.source === "online" ? { kind: "online", at: r.created_at, by: "" } : { kind: "added", at: r.created_at, by: r.created_by || "" };
+}
+
+/** A reservation new to the owners, with the words for the note on the screen */
+function news(r) {
+  const c = came(r);
+  const what = `${r.name}, ${guests(r.party)}, ${at(r)}`;
+  const text = c.kind === "cancelled" ? `Cancelled online: reservation ${number(r)} (${what})`
+    : c.kind === "added" ? `${c.by || "The kitchen"} added reservation ${number(r)}: ${what}`
+    : r.status === "requested" ? `Reservation request ${number(r)}: party of ${r.party}, ${at(r)} (${r.name})`
+    : `New reservation ${number(r)}: ${what}`;
+  return { id: r.id, number: number(r), kind: c.kind, at: c.at, text };
+}
+
+/** The log: the new ones first, then the last two weeks', each as it came in (newest first) */
+async function reservationLog(env, now) {
+  const d = await database(env);
+  const since = new Date(now.getTime() - LOG_DAYS * 864e5).toISOString();
+  const { results } = await d.prepare(
+    `SELECT * FROM reservations WHERE seen_at IS NULL OR ${CAME_AT} >= ?1 ORDER BY (seen_at IS NULL) DESC, ${CAME_AT} DESC, id DESC LIMIT ?2`
+  ).bind(since, LOG_MAX).all();
+  return results.map((r) => ({ ...forApp(row(r), "owner"), came: came(r) }));
 }
 
 /** A night in the Reservations tab: its reservations, tables held through the evening, the next two weeks */
@@ -451,6 +500,8 @@ export async function reservationsScreen(env, role, date, now) {
     requests: asks.map((r) => forApp(row(r), role)),
     rules: [1, 2, 3, 4, 5, 6, 7, 8].map((p) => ({ party: p, ...seating(p), text: minutesText(seating(p).minutes) })),
     canOnline: !!(env.RESEND_API_KEY && fromFor(env)),
+    // The owners' reservation log
+    log: role === "owner" ? await reservationLog(env, now) : undefined,
   };
 }
 
@@ -511,6 +562,8 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
   const log = async (text) => { await addLog(env, who, text); return text; };
   const owner = role === "owner";
   const find = async () => (await getReservation(env, Math.floor(Number(a.id)))) || refuse("That reservation wasn't found.");
+  // An owner who adds, changes, confirms or declines one has seen it (the reservation log)
+  const seen = (r) => (owner && !r?.seen_at ? { seen_at: now.toISOString(), seen_by: who } : {});
 
   switch (a.action) {
     case "add": {
@@ -519,7 +572,7 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       const over = await checkLimits(env, settings, det, null, a.override === true);
       const { tables, minutes } = seating(det.party);
       const r = await insertReservation(env, {
-        ...det, tables, minutes, status: "booked", source: "phone", over, token: randomKey(), created_at: now.toISOString(), created_by: who,
+        ...det, tables, minutes, status: "booked", source: "phone", over, token: randomKey(), created_at: now.toISOString(), created_by: who, ...seen(null),
       });
       let sent = false;
       if (r.email && a.confirm !== false) {
@@ -536,7 +589,7 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       if (moved && !hoursOn(det.date, schedule, live)) refuse(`We're closed on ${shortDate(det.date)} (the Hours tab). Pick another day.`);
       // Moved, a booking that holds tables is checked again where it's going (a request isn't, until it's confirmed)
       const over = moved && holding(r) ? await checkLimits(env, settings, det, r.id, a.override === true) : r.over;
-      await setFields(env, r.id, { ...det, tables, minutes, over, reminded_at: moved ? null : r.reminded_at });
+      await setFields(env, r.id, { ...det, tables, minutes, over, reminded_at: moved ? null : r.reminded_at, ...seen(r) });
       const next = { ...r, ...det, tables, minutes };
       let sent = false;
       if (moved && next.email && a.confirm === true && holding(r)) sent = await toGuest(env, next, "booked");
@@ -553,7 +606,7 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       // Back from cancelled or no-show: it holds tables again, so it's checked again
       let over = r.over;
       if (HOLDING.includes(status) && !holding(r)) over = await checkLimits(env, settings, r, r.id, a.override === true);
-      await setFields(env, r.id, { status, over, status_at: now.toISOString(), status_by: who });
+      await setFields(env, r.id, { status, over, status_at: now.toISOString(), status_by: who, ...seen(r) });
       let sent = false;
       if (status === "cancelled" && a.tell === true && r.email) sent = await toGuest(env, { ...r, status }, "cancelled");
       return log(`Marked reservation ${number(r)} (${r.name}, ${at(r)}) ${STATUS_WORDS[status]}${sent ? " and emailed them" : ""}`);
@@ -562,7 +615,7 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       const r = await find();
       if (r.status !== "requested") refuse("That request was already answered.");
       const over = await checkLimits(env, settings, r, r.id, a.override === true);
-      await setFields(env, r.id, { status: "booked", over, status_at: now.toISOString(), status_by: who });
+      await setFields(env, r.id, { status: "booked", over, status_at: now.toISOString(), status_by: who, ...seen(r) });
       const sent = r.email ? await toGuest(env, { ...r, status: "booked" }, "confirmed") : false;
       return log(`Confirmed ${r.name}'s request for ${guests(r.party)} (${number(r)}, ${at(r)})${over ? ` (over the limit: ${over})` : ""}${sent ? " and emailed them" : r.email ? ". The email didn't go out: call them" : ". No email: call them"}`);
     }
@@ -570,7 +623,7 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       const r = await find();
       if (r.status !== "requested") refuse("That request was already answered.");
       const note = clean(a.note, 500);
-      await setFields(env, r.id, { status: "declined", status_at: now.toISOString(), status_by: who });
+      await setFields(env, r.id, { status: "declined", status_at: now.toISOString(), status_by: who, ...seen(r) });
       const sent = r.email ? await toGuest(env, { ...r, status: "declined" }, "declined", note) : false;
       return log(`Declined ${r.name}'s request for ${guests(r.party)} (${number(r)}, ${at(r)})${sent ? " and emailed them" : ". Call them to let them know"}`);
     }
@@ -607,6 +660,18 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       nights[date] = n;
       await setSetting(env, "reservations", { ...raw, nights });
       return log(`Set ${shortDate(date)} to ${tablesWord(n)} for reservations${n === 0 ? " (no more bookings that night)" : ""}`);
+    }
+    case "seen": {
+      // The owners' reservation log: Got it, for one or for the new ones shown (not kept in the change log)
+      if (!owner) refuse("Only the owners keep the reservation log.");
+      const ids = [...new Set((Array.isArray(a.ids) ? a.ids : [a.id]).map((x) => Math.floor(Number(x))))].filter((x) => x > 0).slice(0, 100);
+      if (!ids.length) refuse("Choose a reservation.");
+      const d = await database(env);
+      const list = JSON.stringify(ids);
+      const { results } = await d.prepare("SELECT id, name FROM reservations WHERE seen_at IS NULL AND id IN (SELECT value FROM json_each(?1))").bind(list).all();
+      if (!results.length) return "Already marked as seen";
+      await d.prepare("UPDATE reservations SET seen_at = ?2, seen_by = ?3 WHERE seen_at IS NULL AND id IN (SELECT value FROM json_each(?1))").bind(list, now.toISOString(), who).run();
+      return results.length === 1 ? `Marked reservation ${number(results[0])} (${results[0].name}) as seen` : `Marked ${results.length} reservations as seen`;
     }
     default:
       return refuse("Unknown change.");

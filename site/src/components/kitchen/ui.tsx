@@ -6,9 +6,11 @@ import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 
-export function Card({ title, hint, children, className, action }: { title?: string; hint?: ReactNode; children: ReactNode; className?: string; action?: ReactNode }) {
+/** A white card; media: a picture across its top, edge to edge, above the title */
+export function Card({ title, hint, children, className, action, media }: { title?: string; hint?: ReactNode; children: ReactNode; className?: string; action?: ReactNode; media?: ReactNode }) {
   return (
     <section className={cn("rounded-xl bg-white p-5 shadow-[0_1px_0_rgb(28_22_18/.06),0_14px_30px_-24px_rgb(28_22_18/.5)]", className)}>
+      {media && <div className="-mx-5 -mt-5 mb-4 overflow-hidden rounded-t-xl">{media}</div>}
       {(title || action) && (
         <div className="mb-3 flex items-start justify-between gap-4">
           {title && <h2 className="m-0 font-sans text-[1.06rem] leading-snug font-semibold tracking-normal text-ink">{title}</h2>}

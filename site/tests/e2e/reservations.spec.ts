@@ -3,7 +3,7 @@
  * /reserve and can cancel with the link in their email. The kitchen app adds phone bookings,
  * asks before going over the tables limit, and flags one added anyway.
  */
-import { test, expect, resetEmails, sentEmails, setNow } from "./helpers";
+import { test, expect, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const STAFF = "246810";
@@ -64,6 +64,68 @@ test("the owners turn reservations on; a guest books a table, then cancels it", 
   await page.getByRole("button", { name: "Yes, cancel it" }).click();
   await expect(page.getByRole("heading", { name: "This reservation is cancelled" })).toBeVisible();
   expect((await sentEmails()).some((m) => /^Cancelled: reservation R-1001/.test(m.subject))).toBe(true);
+});
+
+test("new reservations: the owners get a note and a number on the tab, see it in the log, and tap Got it; a cancellation online comes in too", async ({ page }) => {
+  await resetEmails();
+  await setNow(page); // Tuesday 3 PM
+  await signIn(page);
+  await reservationsTab(page).click();
+  await page.getByRole("switch", { name: /Guests can book on the website/ }).click();
+  await saved(page, "Turned on online reservations");
+  // Nothing has come in: the log is at the side (below the night on a phone)
+  const log = page.locator("section").filter({ has: page.getByRole("heading", { name: "Reservation log" }) });
+  await expect(log).toContainText("None in the last two weeks");
+  await expect(reservationsTab(page)).not.toHaveAccessibleName(/new/);
+
+  // A guest books on the website (as the Reserve page would)
+  const booked = await fetch(WORKER + "/reservations", {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" },
+    body: JSON.stringify({ date: "2026-12-08", time: "18:00", party: 4, name: "Alex Moreno", phone: "(661) 555-0110", email: "alex@example.com", notes: "Window table", website: "" }),
+  }).then((r) => r.json());
+  expect(booked.number).toBe("R-1001");
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "New reservation R-1001: Alex Moreno, 4 guests, Tue, Dec 8 at 6:00 PM" })).toBeVisible();
+  await expect(reservationsTab(page)).toHaveAccessibleName(/1 new/);
+  // The Orders tab (where the app opens) says so too: a tap goes to the Reservations tab
+  await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: /^Orders/ }).click();
+  await page.getByRole("button", { name: /^1 new reservation New reservation R-1001: Alex Moreno/ }).click();
+  // At the top of the tab, with when it came in
+  const fresh = page.locator("section").filter({ has: page.getByRole("heading", { name: "New reservations (1)" }) });
+  await expect(fresh).toContainText("Booked online");
+  await expect(fresh).toContainText("Today 3:00 PM");
+  await expect(fresh).toContainText("Tue, Dec 8 at 6:00 PM");
+  await expect(fresh).toContainText("Window table");
+  await expect(log).toHaveCount(0);
+
+  // Its night, then Got it
+  await fresh.getByRole("button", { name: /^See the night/ }).click();
+  await expect(page.getByRole("heading", { name: "Tuesday, December 8", exact: true })).toBeVisible();
+  await expect(page.locator("section").filter({ has: page.getByRole("heading", { name: "The book" }) })).toContainText("Alex Moreno · 4 guests");
+  await fresh.getByRole("button", { name: "Got it (R-1001, Alex Moreno)" }).click();
+  await saved(page, "Marked reservation R-1001 (Alex Moreno) as seen");
+  await expect(fresh).toHaveCount(0);
+  await expect(reservationsTab(page)).not.toHaveAccessibleName(/new/);
+  await expect(log).toContainText("Alex Moreno · 4 guests · Tue, Dec 8 at 6:00 PM");
+  await expect(log).toContainText("Booked online Today 3:00 PM · R-1001 · seen by Mom");
+
+  // The guest cancels with the link in their email: it comes in again
+  const t = new URLSearchParams(booked.manage.split("?")[1]).get("t");
+  const cancelled = await fetch(WORKER + "/reservations/cancel", {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" }, body: JSON.stringify({ r: 1, t }),
+  });
+  expect(cancelled.status).toBe(200);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Cancelled online: reservation R-1001 (Alex Moreno, 4 guests, Tue, Dec 8 at 6:00 PM)" })).toBeVisible();
+  await expect(reservationsTab(page)).toHaveAccessibleName(/1 new/);
+  await expect(fresh).toContainText("Cancelled online");
+  await expect(fresh.getByRole("button", { name: /^See the night/ })).toBeVisible();
+  await fresh.getByRole("button", { name: "Got it (R-1001, Alex Moreno)" }).click();
+  await saved(page, "Marked reservation R-1001 (Alex Moreno) as seen");
+  await expect(log).toContainText("Cancelled online Today 3:00 PM · R-1001 · seen by Mom");
+  await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: /^Orders/ }).click();
+  await expect(page.getByText("Taking online orders")).toBeVisible();
+  await expect(page.getByRole("button", { name: /new reservation/ })).toHaveCount(0);
 });
 
 test("the kitchen adds phone bookings, asks before going over the limit, and flags one added anyway", async ({ page }) => {
