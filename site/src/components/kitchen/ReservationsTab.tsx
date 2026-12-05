@@ -168,16 +168,17 @@ function DayPicker({ date, today, week, onPick }: { date: string; today: string;
           return (
             <button
               key={d.date} type="button" aria-pressed={on} onClick={() => onPick(d.date)}
-              aria-label={`${longDate(d.date)}: ${d.closed ? "closed" : `${d.parties} reservations`}${d.requests ? `, ${d.requests} requests` : ""}`}
               className={cn(
                 "relative flex min-w-[3.6rem] shrink-0 cursor-pointer flex-col items-center rounded-xl border border-ink/12 bg-white px-2 py-1.5 leading-tight text-ink",
-                on && "border-ink bg-ink text-cream", d.closed && !on && "opacity-45"
+                on && "border-ink bg-ink text-cream", d.closed && !on && "border-dashed border-ink/25 bg-transparent text-ink-soft"
               )}
             >
+              {/* Read out as "Wednesday, December 2: Wed 2 3 res, 1 request" (the visible text stays in the name) */}
+              <span className="sr-only">{longDate(d.date)}: </span>
               <span className={cn("text-[0.68rem] font-semibold tracking-[0.1em] uppercase", on ? "text-cream/70" : "text-ink-soft")}>{d.date === today ? "Today" : p.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}</span>
               <span className="text-[1.05rem] font-semibold tabular-nums">{p.getUTCDate()}</span>
               <span className={cn("text-[0.7rem] tabular-nums", on ? "text-cream/80" : "text-ink-soft")}>{d.closed ? "closed" : d.parties ? `${d.parties} res` : "·"}</span>
-              {d.requests > 0 && <span aria-hidden="true" className="absolute top-1 right-1 size-2 rounded-full bg-tomato" />}
+              {d.requests > 0 && <><span className="sr-only">, {d.requests === 1 ? "1 request" : `${d.requests} requests`}</span><span aria-hidden="true" className="absolute top-1 right-1 size-2 rounded-full bg-tomato" /></>}
             </button>
           );
         })}
@@ -256,7 +257,8 @@ function Timeline({ s, today }: { s: ReservationsScreen; today: string }) {
 
   return (
     <Card title="Tables through the evening" hint={<>Each bar is a party holding its tables for its seated time. The strip on top counts the tables in use; the dashed line is the limit ({tablesWord(s.limit)}).</>}>
-      <div className="-mx-1 overflow-x-auto px-1 pb-1">
+      {/* Scrolls sideways on a phone, so it can take focus for the arrow keys */}
+      <div className="-mx-1 overflow-x-auto rounded-md px-1 pb-1 focus-visible:outline-2 focus-visible:outline-gold-ink" tabIndex={0} role="group" aria-label="Timeline">
         <div className="relative min-w-[560px]">
           {/* Tables in use, every 15 minutes */}
           <div className="relative" style={{ height: H + 18 }} aria-label="Tables in use" role="img">

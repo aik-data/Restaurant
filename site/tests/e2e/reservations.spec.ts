@@ -41,7 +41,7 @@ test("the owners turn reservations on; a guest books a table, then cancels it", 
   const desktop = info.project.name === "desktop" && !isMobile;
   if (desktop) await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Reserve" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Wednesday, December 2" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("button", { name: "Tuesday, December 1" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Tuesday, December 1", exact: true })).toHaveCount(0);
   await page.getByRole("group", { name: "Party size" }).getByRole("button", { name: "4", exact: true }).click();
   await page.getByRole("group", { name: "Time" }).getByRole("button", { name: "6:00 PM" }).click();
   await page.locator("#r-name").fill("Ana Rossi");
@@ -96,7 +96,7 @@ test("the kitchen adds phone bookings, asks before going over the limit, and fla
   await expect(over).toContainText("it needs 6 tables from 7:00 PM to 8:00 PM, and the limit that night is 4");
   await over.getByRole("button", { name: "Add anyway" }).click();
   await saved(page, /over the limit: 6 of 4 tables 7:00–8:00 PM/);
-  await expect(page.getByText("Over the limit: 6 of 4 tables 7:00–8:00 PM")).toBeVisible();
+  await expect(page.getByText("Over the limit: 6 of 4 tables 7:00–8:00 PM", { exact: true })).toBeVisible();
   await expect(page.getByText("1 reservation was added over the limit")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Tables through the evening" })).toBeVisible();
 
