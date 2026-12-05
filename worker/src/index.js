@@ -32,6 +32,7 @@
  *                                 "Perfetto Events <events@...>" on the catering sender's domain
  *   PICKUP_FROM_EMAIL    optional sender for pickup orders; unset, "Perfetto Pickup Orders <pickup@...>"
  *   PROMO_FROM_EMAIL     optional sender for promo emails and the email list; unset, "Perfetto <specials@...>"
+ *   RESERVATIONS_FROM_EMAIL optional sender for reservations; unset, "Perfetto Reservations <reservations@...>"
  *   EMAILS_PER_DAY       variable the email plan's daily limit (wrangler.toml); "0" once the plan has none
  *   SITE_URL             variable the website, for links in emails (wrangler.toml)
  *   ALLOWED_ORIGINS      variable websites allowed to send orders (set in wrangler.toml)
@@ -51,6 +52,7 @@ import { syncMenu } from "./menu.js";
 import { readAhead } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { handlePayLink } from "./paylinks.js";
+import { handleReservations, remindReservations } from "./reservations.js";
 
 const MAX_BODY = 20000;
 // Catering and event requests from one connection in an hour (each sends two emails)
@@ -425,9 +427,12 @@ async function handleRequest(request, env, origin, ctx) {
  *   GET  /status     what the kitchen app controls, for the website, the menu's Clover prices included (live.js, menu.js)
  *   POST /pickup/promo, /list/join, /list/confirm, /list/unsubscribe
  *                    promo codes at checkout and the email list (promos.js)
+ *   GET  /reservations/times, POST /reservations, GET /reservations/manage, POST /reservations/cancel
+ *                    the Reserve page and the guest's own link to see or cancel (reservations.js)
  *   /kitchen/...     the Perfetto Kitchen app (kitchen.js)
  * And every 15 minutes (wrangler.toml, [triggers]): promo emails that are due go out (promos.js),
- * orders nobody paid for give back their pickup times, and one job with Clover: the menu at the
+ * orders nobody paid for give back their pickup times, the morning reminder to tonight's
+ * reservations (from 10 a.m.), and one job with Clover: the menu at the
  * top of the hour (menu.js), older in-store sales the other quarter hours (sales.js). At 10 p.m.
  * the owners get the day's sales instead (nightly.js).
  */
@@ -462,6 +467,8 @@ export default {
     if (!origin) return respond(403, { error: "Not allowed." }, "");
     const promos = await handlePromos(request, env, origin, path);
     if (promos) return promos;
+    const reserve = await handleReservations(request, env, origin, path, ctx);
+    if (reserve) return reserve;
     if (path === "/pickup") {
       if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
       return handlePickup(request, env, origin, ctx);
@@ -478,10 +485,11 @@ export default {
   },
 
   // Every 15 minutes: promo emails that are due (thank-you offers, scheduled promo emails),
-  // and unpaid checkouts that ran out
+  // unpaid checkouts that ran out, and the morning reminders to tonight's reservations
   async scheduled(event, env, ctx) {
     ctx.waitUntil(sendPromoEmails(env).catch((err) => console.error("Promo emails failed:", err.message)));
     ctx.waitUntil(expireCheckouts(env).catch((err) => console.error("Expiring unpaid checkouts failed:", err.message)));
+    ctx.waitUntil(remindReservations(env, nowFor(env)).catch((err) => console.error("Reservation reminders failed:", err.message)));
     ctx.waitUntil(scheduledClover(event, env));
   },
 };

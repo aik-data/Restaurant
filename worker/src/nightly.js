@@ -4,7 +4,7 @@
  * At 10 p.m. in Tehachapi (the first run of the Worker's 15-minute schedule
  * after it), the day's sales go to the restaurant's inbox (CATERING_TO_EMAIL):
  * in store, online and catering payment links (sales.js), next to the same day last week, how it was
- * paid, what sold most, the busiest hour, and anything that needs a look:
+ * paid, what sold most, the busiest hour, tomorrow's reservations, and anything that needs a look:
  * paid online orders that didn't print, refunds that didn't go through, order
  * emails that didn't arrive.
  * Sent once a day ("nightlySent" setting); skipped on a day with no sales
@@ -14,6 +14,7 @@
 import { tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
 import { salesReport } from "./sales.js";
 import { getSettings, ordersOn, setSetting } from "./store.js";
+import { tomorrowReservations } from "./reservations.js";
 import { escapeHtml, layout, money, sendEmail, senderFor } from "./shared.js";
 
 export const NIGHTLY_AT = 22 * 60; // 10 p.m.
@@ -48,7 +49,7 @@ export function needsALook(orders) {
 }
 
 /** The email: { subject, html, text } */
-export function nightlyMessage(env, r, issues) {
+export function nightlyMessage(env, r, issues, tomorrow = null) {
   const n = r.now, b = r.before;
   const vs = shortDate(r.compare.from);
   const busiest = [...r.hours].sort((x, y) => y.store + y.online - (x.store + x.online))[0];
@@ -69,6 +70,10 @@ export function nightlyMessage(env, r, issues) {
     ...(r.error ? [`In-store sales are missing: ${r.error}`] : []),
     ...(!r.clover ? ["In-store sales aren't included until the Clover keys are saved."] : []),
   ];
+  // Tomorrow's reservations, and big-party requests still waiting for an answer
+  const booked = tomorrow && (tomorrow.parties || tomorrow.requests)
+    ? [tomorrow.parties ? `${plural(tomorrow.parties, "reservation")}, ${plural(tomorrow.guests, "guest")}` : "", tomorrow.requests ? `${plural(tomorrow.requests, "request")} to answer` : ""].filter(Boolean).join(" · ")
+    : "";
   const subject = `${longDate(r.from)}: ${money(n.sales)} in sales`;
   const table = `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:15px;margin:0 0 20px;">` +
     rows.map(([k, v], i) => `<tr><td style="padding:4px 16px 4px 0;color:#6b5e57;white-space:nowrap;">${escapeHtml(k)}</td><td style="padding:4px 0;${i === 0 ? "font-weight:bold;" : ""}">${escapeHtml(v)}</td></tr>`).join("") + `</table>`;
@@ -78,6 +83,7 @@ export function nightlyMessage(env, r, issues) {
     paid.length ? para("How it was paid:", paid.join(" · ")) : "",
     dishes.length ? para("Most ordered:", dishes.join(" · ")) : "",
     busiest ? para("Busiest hour:", `${hourText(busiest.hour)} (${cents(busiest.store + busiest.online)})`) : "",
+    booked ? para("Tomorrow:", booked) : "",
     issues.length ? `<p style="margin:20px 0 6px;"><strong>Needs a look</strong></p><ul style="margin:0 0 16px;padding-left:20px;">${issues.map((x) => `<li style="margin:0 0 4px;">${escapeHtml(x)}</li>`).join("")}</ul>` : "",
     notes.map((x) => `<p style="margin:0 0 12px;color:#6b5e57;">${escapeHtml(x)}</p>`).join(""),
     `<p style="margin:16px 0 0;">More in the kitchen app's Sales tab: <a href="${escapeHtml(site(env))}/kitchen#history" style="color:#7a1f1f;">${escapeHtml(site(env).replace(/^https?:\/\//, ""))}/kitchen</a></p>`,
@@ -89,6 +95,7 @@ export function nightlyMessage(env, r, issues) {
     ...(paid.length ? [`How it was paid: ${paid.join(", ")}`] : []),
     ...(dishes.length ? [`Most ordered: ${dishes.join(", ")}`] : []),
     ...(busiest ? [`Busiest hour: ${hourText(busiest.hour)} (${cents(busiest.store + busiest.online)})`] : []),
+    ...(booked ? [`Tomorrow: ${booked}`] : []),
     ...(issues.length ? ["", "Needs a look:", ...issues.map((x) => `- ${x}`)] : []),
     ...(notes.length ? ["", ...notes] : []),
     "", `More in the kitchen app: ${site(env)}/kitchen#history`,
@@ -115,7 +122,9 @@ export async function nightlyEmail(env, at, { now: rightAway = false } = {}) {
     await setSetting(env, "nightlySent", { date: t.date, skipped: "no sales" });
     return { sent: false, reason: "no sales" };
   }
-  const m = nightlyMessage(env, report, issues);
+  let tomorrow = null;
+  try { tomorrow = await tomorrowReservations(env, t.date); } catch (err) { console.error("Couldn't count tomorrow's reservations:", err.message); }
+  const m = nightlyMessage(env, report, issues, tomorrow);
   await sendEmail(env.RESEND_API_KEY, { from: senderFor(env, "kitchen"), to: [env.CATERING_TO_EMAIL], subject: m.subject, html: m.html, text: m.text });
   if (!rightAway) await setSetting(env, "nightlySent", { date: t.date, at: at.toISOString() });
   return { sent: true, reason: "" };

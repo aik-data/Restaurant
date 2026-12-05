@@ -55,8 +55,8 @@ export function layout(title, inner) {
 /**
  * Who an email is from, by what it's about, so each stands out in the inbox:
  * catering is CATERING_FROM_EMAIL; private events, pickup orders and promo
- * emails (offers, the email list) have their own (EVENTS_FROM_EMAIL,
- * PICKUP_FROM_EMAIL, PROMO_FROM_EMAIL), or else the same domain as the
+ * emails (offers, the email list) and reservations have their own (EVENTS_FROM_EMAIL,
+ * PICKUP_FROM_EMAIL, PROMO_FROM_EMAIL, RESERVATIONS_FROM_EMAIL), or else the same domain as the
  * catering sender with their own name (the owners' nightly sales email is
  * "Perfetto Kitchen"):
  *   "Perfetto Catering <catering@perfettotehachapi.com>"
@@ -67,11 +67,14 @@ export function layout(title, inner) {
 export function senderFor(env, kind) {
   const base = env.CATERING_FROM_EMAIL || "";
   if (kind === "catering") return base;
-  const own = { event: env.EVENTS_FROM_EMAIL, pickup: env.PICKUP_FROM_EMAIL, promo: env.PROMO_FROM_EMAIL }[kind];
+  const own = { event: env.EVENTS_FROM_EMAIL, pickup: env.PICKUP_FROM_EMAIL, promo: env.PROMO_FROM_EMAIL, reservation: env.RESERVATIONS_FROM_EMAIL }[kind];
   if (own) return own;
   const domain = (/@([^\s>]+)>?\s*$/.exec(base) || [])[1];
   if (!domain) return base;
-  return { event: `Perfetto Events <events@${domain}>`, promo: `Perfetto <specials@${domain}>`, kitchen: `Perfetto Kitchen <kitchen@${domain}>` }[kind] || `Perfetto Pickup Orders <pickup@${domain}>`;
+  return {
+    event: `Perfetto Events <events@${domain}>`, promo: `Perfetto <specials@${domain}>`, kitchen: `Perfetto Kitchen <kitchen@${domain}>`,
+    reservation: `Perfetto Reservations <reservations@${domain}>`,
+  }[kind] || `Perfetto Pickup Orders <pickup@${domain}>`;
 }
 
 export async function sendEmail(apiKey, message) {

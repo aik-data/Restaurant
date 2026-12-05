@@ -77,6 +77,13 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS pay_links (id TEXT PRIMARY KEY, request_id INTEGER NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', payment_id TEXT, clover_order_id TEXT, paid REAL, paid_at TEXT, paid_date TEXT, emailed_at TEXT)",
   "CREATE INDEX IF NOT EXISTS pay_links_by_request ON pay_links (request_id)",
   "CREATE TABLE IF NOT EXISTS pay_link_sessions (session_id TEXT PRIMARY KEY, link_id TEXT NOT NULL, href TEXT NOT NULL, created_at TEXT NOT NULL)",
+  // Reservations (reservations.js). status: 'booked' | 'requested' (a big party asking, until it's
+  // confirmed) | 'seated' | 'noshow' | 'cancelled' | 'declined'; source: 'online' | 'phone' (added in
+  // the kitchen app); tables and minutes: what the party holds (lib/reservations.js seating); over:
+  // how it went past the limits when the kitchen app added it anyway ('' if it didn't); token: the
+  // guest's link to see or cancel it
+  "CREATE TABLE IF NOT EXISTS reservations (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, time TEXT NOT NULL, party INTEGER NOT NULL, tables INTEGER NOT NULL, minutes INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'booked', source TEXT NOT NULL DEFAULT 'online', over TEXT NOT NULL DEFAULT '', token TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '', status_at TEXT, status_by TEXT NOT NULL DEFAULT '', reminded_at TEXT, emailed INTEGER, confirmation_sent INTEGER)",
+  "CREATE INDEX IF NOT EXISTS reservations_by_date ON reservations (date, time)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there

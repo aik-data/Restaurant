@@ -16,6 +16,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { tehachapiNow } from "../../site/src/lib/pickup.js";
+import { reservationSettings } from "../../site/src/lib/reservations.js";
 import { menuOverlay } from "./menu.js";
 import { cloverItem, getSettings, slotCounts } from "./store.js";
 
@@ -80,6 +81,8 @@ export async function liveStatus(env, now = new Date()) {
     slotLimit: s.slotLimit || 0,
     counts: await slotCounts(env, today, now),
     pickupMode: env.PICKUP_MODE === "live" ? "live" : "test",
+    // Online reservations are on (the owners turn them on in the kitchen app; reservations.js)
+    reservations: reservationSettings(s.reservations).on,
     // Clover's prices and the owners' menu changes, laid over menu-data.js by lib/menu-live.js (menu.js)
     menu: await menuOverlay(env, s),
   };

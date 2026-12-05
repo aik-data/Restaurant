@@ -30,6 +30,10 @@
  *   GET  /kitchen/customers?q&filter        -> customers and the email list (owner, promos.js)
  *   GET  /kitchen/customer?id               -> one customer's orders, codes and emails (owner)
  *   GET  /kitchen/promos?q                  -> the thank-you offer, promo emails and codes (owner)
+ *   GET  /kitchen/reservations?date         -> a night's reservations and tables held (reservations.js)
+ *   POST /kitchen/reservations { action, ... } -> add, edit, seat, cancel, confirm or decline one;
+ *                                              the settings and a night's tables (owner). Past the
+ *                                              limits: 409 { error, over } unless override: true
  *   GET  /kitchen/menu                      -> the website menu and its links to Clover (owner, menu.js)
  *   POST /kitchen/menu    { action, ... }   -> refresh from Clover, link, edit, add, hide... (owner)
  *   GET  /kitchen/push/key                  -> the key a phone needs to turn notifications on
@@ -50,6 +54,7 @@ import { customersData, customerData, promosData, promoAction, promoForCancelled
 import { addOnList, menuScreen, menuChange } from "./menu.js";
 import { salesReport } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
+import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
 
 const PASS_DAYS = 180;
 const UNLOCK_MINUTES = 60;
@@ -186,6 +191,8 @@ async function state(env, { who, role }) {
     soups: soupsFrom(settings, live.date),
     schedule: DATA.info.schedule,
     pickup: { leadMinutes: DATA.pickup.leadMinutes },
+    // Online reservations on or off, tonight's, and big-party requests waiting (the tab's badge)
+    reservations: await reservationSummary(env, settings.reservations, live.date),
   };
   if (role === "kitchen") {
     return { ...common, orders: orders.map(forKitchen), requests: cateringForKitchen(await listRequests(env), live.date), log: [] };
@@ -625,6 +632,26 @@ export async function handleKitchen(request, env, origin, path, ctx) {
     } catch (err) {
       if (err instanceof RangeError) return respond(400, { error: err.message }, origin);
       throw err;
+    }
+  }
+
+  // Reservations: both views (the kitchen answers the phone); the settings are the owners' (reservations.js)
+  if (path === "/kitchen/reservations") {
+    const now = nowFor(env);
+    if (request.method === "GET") return respond(200, await reservationsScreen(env, user.role, new URL(request.url).searchParams.get("date") || "", now), origin);
+    if (request.method === "POST") {
+      const body = await readJson(request, 4000);
+      if (!body || typeof body.action !== "string") return respond(400, { error: "Invalid request." }, origin);
+      let done;
+      try {
+        done = await reservationAction(env, user, body, refuse, now);
+      } catch (err) {
+        if (err instanceof OverLimit) return respond(409, { error: err.message, over: err.over }, origin);
+        if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+        throw err;
+      }
+      const date = isDate(String(body.show || "")) ? body.show : isDate(String(body.date || "")) ? body.date : "";
+      return respond(200, { ...(await reservationsScreen(env, user.role, date, now)), done }, origin);
     }
   }
 

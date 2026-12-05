@@ -139,13 +139,16 @@ const confirmLink = async (env, contactId) => `${siteUrl(env)}/email?a=confirm&c
 
 /* ---------- customers ---------- */
 
-/** Adds or updates the customer behind an order; optIn = they ticked "Email me Perfetto specials" */
-export async function saveCustomer(env, { name, email, phone }, optIn, now) {
+/**
+ * Adds or updates the customer behind an order (or a reservation: source 'reservation');
+ * optIn = they ticked "Email me Perfetto specials"
+ */
+export async function saveCustomer(env, { name, email, phone }, optIn, now, source = "order") {
   const d = await database(env);
   const e = email.trim().toLowerCase();
   const at = now.toISOString();
-  await d.prepare("INSERT INTO contacts (email, name, phone, created_at, source) VALUES (?1, ?2, ?3, ?4, 'order') ON CONFLICT(email) DO UPDATE SET name = excluded.name, phone = excluded.phone")
-    .bind(e, name, phone, at).run();
+  await d.prepare("INSERT INTO contacts (email, name, phone, created_at, source) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(email) DO UPDATE SET name = excluded.name, phone = CASE WHEN excluded.phone = '' THEN contacts.phone ELSE excluded.phone END")
+    .bind(e, name, phone, at, source).run();
   if (optIn) await d.prepare("UPDATE contacts SET list = 'subscribed', list_at = ?2 WHERE email = ?1 AND list != 'subscribed'").bind(e, at).run();
   return d.prepare("SELECT * FROM contacts WHERE email = ?1").bind(e).first();
 }
