@@ -1,21 +1,24 @@
 import { useState, type SyntheticEvent } from "react";
 import { IconArrowRight, IconLoader2, IconMailCheck } from "@tabler/icons-react";
 import { backendUrl } from "@/lib/endpoint";
+import { rememberJoined } from "@/lib/list-popup";
 import { cn } from "@/lib/utils";
 
 /**
  * "Join our email list": an email address (and a first name on the /join page).
  * The backend emails a link to confirm, so nobody can sign up someone else.
  * Without a backend (a preview copy of the site) it says so instead of sending.
+ * Variants: the footer's, the /join page's, and the home page pop-up's (ListPopup, dark like the footer).
+ * Signing up with any of them keeps the pop-up away in this browser.
  */
-export default function ListSignup({ variant = "footer" }: { variant?: "footer" | "page" }) {
+export default function ListSignup({ variant = "footer", onJoined }: { variant?: "footer" | "page" | "popup"; onJoined?: () => void }) {
   const page = variant === "page";
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [website, setWebsite] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "done">("idle");
   const [error, setError] = useState("");
-  const id = page ? "join" : "footer-join";
+  const id = page ? "join" : variant === "popup" ? "pop-join" : "footer-join";
 
   async function submit(e: SyntheticEvent) {
     e.preventDefault();
@@ -31,7 +34,7 @@ export default function ListSignup({ variant = "footer" }: { variant?: "footer" 
         body: JSON.stringify({ email: email.trim(), name: name.trim(), website }),
       });
       const body = await res.json().catch(() => ({}));
-      if (res.ok) { setState("done"); return; }
+      if (res.ok) { rememberJoined(); setState("done"); onJoined?.(); return; }
       setError(body.error || "We couldn't sign you up just now. Please try again later.");
     } catch {
       setError("We couldn't sign you up just now. Please try again later.");
@@ -52,7 +55,7 @@ export default function ListSignup({ variant = "footer" }: { variant?: "footer" 
     ? "h-12 w-full rounded-full border border-border bg-white px-5 text-[1rem] text-ink placeholder:text-ink-soft/60 focus:border-ink focus:outline-none"
     : "h-11 w-full min-w-0 rounded-full border border-cream/25 bg-cream/5 px-4 text-[0.95rem] text-cream placeholder:text-cream/45 focus:border-gold focus:outline-none";
   return (
-    <form onSubmit={submit} noValidate className={cn(page ? "grid gap-3" : "")} aria-label={page ? "Sign up for specials by email" : "Join our email list"}>
+    <form onSubmit={submit} noValidate className={cn(page ? "grid gap-3" : "")} aria-label={page ? "Sign up for specials by email" : variant === "popup" ? "Get coupons by email" : "Join our email list"}>
       {page && (
         <label className="grid gap-1.5 text-[0.85rem] font-semibold tracking-[0.1em] text-ink-soft uppercase" htmlFor={`${id}-name`}>
           First name <span className="sr-only">(optional)</span>

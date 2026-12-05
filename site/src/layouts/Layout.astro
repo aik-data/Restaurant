@@ -2,6 +2,7 @@
 import "@/styles/global.css";
 import Header from "@/components/site/Header";
 import Footer from "@/components/site/Footer.astro";
+import ListPopup from "@/components/site/ListPopup";
 import { D } from "@/lib/data";
 import { asset } from "@/lib/utils";
 import { pic, type Pic } from "@/lib/images";
@@ -183,6 +184,9 @@ const ld = {
       </nav>
     )}
 
+    {/* "Coupons by email": slides up once the visitor has looked around (ListPopup.tsx) */}
+    {home && <ListPopup client:idle />}
+
     <script>
       import "@/scripts/site";
     </script>
@@ -197,6 +201,12 @@ const ld = {
       }
       @media (max-width: 1060px) { html.has-total-bar #proto-banner { bottom: 84px; } }
       #proto-banner.is-dismissed { display: none; }
+      /* The email list pop-up (ListPopup.tsx): on phones it sits above the Call / Catering bar once
+         that's up, and the prototype notice steps aside while it's open */
+      @media (max-width: 900px) {
+        html.past-hero #list-pop { bottom: 84px; }
+        html.list-pop-open #proto-banner { display: none; }
+      }
       /* Pickup first or catering first (data-focus on <html>, set above) */
       html:not([data-focus="pickup"]) [data-focus-show="pickup"] { display: none !important; }
       html[data-focus="pickup"] [data-focus-show="catering"] { display: none !important; }

@@ -30,6 +30,7 @@ the site, and publishes nothing if one fails.
 | `e2e/order.spec.ts` | Catering order page: a full order from start to emailed, the saved draft, too-soon dates, boxed lunches capped at the guest count |
 | `e2e/events.spec.ts` | Private event inquiry: checks, emails, the saved draft |
 | `e2e/home.spec.ts` | Hero, pickup-or-catering buttons by time of day, dish band, menu, structured data, phone action bar and menu, packages, magnetic buttons |
+| `e2e/list-popup.spec.ts` | The home page's "Coupons by email" pop-up: waits until the visitor has looked around, signs them up (link to confirm), closed it stays away two weeks, joined for good, sits above the phone bar, home page only, accessibility. The other tests keep it away (`listPopup` in helpers.ts) |
 | `e2e/preview.spec.ts` | Password screen, intro, preview mode, reduced motion, 404 page, sitemap |
 | `e2e/a11y.spec.ts` | Accessibility (WCAG 2.2 AA) on every page |
 
