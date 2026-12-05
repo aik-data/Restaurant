@@ -94,7 +94,7 @@ export default function EmployeesTab({ token, say, onSignedOut, onChanged }: Pro
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start">
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
-        {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
+        {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato-ink">{err}</p>}
         {/* No one yet: start with the employees */}
         {!active.length && !former.length && people}
         <PeriodCard s={s} onPick={setPeriod} />
@@ -163,7 +163,7 @@ function PeriodCard({ s, onPick }: { s: EmployeesScreen; onPick: (p: string) => 
       )}
       <dl className="m-0 mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <Stat label="Hours" value={decimalHours(r.minutes)} sub={durationText(r.minutes)} />
-        <Stat label="People" value={String(worked)} sub={worked === 1 ? "worked" : "worked"} />
+        <Stat label="People" value={String(worked)} sub="worked" />
         <Stat label="Shifts" value={String(r.shifts)} />
         <Stat label="No clock-out" value={String(r.missing.length)} warn={r.missing.length > 0} />
       </dl>
@@ -174,8 +174,8 @@ function PeriodCard({ s, onPick }: { s: EmployeesScreen; onPick: (p: string) => 
 function Stat({ label, value, sub, warn }: { label: string; value: string; sub?: string; warn?: boolean }) {
   return (
     <div className={cn("rounded-xl bg-paper px-3.5 py-3", warn && "bg-tomato/10")}>
-      <dt className={cn("text-[0.72rem] font-semibold tracking-[0.1em] text-ink-soft uppercase", warn && "text-tomato")}>{label}</dt>
-      <dd className={cn("m-0 text-[1.5rem] leading-tight font-semibold text-ink tabular-nums", warn && "text-tomato")}>{value}</dd>
+      <dt className={cn("text-[0.72rem] font-semibold tracking-[0.1em] text-ink-soft uppercase", warn && "text-tomato-ink")}>{label}</dt>
+      <dd className={cn("m-0 text-[1.5rem] leading-tight font-semibold text-ink tabular-nums", warn && "text-tomato-ink")}>{value}</dd>
       {sub && <dd className="m-0 text-[0.8rem] text-ink-soft">{sub}</dd>}
     </div>
   );
@@ -198,12 +198,13 @@ function PersonHours({ p, onEdit, onAdd }: { p: ReportPerson; onEdit: (sh: Shift
       </div>
       <ul className="m-0 list-none p-0">
         {p.days.map((d) => (
-          <li key={d.date} className="grid grid-cols-[4.9rem_minmax(0,1fr)_auto] items-start gap-x-2.5 border-t border-ink/8 py-2 text-[0.95rem] sm:grid-cols-[6rem_minmax(0,1fr)_auto]">
+          // Phones: the date, then its shifts under it; wider screens: date, shifts and hours side by side
+          <li key={d.date} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2.5 border-t border-ink/8 py-2 text-[0.95rem] sm:grid-cols-[6rem_minmax(0,1fr)_auto]">
             <span className="pt-1.5 font-medium text-ink">{d.label}</span>
-            <span className="grid gap-1">
+            <span className="col-start-1 row-start-2 -ml-2 grid gap-1 sm:col-start-2 sm:row-start-1 sm:ml-0">
               {d.shifts.map((sh) => <ShiftLine key={sh.id} sh={sh} name={p.name} day={d.label} onEdit={() => onEdit(sh)} />)}
             </span>
-            <span className="pt-1.5 text-right leading-tight tabular-nums">
+            <span className="col-start-2 row-span-2 row-start-1 pt-1.5 text-right leading-tight tabular-nums sm:col-start-3 sm:row-span-1">
               <span className="block font-semibold text-ink">{decimalHours(d.minutes)} h</span>
               <span className="block text-[0.78rem] text-ink-soft">{decimalHours(d.running)} so far</span>
               {d.long && <span className="mt-1 inline-block rounded bg-gold/25 px-1.5 text-[0.72rem] font-semibold text-ink">over 8 h</span>}
@@ -228,7 +229,7 @@ function ShiftLine({ sh, name, day, onEdit }: { sh: ShiftView; name: string; day
       onClick={onEdit}
       className={cn(
         "flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-ink hover:bg-paper",
-        sh.state === "missing" && "bg-tomato/8 text-tomato hover:bg-tomato/12",
+        sh.state === "missing" && "bg-tomato/8 text-tomato-ink hover:bg-tomato/12",
         sh.state === "now" && "text-veg"
       )}
     >
@@ -275,7 +276,7 @@ function Accountant({ s, busy, act, onSend }: { s: EmployeesScreen; busy: boolea
             <Label htmlFor="acct-email">Accountant's email</Label>
             <input id="acct-email" type="email" inputMode="email" autoComplete="off" className={fieldClass} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" maxLength={120} />
           </div>
-          {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
+          {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato-ink">{err}</p>}
           <div className="flex gap-2">
             <Btn type="submit" kind="dark" disabled={busy}>Save</Btn>
             {s.accountant && <Btn kind="light" onClick={() => { setEditing(false); setEmail(s.accountant); setErr(""); }}>Cancel</Btn>}
@@ -288,10 +289,10 @@ function Accountant({ s, busy, act, onSend }: { s: EmployeesScreen; busy: boolea
         </p>
       )}
       <div className="mt-4 grid gap-2">
-        <Btn kind="gold" disabled={!s.accountant || !s.report.shifts || !s.emailReady || busy} onClick={onSend}>
+        <Btn kind="gold" className="disabled:cursor-not-allowed" disabled={!s.accountant || !s.report.shifts || !s.emailReady || busy} onClick={onSend}>
           <IconMailForward size={18} aria-hidden="true" /> Email {s.period.label} to them
         </Btn>
-        <Btn kind="light" disabled={!s.report.shifts} onClick={download}>
+        <Btn kind="light" className="disabled:cursor-not-allowed" disabled={!s.report.shifts} onClick={download}>
           <IconDownload size={18} aria-hidden="true" /> Download the spreadsheet
         </Btn>
       </div>
@@ -326,7 +327,7 @@ function SendDialog({ s, busy, act, onClose }: { s: EmployeesScreen; busy: boole
         {r.missing.length > 0 && warn(<>{r.missing.length === 1 ? "1 shift has" : `${r.missing.length} shifts have`} no clock-out and won't be counted. Fix {r.missing.length === 1 ? "it" : "them"} first if you can.</>)}
         {onClock > 0 && warn(<>{onClock === 1 ? "1 person is" : `${onClock} people are`} still on the clock: not counted yet.</>)}
         {s.sent && <p className="m-0 text-[0.9rem] text-ink-soft">You emailed this pay period on {sentAt(s.sent.at)}.</p>}
-        {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
+        {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato-ink">{err}</p>}
         <div className="mt-1 flex gap-2">
           <Btn kind="light" onClick={onClose} className="flex-1">Cancel</Btn>
           <Btn kind="gold" onClick={go} disabled={busy} className="flex-1">{busy ? <><IconLoader2 className="animate-spin" size={18} aria-hidden="true" /> Sending…</> : "Send"}</Btn>
@@ -345,7 +346,7 @@ function People({ list, former, busy, onAdd, onEdit, onRestore }: { list: Employ
     <Card
       title="Employees"
       action={<Btn kind="light" className="-mt-1.5 shrink-0" onClick={onAdd}><IconUserPlus size={18} aria-hidden="true" /> Add<span className="sr-only"> an employee</span></Btn>}
-      hint="Each employee clocks in and out with their own 4-digit PIN in the Timesheet tab."
+      hint={"Each employee clocks in and out with their own 4\u2011digit PIN in the Timesheet tab."}
     >
       {list.length ? (
         <ul className="m-0 list-none p-0">
@@ -416,7 +417,7 @@ function PersonDialog({ form, list, busy, act, onClose }: { form: PersonForm; li
       <form onSubmit={save} noValidate className="grid gap-4">
         <div>
           <Label htmlFor="emp-name">Name</Label>
-          <input id="emp-name" className={fieldClass} value={name} onChange={(x) => setName(x.target.value)} maxLength={40} autoComplete="off" placeholder="e.g. Maria Lopez" />
+          <input id="emp-name" className={fieldClass} value={name} onChange={(x) => setName(x.target.value)} maxLength={40} autoComplete="off" placeholder="e.g. Maria Lopez" autoFocus={!e} />
         </div>
         <div>
           <Label htmlFor="emp-pin">4-digit PIN</Label>
@@ -429,7 +430,7 @@ function PersonDialog({ form, list, busy, act, onClose }: { form: PersonForm; li
           </div>
           <p id="emp-pin-hint" className="m-0 mt-1.5 text-[0.86rem] text-ink-soft">They type it to clock in and out. Each employee has their own.</p>
         </div>
-        {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
+        {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato-ink">{err}</p>}
         <div className="flex flex-wrap gap-2">
           <Btn type="submit" kind="dark" disabled={busy}>{e ? "Save" : "Add employee"}</Btn>
           <Btn kind="light" onClick={onClose}>Cancel</Btn>
@@ -489,7 +490,7 @@ function ShiftDialog({ form, people, today, busy, act, onClose }: { form: ShiftF
             </select>
           </div>
         )}
-        {sh?.state === "missing" && <p className="m-0 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.92rem] text-tomato">No clock-out: add the time they left.</p>}
+        {sh?.state === "missing" && <p className="m-0 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.92rem] text-tomato-ink">No clock-out: add the time they left.</p>}
         <div>
           <Label htmlFor="sh-date">Day</Label>
           <input id="sh-date" type="date" className={fieldClass} max={today} value={date} onChange={(e) => setDate(e.target.value)} />
@@ -507,7 +508,7 @@ function ShiftDialog({ form, people, today, busy, act, onClose }: { form: ShiftF
         <p className="m-0 -mt-1 text-[0.9rem] text-ink-soft" aria-live="polite">
           {minutes != null ? `${durationText(minutes)} (${decimalHours(minutes)} h)${nextDay ? ", ending the next day" : ""}` : "Leave the clock-out empty only if they're still working."}
         </p>
-        {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
+        {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato-ink">{err}</p>}
         <div className="flex flex-wrap gap-2">
           <Btn type="submit" kind="dark" disabled={busy}>{sh ? "Save" : "Add shift"}</Btn>
           <Btn kind="light" onClick={onClose}>Cancel</Btn>

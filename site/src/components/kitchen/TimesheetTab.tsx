@@ -47,7 +47,7 @@ export default function TimesheetTab({ token, owner, onSignedOut, onEmployees }:
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
+      {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato-ink">{err}</p>}
       {s && s.employees === 0 ? (
         <Card title="Nobody is on the timesheet yet">
           <p className="m-0 text-[0.95rem] text-ink-soft">
@@ -193,7 +193,7 @@ function PinPad({ kind, token, onClose, onDone, onSignedOut }: { kind: "in" | "o
             <p className="m-0 mt-2 mb-3 min-h-6 text-center text-[0.9rem] text-ink-soft" aria-live="polite">
               {sending ? <><IconLoader2 size={16} className="mr-1 inline animate-spin align-[-3px]" aria-hidden="true" />Checking…</> : <span className="sr-only">{pin.length} of {PIN_LENGTH} numbers typed</span>}
             </p>
-            {err && <p role="alert" className="m-0 mb-4 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
+            {err && <p role="alert" className="m-0 mb-4 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato-ink">{err}</p>}
             <div className="grid grid-cols-3 gap-2.5">
               {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => <Key key={d} onClick={() => press(d)} disabled={sending}>{d}</Key>)}
               <Key onClick={() => press("clear")} disabled={sending} small>Clear</Key>

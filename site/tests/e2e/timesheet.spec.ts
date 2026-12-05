@@ -1,0 +1,274 @@
+/*
+ * The timesheet: the owners add employees with their own 4-digit PINs (Employees tab); everyone
+ * clocks in and out with theirs in the Timesheet tab, to the minute; the owners see each pay
+ * period's hours (every day, its hours and the running total), fix a forgotten clock-out, and
+ * email the pay period to their accountant with the spreadsheet attached.
+ */
+import { readFile } from "node:fs/promises";
+import { test, expect, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
+import type { Page } from "@playwright/test";
+
+const STAFF = "246810";
+const OWNER = "975310";
+const nav = (page: Page) => page.getByRole("navigation", { name: "Kitchen app" });
+const tab = (page: Page, name: string) => nav(page).getByRole("button", { name: new RegExp("^" + name) });
+const saved = (page: Page, text: string | RegExp) => expect(page.getByRole("status").filter({ hasText: text })).toBeVisible();
+/** A card on the screen, by its title */
+const card = (page: Page, title: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+/** A time in Tehachapi in December 2026 (Pacific standard time, UTC-8) */
+const pst = (day: number, hhmm: string) => new Date(Date.UTC(2026, 11, day, Number(hhmm.slice(0, 2)) + 8, Number(hhmm.slice(3)))).toISOString();
+
+async function signIn(page: Page, pin = OWNER) {
+  await page.evaluate(() => localStorage.removeItem("perfetto-kitchen-pass")).catch(() => {});
+  await page.goto("kitchen");
+  await page.getByLabel("Your name").fill(pin === OWNER ? "Mom" : "Luis");
+  await page.getByLabel("PIN", { exact: true }).fill(pin);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(tab(page, "Timesheet")).toBeVisible();
+}
+
+/** Straight to the test Worker, as the app would (to set up employees and shifts quickly) */
+async function api(path: string, body: unknown, token?: string) {
+  const r = await fetch(WORKER + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "http://localhost:8788", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    body: JSON.stringify(body),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(`${path}: ${data.error}`);
+  return data;
+}
+async function addEmployees(list: [string, string][]) {
+  const owner = (await api("/kitchen/login", { pin: OWNER, name: "Mom" })).token;
+  for (const [name, pin] of list) await api("/kitchen/employees", { action: "employee.add", name, pin }, owner);
+}
+/** Clock in or out at a time (the Worker's clock only) */
+async function punch(at: string, kind: "in" | "out", pin: string) {
+  await fetch(WORKER + "/__now", { method: "POST", body: JSON.stringify({ now: at }) });
+  const staff = (await api("/kitchen/login", { pin: STAFF, name: "Luis" })).token;
+  return api("/kitchen/timesheet", { kind, pin }, staff);
+}
+
+test("the owners add employees with their own PINs; staff get the Timesheet tab, not the Employees tab", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+
+  // No employees yet: the Timesheet tab sends the owners to add them
+  await tab(page, "Timesheet").click();
+  await expect(page.getByText("Nobody is on the timesheet yet")).toBeVisible();
+  await page.getByRole("button", { name: "Add employees" }).click();
+  await expect(page.getByText("No employees yet.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add an employee" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add an employee" });
+  await expect(page.locator("#emp-name")).toBeFocused();
+  await page.locator("#emp-name").fill("Maria Lopez");
+  await page.locator("#emp-pin").fill("48a2");
+  await expect(page.locator("#emp-pin")).toHaveValue("482"); // numbers only
+  await dialog.getByRole("button", { name: "Add employee" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("A PIN is 4 numbers, like 4821.");
+  await page.locator("#emp-pin").fill("4821");
+  await dialog.getByRole("button", { name: "Add employee" }).click();
+  await saved(page, /Maria Lopez/);
+  await expect(dialog).toHaveCount(0);
+
+  // Someone else can't have the same PIN; "Make one up" picks a free one
+  await page.getByRole("button", { name: "Add an employee" }).click();
+  await page.locator("#emp-name").fill("Luis Garcia");
+  await page.locator("#emp-pin").fill("4821");
+  await page.getByRole("dialog").getByRole("button", { name: "Add employee" }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText("Maria Lopez already has that PIN. Each employee needs their own.");
+  await page.getByRole("button", { name: "Make one up" }).click();
+  await expect(page.locator("#emp-pin")).toHaveValue(/^\d{4}$/);
+  await expect(page.locator("#emp-pin")).not.toHaveValue("4821");
+  await page.getByRole("dialog").getByRole("button", { name: "Add employee" }).click();
+  await saved(page, /Luis Garcia/);
+
+  // PINs are hidden until asked for
+  const people = card(page, "Employees");
+  await expect(people.getByRole("listitem").filter({ hasText: "Maria Lopez" })).toContainText("PIN ••••");
+  await expect(people.getByText("4821")).toHaveCount(0);
+  await people.getByRole("button", { name: "Show Maria Lopez's PIN" }).click();
+  await expect(people.getByText("4821")).toBeVisible();
+
+  // A name and PIN can change
+  await people.getByRole("button", { name: "Change Luis Garcia" }).click();
+  await page.locator("#emp-name").fill("Luis G.");
+  await page.locator("#emp-pin").fill("7305");
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await saved(page, /Luis G\./);
+  await people.getByRole("button", { name: "Show Luis G.'s PIN" }).click();
+  await expect(people.getByText("7305")).toBeVisible();
+
+  // Opened straight on the Employees tab, a phone's tab bar shows it (the bar scrolls sideways there)
+  await page.goto("kitchen#employees");
+  await expect(page.getByRole("heading", { name: "Hours" })).toBeVisible();
+  await expect(tab(page, "Employees")).toBeInViewport({ ratio: 1 });
+
+  // The kitchen staff: Timesheet, but no Employees tab
+  await signIn(page, STAFF);
+  await expect(nav(page).getByRole("button")).toHaveText([/^Orders/, /Reservations/, /^Catering/, /^Timesheet/]);
+  await tab(page, "Timesheet").click();
+  await expect(page.getByRole("button", { name: "Clock in" })).toBeVisible();
+  await expect(page.getByText("Nobody is clocked in right now.")).toBeVisible();
+});
+
+test("staff clock in and out with their PIN, to the minute; the owners see the day's hours", async ({ page }) => {
+  await resetEmails();
+  await setNow(page, "2026-12-01T23:58:30Z"); // Tuesday 3:58 PM (and 30 seconds)
+  await addEmployees([["Maria Lopez", "4821"], ["Luis Garcia", "7305"]]);
+  await signIn(page, STAFF);
+  await tab(page, "Timesheet").click();
+
+  // Clock in on the keypad
+  await page.getByRole("button", { name: "Clock in" }).click();
+  const pad = page.getByRole("dialog", { name: "Clock in" });
+  await expect(pad.getByText("Type your 4-digit PIN.")).toBeVisible();
+  for (const d of "4821") await pad.getByRole("button", { name: d, exact: true }).click();
+  const done = page.getByRole("dialog", { name: "Clocked in" });
+  await expect(done).toContainText("Maria Lopez");
+  await expect(done).toContainText("3:58 PM");
+  await done.getByRole("button", { name: "Done" }).click();
+  await expect(card(page, "On the clock now")).toContainText(/Maria Lopez\s*since 3:58 PM/);
+
+  // A wrong PIN, and clocking in twice, say so (typed on a keyboard this time)
+  await page.getByRole("button", { name: "Clock in" }).click();
+  await page.keyboard.type("1111");
+  await expect(pad.getByRole("alert")).toHaveText("That PIN isn't right. Try again, or ask the owners for yours.");
+  await page.keyboard.type("4821");
+  await expect(pad.getByRole("alert")).toContainText("you're already clocked in (since 3:58 PM)");
+  await page.keyboard.press("Escape");
+  await expect(pad).toHaveCount(0);
+  // Luis can't clock out before clocking in
+  await page.getByRole("button", { name: "Clock out" }).click();
+  await page.keyboard.type("7305");
+  await expect(page.getByRole("dialog", { name: "Clock out" }).getByRole("alert")).toContainText("you aren't clocked in");
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+
+  // Clock out at 9:12 PM (and 10 seconds): 5 h 14 min
+  await setNow(page, "2026-12-02T05:12:10Z");
+  await page.getByRole("button", { name: "Clock out" }).click();
+  await page.keyboard.type("4821");
+  const out = page.getByRole("dialog", { name: "Clocked out" });
+  await expect(out).toContainText("Maria Lopez");
+  await expect(out).toContainText("3:58 PM – 9:12 PM · 5 h 14 min");
+  await out.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText("Nobody is clocked in right now.")).toBeVisible();
+
+  // The owners' report
+  await signIn(page);
+  await tab(page, "Employees").click();
+  await expect(page.getByRole("heading", { name: "Dec 1–15, 2026" })).toBeVisible();
+  const maria = page.getByRole("region", { name: "Maria Lopez" });
+  await expect(maria).toContainText("5.23 h");
+  await expect(maria).toContainText("5 h 14 min");
+  await expect(maria.getByRole("listitem")).toHaveCount(1);
+  await expect(maria.getByRole("listitem")).toContainText(/Tue, Dec 1\s*.*3:58 PM – 9:12 PM/);
+  await expect(page.getByText("No hours: Luis Garcia")).toBeVisible();
+});
+
+test("a forgotten clock-out: the employee can still clock in, and the owners fix it", async ({ page }) => {
+  await resetEmails();
+  await addEmployees([["Ana Rossi", "1597"]]);
+  await punch(pst(1, "16:00"), "in", "1597"); // and never clocks out
+  await setNow(page, pst(2, "18:30")); // the next evening
+
+  await signIn(page, STAFF);
+  await tab(page, "Timesheet").click();
+  await expect(page.getByText("Nobody is clocked in right now.")).toBeVisible(); // a forgotten clock-out isn't "on the clock"
+  await page.getByRole("button", { name: "Clock in" }).click();
+  await page.keyboard.type("1597");
+  const done = page.getByRole("dialog", { name: "Clocked in" });
+  await expect(done).toContainText("Ana Rossi");
+  await expect(done).toContainText("Your clock-in on Tue, Dec 1 at 4:00 PM has no clock-out. Tell the owners when you left that day.");
+  await done.getByRole("button", { name: "Done" }).click();
+
+  await signIn(page);
+  await expect(nav(page).getByRole("button", { name: /^Employees\s*1 to fix$/ })).toBeVisible();
+  await tab(page, "Employees").click();
+  await expect(page.getByText("Ana Rossi clocked in Tue, Dec 1 at 4:00 PM and didn't clock out.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Ana Rossi" })).toContainText("4:00 PM – no clock-out");
+  await page.getByRole("button", { name: "Fix Ana Rossi's shift on Tue, Dec 1" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Ana Rossi's shift" });
+  await expect(dialog).toContainText("No clock-out: add the time they left.");
+  await expect(page.locator("#sh-in")).toHaveValue("16:00");
+  await page.locator("#sh-out").fill("00:30"); // after midnight: the next day
+  await expect(dialog).toContainText("8 h 30 min (8.50 h), ending the next day");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await saved(page, /Ana Rossi/);
+  await expect(dialog).toHaveCount(0);
+
+  await expect(page.getByRole("heading", { name: "Forgotten clock-outs" })).toHaveCount(0);
+  await expect(nav(page).getByRole("button", { name: /to fix/ })).toHaveCount(0);
+  const ana = page.getByRole("region", { name: "Ana Rossi" });
+  await expect(ana).toContainText("8.50 h");
+  await expect(ana).toContainText("4:00 PM – 12:30 AM (next day)");
+  await expect(ana).toContainText("Changed by Mom");
+  await expect(ana).toContainText("over 8 h");
+  await expect(ana).toContainText("6:30 PM – on the clock"); // tonight's shift, not counted yet
+});
+
+test("the owners email a pay period to their accountant, with the spreadsheet attached", async ({ page }) => {
+  await resetEmails();
+  await addEmployees([["Maria Lopez", "4821"]]);
+  await punch(pst(1, "15:58"), "in", "4821");
+  await punch(pst(1, "21:12"), "out", "4821");
+  await setNow(page, pst(16, "10:00")); // the 16th: a new pay period
+  await signIn(page);
+  await tab(page, "Employees").click();
+  await expect(page.getByRole("heading", { name: "Dec 16–31, 2026" })).toBeVisible();
+  await expect(page.getByText("No hours in this pay period yet.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "The pay period after" })).toBeDisabled();
+  await page.getByRole("button", { name: "The pay period before" }).click();
+  await expect(page.getByRole("heading", { name: "Dec 1–15, 2026" })).toBeVisible();
+  await expect(page.getByText("Over", { exact: true })).toBeVisible();
+
+  // A shift written down on paper, added here
+  await page.getByRole("button", { name: "Add a shift", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add a shift" });
+  await expect(page.locator("#sh-who")).toHaveValue(/\d+/);
+  await page.locator("#sh-date").fill("2026-12-03");
+  await page.locator("#sh-in").fill("16:00");
+  await page.locator("#sh-out").fill("21:30");
+  await expect(add).toContainText("5 h 30 min (5.50 h)");
+  await add.getByRole("button", { name: "Add shift" }).click();
+  await saved(page, /Maria Lopez/);
+  const maria = page.getByRole("region", { name: "Maria Lopez" });
+  await expect(maria).toContainText("10.73 h"); // 5 h 14 min + 5 h 30 min
+  await expect(maria).toContainText("Added by Mom");
+
+  // The accountant's email, then send
+  const send = page.getByRole("button", { name: /^Email Dec 1.15, 2026 to them/ });
+  await expect(send).toBeDisabled();
+  await page.locator("#acct-email").fill("books@example");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.locator("#acct-email").fill("books@example.com");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await saved(page, /books@example\.com/);
+  await send.click();
+  const confirm = page.getByRole("dialog", { name: "Email the hours" });
+  await expect(confirm).toContainText("December 1–15, 2026");
+  await expect(confirm).toContainText("books@example.com");
+  await confirm.getByRole("button", { name: "Send" }).click();
+  await saved(page, /Emailed/);
+  await expect(page.getByText(/Emailed to books@example\.com on Dec 16/)).toBeVisible();
+
+  type Mail = { to: string[]; cc?: string[]; subject: string; attachments?: { filename: string; content: string }[] };
+  const mail = ((await sentEmails()) as Mail[]).find((m) => m.to.includes("books@example.com"));
+  expect(mail?.subject).toBe("Perfetto hours: Dec 1–15, 2026");
+  expect(mail?.cc).toContain("owners@example.com");
+  expect(mail?.attachments?.[0].filename).toBe("perfetto-hours-2026-12-01-to-2026-12-15.csv");
+  const csv = Buffer.from(mail!.attachments![0].content, "base64").toString("utf8");
+  expect(csv).toContain("Maria Lopez,2026-12-01,3:58 PM,9:12 PM,5.23,");
+  expect(csv).toContain("Maria Lopez,Total,,,10.73,");
+
+  // The same spreadsheet downloads here
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the spreadsheet" }).click()]);
+  expect(download.suggestedFilename()).toBe("perfetto-hours-2026-12-01-to-2026-12-15.csv");
+  const file = await readFile(await download.path(), "utf8");
+  expect(file.startsWith("﻿Employee,Date,Clock in,Clock out,Hours,Note")).toBe(true);
+  expect(file).toContain("Everyone,Total,,,10.73,");
+});

@@ -46,6 +46,9 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: /Reservations/ }).click();
   await expect(page.getByRole("button", { name: "Add reservation" })).toBeVisible();
   await check();
+  await nav("Timesheet").click();
+  await expect(page.getByText("Nobody is on the timesheet yet")).toBeVisible();
+  await check();
   await page.getByRole("button", { name: "Owner" }).click();
   await expect(page.getByRole("dialog", { name: "Owner view" })).toBeVisible();
   await check();
@@ -63,6 +66,31 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: /Reservations/ }).click();
   await expect(page.getByRole("switch", { name: /Guests can book/ })).toBeVisible();
   await check();
+  // Employees: adding one; then the Timesheet tab, its keypad and a clock-in; then the hours
+  await nav("Employees").click();
+  await page.getByRole("button", { name: "Add an employee" }).click();
+  await page.locator("#emp-name").fill("Maria Lopez");
+  await page.locator("#emp-pin").fill("4821");
+  await check();
+  await page.getByRole("dialog").getByRole("button", { name: "Add employee" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await nav("Timesheet").click();
+  await page.getByRole("button", { name: "Clock in" }).click();
+  await expect(page.getByRole("dialog", { name: "Clock in" })).toBeVisible();
+  await check();
+  await page.keyboard.type("4821");
+  await expect(page.getByRole("dialog", { name: "Clocked in" })).toBeVisible();
+  await check();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText("since 3:00 PM")).toBeVisible();
+  await check();
+  await nav("Employees").click();
+  await expect(page.getByRole("region", { name: "Maria Lopez" })).toBeVisible();
+  await check();
+  await page.getByRole("region", { name: "Maria Lopez" }).getByRole("button", { name: /Change Maria Lopez's shift/ }).click();
+  await expect(page.getByRole("dialog", { name: "Maria Lopez's shift" })).toBeVisible();
+  await check();
+  await page.keyboard.press("Escape");
   // Promos, on each of its views
   await nav("Promos").click();
   for (const view of ["Emails", "Thank-you", "Codes", "Customers"]) {

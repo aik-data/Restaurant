@@ -36,6 +36,8 @@
   --gold-ink: #87652A;
   --open: #6FCF8E;
   --tomato: #C9472D;
+  /* tomato text on a light tomato tint (an error box): readable where tomato itself is too light */
+  --tomato-ink: #A63A22;
   --veg: #4A7536;
 
   --expo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -100,6 +102,7 @@
   --color-gold-ink: var(--gold-ink);
   --color-open: var(--open);
   --color-tomato: var(--tomato);
+  --color-tomato-ink: var(--tomato-ink);
   --color-veg: var(--veg);
 
   --radius-sm: calc(var(--radius) - 4px);
