@@ -448,6 +448,7 @@ const FILTERS = [
   { value: "list", label: "On the list" },
   { value: "regulars", label: "Regulars" },
   { value: "lapsed", label: "Not back in 60 days" },
+  { value: "notordered", label: "Not ordered yet" },
   { value: "unsubscribed", label: "Unsubscribed" },
 ];
 const listText: Record<Customer["list"], string> = {
@@ -510,6 +511,7 @@ function CustomersView({ token, today, openDays, run, busy, onSignedOut }: { tok
           <Stat label="Unsubscribed" value={n.unsubscribed} />
         </dl>
       )}
+      <GiftForm openDays={openDays} run={async (a) => { const ok = await run(a); if (ok) await reload(); return ok; }} busy={busy} />
       <Card>
         <div className="relative mb-3">
           <label htmlFor="people-q" className="sr-only">Search customers</label>
@@ -524,6 +526,7 @@ function CustomersView({ token, today, openDays, run, busy, onSignedOut }: { tok
             </button>
           ))}
         </div>
+        {filter === "notordered" && <p className="m-0 mb-3 text-[0.9rem] text-ink-soft">Signed up for the email list but haven't placed an online pickup order yet.</p>}
         {err && <p role="alert" className="m-0 mb-2 text-[0.9rem] text-tomato">{err}</p>}
         {!data ? <p className="m-0 text-ink-soft">Loading…</p> : data.customers.length === 0 ? (
           <p className="m-0 text-ink-soft">{q || filter !== "all" ? "Nobody matches." : "No customers yet. Everyone who orders online or joins the email list shows up here."}</p>
@@ -627,36 +630,70 @@ function CustomerRow({ c, open, onToggle, token, today, openDays, run, busy, onS
   );
 }
 
-/** A code for one customer: to make up for a mistake, or to thank a regular */
-function GiftForm({ c, openDays, run, busy }: { c: Customer; openDays: number[]; run: Run; busy: boolean }) {
+/**
+ * A code for one customer: to make up for a mistake, or to thank a regular.
+ * Without `c`, it's for anyone by the email address typed in (someone who called, say):
+ * they're added to Customers without joining the email list.
+ */
+function GiftForm({ c, openDays, run, busy }: { c?: Customer; openDays: number[]; run: Run; busy: boolean }) {
   const [open, setOpen] = useState(false);
   const [o, setO] = useState<OfferDraft>({ type: "dollars", value: "10", min: "0", validDays: "30", days: openDays });
   const [note, setNote] = useState("");
-  const canEmail = c.list !== "unsubscribed";
+  const [to, setTo] = useState("");
+  const [name, setName] = useState("");
+  const [problem, setProblem] = useState("");
+  const canEmail = !c || c.list !== "unsubscribed";
   const [email, setEmail] = useState(canEmail);
   const offer = useMemo(() => toOffer(o, openDays), [o, openDays]);
-  if (!open) return <Btn kind="dark" onClick={() => setOpen(true)}>Make a code for {c.name.split(" ")[0] || "them"}</Btn>;
+  const id = c ? `gift-${c.id}` : "gift-new";
+  const address = c ? c.email : to.trim().toLowerCase();
+  if (!open) {
+    if (c) return <Btn kind="dark" onClick={() => setOpen(true)}>Make a code for {c.name.split(" ")[0] || "them"}</Btn>;
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink/10 bg-white px-4 py-3">
+        <p className="m-0 text-[0.92rem] text-ink-soft">Someone not in Customers? Make them a code with their email address.</p>
+        <Btn kind="light" onClick={() => setOpen(true)}>Code for any email</Btn>
+      </div>
+    );
+  }
   async function make(e: FormEvent) {
     e.preventDefault();
     if (!offer || !(offer.value > 0)) return;
-    if (await run({ action: "code.gift", contactId: c.id, offer, note, send: email && canEmail })) { setOpen(false); setNote(""); }
+    if (!c && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) { setProblem("Type their email address: the code only works with it."); return; }
+    setProblem("");
+    const who = c ? { contactId: c.id } : { email: address, name: name.trim() };
+    if (await run({ action: "code.gift", ...who, offer, note, send: email && canEmail })) { setOpen(false); setNote(""); setTo(""); setName(""); }
   }
   return (
-    <form onSubmit={make} className="grid gap-4 rounded-lg bg-white p-4" noValidate>
-      <h3 className="m-0 text-[1rem] font-semibold text-ink">A code for {c.name || c.email}</h3>
-      <OfferFields id={`gift-${c.id}`} o={o} set={setO} openDays={openDays} allowNone={false} />
+    <form onSubmit={make} className="grid gap-4 rounded-lg bg-white p-4" noValidate aria-label={c ? undefined : "A code for any email"}>
+      <h3 className="m-0 text-[1rem] font-semibold text-ink">{c ? `A code for ${c.name || c.email}` : "A code for any email"}</h3>
+      {!c && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <Label htmlFor={`${id}-email`}>Their email</Label>
+            <input id={`${id}-email`} type="email" inputMode="email" autoComplete="off" className={fieldClass} value={to} maxLength={200}
+              onChange={(e) => setTo(e.target.value)} aria-invalid={!!problem} aria-describedby={problem ? `${id}-problem` : undefined} />
+          </div>
+          <div>
+            <Label htmlFor={`${id}-name`}>Their name (optional)</Label>
+            <input id={`${id}-name`} autoComplete="off" className={fieldClass} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+          </div>
+          {problem && <p id={`${id}-problem`} role="alert" className="m-0 text-[0.9rem] text-tomato sm:col-span-2">{problem}</p>}
+        </div>
+      )}
+      <OfferFields id={id} o={o} set={setO} openDays={openDays} allowNone={false} />
       <div>
-        <Label htmlFor={`gift-${c.id}-note`}>Note in the email (optional)</Label>
-        <textarea id={`gift-${c.id}-note`} className={cn(fieldClass, "h-auto min-h-20 py-3")} rows={3} maxLength={600} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Sorry about the wait on Friday. Your next dinner is on us." />
+        <Label htmlFor={`${id}-note`}>Note in the email (optional)</Label>
+        <textarea id={`${id}-note`} className={cn(fieldClass, "h-auto min-h-20 py-3")} rows={3} maxLength={600} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Sorry about the wait on Friday. Your next dinner is on us." />
       </div>
       <label className={cn("flex items-start gap-3 text-[0.95rem]", !canEmail && "opacity-60")}>
         <input type="checkbox" checked={email && canEmail} disabled={!canEmail} onChange={(e) => setEmail(e.target.checked)} className="mt-0.5 size-[18px] accent-[var(--ink)]" />
         <span>{canEmail ? "Email it to them" : "They unsubscribed, so it can't be emailed. Read them the code instead."}</span>
       </label>
-      {offer && <p className="m-0 text-[0.9rem] text-ink-soft">{offerText(offer)}. Works once, only with {c.email}.</p>}
+      {offer && <p className="m-0 text-[0.9rem] text-ink-soft">{offerText(offer)}. Works once, only with {address || "that email address"}.{!c && " They aren't added to the email list."}</p>}
       <div className="flex gap-2">
         <Btn type="submit" kind="dark" disabled={busy} className="flex-1">Make the code</Btn>
-        <Btn kind="ghost" onClick={() => setOpen(false)}>Cancel</Btn>
+        <Btn kind="ghost" onClick={() => { setOpen(false); setProblem(""); }}>Cancel</Btn>
       </div>
     </form>
   );

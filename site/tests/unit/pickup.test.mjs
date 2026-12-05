@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERFETTO as D } from "../../src/lib/menu-data.js";
 import { PRICED } from "../clover-prices.mjs";
-import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, daysText, needsDressing, dressingText, sideText, sidesWords } from "../../src/lib/pickup.js";
+import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, daysText, needsDressing, dressingText, sideText, sidesWords, isSoupDish } from "../../src/lib/pickup.js";
 import { withMenu } from "../../src/lib/menu-live.js";
 import { CLOVER_PRICES } from "../clover-prices.mjs";
 
@@ -303,4 +303,32 @@ test("the Caesar salad upgrade: in place of the house salad for $4 more, with it
   assert.match(sub("pasta"), /Upgrade to a Caesar salad \+\$4/);
   assert.doesNotMatch(sub("salads") || "", /Upgrade/);
   assert.doesNotMatch(withMenu(D, off.menu).menu.find((s) => s.id === "entrees").subtitle, /Upgrade/);
+});
+
+test("tonight's soup: on the soup of the day and with the soup side, and on the order; just soup when it isn't set", () => {
+  const menu = { ...PRICED.menu, added: [{ id: "c-soup", section: "appetizers", name: "Soup Of The Day", desc: "", price: 9 }] };
+  const live = { menu, soup: "Minestrone" };
+  const items = pickupMenu(D, live).flatMap((s) => s.items);
+  const soup = items.find((i) => i.id === "c-soup");
+  assert.deepEqual([soup.desc, soup.soup], ["Tonight: Minestrone.", "Minestrone"]);
+  assert.equal(items.find((i) => i.id === "chicken-marsala").soup, "Minestrone");
+  assert.equal(items.find((i) => i.id === "caesar-salad").soup, undefined);
+
+  const r = pickupTotals(D, live, [
+    { id: "c-soup", qty: 1 },
+    { id: "chicken-marsala", qty: 1, side: "Soup" },
+    { id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Ranch" },
+  ], null);
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.lines.map((l) => l.soup), ["Minestrone", "Minestrone", undefined]);
+  assert.deepEqual(r.lines.map(optionsText), ["Minestrone", "Soup (Minestrone)", "House salad · Ranch dressing"]);
+
+  // Not set tonight: just soup
+  const plain = pickupMenu(D, { menu }).flatMap((s) => s.items);
+  assert.deepEqual([plain.find((i) => i.id === "c-soup").desc, plain.find((i) => i.id === "c-soup").soup, plain.find((i) => i.id === "chicken-marsala").soup], ["", undefined, undefined]);
+  assert.equal(optionsText(pickupTotals(D, { menu }, [{ id: "chicken-marsala", qty: 1, side: "Soup" }], null).lines[0]), "Soup");
+
+  // Which dishes are the soup of the day
+  assert.ok(["Soup Of The Day", "Soup du jour", "Small Soup", "Cup of soup", "Soup"].every(isSoupDish));
+  assert.ok(!["French Onion Soup", "Soup and salad", "Caesar Salad"].some(isSoupDish));
 });

@@ -399,6 +399,12 @@ export async function cloverDayStatus(env, from, to) {
   return new Map(results.map((r) => [r.date, { readAt: r.read_at, done: !!r.done }]));
 }
 
+/** Marks days (from..to) to be read from Clover again, keeping their numbers until they are */
+export async function rereadCloverDays(env, from, to) {
+  const d = await db(env);
+  await d.prepare("UPDATE clover_days SET done = 0, read_at = '1970-01-01T00:00:00.000Z' WHERE date >= ?1 AND date <= ?2").bind(from, to).run();
+}
+
 /** Saves days read from Clover: [{ date, data, done }] */
 export async function saveCloverDays(env, days, now = new Date()) {
   const d = await db(env);

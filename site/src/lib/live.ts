@@ -25,6 +25,8 @@ export type Live = {
   /** price: from its Clover item (null: none, so it can't be ordered online); sides: comes with a house salad or soup;
    * addOns: the add-ons it can have; ref: its Clover item (the kitchen app only) */
   special: { name: string; desc: string; price: number | null; sides: boolean; addOns: string[]; ref?: string } | null;
+  /** Tonight's soup, set in the kitchen app ("" for none): on the pickup page only */
+  soup?: string;
   closures: Closure[];
   blackout: string[];
   notice: { text: string; href: string; until: string } | null;

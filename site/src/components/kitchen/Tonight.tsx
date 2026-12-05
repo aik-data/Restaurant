@@ -3,10 +3,11 @@
  * orders in pickup-time order, with Ready, Picked up and the kitchen ticket.
  * Ready and Picked up are just for the kitchen; customers aren't emailed.
  * Kitchen staff (role "kitchen") see no prices or sales, can't cancel, and
- * mark dishes "sold out tonight" here; the owners see it all.
+ * mark dishes "sold out tonight" here; the owners see it all. Both set
+ * tonight's soup here, from the soups made before or a new one.
  */
-import { useState } from "react";
-import { IconAlertTriangle, IconLogout, IconPhone, IconPrinter, IconReceipt, IconSearch } from "@tabler/icons-react";
+import { useState, type FormEvent } from "react";
+import { IconAlertTriangle, IconLogout, IconPhone, IconPrinter, IconReceipt, IconSearch, IconX } from "@tabler/icons-react";
 import { optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -127,10 +128,72 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut }:
             </>
           )}
         </Card>
+        <SoupTonight state={state} run={run} busy={busy} />
         {!owner && <SoldOutTonight state={state} run={run} busy={busy} />}
       </div>
       <ThisPhone token={token} who={owner ? "" : state.who} onSignOut={onSignOut} className="xl:col-start-2" />
     </div>
+  );
+}
+
+/**
+ * Tonight's soup, for the pickup page (the soup of the day and the soup side):
+ * a tap on one made before, or a new one, which is kept on the list for next time.
+ * Picked again each day.
+ */
+function SoupTonight({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
+  const { list, tonight } = state.soups ?? { list: [], tonight: "" };
+  const [name, setName] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [all, setAll] = useState(false);
+  const FEW = 8;
+  const shown = all || editing ? list : list.slice(0, FEW);
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (name.trim() && (await run({ action: "soup", name }))) setName("");
+  }
+  return (
+    <Card title="Soup of the day" hint="Shows on the pickup page with the soup of the day and the soup side. Pick it again each day; the soups you've made stay here.">
+      {tonight ? (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-gold/15 px-3.5 py-2.5">
+          <p className="m-0 text-[1rem] text-ink">Tonight: <strong className="font-semibold">{tonight}</strong></p>
+          <Btn kind="ghost" className="min-h-10 px-3 text-[0.86rem]" disabled={busy} onClick={() => run({ action: "soup.clear" })}>Take it off</Btn>
+        </div>
+      ) : (
+        <p className="mt-0 mb-4 text-[0.95rem] text-ink">Not set for tonight, so the pickup page just says soup.</p>
+      )}
+      {list.length > 0 && (
+        <>
+          <ul className="m-0 mb-2 flex list-none flex-wrap gap-2 p-0" aria-label="Soups made before">
+            {shown.map((s) => (
+              <li key={s} className="flex">
+                {editing ? (
+                  <button type="button" disabled={busy} onClick={() => run({ action: "soup.remove", name: s })} aria-label={`Take ${s} off the list`}
+                    className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border border-ink/20 bg-white py-0 pr-3 pl-4 text-[0.9rem] text-ink hover:border-tomato hover:text-tomato disabled:cursor-wait">
+                    {s} <IconX size={15} stroke={2} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button type="button" disabled={busy} aria-pressed={s === tonight} onClick={() => s !== tonight && run({ action: "soup", name: s })}
+                    className={cn("min-h-10 cursor-pointer rounded-full border border-ink/20 bg-white px-4 text-[0.9rem] text-ink disabled:cursor-wait", s === tonight && "border-gold-ink bg-gold/20 font-semibold")}>
+                    {s}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="mb-3 flex flex-wrap gap-x-4">
+            {!editing && list.length > FEW && (
+              <Btn kind="ghost" className="min-h-9 px-0 text-[0.86rem] underline underline-offset-2" onClick={() => setAll((a) => !a)}>{all ? "Fewer" : `All ${list.length} soups`}</Btn>
+            )}
+            <Btn kind="ghost" className="min-h-9 px-0 text-[0.86rem] underline underline-offset-2" onClick={() => setEditing((v) => !v)}>{editing ? "Done" : "Edit the list"}</Btn>
+          </div>
+        </>
+      )}
+      <form onSubmit={add} className="flex gap-2">
+        <input className={cn(fieldClass, "min-w-0 flex-1")} aria-label="New soup" placeholder={list.length ? "Or a new one, e.g. Minestrone" : "e.g. Minestrone"} maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+        <Btn type="submit" kind="dark" className="shrink-0" disabled={busy || !name.trim()}>Set</Btn>
+      </form>
+    </Card>
   );
 }
 
@@ -258,11 +321,14 @@ export function EmailFlags({ emailed, confirmation }: { emailed?: boolean | null
   );
 }
 
-/** A paid order that didn't print in Clover, was charged a different amount, or was refunded */
+/** worker/src/pickup-orders.js FREE: a promo code covered the whole order, so there was no payment (it's made in Clover and printed all the same) */
+const FREE = "Nothing to pay";
+
+/** A paid order that didn't print in Clover, was charged a different amount, or was refunded; or one with nothing to pay */
 export function PayFlags({ o }: { o: Order }) {
   const notes: string[] = [];
   if (o.printed && o.printed !== "sent") notes.push("It didn't print on the Clover printer: use Ticket, then Print.");
-  if (o.pay_note) notes.push(o.pay_note);
+  if (o.pay_note && o.pay_note !== FREE) notes.push(o.pay_note);
   if (o.status === "cancelled" && o.refund_error) notes.push("The refund didn't go through. Refund it on the Clover device (Transactions).");
   return (
     <>
@@ -273,6 +339,7 @@ export function PayFlags({ o }: { o: Order }) {
         </p>
       )}
       {o.status === "cancelled" && o.refund_id && <p className="mt-2 mb-0 text-[0.9rem] text-ink-soft">Refunded to the customer's card.</p>}
+      {o.pay_note === FREE && <p className="mt-2 mb-0 text-[0.9rem] text-ink-soft">Nothing to pay: the promo code covered it all.</p>}
     </>
   );
 }

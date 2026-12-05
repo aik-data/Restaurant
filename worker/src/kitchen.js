@@ -24,7 +24,7 @@
  *   POST /kitchen/action  { action, ... }   -> the new state (catering payment links too:
  *                                              request.payLink, .email, .off; owner, paylinks.js)
  *   GET  /kitchen/history?from&to&q         -> past pickup orders with daily totals (owner)
- *   GET  /kitchen/sales?from&to             -> the whole restaurant's sales, in store (Clover) and
+ *   GET  /kitchen/sales?from&to[&refresh=1] -> the whole restaurant's sales, in store (Clover) and
  *                                              online, next to an earlier stretch (owner, sales.js)
  *   GET  /kitchen/clover                    -> are the Clover keys saved, and do they work? (owner)
  *   GET  /kitchen/customers?q&filter        -> customers and the email list (owner, promos.js)
@@ -39,7 +39,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, pickupMenu, pickupSlots, stockList, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
-import { liveStatus, outOfStock, tonightSoldOut } from "./live.js";
+import { liveStatus, outOfStock, soupsFrom, tonightSoldOut } from "./live.js";
 import { cloverItem, menuEdits, getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
 import { MAX_LINK, emailPayLink, linkForOwners, linkWords, makePayLink } from "./paylinks.js";
 import { notify, readSubscription, vapidKeys } from "./push.js";
@@ -182,6 +182,8 @@ async function state(env, { who, role }) {
     slots,
     rush: await rush(env, settings, now, live, slots, orders),
     soldOutTonight: tonightSoldOut(settings, live.date),
+    // Tonight's soup and the soups saved to pick from
+    soups: soupsFrom(settings, live.date),
     schedule: DATA.info.schedule,
     pickup: { leadMinutes: DATA.pickup.leadMinutes },
   };
@@ -220,7 +222,8 @@ class Refusal extends Error {}
 const refuse = (msg) => { throw new Refusal(msg); };
 
 // What kitchen staff may change; everything else is for the owners
-const KITCHEN_CAN = new Set(["order.status", "pause", "busy", "soldOut.tonight"]);
+const KITCHEN_CAN = new Set(["order.status", "pause", "busy", "soldOut.tonight", "soup", "soup.clear", "soup.remove"]);
+const MAX_SOUPS = 60; // the soups kept to pick from (the oldest drop off)
 class NotAllowed extends Error {}
 
 async function apply(env, { who, role }, a, today) {
@@ -312,6 +315,28 @@ async function apply(env, { who, role }, a, today) {
       if (s.special?.date !== today || s.special?.name !== name) await clearSpecialSoldOut(env, s, today);
       await setSetting(env, "special", { date: today, name, desc, ref: c.ref, sides: a.sides === true, addOns });
       return log(`Set tonight's special: ${name}, ${money(c.price / 100)} from Clover`);
+    }
+    case "soup": {
+      // Tonight's soup: one from the list, or a new one (kept on the list for next time)
+      const name = oneLine(clean(a.name, 40)).replace(/~/g, " ").replace(/\s+/g, " ").trim();
+      if (!name) refuse("Type the soup's name.");
+      const { list } = soupsFrom(s, today);
+      const same = list.find((x) => x.toLowerCase() === name.toLowerCase());
+      const kept = same || name;
+      await setSetting(env, "soups", { list: [kept, ...list.filter((x) => x !== same)].slice(0, MAX_SOUPS), today: { date: today, name: kept } });
+      return log(`Set tonight's soup: ${kept}`);
+    }
+    case "soup.clear": {
+      const { list } = soupsFrom(s, today);
+      await setSetting(env, "soups", { list, today: null });
+      return log("Took tonight's soup off the pickup page");
+    }
+    case "soup.remove": {
+      const name = String(a.name || "");
+      const { list, tonight } = soupsFrom(s, today);
+      if (!list.includes(name)) refuse("That soup isn't on the list.");
+      await setSetting(env, "soups", { list: list.filter((x) => x !== name), today: tonight ? s.soups.today : null });
+      return log(`Took ${name} off the soup list`);
     }
     case "notice": {
       if (a.clear) { await setSetting(env, "notice", { text: "" }); return log("Removed the home page notice"); }
@@ -596,7 +621,7 @@ export async function handleKitchen(request, env, origin, path, ctx) {
     if (!isDate(from) || !isDate(to)) return respond(400, { error: "Choose the dates to look at." }, origin);
     if (from > to) [from, to] = [to, from];
     try {
-      return respond(200, await salesReport(env, from, to, now), origin);
+      return respond(200, await salesReport(env, from, to, now, { refresh: url.searchParams.get("refresh") === "1" }), origin);
     } catch (err) {
       if (err instanceof RangeError) return respond(400, { error: err.message }, origin);
       throw err;

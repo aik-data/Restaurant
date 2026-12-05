@@ -648,6 +648,9 @@ export const AUDIENCES = {
 };
 const inAudience = (key, c, today) => c.list === "subscribed" && AUDIENCES[key].test(c, today);
 
+/** Signed up for the email list (confirmed or not) and hasn't placed an online order yet */
+const notOrdered = (c) => (c.list === "subscribed" || c.list === "pending") && c.orders === 0;
+
 export async function customersData(env, url, today) {
   const all = await contactsWithOrders(env);
   const q = oneLine(clean(url.searchParams.get("q"), 60)).toLowerCase();
@@ -659,6 +662,7 @@ export async function customersData(env, url, today) {
     regulars: (c) => c.orders >= 3,
     lapsed: (c) => c.orders > 0 && c.last_order < addDays(today, -60),
     unsubscribed: (c) => c.list === "unsubscribed",
+    notordered: notOrdered,
   };
   const keep = filters[filter] || filters.all;
   const list = all.filter((c) => keep(c) && (!q || c.name.toLowerCase().includes(q) || c.email.includes(q) || (digits.length >= 4 && c.phone.replace(/\D/g, "").includes(digits))));
@@ -669,6 +673,7 @@ export async function customersData(env, url, today) {
       subscribed: all.filter((c) => c.list === "subscribed").length,
       pending: all.filter((c) => c.list === "pending").length,
       unsubscribed: all.filter((c) => c.list === "unsubscribed").length,
+      notOrdered: all.filter(notOrdered).length,
     },
     customers: list.slice(0, 500).map(({ source, ...c }) => ({ ...c, source })),
     more: list.length > 500,
@@ -886,7 +891,17 @@ export async function promoAction(env, who, a, today, refuse) {
       return `Extended promo code ${prettyCode(code)} to ${longDate(expires)}`;
     }
     case "code.gift": {
-      const c = await d.prepare("SELECT * FROM contacts WHERE id = ?1").bind(whole(a.contactId)).first();
+      // For a customer in the app (contactId), or anyone by the email address the owners type in:
+      // they're added as a customer who isn't on the email list (and someone already here keeps their place on it)
+      let c;
+      if (a.contactId != null) c = await d.prepare("SELECT * FROM contacts WHERE id = ?1").bind(whole(a.contactId)).first();
+      else {
+        const email = oneLine(clean(a.email, 200)).toLowerCase();
+        if (!isEmail(email)) refuse("Type their email address: the code only works with it.");
+        await d.prepare("INSERT INTO contacts (email, name, created_at, source) VALUES (?1, ?2, ?3, 'owners') ON CONFLICT(email) DO UPDATE SET name = CASE WHEN contacts.name = '' THEN excluded.name ELSE contacts.name END")
+          .bind(email, oneLine(clean(a.name, 100)), now.toISOString()).run();
+        c = await d.prepare("SELECT * FROM contacts WHERE email = ?1").bind(email).first();
+      }
       if (!c) refuse("That customer wasn't found.");
       const offer = readOffer({ ...a.offer, type: a.offer?.type || "dollars" }, today, refuse);
       if (!offer) refuse("Choose the discount.");

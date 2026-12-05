@@ -15,6 +15,9 @@
  *
  * GET /kitchen/sales?from&to (kitchen.js) answers with what has been read so far
  * and `pending`, the days still to read from Clover; the app asks again until it's 0.
+ * &refresh=1 (the owners pressed Refresh) reads the days shown again.
+ * Dishes: everything that sold, with how many sold in the earlier stretch, each marked
+ * food, drink or add-on; and the menu's dishes that didn't sell at all (`unsold`).
  * The Worker's schedule reads ahead too (older days, a week at a time), so the tab is
  * usually ready at once.
  *
@@ -27,7 +30,8 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { normName, slug, withMenu } from "../../site/src/lib/menu-live.js";
 import { addDays, toMinutes } from "../../site/src/lib/pickup.js";
 import { storeWindow, startOfDay } from "./clover.js";
-import { cloverDayStatus, cloverDays, getSettings, menuLinks, onlineSalesRows, paidPayLinks, saveCloverDays, setSetting, websiteCloverIds } from "./store.js";
+import { outOfStock } from "./live.js";
+import { cloverDayStatus, cloverDays, cloverItems, getSettings, menuLinks, rereadCloverDays, onlineSalesRows, paidPayLinks, saveCloverDays, setSetting, websiteCloverIds } from "./store.js";
 import { TIME_ZONE, isDate } from "./shared.js";
 
 const MAX_DAYS = 400; // the longest stretch the tab shows at once
@@ -35,6 +39,7 @@ const READ_AHEAD_DAYS = 400; // how far back the schedule fills in
 const CHUNK_DAYS = 7; // the most days read from Clover in one go
 const TODAY_FRESH_MS = 2 * 60e3;
 const LATE_TIPS_MS = 3 * 3600e3; // a day is final once read after 3 a.m. the next morning
+const REFRESH_DAYS = 31; // the most days a Refresh reads again
 
 const cents = (n) => Math.round(Number(n || 0) * 100);
 const dollars = (c) => Math.round(c) / 100;
@@ -264,11 +269,18 @@ export async function readAhead(env, now = new Date()) {
 
 /* ---------- the report ---------- */
 
-/** Which website dish a Clover item is, by the Menu tab's links: Clover ref -> dish id */
+/**
+ * Which website dish a Clover item is, by the Menu tab's links: Clover ref -> dish id.
+ * With each dish's menu section and each Clover item's category, to tell drinks and add-ons from food.
+ */
 async function dishNames(env, s) {
   const menu = withMenu(DATA, s.menuOverlay || null);
-  const name = new Map();
-  for (const sec of menu.menu) for (const it of sec.items) name.set(it.id, it.name);
+  const name = new Map(), section = new Map();
+  for (const sec of menu.menu) for (const it of sec.items) { name.set(it.id, it.name); section.set(it.id, { id: sec.id, title: sec.title }); }
+  const items = (await cloverItems(env)).filter((i) => i.kind === "item");
+  const category = new Map(items.map((i) => [i.ref, i.category]));
+  // Clover's items on the register now (for what didn't sell)
+  const clover = items.filter((i) => !i.hidden && !i.gone);
   const byRef = new Map();
   const links = await menuLinks(env);
   for (const [slot, l] of links) {
@@ -280,7 +292,79 @@ async function dishNames(env, s) {
   const byName = new Map();
   for (const [id, n] of name) if (!byName.has(normName(n))) byName.set(normName(n), id);
   const unlinked = new Set([...links.entries()].filter(([, l]) => l.ref === "").map(([slot]) => slot));
-  return { name, byRef, byName: (n) => { const id = byName.get(normName(n)); return id && !unlinked.has(id) ? id : null; } };
+  return { name, section, category, clover, out: new Set(outOfStock(s)), byRef, byName: (n) => { const id = byName.get(normName(n)); return id && !unlinked.has(id) ? id : null; } };
+}
+
+// Drinks and add-ons, told apart from food by the menu section, else Clover's category, else the name
+const DRINK = /\b(drinks?|wines?|beers?|beverages?|sodas?|pops?|coke|sprite|pepsi|tea|coffee|espresso|cappuccino|latte|lemonade|juice|water|cocktails?|mimosas?|sangria|corkage|moscato|merlot|cabernet|chardonnay|pinot|ros[eé]|chianti|prosecco|bordeaux|riesling|zinfandel)\b/i;
+const ADD_ON = /\badd[- ]?ons?\b/i;
+export function kindOf(section, category, name) {
+  if (section) return section === "drinks" ? "drink" : "food";
+  if (category) return DRINK.test(category) ? "drink" : ADD_ON.test(category) ? "addon" : "food";
+  return DRINK.test(name) ? "drink" : /^(add|extra)\b/i.test(name) ? "addon" : "food";
+}
+
+/**
+ * What sold, dish by dish (in store and online): key -> { name, section, kind, store, online, amount }.
+ * A Clover item linked in the Menu tab (or with exactly a dish's name) counts with the website dish.
+ */
+function tallyDishes(dates, store, online, names) {
+  const dishes = new Map();
+  const dish = (key, name, section, category) => {
+    if (!dishes.has(key)) dishes.set(key, { name, section: section?.title || String(category || "").split(",")[0].trim(), kind: kindOf(section?.id, category, name), store: 0, online: 0, amount: 0 });
+    return dishes.get(key);
+  };
+  const days = new Set(dates);
+  for (const d of dates) {
+    const s = store.get(d)?.data;
+    if (!s) continue;
+    for (const [key, [name, qty, c]] of Object.entries(s.dishes || {})) {
+      const ref = key.startsWith("item:") ? key : "";
+      const id = (ref && names.byRef.get(ref)) || names.byName(name);
+      const x = id ? dish("dish:" + id, names.name.get(id), names.section.get(id)) : dish("clover:" + (ref || "name:" + normName(name)), name, null, ref ? names.category.get(ref) : "");
+      x.store += qty; x.amount += c;
+    }
+  }
+  for (const o of online) {
+    if (!days.has(o.pickup_date)) continue;
+    for (const l of o.items || []) {
+      const id = names.name.has(l.id) ? l.id : names.byName(l.name || "");
+      const x = id ? dish("dish:" + id, names.name.get(id), names.section.get(id)) : dish("online:" + slug(l.name || ""), String(l.name || ""));
+      x.online += Number(l.qty) || 0; x.amount += cents(l.amount);
+    }
+  }
+  return dishes;
+}
+
+/**
+ * Every dish that sold (most first), with how many sold in the stretch it's compared with;
+ * and what didn't sell at all: the website menu's dishes (out of stock ones left out), Clover's
+ * other items on the register, and anything else that sold in the earlier stretch but not since.
+ */
+function dishReport(now, before, names) {
+  const qty = (x) => (x ? x.store + x.online : 0);
+  const sold = [...now.entries()].filter(([, x]) => qty(x) > 0)
+    .sort(([, a], [, b]) => qty(b) - qty(a) || b.amount - a.amount)
+    .slice(0, 300)
+    .map(([key, x]) => ({ ...x, amount: dollars(x.amount), before: qty(before.get(key)) }));
+  const unsold = new Map();
+  for (const [id, name] of names.name) {
+    const key = "dish:" + id;
+    if (qty(now.get(key)) || names.out.has(id)) continue;
+    const sec = names.section.get(id);
+    unsold.set(key, { name, section: sec.title, kind: kindOf(sec.id, "", name), before: qty(before.get(key)) });
+  }
+  for (const it of names.clover) {
+    const key = "clover:" + it.ref;
+    if (names.byRef.has(it.ref) || names.byName(it.name) || qty(now.get(key))) continue; // counts with a website dish, or sold
+    unsold.set(key, { name: it.name, section: it.category.split(",")[0].trim(), kind: kindOf("", it.category, it.name), before: qty(before.get(key)) });
+  }
+  for (const [key, x] of before) {
+    // Website dishes and Clover items are above (ones taken off since are left out); this is the rest, e.g. an open-priced item
+    if (key.startsWith("dish:") || key.startsWith("clover:item:") || !qty(x) || qty(now.get(key))) continue;
+    unsold.set(key, { name: x.name, section: x.section, kind: x.kind, before: qty(x) });
+  }
+  return { dishes: sold, unsold: [...unsold.values()].sort((a, b) => b.before - a.before || a.name.localeCompare(b.name)) };
 }
 
 const blankSum = () => ({ storeSales: 0, storeChecks: 0, storeTax: 0, storeTips: 0, refunds: 0, onlineSales: 0, onlineOrders: 0, onlineTax: 0, onlineTips: 0, discounts: 0, cateringSales: 0, cateringPayments: 0 });
@@ -298,17 +382,12 @@ function finish(t) {
   };
 }
 
-/** Adds up a stretch: the totals, and (when `detail`) each day, hour, weekday, tender and dish */
-function summarize(dates, store, online, catering, names, detail) {
+/** Adds up a stretch: the totals, and (when `detail`) each day, hour, weekday and tender */
+function summarize(dates, store, online, catering, detail) {
   const t = blankSum();
   const byDay = new Map(dates.map((d) => [d, { date: d, store: 0, online: 0, catering: 0, checks: 0, read: store.has(d) }]));
   const hours = Array.from({ length: 24 }, (_, h) => ({ hour: h, store: 0, online: 0 }));
   const tenders = new Map();
-  const dishes = new Map();
-  const dish = (key, name) => {
-    if (!dishes.has(key)) dishes.set(key, { name, store: 0, online: 0, amount: 0 });
-    return dishes.get(key);
-  };
   let partial = 0;
   for (const d of dates) {
     const s = store.get(d)?.data;
@@ -324,11 +403,6 @@ function summarize(dates, store, online, catering, names, detail) {
       x.count += count; x.amount += c;
       tenders.set(n, x);
     }
-    for (const [key, [name, qty, c]] of Object.entries(s.dishes || {})) {
-      const id = (key.startsWith("item:") && names.byRef.get(key)) || names.byName(name);
-      const x = id ? dish("dish:" + id, names.name.get(id)) : dish("clover:" + (key.startsWith("item:") ? key : "name:" + normName(name)), name);
-      x.store += qty; x.amount += c;
-    }
   }
   const web = { name: "Online (card)", count: 0, amount: 0 };
   for (const o of online) {
@@ -341,11 +415,6 @@ function summarize(dates, store, online, catering, names, detail) {
     web.count++; web.amount += cents(o.total);
     const h = Math.floor(toMinutes(o.pickup_time) / 60);
     if (hours[h]) hours[h].online += food;
-    for (const l of o.items || []) {
-      const id = names.name.has(l.id) ? l.id : names.byName(l.name || "");
-      const x = id ? dish("dish:" + id, names.name.get(id)) : dish("online:" + slug(l.name || ""), String(l.name || ""));
-      x.online += Number(l.qty) || 0; x.amount += cents(l.amount);
-    }
   }
   const paidLinks = { name: "Catering (card)", count: 0, amount: 0 };
   for (const l of catering) {
@@ -370,7 +439,6 @@ function summarize(dates, store, online, catering, names, detail) {
     hours: hours.filter((h) => h.store || h.online).map((h) => ({ hour: h.hour, store: dollars(h.store), online: dollars(h.online) })),
     weekdays: wd.map((w) => ({ day: w.day, average: w.days ? dollars(w.sales / w.days) : 0, days: w.days })),
     tenders: [...tenders.values()].sort((a, b) => b.amount - a.amount).map((x) => ({ ...x, amount: dollars(x.amount) })),
-    dishes: [...dishes.values()].filter((x) => x.store + x.online > 0).sort((a, b) => b.store + b.online - (a.store + a.online) || b.amount - a.amount).slice(0, 15).map((x) => ({ ...x, amount: dollars(x.amount) })),
   };
 }
 
@@ -378,7 +446,7 @@ function summarize(dates, store, online, catering, names, detail) {
  * The Sales tab for from..to (both included, not past today), next to the stretch it's compared with.
  * Reads what it can from Clover first (see readDays).
  */
-export async function salesReport(env, from, to, now) {
+export async function salesReport(env, from, to, now, { refresh = false } = {}) {
   const today = localDay(now.getTime()).date;
   if (to > today) to = today;
   if (from > to) from = to;
@@ -386,14 +454,19 @@ export async function salesReport(env, from, to, now) {
   const cmp = compareRange(from, to);
   const dates = daysFrom(from, to), before = daysFrom(cmp.from, cmp.to);
   const s = await getSettings(env);
+  // Refresh: the days shown (the latest month of them) are marked to read from Clover again;
+  // their numbers stay on screen until they're read (the app asks again until nothing's pending)
+  if (refresh && cloverOn(env)) await rereadCloverDays(env, dates.slice(-REFRESH_DAYS)[0], to);
   const read = await readDays(env, [...dates, ...before], now, { size: s.salesReadAhead?.size });
   const [store, storeBefore, online, onlineBefore, catering, cateringBefore, names] = await Promise.all([
     cloverDays(env, from, to), cloverDays(env, cmp.from, cmp.to),
     onlineSalesRows(env, from, to), onlineSalesRows(env, cmp.from, cmp.to),
     paidPayLinks(env, from, to), paidPayLinks(env, cmp.from, cmp.to), dishNames(env, s),
   ]);
-  const nowSum = summarize(dates, store, online, catering, names, true);
-  const beforeSum = summarize(before, storeBefore, onlineBefore, cateringBefore, names, false);
+  const nowSum = summarize(dates, store, online, catering, true);
+  const beforeSum = summarize(before, storeBefore, onlineBefore, cateringBefore, false);
+  const items = dishReport(tallyDishes(dates, store, online, names), tallyDishes(before, storeBefore, onlineBefore, names), names);
+  const reads = dates.map((d) => store.get(d)?.readAt).filter(Boolean).sort();
   return {
     from, to, today,
     compare: cmp,
@@ -403,6 +476,9 @@ export async function salesReport(env, from, to, now) {
     unread: cloverOn(env) ? dates.filter((d) => !store.has(d)).length : 0,
     now: nowSum.total, before: beforeSum.total,
     partialDays: nowSum.partialDays,
-    days: nowSum.days, hours: nowSum.hours, weekdays: nowSum.weekdays, tenders: nowSum.tenders, dishes: nowSum.dishes,
+    days: nowSum.days, hours: nowSum.hours, weekdays: nowSum.weekdays, tenders: nowSum.tenders,
+    dishes: items.dishes, unsold: items.unsold,
+    // When in-store sales were last read from Clover (the latest day shown)
+    cloverAt: reads.at(-1) || null,
   };
 }

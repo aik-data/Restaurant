@@ -10,9 +10,9 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import worker from "../../../worker/src/index.js";
 import { _clearTaxCache, startOfDay } from "../../../worker/src/clover.js";
-import { addUp, compareRange, localDay, tenderName } from "../../../worker/src/sales.js";
+import { addUp, compareRange, kindOf, localDay, tenderName } from "../../../worker/src/sales.js";
 import { needsALook } from "../../../worker/src/nightly.js";
-import { getSettings, insertRequest, setMenuLink, setSetting } from "../../../worker/src/store.js";
+import { getSettings, insertRequest, saveCloverItems, setMenuLink, setSetting } from "../../../worker/src/store.js";
 import { addDays } from "../../src/lib/pickup.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
@@ -201,6 +201,9 @@ test("the whole restaurant: in store and online together, next to the same day l
   await onlineOrder();
   await setMenuLink(env, "caesar-salad", "item:I-CAESAR");
   await setMenuLink(env, "bolognese-lasagna", "item:I-LASAGNA");
+  // Clover's register: an item not on the website (and not sold), a hidden one, and ones that sold
+  const item = (ref, name, category, hidden = false) => ({ ref, kind: "item", name, altName: "", price: 500, priceType: "FIXED", hidden, category, group: "" });
+  await saveCloverItems(env, [item("item:I-SMALLSOUP", "Small Soup", "Appetizers"), item("item:I-OLD", "Valentine Pre-Fix", "", true), item("item:I-GARLIC", "Garlic Bread", "Appetizers"), item("item:I-WINE", "House Wine Glass", "Add On, Perfectto Wines")]);
   const owner = await login();
   calls = [];
   const [code, r] = await sales(owner, "2026-12-01", "2026-12-01");
@@ -226,11 +229,25 @@ test("the whole restaurant: in store and online together, next to the same day l
   ]);
   // Linked Clover items count with the website's dishes; the rest keep Clover's name
   const dish = (name) => r.dishes.find((d) => d.name === name);
-  assert.deepEqual(dish("Bolognese Lasagna"), { name: "Bolognese Lasagna", store: 1, online: 2, amount: 72 });
-  assert.deepEqual(dish("Caesar Salad"), { name: "Caesar Salad", store: 1, online: 1, amount: 28 });
-  assert.deepEqual(dish("Garlic Bread"), { name: "Garlic Bread", store: 1, online: 0, amount: 6 });
+  // Each with its menu section (or Clover's category), food or a drink, and how many sold the week before
+  assert.deepEqual(dish("Bolognese Lasagna"), { name: "Bolognese Lasagna", section: "Pasta", kind: "food", store: 1, online: 2, amount: 72, before: 0 });
+  assert.deepEqual(dish("Caesar Salad"), { name: "Caesar Salad", section: "Salads", kind: "food", store: 1, online: 1, amount: 28, before: 0 });
+  assert.deepEqual(dish("Garlic Bread"), { name: "Garlic Bread", section: "Appetizers", kind: "food", store: 1, online: 0, amount: 6, before: 0 }, "Clover's category");
+  assert.equal(dish("Chicken Marsala").before, 1, "Clover's Chicken Marsala has the dish's name");
+  assert.equal(dish("Soda").kind, "drink");
   assert.equal(r.dishes[0].name, "Bolognese Lasagna");
   assert.ok(!r.dishes.some((d) => d.name === "Tiramisu"), "last week's dishes aren't this week's");
+  // On the menu, and nobody ordered it
+  const tiramisu = r.unsold.find((d) => d.name === "Tiramisu");
+  assert.deepEqual(tiramisu, { name: "Tiramisu", section: "Desserts", kind: "food", before: 1 });
+  assert.ok(!r.unsold.some((d) => d.name === "Bolognese Lasagna"));
+  assert.ok(r.unsold.some((d) => d.kind === "drink" && d.section === "Drinks"), "the wines are marked drinks");
+  assert.deepEqual(r.unsold.find((d) => d.name === "Small Soup"), { name: "Small Soup", section: "Appetizers", kind: "food", before: 0 }, "on Clover's register, not the website");
+  assert.equal(r.unsold.find((d) => d.name === "House Wine Glass").kind, "drink");
+  assert.ok(!r.unsold.some((d) => d.name === "Valentine Pre-Fix"), "hidden in Clover");
+  assert.ok(!r.unsold.some((d) => d.name === "Garlic Bread"), "it sold");
+  assert.equal(r.unsold[0].name, "Tiramisu", "what sold before comes first");
+  assert.match(r.cloverAt, /^2026-12-01T/);
 
   // Read from midnight to midnight in Tehachapi, and each day only once
   const first = calls.filter((c) => c.path.endsWith("/payments"));
@@ -242,6 +259,37 @@ test("the whole restaurant: in store and online together, next to the same day l
   env.TEST_NOW = "2026-12-01T23:03:00Z";
   await sales(owner, "2026-12-01", "2026-12-01");
   assert.equal(calls.filter((c) => c.path.endsWith("/payments")).length, 1, "today is read again after a couple of minutes");
+
+  // Refresh: the days shown are read again (a finished day too), once; not the week before
+  calls = [];
+  await sales(owner, "2026-11-30", "2026-11-30");
+  calls = [];
+  await sales(owner, "2026-11-30", "2026-11-30");
+  assert.equal(calls.length, 0, "Monday is done");
+  const [rc, refreshed] = await call("GET", "/kitchen/sales?from=2026-11-30&to=2026-11-30&refresh=1", null, owner);
+  assert.equal(rc, 200, JSON.stringify(refreshed));
+  assert.equal(refreshed.pending, 0);
+  assert.equal(refreshed.now.store.checks, 0, "the numbers as Clover has them now");
+  const again = calls.filter((c) => c.path.endsWith("/payments"));
+  assert.equal(again.length, 1, "only Monday, not the Monday before");
+  assert.ok(again.some((c) => c.search.includes(`createdTime>=${startOfDay("2026-11-30")}`)));
+  calls = [];
+  await sales(owner, "2026-11-30", "2026-11-30");
+  assert.equal(calls.length, 0, "read again once, then kept");
+});
+
+test("drinks and add-ons are told apart from food by the menu section, Clover's category, or the name", () => {
+  assert.equal(kindOf("drinks", "", "Campuget Rosé"), "drink");
+  assert.equal(kindOf("pasta", "Drinks", "Lasagna"), "food", "the menu section comes first");
+  assert.equal(kindOf("", "Drinks", "Iced Tea"), "drink");
+  assert.equal(kindOf("", "Perfectto Wines", "Bordeaux"), "drink");
+  assert.equal(kindOf("", "Add On, Perfectto Wines", "House Wine Glass"), "drink");
+  assert.equal(kindOf("", "Add On", "Add Chicken"), "addon");
+  assert.equal(kindOf("", "Chicken, Specials", "Spinach Artichoke"), "food");
+  assert.equal(kindOf("", "", "Corkage Fee"), "drink");
+  assert.equal(kindOf("", "", "Add Shrimp"), "addon");
+  assert.equal(kindOf("", "", "Watercress Salad"), "food");
+  assert.equal(kindOf("", "", "Steak"), "food");
 });
 
 test("a long stretch is read a week at a time, newest first, then kept", async () => {

@@ -406,6 +406,49 @@ test("the owners can make a code for one customer, cancel and extend codes, and 
   assert.equal(next.thanks, null);
 });
 
+test("the owners can make a code for any email they type in; 'Not ordered yet' is the sign-ups with no order", async () => {
+  await call("POST", "/pickup", order()); // Maria orders (not on the list)
+  const [jc] = await call("POST", "/list/join", { email: "sam@example.com", name: "Sam" }); // Sam signs up, hasn't ordered
+  assert.equal(jc, 200);
+  const owner = await login();
+  sent = [];
+
+  // Someone who called: not a customer yet
+  const [gc, g] = await act(owner, { action: "code.gift", email: " Pat@Example.com ", name: "Pat Kim", offer: { type: "dollars", value: 15, min: 0, validDays: 30 }, note: "Sorry about Friday.", send: true });
+  assert.equal(gc, 200, JSON.stringify(g));
+  assert.match(g.done, /Made promo code PF-\w{4}-\w{4} for Pat Kim: \$15 off a pickup order, good through .* \(emailed\)/);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].to, ["pat@example.com"]);
+  const code = codeIn(sent[0]);
+  const [okc, ok] = await call("POST", "/pickup/promo", { code, email: "pat@example.com", items: order().items });
+  assert.equal(okc, 200, JSON.stringify(ok));
+  assert.equal(ok.discount, 15);
+
+  const [, all] = await call("GET", "/kitchen/customers", null, owner);
+  const pat = all.customers.find((c) => c.email === "pat@example.com");
+  assert.equal(pat.name, "Pat Kim");
+  assert.equal(pat.list, "none", "not put on the email list");
+  assert.equal(pat.source, "owners");
+
+  // Someone already here keeps their record (and name); someone who unsubscribed isn't emailed
+  const maria = all.customers.find((c) => c.email === "maria@example.com");
+  await act(owner, { action: "contact.unsubscribe", id: maria.id });
+  sent = [];
+  const [, m] = await act(owner, { action: "code.gift", email: "maria@example.com", name: "Someone Else", offer: { type: "dollars", value: 5, min: 0, validDays: 30 }, send: true });
+  assert.match(m.done, /for Maria Lopez: .*\(not emailed, they unsubscribed: read it to them\)/);
+  assert.equal(sent.length, 0);
+  const [, again] = await call("GET", "/kitchen/customers", null, owner);
+  assert.equal(again.customers.length, all.customers.length, "no second record for Maria");
+
+  const [bc, bad] = await act(owner, { action: "code.gift", email: "not-an-email", offer: { type: "dollars", value: 5, min: 0, validDays: 30 } });
+  assert.equal(bc, 400);
+  assert.match(bad.error, /Type their email address/);
+
+  const [, none] = await call("GET", "/kitchen/customers?filter=notordered", null, owner);
+  assert.deepEqual(none.customers.map((c) => c.email), ["sam@example.com"]);
+  assert.equal(none.counts.notOrdered, 1);
+});
+
 test("on a plan with a daily limit, promo emails wait out the dinner rush and leave room for orders", async () => {
   env.EMAILS_PER_DAY = "100";
   at("2026-12-02T02:00:00Z"); // Tuesday 6 PM: ordering is open

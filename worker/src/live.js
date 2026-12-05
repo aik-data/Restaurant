@@ -1,7 +1,9 @@
 /*
  * What the kitchen app controls, as the website sees it (GET /status).
- * Day-only settings (pause, busy mode, tonight's special) count only on the
- * day they were set, so they reset themselves the next morning.
+ * Day-only settings (pause, busy mode, tonight's special, tonight's soup) count
+ * only on the day they were set, so they reset themselves the next morning.
+ * Tonight's soup is the pickup page's (on the soup of the day and the soup side),
+ * picked in the kitchen app from the soups saved there (soupsFrom()).
  * Tonight's special is priced by its Clover item, like a dish, and can come
  * with a house salad or soup and have add-ons.
  * What's in stock (set in the kitchen app's Menu tab):
@@ -36,6 +38,15 @@ export function outOfStock(settings) {
   return o && Array.isArray(o.ids) ? o.ids : [];
 }
 
+/**
+ * The soups the kitchen has made (newest first, so a repeat is a tap away) and
+ * tonight's: { list: ["Minestrone", ...], tonight: "Minestrone" | "" }
+ */
+export function soupsFrom(settings, today) {
+  const s = settings.soups || {};
+  return { list: Array.isArray(s.list) ? s.list.map(String) : [], tonight: s.today?.date === today ? String(s.today.name || "") : "" };
+}
+
 /** The thank-you offer after a first order (promos.js), as the owners set it in the kitchen app */
 export const THANKS_DEFAULT = { on: true, amount: 5, min: 30, days: 14, hours: 24 };
 export const thanksOffer = (settings) => ({ ...THANKS_DEFAULT, ...(settings.thanksOffer || {}) });
@@ -62,6 +73,7 @@ export async function liveStatus(env, now = new Date()) {
     paused: !!forToday(s.paused),
     busyMinutes: forToday(s.busy) ? s.busy.minutes : 0,
     special: forToday(s.special) ? await specialFor(env, s.special) : null,
+    soup: soupsFrom(s, today).tonight,
     closures: (s.closures || []).filter((c) => (c.end || c.start) >= today).sort((a, b) => a.start.localeCompare(b.start)),
     blackout: (s.blackout || []).filter((d) => d >= today).sort(),
     notice: noticeFrom(s, today),

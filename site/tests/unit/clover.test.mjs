@@ -48,6 +48,7 @@ globalThis.fetch = async (url, opts = {}) => {
       const p = clover.payments[decodeURIComponent(rest.slice(10))];
       return p ? json(p) : json({ message: "Not found" }, 404);
     }
+    if (rest === "/orders" && opts.method === "POST") return clover.orderFails ? json({ message: "Forbidden" }, 403) : json({ id: "FREEORDER1", ...body }); // an order with nothing to pay
     if (rest === "/payments" || rest === "/refunds" || rest === "/orders" || rest === "/items" || rest === "/modifier_groups") return json({ elements: [] }); // in-store sales and the menu: sales.test.mjs, menu.test.mjs
     if (rest.startsWith("/orders/")) return json({ id: rest.slice(8), ...body });
     if (rest.startsWith("/order_types")) return opts.method === "POST" ? json({ id: "OT1", ...body }) : json({ elements: [] });
@@ -295,6 +296,52 @@ test("live: a cent or two off on Clover's tax is taken as charged; more than tha
   assert.equal(b.total, 83.33, "the order as placed");
   assert.equal(b.paid, 50);
   assert.match(b.pay_note, /Clover charged \$50; the order came to \$83\.33/);
+});
+
+test("live: an order a promo code covers entirely skips the payment page, and is made in Clover and printed", async () => {
+  await call("GET", "/status"); // makes the tables
+  await env.DB.prepare("INSERT INTO contacts (email, name, created_at) VALUES ('maria@example.com', 'Maria Lopez', '2026-11-01T00:00:00Z')").run();
+  await env.DB.prepare("INSERT INTO promo_codes (code, contact_id, email, kind, type, value, min_order, expires, created_at) VALUES ('PFAAAACCCC', 1, 'maria@example.com', 'gift', 'dollars', 100, 0, '2026-12-31', '2026-11-01T00:00:00Z')").run();
+  const [code, body] = await call("POST", "/pickup", order({ promo: "PF-AAAA-CCCC", tip: { kind: "none" } }));
+  assert.equal(code, 200, JSON.stringify(body));
+  assert.equal(body.pay, undefined, "no payment page");
+  assert.equal(clover.checkouts.length, 0);
+  assert.equal(body.number, "P-1001");
+
+  // Made in Clover: the dishes (a line a plate), the code as a discount, $0, labeled and named like a paid order; then printed
+  const path = (p) => `/v3/merchants/${MID}${p}`;
+  const made = calls.find((x) => x.path === path("/orders") && x.method === "POST");
+  assert.equal(made.body.total, 0);
+  assert.equal(made.body.title, "P-1001 PICKUP 5:15 PM");
+  assert.deepEqual(made.body.orderType, { id: "OT1" });
+  assert.match(made.body.note, /Online pickup 5:15 PM · Maria Lopez · \(661\) 555-0100 · NOTHING TO PAY\nNotes: No croutons/);
+  const lines = calls.find((x) => x.path === path("/orders/FREEORDER1/bulk_line_items"));
+  assert.deepEqual(lines.body.items.map((l) => [l.name, l.price, l.note]), [["Bolognese Lasagna", 2600, "Soup"], ["Bolognese Lasagna", 2600, "Soup"], ["Caesar Salad", 1400, undefined]]);
+  const discount = calls.find((x) => x.path === path("/orders/FREEORDER1/discounts"));
+  assert.deepEqual(discount.body, { name: "Promo PF-AAAA-CCCC", amount: -6600 });
+  const total = calls.filter((x) => x.path === path("/orders/FREEORDER1")).at(-1);
+  assert.deepEqual(total.body, { total: 0 });
+  assert.deepEqual(calls.find((x) => x.path === path("/print_event")).body, { orderRef: { id: "FREEORDER1" } });
+
+  // In the kitchen app (not a test order), with the code used, and both emails sent
+  const [, st] = await call("GET", "/kitchen/state", null, await login());
+  const o = st.orders[0];
+  assert.deepEqual([o.test, o.total, o.discount, o.payment_id, o.clover_order_id, o.printed, o.pay_note], [false, 0, 66, null, "FREEORDER1", "sent", "Nothing to pay"]);
+  assert.ok((await env.DB.prepare("SELECT used_at FROM promo_codes WHERE code = 'PFAAAACCCC'").first()).used_at);
+  assert.equal(sent.length, 2);
+});
+
+test("live: a free order Clover won't take is still in, and the kitchen app says it didn't print", async () => {
+  await call("GET", "/status"); // makes the tables
+  await env.DB.prepare("INSERT INTO contacts (email, name, created_at) VALUES ('maria@example.com', 'Maria Lopez', '2026-11-01T00:00:00Z')").run();
+  await env.DB.prepare("INSERT INTO promo_codes (code, contact_id, email, kind, type, value, min_order, expires, created_at) VALUES ('PFAAAADDDD', 1, 'maria@example.com', 'gift', 'dollars', 100, 0, '2026-12-31', '2026-11-01T00:00:00Z')").run();
+  clover.orderFails = true;
+  const [code] = await call("POST", "/pickup", order({ promo: "PFAAAADDDD", tip: { kind: "none" } }));
+  assert.equal(code, 200);
+  const [, st] = await call("GET", "/kitchen/state", null, await login());
+  assert.match(st.orders[0].printed, /Clover 403/);
+  assert.equal(st.orders[0].clover_order_id, null);
+  assert.equal(sent.length, 2);
 });
 
 test("live: if it won't print, the order is still in and the kitchen app says so", async () => {

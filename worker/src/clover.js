@@ -18,6 +18,9 @@
  *      signature and asks Clover about the payment itself, and only then saves
  *      the order, emails it and prints it on the restaurant's order printer.
  *   3. Cancelling a paid order in the kitchen app refunds it.
+ * An order with nothing to pay (a promo code covered it all) never goes to Clover's
+ * payment page: the Worker makes the order in Clover itself (createFreeOrder) and
+ * prints it, so it still reaches the order printer.
  *
  * Clover's addresses (CLOVER_API_BASE and CLOVER_ECOMM_BASE are only set by the tests).
  * Docs: docs.clover.com → Hosted Checkout, Ecommerce refunds, Print orders with the REST API.
@@ -250,6 +253,30 @@ export async function onlineOrderType(env) {
   if (found) return { id: found.id, label: found.label, made: false };
   const made = await rest(env, "POST", "/order_types", { label: ONLINE_ORDER_TYPE, taxable: true, isDefault: false, filterCategories: false, isHidden: false });
   return { id: made.id, label: made.label || ONLINE_ORDER_TYPE, made: true };
+}
+
+/**
+ * Makes an order in Clover for an online order there was nothing to pay for: each dish
+ * (one line per plate, with its side and extras in the note), the promo code as a
+ * discount, and the total ($0). Named like a paid one (title, note, order type).
+ * Returns its id. Clover's order API doesn't add up totals itself, so the total is set.
+ */
+export async function createFreeOrder(env, order, { title, note, orderTypeId, discountName }) {
+  const made = await rest(env, "POST", "/orders", {
+    state: "open", currency: "USD", total: cents(order.total), title: title.slice(0, 127), note: note.slice(0, 500),
+    ...(orderTypeId ? { orderType: { id: orderTypeId } } : {}),
+  });
+  const id = encodeURIComponent(made.id);
+  const items = [];
+  for (const l of order.items) {
+    const n = optionsText(l).slice(0, 120);
+    for (let i = 0; i < l.qty; i++) items.push({ name: String(l.name).slice(0, 120), price: cents(l.price), ...(n ? { note: n } : {}) });
+  }
+  for (let i = 0; i < items.length; i += 100) await rest(env, "POST", `/orders/${id}/bulk_line_items`, { items: items.slice(i, i + 100) });
+  const off = cents(order.discount);
+  if (off > 0) await rest(env, "POST", `/orders/${id}/discounts`, { name: (discountName || "Promo").slice(0, 60), amount: -off });
+  await rest(env, "POST", `/orders/${id}`, { total: cents(order.total) });
+  return made.id;
 }
 
 /** Prints the order on the restaurant's order printer (set in Clover under Setup, Printers) */

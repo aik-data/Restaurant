@@ -64,8 +64,15 @@ export type Sales = {
   hours: { hour: number; store: number; online: number }[];
   weekdays: { day: number; average: number; days: number }[];
   tenders: { name: string; count: number; amount: number }[];
-  dishes: { name: string; store: number; online: number; amount: number }[];
+  /** Everything that sold, most first: kind tells food from drinks and add-ons; before: how many sold in the compared stretch */
+  dishes: SoldDish[];
+  /** The menu's dishes that didn't sell at all (out of stock ones left out) */
+  unsold?: { name: string; section: string; kind: DishKind; before: number }[];
+  /** When in-store sales were last read from Clover */
+  cloverAt?: string | null;
 };
+export type DishKind = "food" | "drink" | "addon";
+export type SoldDish = { name: string; section?: string; kind?: DishKind; store: number; online: number; amount: number; before?: number };
 export type History = {
   from: string; to: string; q: string; orders: FullOrder[]; more: boolean;
   days: (Totals & { date: string })[];
@@ -94,6 +101,8 @@ export type State = {
   schedule: { days: number[]; open: string; close: string };
   pickup: { leadMinutes: number };
   soldOutTonight: string[]; // dish ids sold out for tonight (back by themselves tomorrow morning)
+  /** The soups made before (newest first) and tonight's ("" for none yet) */
+  soups?: { list: string[]; tonight: string };
   done?: string; // after a change: what was saved, in words
   ownerPin?: boolean; // owners only: is an owner PIN set, so the staff PIN opens only the kitchen view?
   staffPinChanged?: boolean;
@@ -132,11 +141,11 @@ export type Promos = {
 };
 export type ListStatus = "none" | "pending" | "subscribed" | "unsubscribed";
 export type Customer = {
-  id: number; email: string; name: string; phone: string; created_at: string; source: "order" | "signup";
+  id: number; email: string; name: string; phone: string; created_at: string; source: "order" | "signup" | "owners";
   list: ListStatus; list_at: string | null; orders: number; spent: number; first_order: string | null; last_order: string | null;
 };
 export type Customers = {
-  counts: { people: number; customers: number; subscribed: number; pending: number; unsubscribed: number };
+  counts: { people: number; customers: number; subscribed: number; pending: number; unsubscribed: number; notOrdered?: number };
   customers: Customer[];
   more: boolean;
 };
@@ -194,8 +203,9 @@ export const fetchState = (token: string) => call<State>("GET", "kitchen/state",
 export const act = (token: string, action: Record<string, unknown>) => call<State>("POST", "kitchen/action", action, token);
 export const fetchHistory = (token: string, from: string, to: string, q: string) =>
   call<History>("GET", `kitchen/history?${new URLSearchParams({ from, to, q })}`, undefined, token);
-export const fetchSales = (token: string, from: string, to: string) =>
-  call<Sales>("GET", `kitchen/sales?${new URLSearchParams({ from, to })}`, undefined, token);
+/** refresh: the owners pressed Refresh, so the days shown are read from Clover again */
+export const fetchSales = (token: string, from: string, to: string, refresh = false) =>
+  call<Sales>("GET", `kitchen/sales?${new URLSearchParams({ from, to, ...(refresh ? { refresh: "1" } : {}) })}`, undefined, token);
 
 export const fetchPromos = (token: string, q = "") => call<Promos>("GET", `kitchen/promos?${new URLSearchParams({ q })}`, undefined, token);
 export const fetchCustomers = (token: string, q: string, filter: string) =>

@@ -8,11 +8,11 @@
  * blindness), and charts of one series show the busiest bar dark and the rest
  * light. Every chart has its numbers in a table under "See the numbers".
  */
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
-import { IconArrowDownRight, IconArrowUpRight, IconLoader2 } from "@tabler/icons-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { IconArrowDownRight, IconArrowUpRight, IconLoader2, IconRefresh } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { cash } from "@/lib/format";
-import { fetchSales, SignedOut, type Sales, type SalesTotals } from "./api";
+import { fetchSales, SignedOut, type DishKind, type Sales, type SalesTotals } from "./api";
 import { Card, shortDate } from "./ui";
 
 const STORE = "#1f6fa8";
@@ -40,30 +40,37 @@ export default function SalesOverview({ token, from, to, onSignedOut }: { token:
   const [data, setData] = useState<Sales | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
+  // Refresh: the days shown are read from Clover again (asked once, then followed up like any load)
+  const [tick, setTick] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const wantRefresh = useRef(false);
 
   useEffect(() => {
     let alive = true;
     let timer = 0;
     setLoading(true);
     setErr("");
+    const refresh = wantRefresh.current;
+    wantRefresh.current = false;
     const load = (round: number) =>
-      fetchSales(token, from, to)
+      fetchSales(token, from, to, refresh && round === 0)
         .then((s) => {
           if (!alive) return;
           setData(s);
           // Clover's days come in a week at a time: ask again until they're all read
           if (s.pending > 0 && !s.error && round < 200) timer = window.setTimeout(() => load(round + 1), 250);
-          else setLoading(false);
+          else { setLoading(false); setRefreshing(false); }
         })
         .catch((e) => {
           if (!alive) return;
           setLoading(false);
+          setRefreshing(false);
           if (e instanceof SignedOut) onSignedOut(e.message);
           else setErr(e instanceof Error ? e.message : "Couldn't load sales.");
         });
     load(0);
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [token, from, to, onSignedOut]);
+  }, [token, from, to, tick, onSignedOut]);
 
   if (!data) {
     return err ? <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p> : (
@@ -75,6 +82,10 @@ export default function SalesOverview({ token, from, to, onSignedOut }: { token:
   return (
     <div className={cn("grid gap-4 transition-opacity", stale && "opacity-50")} aria-busy={loading}>
       {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
+      {data.clover && (
+        <CloverRead data={data} refreshing={refreshing} disabled={loading || stale}
+          onRefresh={() => { wantRefresh.current = true; setRefreshing(true); setTick((t) => t + 1); }} />
+      )}
       <Reading data={data} loading={loading} />
       <Totals now={data.now} before={data.before} vs={vs} clover={data.clover} />
       <DayChart data={data} />
@@ -82,7 +93,31 @@ export default function SalesOverview({ token, from, to, onSignedOut }: { token:
         <Tenders tenders={data.tenders} />
         <Busiest data={data} />
       </div>
-      <TopDishes dishes={data.dishes} clover={data.clover} />
+      <WhatSells data={data} vs={vs} />
+    </div>
+  );
+}
+
+/** "at 7:42 PM" today, else "Tue, Dec 1 at 3:02 AM" (Tehachapi time) */
+function readText(iso: string, today: string) {
+  const d = new Date(iso);
+  const day = d.toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" });
+  return day === today ? `at ${time}` : `${shortDate(day)} at ${time}`;
+}
+
+/** When in-store sales were last read from Clover, and a button to read them again now */
+function CloverRead({ data, refreshing, disabled, onRefresh }: { data: Sales; refreshing: boolean; disabled: boolean; onRefresh: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1">
+      <p className="m-0 text-[0.88rem] text-ink-soft" aria-live="polite">
+        {refreshing ? "Getting the latest from Clover…" : data.cloverAt ? `In-store sales from Clover, read ${readText(data.cloverAt, data.today)}. Online orders are always up to date.` : "Online orders are always up to date."}
+      </p>
+      <button type="button" onClick={onRefresh} disabled={disabled}
+        className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border border-ink/20 bg-white px-4 text-[0.9rem] font-medium text-ink disabled:cursor-default disabled:opacity-60">
+        <IconRefresh size={17} stroke={1.8} className={refreshing ? "animate-spin" : ""} aria-hidden="true" />
+        {refreshing ? "Refreshing…" : "Refresh from Clover"}
+      </button>
     </div>
   );
 }
@@ -426,36 +461,140 @@ function Columns({ title, items, note }: { title: string; items: Col[]; note: (c
   );
 }
 
-/* ---------- top dishes ---------- */
+/* ---------- what's selling ---------- */
 
-function TopDishes({ dishes, clover }: { dishes: Sales["dishes"]; clover: boolean }) {
-  if (!dishes.length) return null;
-  const max = Math.max(...dishes.map((d) => d.store + d.online));
+type Show = "food" | "drink" | "all";
+const SHOW: { value: Show; label: string }[] = [{ value: "food", label: "Food" }, { value: "drink", label: "Drinks" }, { value: "all", label: "Everything" }];
+const SHOW_KEY = "pf-sales-show";
+const TOP = 10;
+type Line = { name: string; section?: string; kind?: DishKind; qty: number; before?: number };
+
+/**
+ * Every dish that sold, most first, with how it did against the earlier stretch; the ones
+ * selling less; and the menu's dishes nobody ordered. Food only to start (drinks and
+ * add-ons a tap away), narrowed to one section if wanted.
+ */
+function WhatSells({ data, vs }: { data: Sales; vs: string }) {
+  const [show, setShow] = useState<Show>(() => {
+    try { const v = localStorage.getItem(SHOW_KEY); return v === "drink" || v === "all" ? v : "food"; } catch { return "food"; }
+  });
+  const [section, setSection] = useState("");
+  const [all, setAll] = useState(false);
+  const [allUnsold, setAllUnsold] = useState(false);
+  const pick = (v: Show) => {
+    setShow(v); setSection(""); setAll(false);
+    try { localStorage.setItem(SHOW_KEY, v); } catch { /* remembered for this visit only */ }
+  };
+  const ofKind = (d: { kind?: DishKind }) => show === "all" || (d.kind ?? "food") === show;
+  const sections = useMemo(() => [...new Set([...data.dishes, ...(data.unsold ?? [])].filter(ofKind).map((d) => d.section || "").filter(Boolean))].sort(), [data, show]);
+  const fits = (d: { kind?: DishKind; section?: string }) => ofKind(d) && (!section || d.section === section);
+  const sold = data.dishes.filter(fits).map((d) => ({ ...d, qty: d.store + d.online }));
+  const unsold = data.unsold && data.unread === 0 ? data.unsold.filter(fits) : [];
+  const less: Line[] = [...sold, ...unsold.map((d) => ({ ...d, qty: 0 }))]
+    .filter((d) => (d.before ?? 0) > d.qty)
+    .sort((a, b) => (b.before! - b.qty) - (a.before! - a.qty) || a.name.localeCompare(b.name))
+    .slice(0, 5);
+  if (!data.dishes.length && !unsold.length) return null;
+  const max = Math.max(...sold.map((d) => d.qty), 1);
+  const shown = all ? sold : sold.slice(0, TOP);
+  const kindWord = show === "drink" ? "drinks" : show === "food" ? "food" : "items";
   return (
-    <Card title="Most ordered" hint={clover ? "In store and online together. A Clover item counts with its website dish once it's linked in the Menu tab." : undefined}>
-      {clover && (
+    <Card title="What's selling" hint={`In store and online together, next to ${vs}.${data.clover ? " A Clover item counts with its website dish once it's linked in the Menu tab." : " Online orders only."}${data.unread > 0 ? " Still reading in-store sales, so this isn't complete yet." : ""}`}>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div role="radiogroup" aria-label="Show" className="flex flex-wrap gap-2">
+          {SHOW.map((o) => (
+            <button key={o.value} type="button" role="radio" aria-checked={show === o.value} onClick={() => pick(o.value)}
+              className={cn("min-h-10 cursor-pointer rounded-full border border-ink/20 bg-white px-3.5 text-[0.9rem] font-medium text-ink", show === o.value && "border-ink bg-ink text-cream")}>
+              {o.label}
+            </button>
+          ))}
+        </div>
+        {sections.length > 1 && (
+          <select aria-label="Section" value={section} onChange={(e) => { setSection(e.target.value); setAll(false); }}
+            className="min-h-10 cursor-pointer rounded-full border border-ink/20 bg-white px-3.5 text-[0.9rem] text-ink">
+            <option value="">Every section</option>
+            {sections.map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+        )}
+      </div>
+      {data.clover && sold.length > 0 && (
         <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-[0.86rem] text-ink-soft">
           <Key color={STORE}>In store</Key>
           <Key color={ONLINE}>Online</Key>
         </div>
       )}
-      <ol className="m-0 grid list-none gap-2.5 p-0">
-        {dishes.map((d, i) => {
-          const n = d.store + d.online;
-          return (
+      {sold.length === 0 ? <p className="m-0 text-ink-soft">No {kindWord} sold in these dates.</p> : (
+        <ol aria-label={`Best selling ${kindWord}`} className="m-0 grid list-none gap-2.5 p-0">
+          {shown.map((d, i) => (
             <li key={d.name + i}>
               <div className="flex items-baseline justify-between gap-3 text-[0.95rem]">
-                <span className="min-w-0 text-ink"><span className="inline-block w-6 text-ink-soft tabular-nums">{i + 1}.</span>{d.name}</span>
-                <span className="shrink-0 text-ink tabular-nums">{n} <span className="text-[0.84rem] text-ink-soft">· {usd(d.amount)}</span></span>
+                <span className="min-w-0 text-ink">
+                  <span className="inline-block w-7 text-ink-soft tabular-nums">{i + 1}.</span>{d.name}
+                  {d.section && !section && <span className="text-[0.82rem] text-ink-soft"> · {d.section}</span>}
+                </span>
+                <span className="shrink-0 text-ink tabular-nums">{d.qty} <span className="text-[0.84rem] text-ink-soft">· {usd(d.amount)}</span></span>
               </div>
-              <div className="mt-1 ml-6 flex h-2 gap-[2px]" role="img" aria-label={`${d.store} in store, ${d.online} online`}>
-                {d.store > 0 && <span className="rounded-full" style={{ width: `${(d.store / max) * 100}%`, background: STORE }} />}
-                {d.online > 0 && <span className="rounded-full" style={{ width: `${(d.online / max) * 100}%`, background: ONLINE }} />}
+              <div className="mt-1 ml-7 flex items-center gap-3">
+                <div className="flex h-2 min-w-0 flex-1 gap-[2px]" role="img" aria-label={`${d.store} in store, ${d.online} online`}>
+                  {d.store > 0 && <span className="rounded-full" style={{ width: `${(d.store / max) * 100}%`, background: STORE }} />}
+                  {d.online > 0 && <span className="rounded-full" style={{ width: `${(d.online / max) * 100}%`, background: ONLINE }} />}
+                </div>
+                <Trend now={d.qty} before={d.before} vs={vs} />
               </div>
             </li>
-          );
-        })}
-      </ol>
+          ))}
+        </ol>
+      )}
+      {sold.length > TOP && (
+        <button type="button" onClick={() => setAll(!all)} aria-expanded={all} className="mt-3 cursor-pointer text-[0.9rem] font-medium text-ink underline underline-offset-4">
+          {all ? `Show the top ${TOP}` : `Show all ${sold.length}`}
+        </button>
+      )}
+      {less.length > 0 && (
+        <div className="mt-5 border-t border-ink/10 pt-4">
+          <h3 className="m-0 text-[0.95rem] font-semibold text-ink">Selling less than {vs}</h3>
+          <ul className="m-0 mt-2 grid list-none gap-1.5 p-0 text-[0.92rem]">
+            {less.map((d) => (
+              <li key={d.name} className="flex justify-between gap-3">
+                <span className="min-w-0 text-ink">{d.name}{d.section && !section && <span className="text-[0.82rem] text-ink-soft"> · {d.section}</span>}</span>
+                <span className="shrink-0 text-ink-soft tabular-nums">{d.qty} <span className="text-tomato">(was {d.before})</span></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {unsold.length > 0 && (
+        <div className="mt-5 border-t border-ink/10 pt-4">
+          <h3 className="m-0 text-[0.95rem] font-semibold text-ink">On the menu, not ordered ({unsold.length})</h3>
+          <p className="m-0 mt-0.5 text-[0.84rem] text-ink-soft">Nobody ordered these in these dates, in store or online.</p>
+          <ul aria-label="Not ordered" className="m-0 mt-2 flex list-none flex-wrap gap-1.5 p-0">
+            {(allUnsold ? unsold : unsold.slice(0, 18)).map((d) => (
+              <li key={d.name} className="rounded-full bg-paper-2 px-3 py-1 text-[0.86rem] text-ink">
+                {d.name}{d.before > 0 && <span className="text-ink-soft"> · {d.before} on {vs}</span>}
+              </li>
+            ))}
+          </ul>
+          {unsold.length > 18 && (
+            <button type="button" onClick={() => setAllUnsold(!allUnsold)} aria-expanded={allUnsold} className="mt-2 cursor-pointer text-[0.9rem] font-medium text-ink underline underline-offset-4">
+              {allUnsold ? "Show fewer" : `Show all ${unsold.length}`}
+            </button>
+          )}
+        </div>
+      )}
     </Card>
+  );
+}
+
+/** How many sold against the earlier stretch: "↑ from 3", "↓ from 5", "same" */
+function Trend({ now, before, vs }: { now: number; before?: number; vs: string }) {
+  if (before == null) return null;
+  const label = `${before} on ${vs}`;
+  if (now === before) return <span className="w-[5.5rem] shrink-0 text-right text-[0.8rem] text-ink-soft" title={label}>same<span className="sr-only"> as {vs}</span></span>;
+  const up = now > before;
+  const Icon = up ? IconArrowUpRight : IconArrowDownRight;
+  return (
+    <span className={cn("inline-flex w-[5.5rem] shrink-0 items-center justify-end gap-0.5 text-[0.8rem]", up ? "text-[#22663A]" : "text-tomato")} title={label}>
+      <Icon size={14} stroke={2} aria-hidden="true" />from {before}<span className="sr-only"> on {vs}</span>
+    </span>
   );
 }

@@ -271,4 +271,25 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: /Download/ }).click();
   expect((await download).suggestedFilename()).toBe("perfetto-customers-2026-12-02.csv");
+
+  // A code for someone who called and isn't in Customers yet
+  await page.getByRole("button", { name: "Code for any email" }).click();
+  const anyone = page.getByRole("form", { name: "A code for any email" });
+  await anyone.getByRole("button", { name: "Make the code" }).click();
+  await expect(anyone.getByRole("alert")).toHaveText("Type their email address: the code only works with it.");
+  await anyone.getByLabel("Their email").fill("Pat@Example.com");
+  await anyone.getByLabel("Their name (optional)").fill("Pat Kim");
+  await expect(anyone).toContainText("Works once, only with pat@example.com. They aren't added to the email list.");
+  await anyone.getByRole("button", { name: "Make the code" }).click();
+  await saved(page, /Made promo code PF-.+ for Pat Kim: \$10 off a pickup order, good through .+ \(emailed\)/);
+  expect((await sentEmails()).at(-1)!.to).toEqual(["pat@example.com"]);
+  const pat = page.getByRole("button", { name: /Pat Kim/ });
+  await expect(pat).toContainText("No online orders yet");
+  await expect(pat).toContainText("Not on list");
+
+  // Signed up, no order yet: not Pat (not on the list), not Ann or Maria (they ordered)
+  await page.getByRole("radio", { name: "Not ordered yet" }).click();
+  await expect(page.getByText("Signed up for the email list but haven't placed an online pickup order yet.")).toBeVisible();
+  await expect(pat).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Ann Lee/ })).toHaveCount(0);
 });

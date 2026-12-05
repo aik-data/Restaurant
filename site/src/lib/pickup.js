@@ -100,6 +100,9 @@ const orderable = (it) => typeof it.price === "number" && !it.alcohol;
  * `dressings` are the salad dressings to choose from: always, for a salad that
  * comes with a choice; for an entrée, only with the side in `dressingWith`
  * (the house salad). needsDressing() says whether a line needs one.
+ * Tonight's soup (live.soup, set in the kitchen app) is `soup` on the soup of
+ * the day dish (its description starts "Tonight: Minestrone.") and on every dish
+ * with a soup side; the menu page never shows it.
  * Prices, add-ons and wording come from live.menu when there is one (Clover's
  * prices, the owners' changes), laid over menu-data.js by withMenu().
  */
@@ -120,6 +123,13 @@ export function pickupMenu(data, live) {
   const sideDressing = (item) => {
     if (!item.dressings && dr?.names.length && item.sides?.includes(dr.side)) Object.assign(item, { dressings: [...dr.names], dressingWith: dr.side });
   };
+  // Tonight's soup, on the soup of the day and with the soup side
+  const soup = typeof live?.soup === "string" ? live.soup.trim() : "";
+  const withSoup = (item) => {
+    if (!soup) return;
+    if (isSoupDish(item.name)) Object.assign(item, { soup, desc: [`Tonight: ${soup}.`, item.desc].filter(Boolean).join(" ") });
+    else if (item.sides?.some(isSoupSide)) item.soup = soup;
+  };
   const sections = data.menu
     .map((s) => {
       const servedWithSide = !!served && (served.sections || []).includes(s.id);
@@ -134,6 +144,7 @@ export function pickupMenu(data, live) {
             if (it.dressings?.length) item.dressings = [...it.dressings];
             if (servedWithSide && served.sides?.length) withSides(item);
             sideDressing(item);
+            withSoup(item);
             if (it.addOns?.length) item.addOns = it.addOns.map((a) => ({ id: a.id, name: a.name, price: a.price }));
             return item;
           }),
@@ -146,6 +157,7 @@ export function pickupMenu(data, live) {
     const item = { id: "special", name: sp.name, desc: sp.desc || "", price: sp.price, veg: false, soldOut: soldOut.has("special"), special: true };
     if (sp.sides && served?.sides?.length) withSides(item);
     sideDressing(item);
+    withSoup(item);
     const extras = data.addOns.filter((a) => (sp.addOns || []).includes(a.id));
     if (extras.length) item.addOns = extras;
     sections.unshift({ id: "special", title: "Tonight's special", items: [item] });
@@ -211,8 +223,17 @@ export function parseLineKey(key) {
   return { id, side, addOns: extras ? extras.split(",") : [], dressing };
 }
 
-/** The side as the kitchen and the order say it: "Soup", "Caesar salad (upgrade)" (one that costs more) */
-export const sideText = (line) => (line?.side ? line.side + (line.sidePrice > 0 ? " (upgrade)" : "") : "");
+/** The soup of the day as a dish: "Soup Of The Day", "Soup du jour", or just a size of soup ("Small Soup", "Cup of soup") */
+export const isSoupDish = (name) => /\bsoup (of the day|du jour)\b|^((small|large|cup|bowl)( of)? )?soup$/i.test(String(name || "").trim());
+/** The soup side an entrée can come with ("Soup") */
+export const isSoupSide = (side) => /^soup$/i.test(String(side || "").trim());
+
+/** The side as the kitchen and the order say it: "Soup (Minestrone)" (tonight's), "Caesar salad (upgrade)" (one that costs more) */
+export const sideText = (line) => {
+  if (!line?.side) return "";
+  if (line.soup && isSoupSide(line.side)) return `${line.side} (${line.soup})`;
+  return line.side + (line.sidePrice > 0 ? " (upgrade)" : "");
+};
 /** The sides to choose from, in words: "house salad, Caesar salad or soup" (the ones that cost more as they're written) */
 export const sidesWords = (it) => orList((it.sides || []).map((x) => (it.sidePrices?.[x] != null ? x : x.toLowerCase())));
 
@@ -222,6 +243,8 @@ export const dressingText = (name) => (/\bdressing$/i.test(name) ? name : `${nam
 /** What comes with a line, for the order summary, emails and the kitchen: "House salad · Ranch dressing · add chicken, shrimp" ("" for a plain dish) */
 export function optionsText(line) {
   const parts = [];
+  // The soup of the day: which soup it was
+  if (line?.soup && !isSoupSide(line.side)) parts.push(line.soup);
   if (line?.side) parts.push(sideText(line));
   if (line?.dressing) parts.push(dressingText(line.dressing));
   const extras = (line?.addOns || []).map((a) => String(a.name || a).toLowerCase());
@@ -440,6 +463,8 @@ export function pickupTotals(data, live, items, tip, promo = null) {
     if (side) line.side = side;
     if (sideCost > 0) line.sidePrice = sideCost;
     if (dressing) line.dressing = dressing;
+    // Which soup it was tonight (the soup of the day, or the soup side)
+    if (it.soup && (isSoupDish(it.name) || isSoupSide(side))) line.soup = it.soup;
     if (extras.length) line.addOns = extras.map((a) => ({ id: a.id, name: a.name, price: a.price }));
     lines.push(line);
   }

@@ -19,7 +19,7 @@
  * half an hour, and cancelling a paid order in the kitchen app refunds it.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { pickupSlots, pickupTotals, toMinutes, timeLabel, optionsText, sideText } from "../../site/src/lib/pickup.js";
+import { pickupSlots, pickupTotals, toMinutes, timeLabel, optionsText, sideText, isSoupSide } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
 import {
   insertOrder, getOrder, hasDatabase, database, recentSends, recordSend, setOrderEmails, setOrderFields,
@@ -27,7 +27,7 @@ import {
   getSettings, setSetting,
 } from "./store.js";
 import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyCode, saveCustomer, queueThanks } from "./promos.js";
-import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType } from "./clover.js";
+import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder } from "./clover.js";
 import { notify, inBackground } from "./push.js";
 import { linkPaymentNotice } from "./paylinks.js";
 import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
@@ -50,7 +50,8 @@ export function ticketLines(order, { prices = true } = {}) {
   ];
   for (const l of order.items) {
     out.push(prices ? pad(`${l.qty}  ${l.name}`.slice(0, WIDTH - 9), money(l.amount)) : `${l.qty}  ${l.name}`.slice(0, WIDTH));
-    // The side, dressing and extras, indented under the dish
+    // Which soup (the soup of the day), the side, dressing and extras, indented under the dish
+    if (l.soup && !isSoupSide(l.side)) out.push(`   Soup: ${l.soup}`.slice(0, WIDTH));
     if (l.side) out.push(`   Side: ${sideText(l)}`.slice(0, WIDTH));
     if (l.dressing) out.push(`   Dressing: ${l.dressing}`.slice(0, WIDTH));
     for (const a of l.addOns || []) out.push(`   + ${a.name}`.slice(0, WIDTH));
@@ -215,27 +216,38 @@ async function orderTypeId(env) {
   }
 }
 
+/** A live order there was nothing to pay for (a promo code covered it all): it never went through Clover's payment page */
+export const FREE = "Nothing to pay";
+const isFree = (order) => !order.test && !order.payment_id && order.pay_note === FREE;
+
 /**
  * Names a paid order in Clover (its number, pickup time and customer), labels it with
  * the "Online pickup" order type, and prints it on the restaurant's order printer.
- * Never fails; the kitchen app shows whether it printed.
+ * An order with nothing to pay is made in Clover first (with its dishes and the promo
+ * code), since no payment made one. Never fails; the kitchen app shows whether it printed.
  */
 async function printInClover(env, order) {
-  if (!env.CLOVER_API_TOKEN || !env.CLOVER_MERCHANT_ID || !order.payment_id) return;
+  if (!env.CLOVER_API_TOKEN || !env.CLOVER_MERCHANT_ID || !(order.payment_id || isFree(order))) return;
   let cloverId = order.clover_order_id;
   let printed = "";
   try {
-    if (!cloverId) cloverId = (await getPayment(env, order.payment_id))?.order?.id || null;
+    const when = (order.asap ? "ASAP ~" : "") + timeLabel(toMinutes(order.pickup_time));
+    const naming = async () => ({
+      orderTypeId: await orderTypeId(env),
+      title: `${order.number} PICKUP ${when}`,
+      note: `Online pickup ${when} · ${order.name} · ${order.phone}${order.payment_id ? "" : " · NOTHING TO PAY"}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
+    });
+    let named = false;
+    if (!cloverId && order.payment_id) cloverId = (await getPayment(env, order.payment_id))?.order?.id || null;
+    else if (!cloverId) {
+      cloverId = await createFreeOrder(env, order, { ...(await naming()), discountName: order.promo_code ? `Promo ${prettyCode(order.promo_code)}` : "Promo" });
+      named = true;
+    }
     if (!cloverId) printed = "Clover didn't say which order the payment was for";
     else {
-      const when = (order.asap ? "ASAP ~" : "") + timeLabel(toMinutes(order.pickup_time));
-      try {
-        await nameOrder(env, cloverId, {
-          orderTypeId: await orderTypeId(env),
-          title: `${order.number} PICKUP ${when}`,
-          note: `Online pickup ${when} · ${order.name} · ${order.phone}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
-        });
-      } catch (err) { console.error(`Couldn't name ${order.number} in Clover:`, err.message); }
+      if (!named) {
+        try { await nameOrder(env, cloverId, await naming()); } catch (err) { console.error(`Couldn't name ${order.number} in Clover:`, err.message); }
+      }
       await printOrder(env, cloverId);
       printed = "sent";
     }
@@ -313,14 +325,15 @@ export async function handlePickup(request, env, origin, ctx) {
   if (promo && !(await claimPromo(env, promo.code, now))) return respond(400, { error: "That promo code has already been used.", promo: true }, origin);
   let order;
   try {
-    order = await insertOrder(env, { ...record, test: !liveMode, pay_note: liveMode ? "Nothing to pay" : null });
+    order = await insertOrder(env, { ...record, test: !liveMode, pay_note: liveMode ? FREE : null });
   } catch (err) {
     if (promo) await unclaimPromo(env, promo.code);
     throw err;
   }
   if (promo) await attachPromo(env, promo.code, order.id, now);
   if (who) await recordSend(env, "pickup", who);
-  const thanks = await afterOrder(env, ctx, order, body.specials === true, now);
+  // Nothing to pay: no payment made the order in Clover, so it's made there now and printed
+  const [thanks] = await Promise.all([afterOrder(env, ctx, order, body.specials === true, now), liveMode ? printInClover(env, order) : null]);
   // (The thank-you offer isn't shown on the website: it just arrives by email.)
   return respond(200, { ...doneBody(order), thanks: thanks ? { amount: thanks.amount, min: thanks.min, days: thanks.days, hours: thanks.hours } : null }, origin);
 }

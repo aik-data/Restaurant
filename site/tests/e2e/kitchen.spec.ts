@@ -350,6 +350,21 @@ test("kitchen view (staff PIN): orders without prices, sold out tonight, upcomin
   await saved(page, "Marked Caesar Salad sold out for tonight");
   await expect(page.getByRole("switch", { name: /Caesar Salad/ }).first()).toContainText("Sold out tonight");
 
+  // Tonight's soup: a new one is kept on the list, so a repeat is a tap
+  const soup = page.locator("section").filter({ has: page.getByRole("heading", { name: "Soup of the day" }) });
+  await expect(soup).toContainText("Not set for tonight");
+  await soup.getByLabel("New soup").fill("Minestrone");
+  await soup.getByRole("button", { name: "Set" }).click();
+  await saved(page, "Set tonight's soup: Minestrone");
+  await soup.getByLabel("New soup").fill("Italian Wedding");
+  await soup.getByLabel("New soup").press("Enter");
+  await saved(page, "Set tonight's soup: Italian Wedding");
+  await soup.getByRole("button", { name: "Minestrone", exact: true }).click();
+  await saved(page, "Set tonight's soup: Minestrone");
+  await expect(soup).toContainText("Tonight: Minestrone");
+  await expect(soup.getByRole("button", { name: "Minestrone", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(soup.getByRole("list", { name: "Soups made before" }).getByRole("button")).toHaveText(["Minestrone", "Italian Wedding"]);
+
   // Catering: what to make, no prices, quotes or status buttons
   await nav.getByRole("button", { name: /^Catering/ }).click();
   const sam = page.getByRole("listitem").filter({ hasText: "Sam Reyes" });
@@ -374,6 +389,10 @@ test("kitchen view (staff PIN): orders without prices, sold out tonight, upcomin
 
   await page.goto("pickup");
   await expect(page.locator("#pm-salads").getByText("Sold out", { exact: true })).toBeVisible();
+  // ...and the soup is tonight's on the pickup page
+  await page.getByRole("tab", { name: /^Entrées/ }).click();
+  await page.getByRole("button", { name: "Add Chicken Marsala" }).click();
+  await expect(page.getByRole("dialog", { name: "Chicken Marsala" }).getByRole("radio", { name: "Soup · Minestrone" })).toBeVisible();
 });
 
 test("the owner view on the kitchen tablet: unlock with the owner PIN, then it locks again", async ({ page }) => {

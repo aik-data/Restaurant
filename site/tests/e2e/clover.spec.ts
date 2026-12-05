@@ -133,7 +133,26 @@ test("the owners cancel a paid order and it's refunded; the Sales tab adds in-st
   await expect(section("Each day")).toContainText("Tue, Dec 1");
   await expect(section("Card and cash")).toContainText(/Card · 1 payment\s*\$62\.13/);
   await expect(section("Card and cash")).toContainText(/Cash · 1 payment\s*\$21\.65/);
-  await expect(section("Most ordered").getByRole("listitem").first()).toContainText("Kids Spaghetti");
+  // What's selling: food first, drinks a tap away, next to the week before
+  const sells = section("What's selling");
+  await expect(sells.getByRole("list", { name: "Best selling food" }).getByRole("listitem").first()).toContainText("Kids Spaghetti");
+  await expect(sells.getByRole("list", { name: "Best selling food" })).not.toContainText("Soda");
+  await expect(sells.getByRole("list", { name: "Not ordered" })).toContainText("Tiramisu · 1 on Nov 18–24");
+  await sells.getByRole("radio", { name: "Drinks" }).click();
+  await expect(sells.getByRole("list", { name: "Best selling drinks" })).toContainText("Soda");
+  await expect(sells).toContainText(/Selling less than Nov 18–24\s*Coffee · Drinks\s*0 \(was 1\)/);
+  await sells.getByRole("radio", { name: "Food" }).click();
+  await sells.getByLabel("Section").selectOption("Pasta");
+  await expect(sells.getByRole("list", { name: "Not ordered" })).toContainText("Pesto Pasta");
+  await expect(sells.getByRole("list", { name: "Not ordered" })).not.toContainText("Tiramisu");
+
+  // Refresh from Clover: the week shown is read again
+  const reads = async () => (await fakeClover()).calls.filter((x: { path: string }) => x.path.endsWith("/payments")).length;
+  const before = await reads();
+  await expect(page.getByText(/^In-store sales from Clover, read at \d+:\d\d [AP]M\. Online orders are always up to date\.$/)).toBeVisible();
+  await page.getByRole("button", { name: "Refresh from Clover" }).click();
+  await expect.poll(reads).toBeGreaterThan(before);
+  await expect(page.getByRole("button", { name: "Refresh from Clover" })).toBeEnabled();
   await section("Busiest times").getByRole("button", { name: /^Tuesdays:/ }).click();
   await expect(section("Busiest times")).toContainText("Tuesdays: $70.00 on average");
 

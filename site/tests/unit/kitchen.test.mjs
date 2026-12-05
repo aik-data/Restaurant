@@ -487,3 +487,39 @@ test("the owners change the staff PIN: the old one stops working and kitchen dev
   assert.equal((await signIn("246810"))[0], 401, "the old staff PIN");
   assert.equal((await signIn("4321"))[1].role, "kitchen");
 });
+
+test("tonight's soup: the kitchen or the owners pick it from the soups made before, or type a new one; the pickup page shows it, the next day it's gone", async () => {
+  env.OWNER_PIN = OWNER;
+  const staff = (await signIn("246810"))[1].token;
+  let [code, st] = await act(staff, { action: "soup", name: "  Minestrone " });
+  assert.equal(code, 200, JSON.stringify(st));
+  assert.equal(st.done, "Set tonight's soup: Minestrone");
+  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "Minestrone" });
+  assert.equal((await status()).soup, "Minestrone");
+  [, st] = await act(staff, { action: "soup", name: "Italian Wedding" });
+  // A repeat is the saved one (as first typed), back at the front of the list
+  [, st] = await act(staff, { action: "soup", name: "minestrone" });
+  assert.deepEqual(st.soups, { list: ["Minestrone", "Italian Wedding"], tonight: "Minestrone" });
+  assert.equal((await act(staff, { action: "soup", name: "   " }))[0], 400);
+
+  // On the order and the kitchen ticket
+  const [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "chicken-marsala", qty: 1, side: "Soup" }] }));
+  assert.equal(oc, 200, JSON.stringify(ob));
+  assert.ok(ob.ticket.includes("   Side: Soup (Minestrone)"), ob.ticket);
+
+  // Off the list (tonight's stays); taken off tonight (the list stays)
+  const owner = (await signIn(OWNER))[1].token;
+  [, st] = await act(owner, { action: "soup.remove", name: "Italian Wedding" });
+  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "Minestrone" });
+  assert.equal((await act(owner, { action: "soup.remove", name: "Nope" }))[0], 400);
+  [, st] = await act(staff, { action: "soup.clear" });
+  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "" });
+  assert.equal((await status()).soup, "");
+
+  // Picked again each day: tomorrow it isn't set, and the list is kept
+  await act(staff, { action: "soup", name: "Minestrone" });
+  env.TEST_NOW = "2026-12-02T23:00:00Z";
+  assert.equal((await status()).soup, "");
+  [, st] = await call("GET", "/kitchen/state", null, staff);
+  assert.deepEqual(st.soups, { list: ["Minestrone"], tonight: "" });
+});

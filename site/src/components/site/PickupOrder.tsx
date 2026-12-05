@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { MotionConfig, motion, useInView, useReducedMotion } from "motion/react";
 import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLeaf, IconLoader2, IconPlus, IconStarFilled, IconX } from "@tabler/icons-react";
 import { D } from "@/lib/data";
-import { lineKey, needsDressing, optionsText, sidesWords, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { isSoupSide, lineKey, needsDressing, optionsText, sidesWords, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { loadLive, type Live } from "@/lib/live";
 import { backendUrl } from "@/lib/endpoint";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
@@ -26,8 +26,8 @@ type Slot = { time: string; label: string; full: boolean };
 type Slots = { open: boolean; reason: string; message: string; asap: { time: string; label: string } | null; slots: Slot[]; busy: boolean };
 type AddOn = { id: string; name: string; price: number };
 /** dressings: the salad dressings to choose from (only with the side dressingWith, the house salad, when that's set) */
-/** sidePrices: what a side to trade up to costs more ({ "Caesar salad": 4 }) */
-type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean; sides?: string[]; sidePrices?: Record<string, number>; addOns?: AddOn[]; dressings?: string[]; dressingWith?: string };
+/** sidePrices: what a side to trade up to costs more ({ "Caesar salad": 4 }); soup: tonight's soup (the soup of the day, or with the soup side) */
+type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean; sides?: string[]; sidePrices?: Record<string, number>; soup?: string; addOns?: AddOn[]; dressings?: string[]; dressingWith?: string };
 type Line = { key: string; id: string; name: string; qty: number; price: number; amount: number; side?: string; sidePrice?: number; dressing?: string; addOns?: AddOn[] };
 /** Entrées and pasta: the customer picks salad or soup (and the salad's dressing), and any extras, when they add the dish; a salad, its dressing */
 const hasOptions = (it: MenuItem) => !!(it.sides?.length || it.addOns?.length || it.dressings?.length);
@@ -888,7 +888,7 @@ function DishRow({ it, cart, onQty, onPick }: { it: MenuItem; cart: Record<strin
   const ordered = ways.reduce((n, [, q]) => n + q, 0);
   const wayText = (key: string) => {
     const { side, addOns, dressing } = parseLineKey(key);
-    return optionsText({ side, sidePrice: it.sidePrices?.[side], dressing, addOns: addOns.map((id) => it.addOns?.find((a) => a.id === id)?.name || id) });
+    return optionsText({ side, sidePrice: it.sidePrices?.[side], soup: isSoupSide(side) ? it.soup : undefined, dressing, addOns: addOns.map((id) => it.addOns?.find((a) => a.id === id)?.name || id) });
   };
   const wayPrice = (key: string) => {
     const { side, addOns } = parseLineKey(key);
@@ -1020,7 +1020,7 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
               {sides.map((x, i) => (
                 <label key={x} className={cn(choice, missing && "border-tomato")}>
                   <input id={`opt-side-${i}`} type="radio" name="opt-side" value={x} checked={side === x} onChange={() => { setSide(x); setMissing(false); }} className="size-5 shrink-0 accent-[var(--ink)]" />
-                  <span className="flex-1">{x}</span>
+                  <span className="flex-1">{x}{dish.soup && isSoupSide(x) && <span className="text-ink-soft"> · {dish.soup}</span>}</span>
                   {dish.sidePrices?.[x] != null && <span className="text-ink-soft tabular-nums">+{money(dish.sidePrices[x])}</span>}
                 </label>
               ))}

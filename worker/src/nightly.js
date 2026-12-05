@@ -41,7 +41,7 @@ export function needsALook(orders) {
       if (o.refund_error) out.push(`${who} was cancelled but the refund didn't go through: refund it on the Clover device.`);
       continue;
     }
-    if (o.payment_id && o.printed && o.printed !== "sent") out.push(`${who} didn't print on the order printer.`);
+    if (o.printed && o.printed !== "sent") out.push(`${who} didn't print on the order printer.`);
     if (o.emailed === false) out.push(`${who}: the order email didn't reach the restaurant's inbox.`);
   }
   return out;
@@ -64,7 +64,7 @@ export function nightlyMessage(env, r, issues) {
     ["Taken in", cents(n.taken)],
   ];
   const paid = r.tenders.map((t) => `${t.name} ${cents(t.amount)}`);
-  const dishes = r.dishes.slice(0, 5).map((d) => `${d.name}: ${d.store + d.online}`);
+  const dishes = r.dishes.filter((d) => d.kind === "food").slice(0, 5).map((d) => `${d.name}: ${d.store + d.online}`);
   const notes = [
     ...(r.error ? [`In-store sales are missing: ${r.error}`] : []),
     ...(!r.clover ? ["In-store sales aren't included until the Clover keys are saved."] : []),
