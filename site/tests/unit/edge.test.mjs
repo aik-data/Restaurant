@@ -81,5 +81,7 @@ test("a sent form keeps its body, method, query and the visitor's address", asyn
 test("if the order system can't be reached, a clear error instead of a broken page", async () => {
   const r = await edge.fetch(new Request(SITE + "/api/status"), { ...env, API: { fetch: () => Promise.reject(new Error("down")) } });
   assert.equal(r.status, 502);
-  assert.match((await r.json()).error, /call us/);
+  const body = await r.json();
+  assert.match(body.error, /call us/);
+  assert.equal(body.unreachable, true); // the kitchen app tries again in a few seconds
 });

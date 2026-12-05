@@ -72,6 +72,9 @@ export default function KitchenApp() {
   const toastTimer = useRef(0);
   // Goes up each time a change is saved, so a refresh that started before it can't show the old state
   const saves = useRef(0);
+  // After a failed refresh: quick looks again (3, 6, then 12 seconds) before the usual 20-second refresh
+  const retryTimer = useRef(0);
+  const retries = useRef(0);
 
   const say = useCallback((kind: "ok" | "err" | "new", text: string) => {
     setToast((t) => ({ kind, text, n: (t?.n ?? 0) + 1 }));
@@ -136,8 +139,10 @@ export default function KitchenApp() {
 
   const refresh = useCallback(async (token: string) => {
     const before = saves.current;
+    window.clearTimeout(retryTimer.current);
     try {
       const s = await fetchState(token);
+      retries.current = 0;
       if (saves.current !== before) return;
       setState(s);
       setOffline("");
@@ -145,7 +150,11 @@ export default function KitchenApp() {
     } catch (err) {
       // An owner unlock that ran out just locks; the tablet stays signed in underneath
       if (err instanceof SignedOut) (unlockRef.current?.token === token ? lock("The owner view locked. Unlock it again to make changes.") : signOut(err.message));
-      else setOffline(err instanceof Error ? err.message : "Can't reach the kitchen server.");
+      else {
+        setOffline(err instanceof Error ? err.message : "Can't reach the kitchen server.");
+        // Most often a blip (an update going live, the Wi-Fi dropping out): look again soon
+        if (retries.current < 3) retryTimer.current = window.setTimeout(() => refresh(token), 3000 * 2 ** retries.current++);
+      }
     }
   }, [noticeNewOrders, signOut, lock]);
 
@@ -162,6 +171,7 @@ export default function KitchenApp() {
   const token = active?.token ?? "";
   useEffect(() => {
     if (!token) return;
+    retries.current = 0;
     refresh(token);
     const id = window.setInterval(() => { if (document.visibilityState === "visible") refresh(token); }, REFRESH_MS);
     const onShow = () => { if (document.visibilityState === "visible") refresh(token); };
@@ -180,6 +190,7 @@ export default function KitchenApp() {
     registerWorker(); // keeps the notification helper up to date on phones that turned notifications on
     return () => {
       window.clearInterval(id);
+      window.clearTimeout(retryTimer.current);
       document.removeEventListener("visibilitychange", onShow);
       window.removeEventListener("online", onShow);
       navigator.serviceWorker?.removeEventListener("message", onWorker);

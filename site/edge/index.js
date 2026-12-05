@@ -28,8 +28,11 @@ export default {
 
     try {
       return await env.API.fetch(new Request(forward, { headers }));
-    } catch {
-      return new Response(JSON.stringify({ error: "The order system can't be reached right now. Please call us." }), {
+    } catch (err) {
+      // No answer at all (for a moment while an update goes live, say). "unreachable" tells the
+      // kitchen app it's a blip to try again, not the order system saying no.
+      console.error(`The order system didn't answer ${request.method} ${url.pathname}:`, err?.message || err);
+      return new Response(JSON.stringify({ error: "The order system can't be reached right now. Please call us.", unreachable: true }), {
         status: 502,
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
       });

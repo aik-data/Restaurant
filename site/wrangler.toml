@@ -24,3 +24,8 @@ run_worker_first = ["/api", "/api/*"]
 [[services]]
 binding = "API"
 service = "perfetto-catering"
+
+# Workers Logs: when the order system doesn't answer, the reason is kept for a few days in the
+# Cloudflare dashboard → perfetto-site → Logs
+[observability]
+enabled = true

@@ -234,6 +234,9 @@ async function call<T>(method: "GET" | "POST", path: string, body?: unknown, tok
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== "kitchen/login") throw new SignedOut(data.error || "Please sign in again.");
+  // No answer from the kitchen server (the website couldn't reach it for a moment, as while an
+  // update goes live, or Cloudflare gave up waiting): a blip, not the server saying no
+  if (res.status >= 500 && (data.unreachable || !data.error)) throw new Offline("The kitchen server didn't answer just now. Try again in a moment.");
   if (!res.ok) throw new Refused(data.error || "Something went wrong. Try again.", res.status, data);
   return data as T;
 }

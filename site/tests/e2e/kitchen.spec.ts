@@ -43,6 +43,26 @@ test("signing in: a wrong PIN is refused, the right one keeps the phone signed i
   expect(manifest.display).toBe("standalone");
 });
 
+test("a blip (the website's /api gets no answer for a moment, as while an update goes live): the app says so and recovers by itself", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  // The website's own reply when the order system doesn't answer (site/edge/index.js), for the next two looks
+  let blips = 2;
+  await page.route(WORKER + "/kitchen/state", (route) =>
+    blips-- > 0
+      ? route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ error: "The order system can't be reached right now. Please call us.", unreachable: true }) })
+      : route.continue()
+  );
+  await page.reload();
+  const banner = page.getByRole("alert").filter({ hasText: "didn't answer" });
+  await expect(banner).toHaveText("The kitchen server didn't answer just now. Try again in a moment.");
+  await expect(page.getByText("Please call us")).toHaveCount(0); // that's for customers
+  // Looks again after 3 seconds, then 6: back without anyone touching it, well before the 20-second refresh
+  await expect(page.getByText("Taking online orders")).toBeVisible({ timeout: 15_000 });
+  await expect(banner).toHaveCount(0);
+});
+
 test("tonight's orders: a new order shows up, then Ready and Picked up (no email to the customer)", async ({ page }) => {
   await resetEmails();
   await setNow(page);
