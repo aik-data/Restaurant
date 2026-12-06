@@ -28,6 +28,7 @@ const ORIGIN = "https://perfettotehachapi.com";
 
 /* ---------- a fake Clover menu ---------- */
 let clover;
+let mails = []; // the emails sent
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const freshMenu = () => ({
   status: 200,
@@ -53,7 +54,10 @@ const freshMenu = () => ({
 });
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(String(url));
-  if (u.host === "api.resend.com") return json({ id: "x" });
+  if (u.host === "api.resend.com") {
+    mails.push(JSON.parse(opts.body));
+    return json({ id: "x" });
+  }
   if (u.origin !== API || opts.headers?.Authorization !== "Bearer api-token") return json({ message: "Unauthorized" }, 401);
   if (clover.status !== 200) return json({ message: "Forbidden" }, clover.status);
   const rest = u.pathname.slice(`/v3/merchants/${MID}`.length);
@@ -66,6 +70,7 @@ globalThis.fetch = async (url, opts = {}) => {
 let env;
 beforeEach(() => {
   clover = freshMenu();
+  mails = [];
   env = {
     DB: hasSqlite ? fakeD1({ prices: false }) : null, // nothing linked or priced until the Clover menu is read
     KITCHEN_PIN: "246810",
@@ -665,4 +670,73 @@ dbTest("the limited menu: the owners choose its dishes, switch online pickup to 
   assert.equal(s.added[0].limited, true, "saving it again keeps it");
   [, s] = await menuAct(token, { action: "limited", ids: ["tiramisu"] });
   assert.equal(s.added[0].limited, undefined);
+});
+
+dbTest("gluten-free for a set price from Clover, sides on the pickup page, deleting a dish and putting it back, and a food allergy on the order", async () => {
+  clover.items.push(
+    { id: "GF", name: "Gluten Free", price: 400, priceType: "FIXED", categories: { elements: [{ name: "Add On" }] } },
+    { id: "MARINARA", name: "Marinara", price: 300, priceType: "FIXED" },
+    { id: "MEATBALLS", name: "Meat Balls (2)", price: 1000, priceType: "FIXED" },
+  );
+  await syncMenu(env);
+  const token = await login();
+
+  // Sides: priced by their own Clover items, ordered like any dish; one Clover item can price
+  // both a side and an add-on (White Sauce: the Alfredo Sauce side and the Ravioli's add-on)
+  let live = await status();
+  const sides = pickupMenu(DATA, live).find((s) => s.id === "sides");
+  assert.deepEqual(sides.items.map((x) => [x.name, x.price]), [["Marinara", 3], ["Alfredo Sauce", 4], ["Meatballs", 10]]);
+
+  // Gluten-free: the dishes the owners choose, at the price of Clover's "Gluten Free"
+  assert.equal(live.menu.glutenFree.price, 4);
+  let [code, body] = await menuAct(token, { action: "glutenFree", ids: ["chicken-marsala", "nope"] });
+  assert.equal(code, 200, JSON.stringify(body));
+  assert.equal(body.done, "Saved the gluten-free dishes: 1 dish can be made gluten-free");
+  live = await status();
+  assert.equal(dish(withMenu(DATA, live.menu, "pickup"), "chicken-marsala").gf, true);
+  assert.equal(dish(withMenu(DATA, live.menu, "pickup"), "bolognese-lasagna").gf, undefined);
+  assert.equal(dish({ menu: pickupMenu(DATA, live) }, "chicken-marsala").glutenFree, 4);
+  [code, body] = await call("POST", "/pickup", order({ items: [{ id: "chicken-marsala", qty: 2, side: "Soup", gf: true }, { id: "marinara", qty: 1 }] }));
+  assert.equal(code, 200, JSON.stringify(body));
+  assert.equal(body.subtotal, 67, "(28 + 4) x 2 + 3");
+  // Only a dish that can be made gluten-free
+  [code, body] = await call("POST", "/pickup", order({ items: [{ id: "bolognese-lasagna", qty: 1, side: "Soup", gf: true }] }));
+  assert.equal(code, 400);
+  assert.match(body.error, /can't be ordered gluten-free online/);
+
+  // A food allergy: the box ticked needs what it is; it heads the kitchen's email and the customer's
+  [code, body] = await call("POST", "/pickup", order({ hasAllergy: true, allergy: "  " }));
+  assert.equal(code, 400);
+  assert.match(body.error, /Tell us what the food allergy is/);
+  mails = [];
+  [code, body] = await call("POST", "/pickup", order({ hasAllergy: true, allergy: "Tree nuts (severe)" }));
+  assert.equal(code, 200, JSON.stringify(body));
+  const kitchen = mails.find((m) => /^TEST FOOD ALLERGY: Pickup order/.test(m.subject));
+  assert.ok(kitchen, mails.map((m) => m.subject).join(" | "));
+  assert.match(kitchen.html, /Food allergy:<\/strong> Tree nuts \(severe\)/);
+  const customer = mails.find((m) => m.to?.[0] === "maria@example.com");
+  assert.match(customer.text, /Food allergy: Tree nuts \(severe\)\. We've flagged your order/);
+  const [, st] = await call("GET", "/kitchen/state", null, token);
+  assert.equal(st.orders.find((o) => o.number === body.number)?.allergy, "Tree nuts (severe)");
+  // Unticked, any words typed are dropped
+  [code, body] = await call("POST", "/pickup", order({ hasAllergy: false, allergy: "Shellfish" }));
+  assert.equal(code, 200);
+  const [, st2] = await call("GET", "/kitchen/state", null, token);
+  assert.equal(st2.orders.find((o) => o.number === body.number)?.allergy, "");
+
+  // Deleting a dish: off the menu page and the pickup page, and back as it was
+  [code, body] = await menuAct(token, { action: "delete", id: "tiramisu" });
+  assert.equal(code, 200, JSON.stringify(body));
+  assert.equal(body.done, "Deleted Tiramisu from the menu");
+  live = await status();
+  assert.ok(!menuPage(DATA, live).flatMap((s) => s.items).some((x) => x.id === "tiramisu"));
+  assert.ok(!pickupMenu(DATA, live).flatMap((s) => s.items).some((x) => x.id === "tiramisu"));
+  [code, body] = await call("POST", "/pickup", order({ items: [{ id: "tiramisu", qty: 1 }] }));
+  assert.equal(code, 400);
+  assert.equal((await menuAct(token, { action: "delete", id: "tiramisu" }))[0], 400, "already deleted");
+  [code, body] = await menuAct(token, { action: "restore", id: "tiramisu" });
+  assert.equal(body.done, "Put Tiramisu back on the menu");
+  live = await status();
+  assert.equal(dish({ menu: pickupMenu(DATA, live) }, "tiramisu").price, 9);
+  assert.equal((await menuAct(token, { action: "restore", id: "tiramisu" }))[0], 400, "not deleted");
 });

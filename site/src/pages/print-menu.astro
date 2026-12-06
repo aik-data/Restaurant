@@ -1,7 +1,7 @@
 ---
 /*
- * The printed menu: one 11 × 17 inch page for the dining room, made from the
- * menu as it is right now (PrintMenu.tsx). Opened from the kitchen app's
+ * The printed menu: 11 × 17 inch paper for the dining room, front and back,
+ * made from the menu as it is right now (PrintMenu.tsx). Opened from the kitchen app's
  * Menu tab. Not part of the public site: no password screen, never in search
  * results, not in the sitemap.
  */
@@ -40,67 +40,78 @@ import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
       .pm-print:disabled { opacity: 0.6; cursor: wait; }
       .pm-print:focus-visible { outline: 3px solid #D3AE6B; outline-offset: 2px; }
 
-      /* The preview: the full-size page, shrunk to fit the screen */
-      .pm-stage { padding: 24px 16px; overflow: hidden; }
+      /* The preview: the full-size sides, shrunk to fit the screen */
+      .pm-stage { position: relative; padding: 24px 16px; overflow: hidden; }
       .pm-scale { margin: 0 auto; transform-origin: top left; }
       @media (min-width: 1088px) { .pm-scale { transform-origin: top center; } }
-      .pm-page { width: 11in; height: 17in; box-sizing: border-box; padding: 0.6in 0.62in 0.5in; background: #fff; box-shadow: 0 20px 50px -30px rgb(28 22 18 / 0.6); overflow: hidden; font-size: 13px; }
-      .pm-body { height: 100%; display: flex; flex-direction: column; justify-content: space-between; gap: 1.1em; overflow: hidden; }
-      .pm-page p, .pm-page h2 { margin: 0; }
+      .pm-sheet + .pm-sheet { margin-top: 40px; }
+      .pm-which { margin: 0 0 8px; height: 22px; font: 600 15px/22px "Hanken Grotesk Variable", system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: #62564C; }
+      .pm-page { width: 11in; height: 17in; box-sizing: border-box; padding: 0.55in 0.6in 0.45in; background: #fff; box-shadow: 0 20px 50px -30px rgb(28 22 18 / 0.6); overflow: hidden; font-size: 14px; display: flex; flex-direction: column; }
+      /* Every section once, a column wide, off screen: measured to plan the columns */
+      .pm-measure { position: absolute; top: 0; left: -10000px; width: calc((11in - 1.2in - 0.45in) / 2); visibility: hidden; display: flex; flex-direction: column; font-size: 14px; }
+      .pm p, .pm h2 { margin: 0; }
+      .pm { --sp: 1; }
 
-      .pm-head { text-align: center; }
-      .pm-eyebrow { font: 600 0.82em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: #87652A; }
-      .pm-mark { font: italic 300 6em/0.95 "Newsreader Variable", Georgia, serif; letter-spacing: -0.02em; margin-top: 0.12em !important; }
-      .pm-sub { font: 600 0.9em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.42em; text-transform: uppercase; margin-top: 0.5em !important; padding-left: 0.42em; }
-      .pm-orn { display: flex; align-items: center; justify-content: center; gap: 0.8em; color: #87652A; margin: 1.1em auto 0; width: 62%; }
+      .pm-head { flex: none; text-align: center; }
+      .pm-eyebrow { font: 600 0.8em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: #87652A; padding-left: 0.34em; }
+      .pm-mark { font: italic 300 5.4em/0.95 "Newsreader Variable", Georgia, serif; letter-spacing: -0.02em; margin-top: 0.1em !important; }
+      .pm-sub { font: 600 0.86em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.42em; text-transform: uppercase; margin-top: 0.45em !important; padding-left: 0.42em; }
+      .pm-head-small .pm-mark { font-size: 3em; margin-top: 0 !important; }
+      .pm-orn { display: flex; align-items: center; justify-content: center; gap: 0.8em; color: #87652A; margin: 0.9em auto 0; width: 62%; }
       .pm-orn span { flex: 1; height: 0; border-top: 0.75px solid currentColor; opacity: 0.55; }
-      .pm-foot .pm-orn { margin: 0 auto 0.9em; }
       /* The limited menu says so at the top, big enough to read across the table */
-      /* A short (limited) menu sits right under its title, with the footer at the bottom of the page */
-      .pm-short { justify-content: flex-start; gap: 2em; }
-      .pm-short .pm-foot { margin-top: auto; }
       .pm-limited { font: 600 1.7em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.3em; text-transform: uppercase; color: #A33A22; margin-top: 0.75em !important; padding-left: 0.3em; }
 
-      .pm-cols { columns: 2; column-gap: 0.5in; column-rule: 0.75px solid rgb(135 101 42 / 0.3); }
-      .pm-sec { margin-bottom: 1.15em; }
-      .pm-keep, .pm-dish { break-inside: avoid; }
-      .pm-page h2 { font: italic 400 2.05em/1.05 "Newsreader Variable", Georgia, serif; letter-spacing: -0.01em; color: #1C1612; }
-      .pm-secsub { font: italic 400 1em/1.3 "Newsreader Variable", Georgia, serif; color: #87652A; margin-top: 0.2em !important; }
-      .pm-keep > .pm-dish { margin-top: 0.75em; }
-      .pm-dish { padding: 0.42em 0; }
-      .pm-line { display: flex; align-items: baseline; justify-content: space-between; gap: 1em; }
-      .pm-name { font: 600 0.98em/1.25 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.07em; text-transform: uppercase; }
-      .pm-price { font: 500 1em/1.25 "Hanken Grotesk Variable", sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
-      .pm-desc { font: 400 1.06em/1.32 "Newsreader Variable", Georgia, serif; color: #4A4038; margin-top: 0.15em !important; padding-right: 2.5em; }
-      .pm-leaf { display: inline-block; width: 1.05em; height: 1.05em; color: #4A7536; vertical-align: -0.16em; }
-      .pm-fav { display: inline-block; font: 600 0.68em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.16em; text-transform: uppercase; color: #87652A; border: 0.75px solid rgb(135 101 42 / 0.6); border-radius: 2px; padding: 0.3em 0.45em 0.25em; vertical-align: 0.15em; margin-left: 0.2em; }
+      /* Two columns a side, each section whole in one; the columns take the room between the heading and the footer */
+      .pm-cols { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); column-gap: 0.45in; margin-top: 1.6em; overflow: hidden; }
+      .pm-col { min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+      .pm-sec + .pm-sec { margin-top: calc(1.7em * var(--sp)); }
+      .pm h2 { display: flex; align-items: center; gap: 0.6em; font: italic 400 2.15em/1.05 "Newsreader Variable", Georgia, serif; letter-spacing: -0.01em; color: #1C1612; }
+      .pm h2::after { content: ""; flex: 1; height: 0; border-top: 0.75px solid rgb(135 101 42 / 0.5); transform: translateY(0.1em); }
+      .pm-secsub { margin-top: 0.3em; font: italic 400 1.02em/1.32 "Newsreader Variable", Georgia, serif; color: #87652A; }
+      .pm-secsub .pm-adds { font: 600 0.82em/1.4 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.04em; color: #7A5A22; margin-top: 0.15em !important; }
+      .pm-dish { margin-top: calc(0.85em * var(--sp)); }
+      .pm-line { display: flex; align-items: baseline; gap: 0.45em; }
+      .pm-name { font: 650 1.12em/1.25 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.005em; }
+      .pm-dots { flex: 1; min-width: 1.2em; border-bottom: 1.5px dotted rgb(28 22 18 / 0.32); transform: translateY(-0.28em); }
+      .pm-price { font: 600 1.12em/1.25 "Hanken Grotesk Variable", sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .pm-desc { font: 400 1.08em/1.34 "Newsreader Variable", Georgia, serif; color: #463C34; margin-top: 0.12em !important; padding-right: 2.2em; }
+      .pm-marks { white-space: nowrap; }
+      .pm-leaf { display: inline-block; width: 0.95em; height: 0.95em; color: #4A7536; vertical-align: -0.12em; }
+      .pm-gf { display: inline-block; font: 800 0.6em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.04em; color: #4A7536; border: 1px solid rgb(74 117 54 / 0.65); border-radius: 0.25em; padding: 0.2em 0.3em 0.14em; vertical-align: 0.2em; margin-left: 0.2em; }
+      .pm-fav { color: #B08433; font-size: 0.95em; margin-left: 0.15em; }
 
-      .pm-drinks { border-top: 0.75px solid rgb(135 101 42 / 0.45); padding-top: 1em; }
-      .pm-drinks-head { display: flex; align-items: baseline; gap: 0.9em; flex-wrap: wrap; margin-bottom: 0.5em; }
-      .pm-drinks-grid { display: grid; gap: 0.4in; align-items: start; }
-      .pm-wine { width: 100%; border-collapse: collapse; }
-      .pm-wine thead th { font: 600 0.72em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.16em; text-transform: uppercase; color: #87652A; text-align: right; padding: 0 0 0.35em; }
-      .pm-wine thead th + th { padding-left: 0.8em; }
-      .pm-wine tbody th { text-align: left; font-weight: inherit; padding: 0.3em 0; }
-      .pm-wine td { text-align: right; vertical-align: baseline; padding: 0.3em 0 0.3em 0.8em; font: 500 1em/1.25 "Hanken Grotesk Variable", sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; width: 2.6em; }
+      /* Wine and beer: glass and bottle prices lined up */
+      .pm-wine { width: 100%; border-collapse: collapse; margin-top: calc(0.6em * var(--sp)); }
+      .pm-wine thead th { font: 600 0.72em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.16em; text-transform: uppercase; color: #87652A; text-align: right; padding: 0 0 0.2em 0.8em; }
+      .pm-wine tbody th { text-align: left; font-weight: inherit; padding: calc(0.32em * var(--sp)) 0; }
+      .pm-wine td { text-align: right; vertical-align: top; padding: calc(0.32em * var(--sp)) 0 calc(0.32em * var(--sp)) 0.8em; font: 600 1.06em/1.25 "Hanken Grotesk Variable", sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; width: 3.2em; }
       .pm-wine td[colspan] { width: auto; }
-      .pm-grape { display: block; font: 400 1.02em/1.3 "Newsreader Variable", Georgia, serif; color: #4A4038; text-transform: none; letter-spacing: 0; }
-      .pm-other .pm-dish { padding: 0.3em 0; }
+      .pm-wine .pm-name { font-size: 1.04em; }
+      .pm-grape { display: block; font: 400 1.02em/1.3 "Newsreader Variable", Georgia, serif; color: #463C34; }
+      .pm-other { margin-top: calc(0.4em * var(--sp)); }
+      .pm-other .pm-dish { margin-top: calc(0.55em * var(--sp)); }
 
-      .pm-foot { text-align: center; }
-      .pm-legend { display: flex; justify-content: center; gap: 2.2em; font: 500 0.82em/1.3 "Hanken Grotesk Variable", sans-serif; color: #62564C; }
-      .pm-legend .pm-fav { margin: 0 0.35em 0 0; }
-      .pm-gf { display: inline-block; font: 700 0.66em/1 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.06em; color: #4A7536; border: 0.75px solid rgb(74 117 54 / 0.6); border-radius: 2px; padding: 0.3em 0.35em 0.25em; vertical-align: 0.15em; margin-left: 0.2em; }
-      .pm-legend .pm-gf { margin: 0 0.35em 0 0; }
-      .pm-note { font: italic 400 1em/1.35 "Newsreader Variable", Georgia, serif; color: #4A4038; max-width: 78%; margin: 0.55em auto 0 !important; text-wrap: balance; }
-      .pm-info { font: 500 0.82em/1.6 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: #1C1612; margin-top: 0.7em !important; }
+      /* The catering note, at the foot of a column that would end short */
+      .pm-aside { border: 0.75px solid rgb(135 101 42 / 0.55); border-radius: 2px; padding: 1.1em 1.4em 1.2em; text-align: center; }
+      .pm-aside-title { font: 600 0.8em/1.2 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.22em; text-transform: uppercase; color: #87652A; padding-left: 0.22em; }
+      .pm-aside-text { font: italic 400 1.06em/1.4 "Newsreader Variable", Georgia, serif; color: #463C34; margin-top: 0.45em !important; text-wrap: balance; }
+
+      .pm-foot { flex: none; margin-top: 1.3em; text-align: center; }
+      .pm-legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 0.4em 2em; font: 500 0.86em/1.3 "Hanken Grotesk Variable", sans-serif; color: #62564C; margin-top: 0.8em !important; }
+      .pm-legend .pm-gf, .pm-legend .pm-fav { margin: 0 0.15em 0 0; }
+      .pm-turn { font: italic 400 1em/1.3 "Newsreader Variable", Georgia, serif; color: #87652A; margin-top: 0.5em !important; }
+      .pm-note { font: italic 400 0.98em/1.4 "Newsreader Variable", Georgia, serif; color: #62564C; max-width: 62em; margin: 0.6em auto 0 !important; text-wrap: balance; }
+      .pm-info { font: 600 0.78em/1.6 "Hanken Grotesk Variable", sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: #1C1612; margin-top: 0.6em !important; }
 
       @media print {
-        html[data-page="print-menu"], html[data-page="print-menu"] body { background: #fff; width: 11in; height: 17in; overflow: hidden; }
-        .pm-bar { display: none; }
-        .pm-stage { padding: 0; height: auto !important; }
+        html[data-page="print-menu"], html[data-page="print-menu"] body { background: #fff; width: 11in; }
+        .pm-bar, .pm-which, .pm-measure { display: none; }
+        .pm-stage { padding: 0; height: auto !important; overflow: visible; }
         .pm-scale { transform: none !important; margin: 0; }
-        .pm-page { box-shadow: none; }
+        .pm-sheet + .pm-sheet { margin-top: 0; }
+        .pm-page { box-shadow: none; break-after: page; }
+        .pm-sheet:last-child .pm-page { break-after: auto; }
         .pm-page * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       }
     </style>

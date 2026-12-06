@@ -618,3 +618,23 @@ test("saved specials: each special is kept with all it comes with, one tap runs 
   await saveCloverItems(env, [cloverItem("PP", "Pasta Perfetto", 2400), cloverItem("GS", "Grill Salmon", 2900), cloverItem("SPECIAL", "Special", 2500), cloverItem("OSSO", "Osso Buco", 3200)]);
   assert.equal((await status()).specials[0].price, 25);
 });
+
+test("at most 6 specials a night: the 7th waits until one comes off", async () => {
+  const token = await login();
+  const names = ["Osso Buco", "Veal Saltimbocca", "Lobster Bisque", "Short Rib", "Duck Ragu", "Seafood Risotto", "Gnocchi"];
+  await saveCloverItems(env, names.map((n, i) => cloverItem("S" + i, n, 2500 + i * 100)));
+  for (let i = 0; i < 6; i++) {
+    const [code, st] = await act(token, { action: "special", name: names[i], ref: "item:S" + i });
+    assert.equal(code, 200, JSON.stringify(st));
+  }
+  let [code, st] = await act(token, { action: "special", name: names[6], ref: "item:S6" });
+  assert.equal(code, 400);
+  assert.match(st.error, /6 specials are running tonight already\. Take one off first\./);
+  [, st] = await act(token, { action: "pause", value: false });
+  assert.equal(st.live.specials.length, 6);
+  [code, st] = await act(token, { action: "special.off", id: st.live.specials[0].saved });
+  assert.equal(code, 200, JSON.stringify(st));
+  [code, st] = await act(token, { action: "special", name: names[6], ref: "item:S6" });
+  assert.equal(code, 200, JSON.stringify(st));
+  assert.deepEqual((await status()).specials.map((x) => x.name), [...names.slice(1, 6), "Gnocchi"]);
+});

@@ -9,7 +9,7 @@
  * Drinks, Add-ons, Dressings...), to what's sold out or needs a look, and by
  * name. Choosing a dish, an add-on, the upgrade or the dressings opens its
  * editor (MenuEditors.tsx). "Print
- * menu" opens the menu as an 11 × 17 page (print-menu.astro). Also: tonight's
+ * menu" opens the menu on 11 × 17 paper, front and back (print-menu.astro). Also: tonight's
  * specials (from MenuTab), Prices from Clover (MenuClover.tsx) and the Clover
  * items that aren't on the website yet, which open the same editors. Deleted
  * dishes are listed under the menu, each with Put back. The gluten-free

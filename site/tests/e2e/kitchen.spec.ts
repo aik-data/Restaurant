@@ -115,8 +115,8 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await expect(special.getByRole("switch", { name: /^Add chicken/ })).toHaveAttribute("aria-checked", "true");
   await special.getByRole("switch", { name: /^Add shrimp/ }).click();
   await special.getByRole("button", { name: "Run it tonight" }).click();
-  await saved(page, "Set tonight's special: Osso Buco, $32 from Clover");
-  const tonight = page.locator("section").filter({ has: page.getByRole("heading", { name: "Tonight's special", exact: true }) });
+  await saved(page, "Running Osso Buco tonight: $32 from Clover");
+  const tonight = page.locator("section").filter({ has: page.getByRole("heading", { name: "Tonight's specials", exact: true }) });
   await expect(tonight).toContainText("Comes with house salad or soup · add chicken");
   // ...and it's kept on the specials list for next time
   await expect(tonight.getByRole("list", { name: "Your specials" }).getByRole("button", { name: /^Osso Buco/ })).toHaveAttribute("aria-pressed", "true");

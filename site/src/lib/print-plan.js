@@ -1,0 +1,113 @@
+/*
+ * The printed menu's layout (PrintMenu.tsx): which sections go in which
+ * column, and how big the type is on each side of the paper.
+ *
+ * The full menu prints front and back, two columns a side; the limited menu
+ * prints on one side. Each section stays whole in one column, in menu order
+ * down the column. The plan picked is the one with the biggest type that
+ * leaves the least empty paper at the foot of the columns, keeping the menu's
+ * order where it can (moving a section ahead of another costs about as much
+ * as a pixel of type size). A column still short gets the catering note.
+ * Whatever room is left in a column is then shared out between its dishes
+ * (up to MAX_SPREAD times the usual space), so the columns reach the bottom.
+ */
+
+export const SECTION_GAP = 1.7; // em above each section after the first in a column
+export const DISH_GAP = 0.85; // em above each dish
+export const MAX_SPREAD = 2.4; // the most the space between dishes may grow, to fill a column
+export const PAGE_SPREAD = 1.1; // one side's type may be up to this much bigger than the other's
+
+/**
+ * blocks:  [{ id, items }] in menu order (items: how many dishes or drinks it lists)
+ * pages:   1 or 2 sides of paper, two columns each
+ * samples: [{ fs, avail: [px of column height per side], h: { [id]: px } }],
+ *          measured at each type size, smallest first
+ * last:    the id that ends the last column (the drinks), or null
+ * extra:   a note that may go at the foot of one column, only if it fills
+ *          empty paper better than spreading the dishes out (the catering note)
+ * Returns { cols: [ids per column, front's left first], at: [samples index per side] }
+ * @param {{ blocks: { id: string, items: number }[], pages: number, samples: { fs: number, avail: number[], h: Record<string, number> }[], last?: string | null, extra?: string | null }} plan
+ * @returns {{ cols: string[][], at: number[] }}
+ */
+export function planColumns({ blocks, pages, samples, last = null, extra = null }) {
+  const C = pages * 2;
+  const n = blocks.length;
+  if (!n || !samples.length) return { cols: Array.from({ length: C }, () => []), at: Array(pages).fill(0) };
+  const lastAt = last ? blocks.findIndex((b) => b.id === last) : -1;
+  const mayEmpty = n < C;
+  const all = extra ? [...blocks, { id: extra, items: 0 }] : blocks;
+  /** @type {{ value: number, cols: string[][], at: number[] } | null} */
+  let best = null;
+  const where = new Array(all.length).fill(-1);
+
+  /** @param {number[]} ids @param {number} k */
+  const heightOf = (ids, k) => {
+    if (!ids.length) return 0;
+    const s = samples[k];
+    let h = SECTION_GAP * s.fs * (ids.length - 1);
+    for (const i of ids) h += s.h[all[i].id] || 0;
+    return h;
+  };
+  /** @param {number[][]} cols @param {number} p @param {number} k */
+  const fitsAt = (cols, p, k) => heightOf(cols[2 * p], k) <= samples[k].avail[p] && heightOf(cols[2 * p + 1], k) <= samples[k].avail[p];
+  // The biggest size where both of the side's columns fit (bigger type never takes less room)
+  /** @param {number[][]} cols @param {number} p */
+  const biggest = (cols, p) => {
+    if (!fitsAt(cols, p, 0)) return -1;
+    let lo = 0, hi = samples.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (fitsAt(cols, p, mid)) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+
+  const score = () => {
+    /** @type {number[][]} */
+    const cols = Array.from({ length: C }, () => []);
+    for (let i = 0; i < all.length; i++) if (where[i] >= 0) cols[where[i]].push(i);
+    if (!mayEmpty && cols.some((c) => !c.some((i) => i < n))) return;
+    // Reading order: down the front's left column, its right, then the back's
+    const order = cols.flat().filter((i) => i < n);
+    let moved = 0;
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) if (order[a] > order[b]) moved++;
+    const most = Array.from({ length: pages }, (_, p) => biggest(cols, p));
+    const tooBig = most.some((k) => k < 0);
+    const at = most.map((k) => Math.max(0, k));
+    const base = Math.min(...at.map((k) => samples[k].fs));
+    for (let p = 0; p < pages; p++) while (at[p] > 0 && samples[at[p]].fs > base * PAGE_SPREAD) at[p]--;
+    // How far each column's dishes must spread out to reach the foot of the page,
+    // and the empty paper left if even MAX_SPREAD isn't enough
+    let left = 0, airy = 0, uneven = 0;
+    for (let p = 0; p < pages; p++) {
+      const s = samples[at[p]], room = s.avail[p];
+      const spread = [2 * p, 2 * p + 1].map((c) => {
+        const h = heightOf(cols[c], at[p]);
+        const items = cols[c].reduce((t, i) => t + (all[i].items || 0), 0);
+        const gaps = s.fs * (DISH_GAP * items + SECTION_GAP * Math.max(0, cols[c].length - 1));
+        const need = gaps > 0 ? 1 + Math.max(0, room - h) / gaps : room > h ? Infinity : 1;
+        if (room > 0) left += Math.max(0, room - h - (MAX_SPREAD - 1) * gaps) / room;
+        return Math.min(need, MAX_SPREAD);
+      });
+      airy += spread.reduce((t, x) => t + Math.max(0, x - 1.5), 0);
+      uneven += Math.abs(spread[0] - spread[1]);
+    }
+    const value = base - 10 * left - airy - uneven - moved - (extra && where[n] >= 0 ? 0.3 : 0) - (tooBig ? 1000 : 0);
+    if (!best || value > best.value) best = { value, cols: cols.map((c) => c.map((i) => all[i].id)), at };
+  };
+
+  // Every way to put the sections in the columns: the first section starts the
+  // front, the drinks end the last column, and the note (if used) ends a column
+  /** @param {number} i */
+  const place = (i) => {
+    if (i === all.length) return score();
+    const options = i === 0 ? [0] : i === lastAt ? [C - 1] : i === n ? [-1, ...Array.from({ length: C }, (_, c) => c)] : Array.from({ length: C }, (_, c) => c);
+    for (const c of options) {
+      where[i] = c;
+      place(i + 1);
+    }
+  };
+  place(0);
+  return best ? { cols: best.cols, at: best.at } : { cols: [blocks.map((b) => b.id), ...Array.from({ length: C - 1 }, () => [])], at: Array(pages).fill(0) };
+}

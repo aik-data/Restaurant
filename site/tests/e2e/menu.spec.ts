@@ -134,7 +134,7 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await expect(page.getByRole("tabpanel")).not.toContainText("Garlic Bread");
   await expect(page.getByRole("tabpanel")).toContainText("Insalata della Casa");
 
-  // The printed menu: what the menu page shows, on one 11 × 17 page
+  // The printed menu: what the menu page shows, on 11 × 17 paper, front and back
   await page.goto("print-menu");
   const sheet = page.getByLabel("The printed menu");
   await expect(page.getByRole("button", { name: "Print or save as PDF" })).toBeEnabled();
@@ -143,9 +143,15 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await expect(sheet).toContainText("Mixed greens, tomato, cucumber, red onion.");
   await expect(sheet).not.toContainText("Garlic Bread");
   await expect(sheet.locator(".pm-dish").filter({ hasText: "Chicken Marsala" }).first()).toContainText("$28");
-  const fit = await page.locator(".pm-body").evaluate((el) => ({ content: el.scrollHeight, room: el.clientHeight }));
-  expect(fit.content).toBeLessThanOrEqual(fit.room + 1);
-  expect(await page.locator(".pm-page").evaluate((el) => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight])).toEqual([1056, 1632]); // 11 × 17 in
+  await expect(page.getByLabel("Front of the menu")).toContainText("Appetizers");
+  await expect(page.getByLabel("Back of the menu")).toContainText("(661) 822-1711");
+  await expect(page.getByLabel("Front of the menu")).toContainText(/on the back$/);
+  // Each section once, whole in one column; every column fits on its side
+  for (const title of ["Appetizers", "Entrées", "Pasta", "Wine & Drinks"]) await expect(sheet.getByRole("heading", { name: title, exact: true })).toHaveCount(1);
+  const cols = await sheet.locator(".pm-col").evaluateAll((els) => els.map((el) => el.scrollHeight - el.clientHeight));
+  expect(cols).toHaveLength(4);
+  for (const over of cols) expect(over).toBeLessThanOrEqual(1);
+  expect(await sheet.locator(".pm-page").evaluateAll((els) => els.map((el) => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight]))).toEqual([[1056, 1632], [1056, 1632]]); // 11 × 17 in
 
   // A price changed in Clover reaches the website after the next read, at the top of the hour
   await fetch(WORKER + "/__clover/menu", { method: "POST", body: JSON.stringify({ price: { "Chicken Marsala": 2950 } }) });
@@ -404,7 +410,7 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
   await saved(page, "Refreshed the menu from Clover (15 items)");
 
   // The specials list starts with the specials moved off the menu; one without its Clover item opens to be finished
-  const special = card(page, "Tonight's special");
+  const special = card(page, "Tonight's specials");
   const list = special.getByRole("list", { name: "Your specials" });
   await expect(list.getByRole("button")).toHaveCount(11);
   await list.getByRole("button", { name: /^Vodka Sausage/ }).click();
@@ -416,7 +422,7 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
   await expect(edit).toContainText("Special in Clover has no set price");
   await edit.getByLabel("Price", { exact: true }).fill("26");
   await edit.getByRole("button", { name: "Run it tonight" }).click();
-  await saved(page, "Set tonight's special: Vodka Sausage, $26");
+  await saved(page, "Running Vodka Sausage tonight: $26");
   await expect(special).toContainText("Vodka Sausage $26");
   await expect(list.getByRole("button", { name: /^Vodka Sausage/ })).toHaveAttribute("aria-pressed", "true");
   // A new one, saved for later
@@ -429,7 +435,7 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
   await expect(special).toContainText("Vodka Sausage $26");
   // One tap runs it tonight
   await list.getByRole("button", { name: /^Osso Buco/ }).click();
-  await saved(page, "Set tonight's special: Osso Buco, $32 from Clover");
+  await saved(page, "Running Osso Buco tonight: $32 from Clover");
   await expect(list.getByRole("button", { name: /^Osso Buco/ })).toHaveAttribute("aria-pressed", "true");
   await expect(special).toContainText("Osso Buco $32");
   // Taken off the list from Edit the list
@@ -475,6 +481,7 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
   await expect(printed).toContainText("Limited Menu");
   await expect(printed).toContainText("Chicken Marsala");
   await expect(printed).not.toContainText("Bolognese Lasagna");
+  await expect(printed.locator(".pm-page")).toHaveCount(1); // one side
 
   // Back to the full menu
   await page.goto("kitchen");
