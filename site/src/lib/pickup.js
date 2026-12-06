@@ -143,6 +143,19 @@ export function nextPickupDay(today, data, live) {
   return null;
 }
 
+/**
+ * When online ordering opens again after today. Orders are taken all day on a pickup day,
+ * so it opens at midnight (12:00 AM) on the next one, for pickup from its first pickup time.
+ * Returns null when there's none, else { tonight: true when that's tomorrow (it opens at
+ * midnight tonight), day: "Wednesday", or "Friday, January 1" a week or more away, first: "4:30 PM" }
+ */
+export function reopening(today, data, live) {
+  const n = nextPickupDay(today, data, live || {});
+  if (!n) return null;
+  const fmt = (o) => new Date(n.date + "T12:00:00Z").toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
+  return { tonight: n.inDays === 1, day: n.inDays < 7 ? fmt({ weekday: "long" }) : fmt({ weekday: "long", month: "long", day: "numeric" }), first: timeLabel(n.open) };
+}
+
 /** A dish that can be sold online: it has one price, and isn't alcohol */
 const orderable = (it) => typeof it.price === "number" && !it.alcohol;
 
@@ -341,11 +354,13 @@ export function pickupSlots(data, live, now = new Date()) {
   const schedule = data.info.schedule;
   const t = tehachapiNow(now);
   const base = { date: t.date, open: false, asap: null, slots: [], readyText: cfg.readyText, busy: false };
+  // When it opens again: at midnight on the next pickup day (orders are taken all day), not at its first pickup
   const next = () => {
-    const n = nextPickupDay(t.date, data, live);
-    if (!n) return "";
-    const day = n.inDays === 1 ? "tomorrow" : new Date(n.date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
-    return ` Online ordering opens again ${day} at ${timeLabel(n.open)}.`;
+    const r = reopening(t.date, data, live);
+    if (!r) return "";
+    return r.tonight
+      ? ` Online ordering opens again at midnight tonight, for pickup tomorrow from ${r.first}.`
+      : ` Online ordering opens again ${r.day} at 12:00 AM, for pickup from ${r.first}.`;
   };
 
   const win = pickupWindow(data, live, t.date);
@@ -407,12 +422,13 @@ export function orderingHours(data, live) {
 export function orderingStatus(data, live, now = new Date()) {
   const s = pickupSlots(data, live, now);
   const t = tehachapiNow(now);
+  // Orders open again at midnight on the next pickup day
   const nextText = () => {
-    const n = nextPickupDay(t.date, data, live || {});
-    if (!n) return "";
-    const fmt = (o) => new Date(n.date + "T12:00:00Z").toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
-    const day = n.inDays === 1 ? `tomorrow (${fmt({ weekday: "long" })})` : n.inDays < 7 ? fmt({ weekday: "long" }) : fmt({ weekday: "long", month: "long", day: "numeric" });
-    return `Opens again ${day} for pickup from ${timeLabel(n.open)}.`;
+    const r = reopening(t.date, data, live);
+    if (!r) return "";
+    return r.tonight
+      ? `Opens again at midnight tonight, for pickup tomorrow (${r.day}) from ${r.first}.`
+      : `Opens again ${r.day} at 12:00 AM, for pickup from ${r.first}.`;
   };
   const closed = (reason, title, detail, call = false) => ({ state: "closed", reason, title, detail, call });
   if (s.reason === "closed") return closed("closed", "Online ordering is closed today", nextText() || "Please call us.");

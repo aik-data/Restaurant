@@ -232,7 +232,7 @@ test("hours: the owners set when online pickup orders are taken, and the pickup 
   await page.goto("pickup");
   const box = page.locator("[data-ordering-status]");
   await expect(box.locator("[data-os-title]")).toHaveText("Online ordering is closed today");
-  await expect(box.locator("[data-os-detail]")).toHaveText("Opens again tomorrow (Wednesday) for pickup from 5:00 PM.");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Opens again at midnight tonight, for pickup tomorrow (Wednesday) from 5:00 PM.");
   await expect(box).toContainText("Online ordering: Wednesday – Saturday · pickup 5:00 – 7:30 PM · order ahead any time that day, until 7:00 PM");
 });
 

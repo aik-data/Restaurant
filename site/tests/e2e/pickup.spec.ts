@@ -280,15 +280,20 @@ test("after the last pickup time, online ordering says when it opens again", asy
   await page.goto("pickup");
   const box = page.locator("[data-ordering-status]");
   await expect(box.locator("[data-os-title]")).toHaveText("Online ordering is closed for tonight");
-  await expect(box.locator("[data-os-detail]")).toHaveText("Opens again tomorrow (Wednesday) for pickup from 4:30 PM.");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Opens again at midnight tonight, for pickup tomorrow (Wednesday) from 4:30 PM.");
   await expect(box.locator("[data-os-head]")).toHaveAttribute("data-state", "closed");
   // ...and the pickup time step says the same, with the phone number
-  await expect(page.getByRole("status").filter({ hasText: "Online ordering is closed for tonight." })).toContainText("Opens again tomorrow (Wednesday) for pickup from 4:30 PM. You can still call us at (661) 822-1711.");
+  await expect(page.getByRole("status").filter({ hasText: "Online ordering is closed for tonight." })).toContainText("Opens again at midnight tonight, for pickup tomorrow (Wednesday) from 4:30 PM. You can still call us at (661) 822-1711.");
   await expect(page.getByRole("button", { name: /Place test order/ })).toBeDisabled();
   // Saturday night: back Tuesday
   await setNow(page, "2026-12-06T05:00:00Z");
   await page.goto("pickup");
-  await expect(box.locator("[data-os-detail]")).toHaveText("Opens again Tuesday for pickup from 4:30 PM.");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Opens again Tuesday at 12:00 AM, for pickup from 4:30 PM.");
+  // ...and at 12:05 AM Tuesday it's open, for pickup that evening
+  await setNow(page, "2026-12-08T08:05:00Z");
+  await page.goto("pickup");
+  await expect(box.locator("[data-os-title]")).toHaveText("Online ordering is open");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Order ahead now for pickup from 4:30 PM tonight. Taking orders until 7:30 PM.");
 });
 
 test("the home page links to online pickup", async ({ page }) => {
