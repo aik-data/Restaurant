@@ -60,6 +60,9 @@ jobs:
       - name: Build a copy with no email backend (for the preview-mode tests)
         run: npm run build:nomail
 
+      - name: Build a copy with catering prices on (for the full price menu tests)
+        run: npm run build:prices
+
       - name: Install the test browser
         run: npx playwright install --with-deps chromium
 

@@ -12,7 +12,8 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { IconChevronDown, IconLeaf } from "@tabler/icons-react";
-import { D } from "@/lib/data";
+import { CATERING_PRICES, D } from "@/lib/data";
+import { requestDishes } from "@/lib/estimate.js";
 import { pic } from "@/lib/images";
 import { money, choiceTitle } from "@/lib/format";
 import { asset } from "@/lib/utils";
@@ -45,11 +46,21 @@ const notice =
 
 const band = ["Fresh pasta", "Bolognese lasagna", "Lamb marsala", "Shrimp scampi", "Chicken parmesan", "Lobster ravioli"];
 const occasions = ["Office lunches & meetings", "Weddings & rehearsal dinners", "Team dinners & banquets", "Church & community events", "Graduations & birthdays", "Holiday parties"];
-const steps = [
-  { title: "Pick a package or trays", text: "Per-person packages keep it simple. Trays let you build your own spread." },
-  { title: "Send your request", text: "Tell us your date and headcount. We confirm within one business day." },
-  { title: "Pick up, or we deliver", text: "Hot, labeled and ready to serve. Chafing dishes available." },
-];
+// Catering prices on (cateringPrices in menu-data.js): packages, trays and prices, and an order with an
+// estimate. Off: what we cater (no prices) and a simple request; the restaurant replies with a menu and price.
+const steps = CATERING_PRICES
+  ? [
+      { title: "Pick a package or trays", text: "Per-person packages keep it simple. Trays let you build your own spread." },
+      { title: "Send your request", text: "Tell us your date and headcount. We confirm within one business day." },
+      { title: "Pick up, or we deliver", text: "Hot, labeled and ready to serve. Chafing dishes available." },
+    ]
+  : [
+      { title: "Tell us about your event", text: "Your date, headcount and the dishes you'd like. It takes about a minute." },
+      { title: "We plan your menu", text: "We call or email within one business day with a menu and a price for your group." },
+      { title: "Pick up, or we deliver", text: "Hot, labeled and ready to serve. Chafing dishes available." },
+    ];
+const cateringCta = CATERING_PRICES ? "Start a catering order" : "Request catering";
+const dishGroups = requestDishes(D);
 const directions = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent("Perfetto Italian Restaurant 209 S Green St Tehachapi CA");
 const mapSrc = "https://maps.google.com/maps?q=" + encodeURIComponent("209 S Green St, Tehachapi, CA 93561") + "&z=16&output=embed";
 const magnet = { padding: 40, strength: 4, max: 12 };
@@ -150,7 +161,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
         </ul>
         <div data-reveal>
           <Magnet {...magnet}>
-            <a href={asset("order")} class={buttonVariants({ variant: "gold" })}>Start a catering order <span aria-hidden="true">→</span></a>
+            <a href={asset("order")} class={buttonVariants({ variant: "gold" })}>{cateringCta} <span aria-hidden="true">→</span></a>
           </Magnet>
         </div>
       </div>
@@ -167,6 +178,28 @@ const magnet = { padding: 40, strength: 4, max: 12 };
         ))}
       </ol>
 
+      {!CATERING_PRICES && (
+        <div class="mb-12">
+          <h3 class="display-3 mb-3 flex flex-wrap items-baseline gap-x-6 gap-y-1.5" data-reveal>
+            What we cater{" "}
+            <small class="font-sans text-[0.8rem] tracking-[0.14em] text-faint uppercase">Pick your favorites when you ask</small>
+          </h3>
+          <p class="mb-8 max-w-[44rem] text-[0.97rem] text-muted-foreground" data-reveal>Every catering menu is made for your group. Tell us the dishes you'd like and we'll send you a menu and a price.</p>
+          <div class="grid grid-cols-4 gap-[1.4rem] max-[1060px]:grid-cols-2 max-[560px]:grid-cols-1" data-reveal>
+            {dishGroups.map((g) => (
+              <div class="rounded-md border border-border bg-[linear-gradient(180deg,rgb(243_234_220/.045),rgb(243_234_220/.015))] px-6 pt-6 pb-5">
+                <h4 class="kicker mb-3 text-gold">{g.group}</h4>
+                <ul class="m-0 list-none p-0 text-[0.95rem] leading-[1.45]">
+                  {g.items.map((d) => <li class="border-b border-border py-2 last:border-b-0">{d}</li>)}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {CATERING_PRICES && (
+        <>
       <h3 class="display-3 mb-8 flex flex-wrap items-baseline gap-x-6 gap-y-1.5" data-reveal>
         Per-person packages{" "}
         <small class="font-sans text-[0.8rem] tracking-[0.14em] text-faint uppercase">Choose your dishes when you order</small>
@@ -230,12 +263,14 @@ const magnet = { padding: 40, strength: 4, max: 12 };
         </ol>
         <p class="m-0 border-t border-border pt-5 text-[0.9rem] text-faint">{D.payment.note}</p>
       </div>
+        </>
+      )}
 
       <div class="grid grid-cols-4 gap-7 pb-[clamp(5rem,9vw,8rem)] max-[1060px]:grid-cols-2 max-[560px]:grid-cols-1" data-reveal>
         {D.cateringTerms.map((t) => (
           <div>
             <h4 class="kicker mb-2 text-gold">{t.title}</h4>
-            <p class="m-0 text-[0.93rem] text-muted-foreground">{t.text}</p>
+            <p class="m-0 text-[0.93rem] text-muted-foreground">{!CATERING_PRICES && t.request ? t.request : t.text}</p>
           </div>
         ))}
       </div>
@@ -249,12 +284,21 @@ const magnet = { padding: 40, strength: 4, max: 12 };
       <div class="absolute inset-0 bg-[linear-gradient(90deg,rgb(15_12_10/.92)_0%,rgb(15_12_10/.6)_60%,rgb(15_12_10/.4)_100%)]"></div>
       <div class="container-site relative z-[2] flex flex-wrap items-end justify-between gap-x-16 gap-y-8">
         <div>
-          <h3 class="mb-2 text-[clamp(2.6rem,5vw,4.4rem)]" data-words>Ready to <em>order?</em></h3>
-          <p class="m-0 max-w-[32rem] text-cream/80" data-reveal>Pick your package and dishes, watch your estimate add up, and send it over. About two minutes, and nothing to pay now.</p>
+          {CATERING_PRICES ? (
+            <>
+              <h3 class="mb-2 text-[clamp(2.6rem,5vw,4.4rem)]" data-words>Ready to <em>order?</em></h3>
+              <p class="m-0 max-w-[32rem] text-cream/80" data-reveal>Pick your package and dishes, watch your estimate add up, and send it over. About two minutes, and nothing to pay now.</p>
+            </>
+          ) : (
+            <>
+              <h3 class="mb-2 text-[clamp(2.6rem,5vw,4.4rem)]" data-words>Ready to <em>plan?</em></h3>
+              <p class="m-0 max-w-[32rem] text-cream/80" data-reveal>Tell us about your event and the dishes you'd like. We'll get back to you within one business day with a menu and a price. Nothing to pay now.</p>
+            </>
+          )}
         </div>
         <div data-reveal>
           <Magnet {...magnet}>
-            <a href={asset("order")} class={buttonVariants({ variant: "gold", size: "lg" })}>Start your catering order <span aria-hidden="true">→</span></a>
+            <a href={asset("order")} class={buttonVariants({ variant: "gold", size: "lg" })}>{CATERING_PRICES ? "Start your catering order" : "Request catering"} <span aria-hidden="true">→</span></a>
           </Magnet>
         </div>
       </div>

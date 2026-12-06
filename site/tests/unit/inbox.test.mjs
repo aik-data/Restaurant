@@ -7,6 +7,7 @@
 import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../../../worker/src/index.js";
+import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
 const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
@@ -38,6 +39,8 @@ const call = async (method, path, body, token) => {
 };
 const login = async () => (await call("POST", "/kitchen/login", { pin: "246810", name: "Mom" }))[1].token;
 const state = async (token) => (await call("GET", "/kitchen/state", null, token))[1];
+// A priced catering order (catering prices on); with them off it's a request with no total (catering-request.test.mjs)
+DATA.cateringPrices = true;
 const catering = (extra = {}) => ({ eventType: "Holiday party", date: "2026-12-19", guests: "20", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 1 }], extras: [], notes: "Office party", website: "", ...extra });
 const event = (extra = {}) => ({ kind: "event", eventType: "Rehearsal dinner", date: "2027-01-16", guests: 40, timeOfDay: "Evening", name: "Ana Cruz", phone: "661-555-0102", email: "ana@example.com", notes: "Long table", website: "", ...extra });
 const pickup = (extra = {}) => ({ items: [{ id: "caesar-salad", qty: 1 }], pickupTime: "asap", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com", tip: { kind: "none" }, website: "", ...extra });

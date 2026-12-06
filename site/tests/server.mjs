@@ -2,6 +2,7 @@
  * Test servers for the browser tests (started by playwright.config.ts):
  *   :8788  the test build (dist-test, forms send to the Worker below)
  *   :8789  a copy built with no email backend (dist-nomail, forms in preview mode)
+ *   :8790  a copy built with catering prices on (dist-prices: the full price catering menu and order)
  *   :8787  the real email Worker (worker/src/index.js) with a fake email service
  *          and an in-memory database: emails are kept instead of sent.
  *          GET /__sent lists them (GET /__pushes the notifications), POST /__reset clears them and the database,
@@ -10,6 +11,8 @@
  *          POST /__now {"now": ISO time} sets the Worker's clock (the browser
  *          tests set the page's clock to match). The kitchen app's staff PIN is 246810, the owner PIN 975310.
  *          POST /__mode {"mode": "live"} switches online ordering to live (Clover payments; /__reset goes back to test).
+ *          POST /__catering {"prices": true} switches the Worker's catering prices on (for the :8790 copy;
+ *          /__reset goes back to menu-data.js's setting).
  *          A fake Clover answers the Worker's Clover requests, and its payment page is
  *          GET /__clover/pay/<session>: "Pay" sends the Worker Clover's signed payment
  *          notice and returns to the website; "Cancel" returns without paying.
@@ -22,9 +25,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../../worker/src/index.js";
+import { PERFETTO } from "../src/lib/menu-data.js";
 import { fakeD1 } from "./fake-d1.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// Catering prices as menu-data.js has them (POST /__catering changes them for a test; /__reset puts them back)
+const CATERING_PRICES = PERFETTO.cateringPrices;
 const sent = [];
 const pushes = [];
 
@@ -154,7 +160,7 @@ const env = {
   RESEND_API_KEY: "re_test",
   CATERING_TO_EMAIL: "owners@example.com",
   CATERING_FROM_EMAIL: "Perfetto Catering <catering@example.com>",
-  ALLOWED_ORIGINS: "http://localhost:8788",
+  ALLOWED_ORIGINS: "http://localhost:8788, http://localhost:8790",
   DB: fakeD1(),
   KITCHEN_PIN: "246810",
   OWNER_PIN: "975310",
@@ -191,7 +197,13 @@ http
       env.DB = fakeD1();
       delete env.TEST_NOW;
       env.PICKUP_MODE = "test";
+      PERFETTO.cateringPrices = CATERING_PRICES;
       clover = freshClover();
+      res.writeHead(204);
+      return res.end();
+    }
+    if (req.url === "/__catering") {
+      PERFETTO.cateringPrices = JSON.parse(body || "{}").prices === true;
       res.writeHead(204);
       return res.end();
     }
@@ -296,3 +308,4 @@ function site(root, port) {
 }
 site(path.resolve(here, "../dist-test"), 8788);
 site(path.resolve(here, "../dist-nomail"), 8789);
+site(path.resolve(here, "../dist-prices"), 8790);

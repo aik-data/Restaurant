@@ -1,5 +1,5 @@
 ---
-import { D } from "@/lib/data";
+import { CATERING_CTA, D } from "@/lib/data";
 import { skylineSvg } from "@/lib/skyline";
 import { asset } from "@/lib/utils";
 import ListSignup from "./ListSignup";
@@ -15,7 +15,7 @@ const explore = [
   { label: "Reserve a table", href: asset("reserve"), reserve: true },
   ...(home ? [{ label: "Catering", href: "#catering" }] : []),
   ...(D.info.orderOnline ? [{ label: "Order pickup", href: /^https?:/.test(D.info.orderOnline) ? D.info.orderOnline : asset(D.info.orderOnline) }] : []),
-  { label: "Order catering", href: asset("order") },
+  { label: CATERING_CTA, href: asset("order") },
   { label: "Private events", href: asset("events") },
 ];
 const h4 = "mb-3 font-sans text-[0.74rem] font-semibold tracking-[0.22em] text-gold uppercase";

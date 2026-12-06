@@ -1,12 +1,21 @@
-/* Catering order page: checks, the live estimate, sending, and the saved draft. */
-import { test, expect, inDays, resetEmails, sentEmails, status } from "./helpers";
+/*
+ * The full price catering order (catering prices on: the :8790 copy of the site, with the test
+ * Worker's prices switched on): checks, the live estimate, sending, and the saved draft.
+ * While prices are off the catering page is a simple request (catering-request.spec.ts).
+ */
+import { test, expect, inDays, resetEmails as reset, sentEmails, status, cateringPrices, PRICES } from "./helpers";
+
+// Every reset here keeps catering prices on
+const resetEmails = async () => { await reset(); await cateringPrices(true); };
+test.beforeEach(async () => { await cateringPrices(true); });
+test.afterAll(async () => { await reset(); });
 
 const send = (page: import("@playwright/test").Page) => page.getByRole("button", { name: /Send quote request/ }).click();
 const chip = (page: import("@playwright/test").Page, group: string, name: string | RegExp) => page.locator(`[data-group="${group}"]`).getByRole("radio", { name });
 
 test("a full Classic Dinner order is checked, priced and emailed", async ({ page }) => {
   await resetEmails();
-  await page.goto("order.html?package=dinner");
+  await page.goto(PRICES + "order.html?package=dinner");
   await expect(page.locator("#pkg-dinner")).toHaveAttribute("aria-checked", "true");
 
   // Nothing filled in: the required fields light up
@@ -81,7 +90,7 @@ test("a full Classic Dinner order is checked, priced and emailed", async ({ page
 });
 
 test("an order in progress survives a refresh, and Start over clears it", async ({ page }) => {
-  await page.goto("order.html");
+  await page.goto(PRICES + "order.html");
   await expect(page.getByText("We kept the order you started")).toHaveCount(0);
   await page.locator('label[for="pkg-lunch"]').click();
   await chip(page, "pasta", "Fettuccine Alfredo").click();
@@ -106,7 +115,7 @@ test("an order in progress survives a refresh, and Start over clears it", async 
 
 test("trays-only order, and dates too soon are refused", async ({ page }) => {
   await resetEmails();
-  await page.goto("order.html");
+  await page.goto(PRICES + "order.html");
   await page.locator("#f-eventType").click();
   await page.getByRole("option", { name: "Holiday party" }).click();
   await page.locator("#f-date").fill(inDays(0));
@@ -125,7 +134,7 @@ test("trays-only order, and dates too soon are refused", async ({ page }) => {
 });
 
 test("boxed lunches: no more boxes than guests, and trying to add one more says why", async ({ page }) => {
-  await page.goto("order.html?package=boxed");
+  await page.goto(PRICES + "order.html?package=boxed");
   await expect(page.locator("#pkg-boxed")).toHaveAttribute("aria-checked", "true");
   const group = page.locator('[data-group="boxes"]');
   const more = (box: string) => page.getByRole("button", { name: `More: ${box} boxes` });

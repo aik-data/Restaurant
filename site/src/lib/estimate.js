@@ -170,4 +170,17 @@ function estimate(order, D) {
   };
 }
 
-export { estimate, choiceTitle, MAX_QTY, MAX_GUESTS };
+/**
+ * The dishes a guest can tick on the catering request form (while catering prices are off):
+ * the tray dishes by group, then starters and desserts. Names only, no prices.
+ *   [{ group: "Pasta & Lasagna", items: ["Bolognese Lasagna", ...] }, ...]
+ */
+function requestDishes(data) {
+  const plain = (name) => String(name).replace(/\s*\(.*\)\s*$/, "");
+  return [
+    ...(data.trays || []).map((g) => ({ group: g.group, items: g.items.map((i) => i.name) })),
+    { group: "Starters & desserts", items: (data.extras || []).map((x) => plain(x.name)) },
+  ].filter((g) => g.items.length);
+}
+
+export { estimate, choiceTitle, requestDishes, MAX_QTY, MAX_GUESTS };

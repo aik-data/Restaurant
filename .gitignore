@@ -6,5 +6,6 @@ site/.astro/
 .DS_Store
 site/dist-test/
 site/dist-nomail/
+site/dist-prices/
 site/test-results/
 site/playwright-report/

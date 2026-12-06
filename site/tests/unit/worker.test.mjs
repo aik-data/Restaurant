@@ -7,6 +7,11 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../../../worker/src/index.js";
+import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
+
+// These tests are for the full price menu (packages, an estimate and a PDF quote), so catering prices
+// are switched on here; catering-request.test.mjs covers the simple request while they're off.
+DATA.cateringPrices = true;
 
 let sent = [];
 let failFor = null; // "restaurant" | "customer" | null

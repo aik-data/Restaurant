@@ -1,8 +1,9 @@
 /* Accessibility: axe checks every page against WCAG 2.2 AA after scrolling it all into view. */
 import AxeBuilder from "@axe-core/playwright";
-import { test, expect, scrollThrough, setNow, resetEmails, WORKER } from "./helpers";
+import { test, expect, scrollThrough, setNow, resetEmails, WORKER, PRICES } from "./helpers";
 
-for (const path of ["", "pickup", "reserve", "reservation.html?r=1&t=x", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "email.html?a=unsubscribe&c=1&t=x", "pay.html?l=AAAAAAAAAAAAAAAAAAAAAAAA", "404.html"]) {
+// The last two: the home page and catering order with catering prices on (the :8790 copy)
+for (const path of ["", "pickup", "reserve", "reservation.html?r=1&t=x", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "email.html?a=unsubscribe&c=1&t=x", "pay.html?l=AAAAAAAAAAAAAAAAAAAAAAAA", "404.html", PRICES, PRICES + "order.html"]) {
   test(`no accessibility problems on /${path}`, async ({ page }) => {
     await page.goto(path);
     await scrollThrough(page);

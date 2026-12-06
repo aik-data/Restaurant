@@ -20,8 +20,7 @@ import { useCateringOrder, type Fields, type Fulfillment } from "./order/useCate
 import PackagePicker, { EASE, checkboxClass } from "./order/PackagePicker";
 import TrayPicker from "./order/TrayPicker";
 import EstimateCard, { MobileTotal } from "./order/EstimateCard";
-
-const EVENT_TYPES = ["Office lunch / meeting", "Wedding / rehearsal dinner", "Team dinner / banquet", "Church / community event", "Birthday / graduation", "Holiday party", "Other"];
+import { EVENT_TYPES } from "./order/event-types";
 const REQUIRED = ["eventType", "date", "guests", "address", "name", "phone", "email"] as const;
 
 type Msg = { kind: "ok" | "err"; body: ReactNode; cause?: "fields" | "picks" | "food" } | null;

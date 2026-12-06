@@ -7,6 +7,7 @@
 import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../../../worker/src/index.js";
+import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { saveCloverItems } from "../../../worker/src/store.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
@@ -371,7 +372,13 @@ test("online pickup hours: the owners set the days, the first pickup and the las
 test("the kitchen view: orders without prices or email, upcoming catering without money, no change log", async () => {
   env.OWNER_PIN = OWNER;
   await call("POST", "/pickup", order());
-  await call("POST", "/", { eventType: "Holiday party", date: "2026-12-19", guests: "20", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 1 }], extras: [], website: "" }, null, "5.5.5.5");
+  // A priced catering order (catering prices on), to check the kitchen sees what to make but no money
+  DATA.cateringPrices = true;
+  try {
+    await call("POST", "/", { eventType: "Holiday party", date: "2026-12-19", guests: "20", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 1 }], extras: [], website: "" }, null, "5.5.5.5");
+  } finally {
+    DATA.cateringPrices = false;
+  }
   await call("POST", "/", { kind: "event", eventType: "Birthday", date: "2026-12-20", guests: "30", name: "Lee Park", phone: "661-555-0102", email: "lee@example.com", budget: "$2,000", website: "" }, null, "6.6.6.6");
   const [, k] = await signIn("246810");
   const [, st] = await call("GET", "/kitchen/state", null, k.token);

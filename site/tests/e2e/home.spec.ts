@@ -1,5 +1,5 @@
 /* Home page: hero, live status, dish band, menu, reviews, phone action bar, phone menu. */
-import { test, expect, resetEmails, setNow } from "./helpers";
+import { test, expect, resetEmails, setNow, PRICES } from "./helpers";
 
 const MONDAY_NOON = "2026-11-30T20:00:00Z"; // closed: catering and private parties first
 const TUESDAY_5PM = "2026-12-02T01:00:00Z"; // taking pickup orders: pickup first
@@ -68,27 +68,27 @@ test("leads with pickup while online ordering is open, catering and parties the 
   // Online booking is off (the default): no Reserve button, and never one that just dials the phone
   await expect(hero.getByRole("link", { name: "Reserve a table" })).toBeHidden();
   await expect(hero.locator('a[href^="tel:"]')).toHaveCount(0);
-  await expect(hero.getByRole("link", { name: "Start a catering order", exact: true })).toBeHidden();
+  await expect(hero.getByRole("link", { name: "Request catering", exact: true })).toBeHidden();
   if (info.project.name === "desktop") {
     await expect(main.getByRole("link", { name: "Order pickup" })).toHaveCount(1); // the gold button, not the link too
-    await expect(main.getByRole("link", { name: "Order catering" })).toBeHidden();
+    await expect(main.getByRole("link", { name: "Request catering" })).toBeHidden();
   }
 
   await setNow(page, MONDAY_NOON);
   await page.reload();
   await expect(page.locator("html")).not.toHaveAttribute("data-focus", /.*/);
-  await expect(hero.getByRole("link", { name: "Start a catering order", exact: true })).toHaveAttribute("href", /\/order$/);
+  await expect(hero.getByRole("link", { name: "Request catering", exact: true })).toHaveAttribute("href", /\/order$/);
   await expect(hero.getByRole("link", { name: "Plan a private party" })).toHaveAttribute("href", /\/events$/);
   await expect(hero.getByRole("link", { name: "Order pickup" })).toBeHidden();
   if (info.project.name === "desktop") {
-    await expect(main.getByRole("link", { name: "Order catering" })).toHaveAttribute("href", /\/order$/);
+    await expect(main.getByRole("link", { name: "Request catering" })).toHaveAttribute("href", /\/order$/);
     await expect(main.getByRole("link", { name: "Order pickup" })).toHaveAttribute("href", /\/pickup$/);
   }
 
-  // The pickup page itself keeps "Order catering" whatever the time
+  // The pickup page itself keeps "Request catering" whatever the time
   await setNow(page, TUESDAY_5PM);
   await page.goto("pickup");
-  if (info.project.name === "desktop") await expect(main.getByRole("link", { name: "Order catering" })).toBeVisible();
+  if (info.project.name === "desktop") await expect(main.getByRole("link", { name: "Request catering" })).toBeVisible();
 });
 
 test("phones: the action bar slides up after the hero", async ({ page }, info) => {
@@ -131,7 +131,7 @@ test("computers: buttons lean toward the pointer", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "mouse only");
   await setNow(page, MONDAY_NOON);
   await page.goto("");
-  const btn = page.locator("#hero").getByRole("link", { name: "Start a catering order" });
+  const btn = page.locator("#hero").getByRole("link", { name: "Request catering" });
   const box = (await btn.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y - 20); // just above it
   await expect.poll(() => btn.evaluate((el) => (el.parentElement as HTMLElement).style.transform)).toMatch(/translate3d\(-?[\d.]+px, -[1-9]/);
@@ -139,8 +139,8 @@ test("computers: buttons lean toward the pointer", async ({ page }, info) => {
   await expect.poll(() => btn.evaluate((el) => (el.parentElement as HTMLElement).style.transform)).toBe("");
 });
 
-test("phones: a catering package shows what's included with a tap; computers show it all", async ({ page }, info) => {
-  await page.goto("");
+test("catering prices on: on phones a catering package shows what's included with a tap; computers show it all", async ({ page }, info) => {
+  await page.goto(PRICES);
   const toggle = page.getByRole("button", { name: "What's included" }).first();
   const details = page.locator(".pkg-details").first();
   if (info.project.name === "desktop") {

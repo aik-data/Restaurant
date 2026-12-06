@@ -10,6 +10,10 @@
  *   3. emails the customer a confirmation with what happens next
  * Catering orders get a quote number, and both emails carry the quote as a
  * PDF (src/quote-pdf.js). Event inquiries have no prices, so no PDF.
+ * While catering prices are off (cateringPrices in menu-data.js), a catering
+ * order is a simple request: the event, the dishes the guest would like and
+ * notes. Any package or trays sent are ignored, and neither email has prices
+ * or a PDF; the restaurant replies with a menu and a price.
  *
  * One-time setup:
  *   1. Buy the domain and verify it in Resend (add the DNS records Resend shows).
@@ -41,6 +45,7 @@
 
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import * as EST from "../../site/src/lib/estimate.js";
+import { requestDishes } from "../../site/src/lib/estimate.js";
 import { quotePdfBase64 } from "./quote-pdf.js";
 import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, detailsTableHtml, layout, sendEmail, senderFor, allowedOrigin, respond, nowFor, isDate, clientKey } from "./shared.js";
 import { liveStatus } from "./live.js";
@@ -95,6 +100,9 @@ function wholeNumber(v) {
   return typeof v === "number" ? (Number.isInteger(v) ? String(v) : "") : /^\s*\d+\s*$/.test(String(v ?? "")) ? String(v).trim() : "";
 }
 
+/** Catering prices on the website (menu-data.js): false = catering orders are simple requests, no prices */
+export const cateringPrices = () => DATA.cateringPrices !== false;
+
 function readOrder(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
   const order = {};
@@ -110,6 +118,13 @@ function readOrder(raw) {
   order.fulfillment = o.fulfillment === "delivery" ? "delivery" : "pickup";
   order.chafers = o.chafers === true;
   order.website = clean(o.website, 200);
+  // The dishes the guest would like (the request form while prices are off): names from our own list only
+  const known = new Set(requestDishes(DATA).flatMap((g) => g.items));
+  order.dishes = Array.isArray(o.dishes) ? [...new Set(o.dishes.map((d) => String(d)))].filter((d) => known.has(d)) : [];
+  if (!cateringPrices()) {
+    // Prices are off: nothing priced comes in, whatever was sent
+    Object.assign(order, { packageId: "", picks: {}, upgrades: {}, boxes: {}, trays: [], extras: [], chafers: false });
+  } else order.dishes = [];
   return order;
 }
 
@@ -122,6 +137,7 @@ function findProblem(order, est) {
   if (order.date < todayInTehachapi()) return "Please choose an event date in the future.";
   if (est.guests < 1) return "Please enter the number of guests.";
   if (order.fulfillment === "delivery" && !order.address) return "Please enter a delivery address.";
+  if (!cateringPrices()) return ""; // a request: the dishes and notes are up to them
   if (order.packageId && !est.pkg) return "Please choose one of our catering packages.";
   if (est.problems.length) return est.problems[0].message;
   if (!est.hasFood && !order.notes) return "Choose a package or trays, or describe what you'd like in the notes.";
@@ -208,6 +224,64 @@ function customerEmail(order, est, quote) {
   const text = `Thanks, ${firstName}! We got your catering request. Nothing has been charged. Your quote number is ${quote.number}${quote.attached ? " (PDF attached)" : ""}.\n\n` +
     "WHAT HAPPENS NEXT\n1. We'll call or email you within one business day to confirm.\n2. Once confirmed, we'll email you a secure invoice to pay by card.\n3. Events of 50+ guests: a 25% deposit holds your date.\n\n" +
     orderText(order, est, quote) + `\n\nQuestions? Reply to this email or call ${DATA.info.phone}.\n\nThe Perfetto family`;
+  return { subject, html, text };
+}
+
+/* ---------- requests while catering prices are off: no prices, no quote ---------- */
+
+const dishesHtml = (order) => order.dishes.length
+  ? `<ul style="margin:0;padding-left:20px;">${order.dishes.map((d) => `<li style="margin-bottom:2px;">${escapeHtml(d)}</li>`).join("")}</ul>`
+  : '<p style="margin:0;color:#6b5e57;">None picked. See notes.</p>';
+function requestText(order, est, number) {
+  const out = ["Request: " + number].concat(detailRows(order, est).map(([k, v]) => k + ": " + v));
+  out.push("", "DISHES THEY'D LIKE", ...(order.dishes.length ? order.dishes.map((d) => "  - " + d) : ["  None picked. See notes."]));
+  if (order.notes) out.push("", "Notes: " + order.notes);
+  return out.join("\n");
+}
+
+function restaurantRequestEmail(order, est, number) {
+  const shortDate = new Date(order.date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  const subject = `New catering request: ${order.eventType}, ${shortDate}, ${est.guests} guests (${number})`;
+  const contact = [["Name", order.name], ["Phone", order.phone], ["Email", order.email]];
+  const html = layout("New catering request", `
+    <p style="margin:0 0 16px;background:#fff4cc;border-radius:8px;padding:10px 14px;font-size:14px;">
+      Reply to this email to reach ${escapeHtml(order.name)} directly with a menu and price. Once they're happy with it, send the invoice from the Clover dashboard (Virtual Terminal → Send Invoice).
+    </p>
+    <p style="margin:0 0 16px;font-size:14px;">Request <strong>${escapeHtml(number)}</strong>. Catering prices are off on the website, so they haven't seen a price.</p>
+    <h2 style="font-size:16px;margin:0 0 6px;">Customer</h2>
+    ${detailsTableHtml(contact)}
+    <h2 style="font-size:16px;margin:0 0 6px;">Event</h2>
+    ${detailsTableHtml(detailRows(order, est))}
+    <h2 style="font-size:16px;margin:0 0 6px;">Dishes they'd like</h2>
+    ${dishesHtml(order)}
+    ${order.notes ? `<h2 style="font-size:16px;margin:20px 0 6px;">Notes</h2><p style="margin:0;white-space:pre-wrap;">${escapeHtml(order.notes)}</p>` : ""}
+  `);
+  const text = "NEW CATERING REQUEST\n\n" + contact.map(([k, v]) => k + ": " + v).join("\n") + "\n\n" + requestText(order, est, number) +
+    "\n\nReply to this email to reach the customer with a menu and price. Send the invoice from Clover: Virtual Terminal → Send Invoice.";
+  return { subject, html, text };
+}
+
+function customerRequestEmail(order, est, number) {
+  const firstName = order.name.split(" ")[0];
+  const subject = "We received your catering request: Perfetto Italian Restaurant";
+  const html = layout(`Thanks, ${firstName}! We got your request.`, `
+    <p style="margin:0 0 20px;">Here's a copy of your catering request. Nothing has been charged. Your request number is <strong>${escapeHtml(number)}</strong>.</p>
+    <h2 style="font-size:16px;margin:0 0 8px;">What happens next</h2>
+    <ol style="margin:0 0 24px;padding-left:20px;">
+      <li style="margin-bottom:4px;">We'll call or email you within one business day to plan your menu and give you a price.</li>
+      <li>Once you're happy with it, we'll email you a secure invoice to pay by card.</li>
+    </ol>
+    <h2 style="font-size:16px;margin:0 0 6px;">Your event</h2>
+    ${detailsTableHtml(detailRows(order, est))}
+    <h2 style="font-size:16px;margin:0 0 6px;">Dishes you'd like</h2>
+    ${dishesHtml(order)}
+    ${order.notes ? `<h2 style="font-size:16px;margin:20px 0 6px;">Your notes</h2><p style="margin:0;white-space:pre-wrap;">${escapeHtml(order.notes)}</p>` : ""}
+    <p style="margin:24px 0 0;">Questions or changes? Just reply to this email or call us at <a href="${DATA.info.phoneHref}" style="color:#b8402f;">${escapeHtml(DATA.info.phone)}</a>.</p>
+    <p style="margin:16px 0 0;">Thank you,<br>The Perfetto family</p>
+  `);
+  const text = `Thanks, ${firstName}! We got your catering request. Nothing has been charged. Your request number is ${number}.\n\n` +
+    "WHAT HAPPENS NEXT\n1. We'll call or email you within one business day to plan your menu and give you a price.\n2. Once you're happy with it, we'll email you a secure invoice to pay by card.\n\n" +
+    requestText(order, est, number) + `\n\nQuestions? Reply to this email or call ${DATA.info.phone}.\n\nThe Perfetto family`;
   return { subject, html, text };
 }
 
@@ -398,6 +472,17 @@ async function handleRequest(request, env, origin, ctx) {
     return respond(400, { error: `We're fully booked for catering on ${formatDate(order.date)}. Please choose another date, or call us at ${DATA.info.phone}.` }, origin);
   }
   if (await overLimit(env, who)) return tooMany(origin);
+
+  // Catering prices off: a request, with no prices or PDF
+  if (!cateringPrices()) {
+    const number = quoteNumber();
+    const rows = detailRows(order, est).concat(order.dishes.length ? [["Dishes they'd like", order.dishes.join(", ")]] : []);
+    const record = {
+      kind: "catering", event_date: order.date, name: order.name, phone: order.phone, email: order.email, guests: est.guests,
+      title: order.eventType, notes: order.notes, total: null, quote: number, details: { rows, lines: [], chafers: false, dishes: order.dishes },
+    };
+    return sendAndSave(env, ctx, who, origin, record, [restaurantRequestEmail(order, est, number), customerRequestEmail(order, est, number), []]);
+  }
 
   // The quote PDF goes with both emails; if it can't be made, they go without it
   const quote = { number: quoteNumber() };

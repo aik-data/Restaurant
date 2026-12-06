@@ -88,10 +88,19 @@ export type SiteData = {
   extras: Extra[];
   drinks: Extra[];
   services: { deliveryFee: number; chafingPerPan: number; deliveryArea: string };
-  cateringTerms: { title: string; text: string }[];
+  cateringTerms: { title: string; text: string; request?: string }[];
   payment: { title: string; steps: { title: string; text: string }[]; note: string };
 };
 
 /** The menu as built into the pages: menu-data.js, without prices (they all come from Clover).
  * The website lays the live menu (Clover's prices, the owners' changes) over it as it loads. */
 export const D = withMenu(PERFETTO, null) as unknown as SiteData;
+
+/**
+ * Catering prices on the website (cateringPrices in menu-data.js): false = a simple request form,
+ * no prices. A build can set PUBLIC_CATERING_PRICES=on or off instead (the tests build both).
+ */
+const pricesEnv = import.meta.env.PUBLIC_CATERING_PRICES as string | undefined;
+export const CATERING_PRICES = pricesEnv === "on" ? true : pricesEnv === "off" ? false : (PERFETTO as { cateringPrices?: boolean }).cateringPrices !== false;
+/** The catering button's words: an order while prices are on, a request while they're off */
+export const CATERING_CTA = CATERING_PRICES ? "Order catering" : "Request catering";

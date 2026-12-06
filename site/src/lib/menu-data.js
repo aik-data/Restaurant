@@ -318,6 +318,15 @@ export const PERFETTO = {
   ],
 
   /* ---------------- CATERING ---------------- */
+  // Catering prices on the website.
+  //   false: the catering section and the catering page (/order) are a simple request: the event,
+  //          the dishes they'd like, pickup or delivery and how to reach them. No prices anywhere,
+  //          and the emails carry no quote; the restaurant replies with a menu and a price.
+  //   true:  the full price menu: per-person packages, trays and extras with prices, a live
+  //          estimate, and a PDF quote with both emails.
+  // Everything below stays as it is either way, ready for when the prices are confirmed.
+  cateringPrices: false,
+
   // Per-person packages. Minimum guests applies to each.
   // Suggested prices: set against the December 2026 menu, where an entrée
   // with salad or soup is $25–29 and a pasta $21–28.
@@ -468,9 +477,10 @@ export const PERFETTO = {
 
   cateringTerms: [
     { title: "Notice", text: "48 hours for most orders. One week for groups over 50." },
-    { title: "Pickup or delivery", text: "Free pickup at the restaurant. $25 delivery in the Tehachapi area. Ask us about Mojave, Cal City and Bakersfield." },
+    // request: the wording while catering prices are off (cateringPrices above)
+    { title: "Pickup or delivery", text: "Free pickup at the restaurant. $25 delivery in the Tehachapi area. Ask us about Mojave, Cal City and Bakersfield.", request: "Pickup at the restaurant, or delivery in the Tehachapi area. Ask us about Mojave, Cal City and Bakersfield." },
     { title: "Changes", text: "Final headcount and menu due 3 days before your event." },
-    { title: "Dietary needs", text: "Vegetarian dishes on every package. Vegan and gluten-conscious options on request." },
+    { title: "Dietary needs", text: "Vegetarian dishes on every package. Vegan and gluten-conscious options on request.", request: "Vegetarian dishes on every menu. Vegan and gluten-conscious options on request." },
   ],
 
   // How guests pay. Invoices are sent from the Clover dashboard:

@@ -2,6 +2,11 @@ import { test as base, expect, type Page } from "@playwright/test";
 
 export const PREVIEW = "http://localhost:8789/"; // build with no email backend: forms in preview mode
 export const WORKER = "http://localhost:8787";
+export const PRICES = "http://localhost:8790/"; // build with catering prices on: the full price catering menu and order
+/** Catering prices on or off in the test Worker (resetEmails puts menu-data.js's setting back) */
+export async function cateringPrices(on: boolean) {
+  await fetch(WORKER + "/__catering", { method: "POST", body: JSON.stringify({ prices: on }) });
+}
 
 /**
  * Every test starts with the intro already seen,

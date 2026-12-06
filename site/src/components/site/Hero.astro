@@ -10,6 +10,7 @@ import { buttonVariants } from "@/components/ui/button";
 import Magnet from "./Magnet.astro";
 import StatusLine from "./StatusLine.astro";
 import { asset } from "@/lib/utils";
+import { CATERING_PRICES } from "@/lib/data";
 
 type Slide = Pic & { alt: string };
 interface Props {
@@ -76,7 +77,7 @@ const magnet = { padding: 50, strength: 4, max: 14, class: "max-[560px]:flex-aut
         )}
         <div class="contents" data-focus-show="catering">
           <Magnet {...magnet}>
-            <a class={buttonVariants({ variant: "gold" })} href={asset("order")}>Start a catering order</a>
+            <a class={buttonVariants({ variant: "gold" })} href={asset("order")}>{CATERING_PRICES ? "Start a catering order" : "Request catering"}</a>
           </Magnet>
           <Magnet {...magnet}>
             <a class={buttonVariants({ variant: "light" })} href={asset("events")}>Plan a private party</a>

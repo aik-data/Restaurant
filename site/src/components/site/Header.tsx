@@ -12,7 +12,8 @@ type Page = "home" | "order" | "events" | "pickup" | "reserve" | "notfound" | "l
  * solid once you scroll; on every page it tucks away while you scroll down and
  * comes back when you scroll up. Phones get a full-height menu (shadcn Sheet).
  */
-export default function Header({ page, schedule, phone, phoneHref, pickup }: { page: Page; schedule: Schedule; phone: string; phoneHref: string; pickup?: string }) {
+/** catering: the catering button's words ("Order catering", or "Request catering" while catering prices are off) */
+export default function Header({ page, schedule, phone, phoneHref, pickup, catering = "Order catering" }: { page: Page; schedule: Schedule; phone: string; phoneHref: string; pickup?: string; catering?: string }) {
   const home = page === "home";
   const onHome = (hash: string) => (home ? hash : asset("") + hash);
   // While online ordering is open tonight the gold button is "Order pickup", the rest of the time
@@ -27,7 +28,7 @@ export default function Header({ page, schedule, phone, phoneHref, pickup }: { p
     { label: "Private events", href: asset("events"), current: page === "events" },
     { label: "Visit", href: onHome("#visit") },
   ];
-  const cta = page === "order" ? { label: `Call ${phone}`, href: phoneHref } : { label: "Order catering", href: asset("order") };
+  const cta = page === "order" ? { label: `Call ${phone}`, href: phoneHref } : { label: catering, href: asset("order") };
 
   const [solid, setSolid] = useState(!home);
   const [tucked, setTucked] = useState(false);
@@ -163,7 +164,7 @@ export default function Header({ page, schedule, phone, phoneHref, pickup }: { p
                   </a>
                 )}
                 <a href={asset("order")} data-focus-show={swap ? "catering" : undefined} className={buttonVariants({ variant: "gold", className: "w-full" })}>
-                  Order catering <IconArrowRight size={18} stroke={1.5} />
+                  {catering} <IconArrowRight size={18} stroke={1.5} />
                 </a>
                 {page !== "reserve" && (
                   <a href={asset("reserve")} data-reserve-show="" className={buttonVariants({ variant: "light", className: "w-full" })}>

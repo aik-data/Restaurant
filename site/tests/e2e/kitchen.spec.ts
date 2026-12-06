@@ -190,7 +190,7 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await setNow(page, "2026-12-02T01:00:00Z");
   await page.goto("./");
   await expect(page.locator("html")).not.toHaveAttribute("data-focus", /.*/);
-  await expect(page.locator("#hero").getByRole("link", { name: "Start a catering order" })).toBeVisible();
+  await expect(page.locator("#hero").getByRole("link", { name: "Request catering" })).toBeVisible();
 });
 
 test("hours: a day that's already on the list can't be added twice", async ({ page }) => {

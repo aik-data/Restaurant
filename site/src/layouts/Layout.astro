@@ -3,7 +3,7 @@ import "@/styles/global.css";
 import Header from "@/components/site/Header";
 import Footer from "@/components/site/Footer.astro";
 import ListPopup from "@/components/site/ListPopup";
-import { D } from "@/lib/data";
+import { CATERING_CTA, D } from "@/lib/data";
 import { asset } from "@/lib/utils";
 import { pic, type Pic } from "@/lib/images";
 import { IconConfetti, IconMapPin, IconPhone } from "@tabler/icons-react";
@@ -139,7 +139,7 @@ const ld = {
       </div>
     )}
 
-    <Header client:load page={page} schedule={D.info.schedule} phone={D.info.phone} phoneHref={D.info.phoneHref} pickup={pickup} />
+    <Header client:load page={page} schedule={D.info.schedule} phone={D.info.phone} phoneHref={D.info.phoneHref} pickup={pickup} catering={CATERING_CTA} />
 
     <main id="main">
       <slot />

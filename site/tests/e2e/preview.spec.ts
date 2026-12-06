@@ -17,11 +17,12 @@ test("forms show a preview until email sending is connected", async ({ page }) =
   await page.locator("#f-eventType").click();
   await page.getByRole("option", { name: "Holiday party" }).click();
   await page.locator("#f-date").fill(inDays(5));
-  await page.getByRole("button", { name: "More: Bolognese Lasagna full pans" }).click();
+  await page.locator("#f-guests").fill("20");
+  await page.getByRole("button", { name: "Bolognese Lasagna" }).click();
   await page.locator("#f-name").fill("P");
   await page.locator("#f-phone").fill("661-555-0100");
   await page.locator("#f-email").fill("p@example.com");
-  await page.getByRole("button", { name: /Send quote request/ }).click();
+  await page.getByRole("button", { name: /Send request/ }).click();
   await expect(page.locator("form [role=status]").last()).toContainText("Preview mode");
   await expect(page.locator("form [role=status]").last()).toContainText("CATERING REQUEST");
 });
