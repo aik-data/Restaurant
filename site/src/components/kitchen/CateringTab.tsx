@@ -120,7 +120,7 @@ function RequestCard({ r, today, run, busy, kitchen = false, cloverPay = false }
       </div>
       {(r.total != null || r.quote) && (
         <p className="mt-1 mb-0 flex justify-between gap-3 border-t border-ink/10 pt-2 text-[0.95rem] text-ink-soft">
-          <span>{r.quote ? `Quote ${r.quote}` : ""}</span>
+          <span>{r.quote ? `${r.total != null ? "Quote" : "Request"} ${r.quote}` : ""}</span>
           {r.total != null && <strong className="text-ink tabular-nums">Estimate {cash(r.total)}</strong>}
         </p>
       )}

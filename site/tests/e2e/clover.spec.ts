@@ -169,7 +169,7 @@ test("a catering payment link: the owners make and email one, the customer pays 
   await setNow(page);
   await fetch(WORKER + "/", {
     method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" },
-    body: JSON.stringify({ eventType: "Holiday party", date: "2026-12-19", guests: "24", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 2 }], extras: [], notes: "", website: "" }),
+    body: JSON.stringify({ eventType: "Holiday party", date: "2026-12-19", guests: "24", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", dishes: ["Tuscan Pasta", "Caesar Salad"], notes: "", website: "" }),
   });
   await signIn(page);
   await tab(page, "Catering").click();

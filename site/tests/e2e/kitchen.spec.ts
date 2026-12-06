@@ -287,7 +287,7 @@ test("catering: requests from the website show up, move through their steps, and
   await resetEmails();
   await setNow(page);
   const post = (body: Record<string, unknown>) => fetch(WORKER + "/", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" }, body: JSON.stringify(body) });
-  await post({ eventType: "Holiday party", date: "2026-12-19", guests: "24", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 2 }], extras: [], notes: "Office party", website: "" });
+  await post({ eventType: "Holiday party", date: "2026-12-19", guests: "24", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", dishes: ["Tuscan Pasta", "Caesar Salad"], notes: "Office party", website: "" });
   await post({ kind: "event", eventType: "Rehearsal dinner", date: "2027-01-16", guests: 40, name: "Ana Cruz", phone: "661-555-0102", email: "ana@example.com", website: "" });
   await signIn(page);
   await expect(tab(page, "Catering")).toContainText("2");
@@ -296,9 +296,12 @@ test("catering: requests from the website show up, move through their steps, and
   const sam = page.getByRole("listitem").filter({ hasText: "Sam Reyes" });
   await expect(sam).toContainText("Sat, Dec 19");
   await expect(sam).toContainText("in 18 days · 24 guests");
-  await expect(sam).toContainText(/Quote Q-\d{8}-/);
+  // Catering prices are off on the website: a request, with no estimate
+  await expect(sam).toContainText(/Request Q-\d{8}-/);
+  await expect(sam).not.toContainText(/Estimate|\$/);
   await sam.getByRole("button", { name: "Details" }).click();
   await expect(sam).toContainText("Office party");
+  await expect(sam.getByRole("definition").filter({ hasText: "Tuscan Pasta, Caesar Salad" })).toBeVisible();
   await sam.getByRole("button", { name: "Confirmed with them" }).click();
   await saved(page, "Marked the catering request from Sam Reyes (Sat, Dec 19) confirmed");
   await expect(sam).toContainText("Confirmed");
@@ -372,7 +375,7 @@ test("kitchen view (staff PIN): orders without prices, sold out tonight, upcomin
   await setNow(page);
   await placePickupOrder();
   const post = (body: Record<string, unknown>) => fetch(WORKER + "/", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" }, body: JSON.stringify(body) });
-  await post({ eventType: "Holiday party", date: "2026-12-19", guests: "24", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", trays: [{ id: "t-tuscan", size: "half", qty: 2 }], extras: [], notes: "Office party", website: "" });
+  await post({ eventType: "Holiday party", date: "2026-12-19", guests: "24", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", dishes: ["Tuscan Pasta", "Caesar Salad"], notes: "Office party", website: "" });
   await signIn(page, STAFF);
 
   // Orders, Reservations, Catering and the Timesheet: nothing of the owners'
@@ -434,9 +437,10 @@ test("kitchen view (staff PIN): orders without prices, sold out tonight, upcomin
   const sam = page.getByRole("listitem").filter({ hasText: "Sam Reyes" });
   await expect(sam).toContainText("Holiday party");
   await expect(sam).toContainText("Office party");
-  await expect(sam).toContainText(/Tuscan/i);
+  await expect(sam).toContainText("Dishes they'd like");
+  await expect(sam).toContainText("Tuscan Pasta, Caesar Salad");
   await expect(sam).not.toContainText("$");
-  await expect(sam).not.toContainText("Quote");
+  await expect(sam).not.toContainText(/Quote|Q-\d{8}/);
   await expect(sam).not.toContainText("sam@example.com");
   await expect(sam.getByRole("button", { name: /Confirmed with them|Decline/ })).toHaveCount(0);
 
