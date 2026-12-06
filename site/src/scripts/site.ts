@@ -6,7 +6,7 @@
  *   - content that eases in              data-reveal
  *   - photos: curtain lifts, then drift  .reveal-img, data-parallax="0.08"
  *   - hero slideshow, dish band, magnetic buttons (hero.ts, band.ts, magnet.ts)
- *   - live open/closed lines, online ordering open/closed, phone order bar after the hero, prototype notice, footer year
+ *   - live open/closed lines, online ordering open/closed, phone order bar after the hero, footer year
  *   - what the kitchen app sets: the home page notice, tonight's specials, holiday hours
  */
 import { scroll } from "motion";
@@ -115,16 +115,6 @@ if (hero) {
   };
   window.addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
   update();
-}
-
-/* ---------- Prototype notice ---------- */
-const banner = document.getElementById("proto-banner");
-if (banner) {
-  try { if (localStorage.getItem("perfetto-proto-dismissed") === "1") banner.classList.add("is-dismissed"); } catch { /* ignore */ }
-  banner.querySelector("button")?.addEventListener("click", () => {
-    banner.classList.add("is-dismissed");
-    try { localStorage.setItem("perfetto-proto-dismissed", "1"); } catch { /* ignore */ }
-  });
 }
 
 /* ---------- Hero slideshow, dish band, magnetic buttons ---------- */

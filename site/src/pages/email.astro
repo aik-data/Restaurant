@@ -7,7 +7,7 @@
 import Layout from "@/layouts/Layout.astro";
 import EmailLink from "@/components/site/EmailLink";
 ---
-<Layout page="legal" gate={false} canonical={false} title="Email Preferences | Perfetto Italian Restaurant" description="Confirm or stop emails from Perfetto Italian Restaurant.">
+<Layout page="legal" index={false} canonical={false} title="Email Preferences | Perfetto Italian Restaurant" description="Confirm or stop emails from Perfetto Italian Restaurant.">
   <section class="surface-paper pt-(--header-h)">
     <div class="container-site max-w-[40rem] py-[clamp(56px,8vw,112px)] text-[1.05rem] leading-relaxed text-ink [&_a]:underline [&_a]:underline-offset-2 [&_p]:mb-4">
       <EmailLink client:load />

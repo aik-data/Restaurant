@@ -1,24 +1,20 @@
 import { test as base, expect, type Page } from "@playwright/test";
 
-/** The preview password's fingerprint (public/js/gate.js) */
-export const GATE_HASH = "0e19043089483fb7c44938112a6d9dc8ce9cb8264bb3d794fe2eb225c573a61a";
 export const PREVIEW = "http://localhost:8789/"; // build with no email backend: forms in preview mode
 export const WORKER = "http://localhost:8787";
 
 /**
- * Every test starts past the password screen, with the intro and prototype notice already seen,
+ * Every test starts with the intro already seen,
  * and without the home page's email pop-up (its own tests turn it on: test.use({ listPopup: true }))
  */
 export const test = base.extend<{ listPopup: boolean }>({
   listPopup: [false, { option: true }],
   page: async ({ page, listPopup }, use) => {
-    await page.addInitScript(({ hash, popup }) => {
+    await page.addInitScript(({ popup }) => {
       if (location.hostname !== "localhost") return; // not inside the Google map frame
-      localStorage.setItem("perfetto-preview-ok", hash);
-      localStorage.setItem("perfetto-proto-dismissed", "1");
       sessionStorage.setItem("pf-intro", "1");
       if (!popup) localStorage.setItem("pf-list-pop", "joined");
-    }, { hash: GATE_HASH, popup: listPopup });
+    }, { popup: listPopup });
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => {

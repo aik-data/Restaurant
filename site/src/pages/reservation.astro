@@ -7,7 +7,7 @@
 import Layout from "@/layouts/Layout.astro";
 import ReservationLink from "@/components/site/ReservationLink";
 ---
-<Layout page="legal" gate={false} canonical={false} title="Your reservation | Perfetto Italian Restaurant" description="See or cancel your table at Perfetto Italian Restaurant in Downtown Tehachapi.">
+<Layout page="legal" index={false} canonical={false} title="Your reservation | Perfetto Italian Restaurant" description="See or cancel your table at Perfetto Italian Restaurant in Downtown Tehachapi.">
   <section class="surface-paper pt-(--header-h)">
     <div class="container-site max-w-[40rem] py-[clamp(56px,8vw,112px)] text-[1.05rem] leading-relaxed text-ink [&_a]:underline [&_a]:underline-offset-2 [&_p]:mb-4">
       <ReservationLink client:load />

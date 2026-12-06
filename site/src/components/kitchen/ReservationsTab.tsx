@@ -692,7 +692,7 @@ function OwnerSettings({ s, busy, act, date, today }: { s: ReservationsScreen; b
       <Card title="Online booking">
         <Toggle
           label="Guests can book on the website"
-          detail={`Up to ${s.settings.days} days ahead; tonight until ${timeLabel(toMinutes(s.settings.cutoff))}. Off: the Reserve page says to call.`}
+          detail={`Up to ${s.settings.days} days ahead; tonight until ${timeLabel(toMinutes(s.settings.cutoff))}. Off: no Reserve links on the website, and the Reserve page says walk-ins are welcome.`}
           on={s.settings.on} disabled={busy}
           onChange={(v) => act({ action: "settings", on: v })}
         />

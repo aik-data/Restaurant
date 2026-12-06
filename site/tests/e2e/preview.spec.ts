@@ -1,16 +1,12 @@
-/* The normal build: password screen, first-visit intro, preview mode, reduced motion, 404. */
+/* The normal build: open to everyone (no password, in search results), first-visit intro, preview mode, reduced motion, 404. */
 import { test as plain } from "@playwright/test";
-import { test, expect, inDays, PREVIEW, GATE_HASH } from "./helpers";
+import { test, expect, inDays, PREVIEW } from "./helpers";
 
-plain("password screen, then the first-visit intro", async ({ page }) => {
+plain("open to everyone and to search engines, with the first-visit intro", async ({ page }) => {
   await page.goto(PREVIEW);
-  await expect(page.locator("#gate")).toBeVisible();
-  await page.locator("#gatePw").fill("wrong");
-  await page.keyboard.press("Enter");
-  await expect(page.locator("#gate .g-err")).not.toBeEmpty();
-  await page.locator("#gatePw").fill("Petra1");
-  await page.keyboard.press("Enter");
   await expect(page.locator("#gate")).toHaveCount(0);
+  await expect(page.locator("#proto-banner")).toHaveCount(0);
+  await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
   await expect(page.locator("html")).toHaveClass(/intro/);
   await expect(page.locator("#loader")).toHaveCount(0, { timeout: 4_000 }); // the intro is short
   await expect(page.locator("#hero h1")).toBeVisible();
@@ -32,7 +28,6 @@ test("forms show a preview until email sending is connected", async ({ page }) =
 
 plain("reduce motion: no intro, everything visible, nothing drifting", async ({ browser }) => {
   const ctx = await browser.newContext({ reducedMotion: "reduce" });
-  await ctx.addInitScript((h) => location.hostname === "localhost" && localStorage.setItem("perfetto-preview-ok", h), GATE_HASH);
   const page = await ctx.newPage();
   await page.goto(PREVIEW);
   await expect(page.locator("html")).not.toHaveClass(/intro/);
@@ -55,4 +50,5 @@ test("sitemap and robots.txt", async ({ request }) => {
   expect(sitemap).toContain("<loc>https://perfettotehachapi.com/order</loc>");
   const robots = await (await request.get(PREVIEW + "robots.txt")).text();
   expect(robots).toContain("Sitemap: https://perfettotehachapi.com/sitemap.xml");
+  expect(robots).toContain("Allow: /");
 });

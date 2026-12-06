@@ -14,13 +14,12 @@ import { asset } from "@/lib/utils";
 type Slide = Pic & { alt: string };
 interface Props {
   slides: Slide[];
-  phoneHref: string;
   /** Short notice shown above the headline, e.g. holiday catering */
   notice?: { text: string; href?: string; until?: string } | null;
   /** The pickup ordering page, for the buttons while online ordering is open ("" = no online ordering) */
   pickupHref?: string;
 }
-const { slides, phoneHref, notice, pickupHref = "" } = Astro.props;
+const { slides, notice, pickupHref = "" } = Astro.props;
 
 // Where each photo starts its slow zoom from, so no two drift the same way
 const PANS = [["-2%", "-1.5%"], ["2%", "-1%"], ["-1.5%", "1.5%"], ["1.5%", "1%"]];
@@ -60,16 +59,19 @@ const magnet = { padding: 50, strength: 4, max: 14, class: "max-[560px]:flex-aut
       <p class="hero-rise max-w-[33rem] text-[1.15rem] text-cream/85" style="--d:.75s">
         Fresh pasta, lamb, seafood and the lasagna everyone talks about. Dinner Tuesday through Saturday.
       </p>
-      {/* While online ordering is open tonight: pickup and a table; the rest of the time: catering and private parties (Layout.astro) */}
+      {/* While online ordering is open tonight: pickup (and a table, when online booking is on); the rest of the time: catering and private parties (Layout.astro) */}
       <div class="hero-rise mt-8 flex flex-wrap gap-3.5 max-[560px]:mt-6" style="--d:.9s">
         {pickupHref && (
           <div class="contents" data-focus-show="pickup">
             <Magnet {...magnet}>
               <a class={buttonVariants({ variant: "gold" })} href={pickupHref}>Order pickup</a>
             </Magnet>
-            <Magnet {...magnet}>
-              <a class={buttonVariants({ variant: "light" })} href={phoneHref}>Reserve a table</a>
-            </Magnet>
+            {/* Online booking only, while the owners have it on (data-reserve on <html>) */}
+            <div class="contents" data-reserve-show>
+              <Magnet {...magnet}>
+                <a class={buttonVariants({ variant: "light" })} href={asset("reserve")}>Reserve a table</a>
+              </Magnet>
+            </div>
           </div>
         )}
         <div class="contents" data-focus-show="catering">

@@ -17,7 +17,7 @@
  * online, or added by the kitchen staff) is new to them, with a badge on the tab and a note on
  * the screen, until an owner taps Got it (or changes, confirms or declines it).
  *
- *   GET  /reservations/times?date&party  -> { on, dates, date, party, times, maxOnline, ... }
+ *   GET  /reservations/times?date&party  -> { on, dates, date, party, times, today, until, closures, ... }
  *   POST /reservations         { date, time, party, name, phone, email, notes, specials }
  *   GET  /reservations/manage?r&t        -> the guest's reservation (r: its id, t: its key)
  *   POST /reservations/cancel  { r, t }  -> the guest cancels it
@@ -241,10 +241,10 @@ const toRestaurant = (env, r, kind) => mail(env, inbox(env), r.email ? [r.email]
 /* ---------- the website ---------- */
 
 const CLOSED_WORDS = {
-  off: `We aren't taking reservations online right now. Please call us at ${DATA.info.phone}.`,
-  range: "Please choose a date from the list.",
+  off: "We aren't taking reservations online right now. Walk-ins are always welcome.",
+  range: "Please choose a date from the calendar.",
   closed: "We're closed that day. Please choose another date.",
-  cutoff: `Online reservations for tonight close at 3 PM. Please call us at ${DATA.info.phone}.`,
+  cutoff: "Online reservations for tonight close at 3 PM. Please choose another day.",
 };
 
 /** What the Reserve page needs for a date and party size */
@@ -256,10 +256,15 @@ async function timesFor(env, url, now) {
   const date = dates.includes(asked) ? asked : dates[0] || "";
   const party = Math.min(MAX_PARTY, Math.max(1, Math.floor(Number(url.searchParams.get("party"))) || 2));
   const list = date ? await reservationsOn(env, date) : [];
+  // The calendar shows the whole booking window: today to `days` out, with any holiday closures in it
+  const today = tehachapiNow(now).date, until = addDays(today, settings.days);
+  const closures = live.closures
+    .filter((c) => c.type !== "hours" && c.start <= until && (c.end || c.start) >= today)
+    .map((c) => ({ start: c.start, end: c.end || c.start, note: String(c.note || "") }));
   return {
     on: true, phone: DATA.info.phone, dates, date, party,
     times: date ? openTimes(list, date, party, settings, schedule, live, now) : [],
-    maxOnline: settings.maxOnline, maxParty: MAX_PARTY, days: settings.days, cutoff: settings.cutoff,
+    maxOnline: settings.maxOnline, maxParty: MAX_PARTY, days: settings.days, cutoff: settings.cutoff, today, until, closures,
   };
 }
 
@@ -294,7 +299,7 @@ async function book(request, env, origin, ctx, now) {
   const email = oneLine(clean(body.email, 200));
   const notes = oneLine(clean(body.notes, 300));
   if (!settings.on) return respond(400, { error: CLOSED_WORDS.off, off: true }, origin);
-  if (!Number.isInteger(party) || party < 1 || party > MAX_PARTY) return respond(400, { error: `For a party bigger than ${MAX_PARTY}, please call us at ${DATA.info.phone}.` }, origin);
+  if (!Number.isInteger(party) || party < 1 || party > MAX_PARTY) return respond(400, { error: `For a party bigger than ${MAX_PARTY}, please send us a private event request (perfettotehachapi.com/events).` }, origin);
   if (!isDate(date)) return respond(400, { error: "Please choose a date." }, origin);
   const why = closedReason(date, settings, schedule, live, now);
   if (why) return respond(400, { error: CLOSED_WORDS[why] }, origin);

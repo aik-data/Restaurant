@@ -7,7 +7,7 @@
 import Layout from "@/layouts/Layout.astro";
 import PayLink from "@/components/site/PayLink";
 ---
-<Layout page="legal" gate={false} canonical={false} title="Payment | Perfetto Italian Restaurant" description="Pay a catering deposit or balance to Perfetto Italian Restaurant.">
+<Layout page="legal" index={false} canonical={false} title="Payment | Perfetto Italian Restaurant" description="Pay a catering deposit or balance to Perfetto Italian Restaurant.">
   <section class="surface-paper pt-(--header-h)">
     <div class="container-site max-w-[40rem] py-[clamp(56px,8vw,112px)] text-[1.05rem] leading-relaxed text-ink [&_a]:underline [&_a]:underline-offset-2 [&_p]:mb-4">
       <PayLink client:load />

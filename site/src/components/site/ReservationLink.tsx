@@ -99,8 +99,8 @@ export default function ReservationLink() {
         </div>
       )}
       <p className="mt-6">
-        {gone ? <>Want another time? <a href={asset("reserve")}>Book a table</a> or call us at <a href={D.info.phoneHref}>{D.info.phone}</a>.</>
-          : <>To change the time or party size, call us at <a href={D.info.phoneHref}>{D.info.phone}</a>.</>}
+        {gone ? <>Want another time? <a href={asset("reserve")}>Book a table online</a>.</>
+          : <>To change the time or party size, cancel this one and <a href={asset("reserve")}>book again online</a>.</>}
       </p>
     </div>
   );

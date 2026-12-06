@@ -19,10 +19,11 @@ interface Props {
   lcp?: Pic;
   /** false for pages that shouldn't name a canonical address (the 404 page) */
   canonical?: boolean;
-  /** false: no preview password screen (the links in our emails, which must work for anyone) */
-  gate?: boolean;
+  /** false: kept out of search results (personal pages reached from our emails: payment, email
+      preferences, a guest's reservation) */
+  index?: boolean;
 }
-const { title, description, page, lcp, canonical = true, gate = true } = Astro.props;
+const { title, description, page, lcp, canonical = true, index = true } = Astro.props;
 const home = page === "home";
 // Online pickup ordering: "pickup" = the site's own page, a full URL = someone else's
 const pickup = D.info.orderOnline ? (/^https?:/.test(D.info.orderOnline) ? D.info.orderOnline : asset(D.info.orderOnline)) : "";
@@ -76,9 +77,7 @@ const ld = {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <!-- Preview mode: remove the next two lines when the site is ready for customers -->
-    <meta name="robots" content="noindex, nofollow" />
-    {gate && <script is:inline src={asset("js/gate.js")}></script>}
+    {!index && <meta name="robots" content="noindex" />}
     <script is:inline>document.documentElement.classList.add("js");</script>
     {/* Online reservations on (the kitchen app turns them on): the Reserve links show. Remembered from the
         last visit so they don't pop in late; site.ts corrects it once the kitchen app's settings load. */}
@@ -148,14 +147,6 @@ const ld = {
 
     <Footer page={page} />
 
-    <div
-      id="proto-banner"
-      role="note"
-      class="fixed right-[18px] bottom-[18px] z-30 flex items-center gap-3 rounded-full border border-border bg-black/80 py-2 pr-2.5 pl-4 text-[0.76rem] tracking-[0.03em] text-muted-foreground backdrop-blur-md transition-[bottom] duration-[600ms] ease-out-expo max-[560px]:right-3 max-[560px]:bottom-3 max-[560px]:left-3 max-[560px]:justify-between max-[560px]:text-[0.68rem]"
-    >
-      <span><strong class="font-semibold text-gold">Prototype</strong> · <span class="max-[560px]:hidden">stock photos and some prices are placeholders</span><span class="min-[561px]:hidden">placeholder photos &amp; prices</span></span>
-      <button type="button" aria-label="Dismiss prototype notice" class="grid size-7 cursor-pointer place-items-center text-[1.2rem] leading-none text-cream/80 hover:text-cream">&times;</button>
-    </div>
 
     {home && (
       <nav
@@ -192,21 +183,11 @@ const ld = {
       import "@/scripts/site";
     </script>
     <style is:global>
-      /* Phones: the Call / Directions / Catering bar slides up once you're past
-         the hero; on the home page the prototype notice sits above it (and
-         above the hero bar) */
+      /* Phones: the Call / Directions / Catering bar slides up once you're past the hero */
       html.past-hero #mobile-cta { translate: 0 0; }
-      @media (max-width: 560px) {
-        html[data-page="home"] #proto-banner { bottom: 68px; }
-        html.past-hero[data-page="home"] #proto-banner { bottom: 84px; }
-      }
-      @media (max-width: 1060px) { html.has-total-bar #proto-banner { bottom: 84px; } }
-      #proto-banner.is-dismissed { display: none; }
-      /* The email list pop-up (ListPopup.tsx): on phones it sits above the Call / Catering bar once
-         that's up, and the prototype notice steps aside while it's open */
+      /* The email list pop-up (ListPopup.tsx): on phones it sits above the Call / Catering bar once that's up */
       @media (max-width: 900px) {
         html.past-hero #list-pop { bottom: 84px; }
-        html.list-pop-open #proto-banner { display: none; }
       }
       /* Pickup first or catering first (data-focus on <html>, set above) */
       html:not([data-focus="pickup"]) [data-focus-show="pickup"] { display: none !important; }

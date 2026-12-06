@@ -1,5 +1,5 @@
 /* The dark estimate card beside the catering form, and the running total bar on phones. */
-import { useEffect, type ReactNode, type Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { IconArrowRight, IconLoader2 } from "@tabler/icons-react";
 import { D } from "@/lib/data";
@@ -70,11 +70,6 @@ export default function EstimateCard({ r, sending, msg, ref }: { r: CateringOrde
 
 /** Phones: the running total stays in reach while you scroll the form */
 export function MobileTotal({ total, show, onReview, label = "Estimate", action = "Review & send" }: { total: number; show: boolean; onReview: () => void; label?: string; action?: string }) {
-  // lets the page move the prototype notice up out of the bar's way
-  useEffect(() => {
-    document.documentElement.classList.toggle("has-total-bar", show);
-    return () => document.documentElement.classList.remove("has-total-bar");
-  }, [show]);
   return (
     <AnimatePresence>
       {show && (

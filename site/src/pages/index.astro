@@ -60,7 +60,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   description="Family-owned Italian restaurant in Downtown Tehachapi. Fresh pasta, lasagna, chicken, lamb and seafood. Dinner Tuesday to Saturday, catering for offices, weddings and celebrations, and private events."
   lcp={slides[0]}
 >
-  <Hero slides={slides} phoneHref={info.phoneHref} notice={notice} pickupHref={pickupExternal ? "" : pickupHref} />
+  <Hero slides={slides} notice={notice} pickupHref={pickupExternal ? "" : pickupHref} />
 
   <!-- OUR KITCHEN -->
   <section id="story" aria-labelledby="storyTitle" class="section-y bg-night">
@@ -306,11 +306,13 @@ const magnet = { padding: 40, strength: 4, max: 12 };
           </div>
         </div>
         {ownPickup && <OrderingStatus class="mb-5 max-w-none" data-reveal />}
-        <p class="text-[0.92rem] text-ink-soft" data-reveal>It gets busy, so reservations are recommended. {info.orderOnline ? "You can also order pickup online." : "Call ahead for pickup orders."}</p>
+        <p class="text-[0.92rem] text-ink-soft" data-reveal><span data-reserve-show>It gets busy, so reserving a table online is a good idea. </span>{info.orderOnline ? "You can also order pickup online." : "Walk-ins are always welcome."}</p>
         <div class="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4" data-reveal>
-          <Magnet {...magnet}>
-            <a class={buttonVariants({ variant: "dark" })} href={info.phoneHref}>{info.orderOnline ? "Call to reserve" : "Call to reserve or order pickup"}</a>
-          </Magnet>
+          <span data-reserve-show>
+            <Magnet {...magnet}>
+              <a class={buttonVariants({ variant: "dark" })} href={asset("reserve")}>Reserve a table</a>
+            </Magnet>
+          </span>
           {info.orderOnline && (
             <Magnet {...magnet}>
               <a class={buttonVariants({ variant: "outline" })} href={pickupHref} {...(pickupExternal ? { target: "_blank", rel: "noopener" } : {})}>Order pickup online</a>

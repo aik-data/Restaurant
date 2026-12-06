@@ -15,7 +15,7 @@ import { asset } from "@/lib/utils";
  * footer's own sign-up form is on screen or the phone menu is open.
  * Closed with its X or Escape, it stays away for two weeks; after signing up with any form, for good
  * (lib/list-popup.ts). It never takes the focus. On phones it sits above the Call / Catering bar
- * (Layout.astro), and the prototype notice steps aside while it's open.
+ * (Layout.astro).
  */
 const LOOK_AROUND_MS = 6000;
 const CLOSE_AFTER_JOIN_MS = 10000;
@@ -74,11 +74,6 @@ export default function ListPopup() {
     return stop;
   }, []);
 
-  // While it's open: the prototype notice steps aside on phones (Layout.astro)
-  useEffect(() => {
-    document.documentElement.classList.toggle("list-pop-open", open);
-    return () => document.documentElement.classList.remove("list-pop-open");
-  }, [open]);
 
   // Signed up: the card says to check their email, then goes
   useEffect(() => {

@@ -1,7 +1,6 @@
-/* robots.txt: lets search engines in and points them to the sitemap. While the
-   site is in preview, the "noindex" tag in Layout.astro keeps it out of results.
-   Search engines only read robots.txt at the root of a domain, so this starts
-   counting once the site is on its own domain. */
+/* robots.txt: lets search engines in and points them to the sitemap. The kitchen
+   app, the print menu and the personal pages from our emails carry their own
+   "noindex" tag (Layout.astro index={false}). */
 import type { APIRoute } from "astro";
 import { asset } from "@/lib/utils";
 

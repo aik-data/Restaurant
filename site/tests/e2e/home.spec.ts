@@ -65,7 +65,9 @@ test("leads with pickup while online ordering is open, catering and parties the 
   await page.goto("");
   await expect(page.locator("html")).toHaveAttribute("data-focus", "pickup");
   await expect(hero.getByRole("link", { name: "Order pickup" })).toHaveAttribute("href", /\/pickup$/);
-  await expect(hero.getByRole("link", { name: "Reserve a table" })).toHaveAttribute("href", "tel:+16618221711");
+  // Online booking is off (the default): no Reserve button, and never one that just dials the phone
+  await expect(hero.getByRole("link", { name: "Reserve a table" })).toBeHidden();
+  await expect(hero.locator('a[href^="tel:"]')).toHaveCount(0);
   await expect(hero.getByRole("link", { name: "Start a catering order", exact: true })).toBeHidden();
   if (info.project.name === "desktop") {
     await expect(main.getByRole("link", { name: "Order pickup" })).toHaveCount(1); // the gold button, not the link too

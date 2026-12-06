@@ -8,11 +8,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { asset, cn } from "@/lib/utils";
 import { Field, FormMessage, Section, Stepper, SummaryCard, fieldInvalid, inputClass, scrollUnderHeader } from "./form-kit";
+import ReserveCalendar, { longDay, type Closure } from "./ReserveCalendar";
 
 /** What the Worker says about a date (worker/src/reservations.js) */
 type Times = {
   on: boolean; phone: string; dates?: string[]; date?: string; party?: number;
   times?: { time: string; label: string; open: boolean }[]; maxOnline?: number; maxParty?: number;
+  days?: number; cutoff?: string; today?: string; until?: string; closures?: Closure[];
 };
 type Done = { number: string; status: "booked" | "requested"; dateLabel: string; timeLabel: string; party: number; manage: string; confirmationSent: boolean; email: string };
 type Msg = { kind: "ok" | "err"; body: React.ReactNode } | null;
@@ -29,23 +31,18 @@ function saveMe(m: { name: string; phone: string; email: string }) {
   try { localStorage.setItem(ME_KEY, JSON.stringify(m)); } catch { /* private mode */ }
 }
 
-const dayParts = (ymd: string) => {
-  const d = new Date(ymd + "T12:00:00Z");
-  const f = (o: Intl.DateTimeFormatOptions) => d.toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
-  return { weekday: f({ weekday: "short" }), day: f({ day: "numeric" }), month: f({ month: "short" }), long: f({ weekday: "long", month: "long", day: "numeric" }) };
-};
 const guests = (n: number) => `${n} ${n === 1 ? "guest" : "guests"}`;
 const PARTIES = [1, 2, 3, 4, 5, 6];
-const SHOWN_DATES = 12;
 
 const chip = "inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-ink/15 bg-white px-4 text-[0.95rem] font-medium text-ink transition-colors hover:border-ink disabled:cursor-default disabled:border-ink/10 disabled:bg-transparent disabled:text-faint disabled:line-through disabled:hover:border-ink/10";
 const chipOn = "border-ink bg-ink text-cream hover:border-ink";
 
 /**
- * The Reserve page: party size, a date (today until 3 PM, up to 30 days out), a time that
- * still has room, and the guest's details. The Worker works out which times are open
+ * The Reserve page: party size, a day on the calendar (today until 3 PM, up to 30 days out), a
+ * time that still has room, and the guest's details. The Worker works out which times are open
  * (lib/reservations.js) and checks every booking again. Parties bigger than online booking
- * allows send a request the restaurant confirms. Off until the owners turn it on.
+ * allows send a request the restaurant confirms. Off until the owners turn it on. Booking is
+ * online only: no "call to reserve".
  */
 export default function Reserve() {
   const [info, setInfo] = useState<Times | null>(null);
@@ -55,7 +52,6 @@ export default function Reserve() {
   const [big, setBig] = useState(false);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
-  const [allDates, setAllDates] = useState(false);
   const [f, setF] = useState({ name: "", phone: "", email: "", notes: "", website: "" });
   const [specials, setSpecials] = useState(false);
   const [invalid, setInvalid] = useState<Set<string>>(new Set());
@@ -102,7 +98,6 @@ export default function Reserve() {
   const asking = !!info?.maxOnline && party > info.maxOnline;
   const chosen = info?.times?.find((x) => x.time === time);
   const dates = info?.dates || [];
-  const shownDates = allDates ? dates : dates.slice(0, SHOWN_DATES);
   const set = (k: keyof typeof f) => (v: string) => {
     setF((x) => ({ ...x, [k]: v }));
     if (invalid.has(k)) setInvalid((s) => { const n = new Set(s); n.delete(k); return n; });
@@ -137,7 +132,7 @@ export default function Reserve() {
         if (body.taken) { setTime(""); load(date, party); }
       } else throw new Error("send");
     } catch {
-      setMsg({ kind: "err", body: <>Sorry, we couldn't make your reservation just now. Please call us at <a href={D.info.phoneHref}>{D.info.phone}</a>.</> });
+      setMsg({ kind: "err", body: "Sorry, we couldn't make your reservation just now. Please try again in a minute." });
     } finally {
       setSending(false);
     }
@@ -145,17 +140,17 @@ export default function Reserve() {
 
   if (done) return <Confirmation done={done} onAgain={() => { setDone(null); setTime(""); setF((x) => ({ ...x, notes: "" })); load(date, party); }} />;
 
-  // Off, or no backend: call us
+  // Off, or the open tables couldn't load
   if (failed || (info && !info.on)) {
     return (
       <div role="status" className="mx-auto max-w-[620px]">
-        <h2 className="mb-3 text-[clamp(2rem,4vw,2.6rem)]">{failed ? "Reservations are by phone" : "Reservations are by phone for now"}</h2>
+        <h2 className="mb-3 text-[clamp(2rem,4vw,2.6rem)]">{failed ? "We couldn't load our open tables" : "Online reservations are paused"}</h2>
         <p className="mt-0 mb-6 text-[1.08rem] text-ink-soft">
-          {failed ? "We couldn't load our open tables just now." : "We aren't taking reservations online right now."} Call us and we'll find you a table.
+          {failed ? "Please try again in a minute." : "We aren't taking reservations online right now."} Walk-ins are always welcome.
         </p>
         <div className="flex flex-wrap gap-3">
-          <a href={D.info.phoneHref} className="inline-flex min-h-11 items-center rounded-full bg-ink px-6 text-cream no-underline">Call {D.info.phone}</a>
-          <a href={asset("") + "#visit"} className="inline-flex min-h-11 items-center rounded-full border border-ink/25 px-5 text-ink no-underline hover:border-ink">Hours and directions</a>
+          {failed && <button type="button" onClick={() => load(date, party)} className="inline-flex min-h-11 cursor-pointer items-center rounded-full border-0 bg-ink px-6 text-cream">Try again</button>}
+          <a href={asset("") + "#visit"} className={cn("inline-flex min-h-11 items-center rounded-full px-6 no-underline", failed ? "border border-ink/25 text-ink hover:border-ink" : "bg-ink text-cream")}>Hours and directions</a>
         </div>
       </div>
     );
@@ -185,7 +180,7 @@ export default function Reserve() {
             {asking && (
               <p className="mt-4 mb-0 max-w-[560px] rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.95rem] text-ink-soft">
                 For a party of {party} we check the dining room first, so this sends a <strong className="text-ink">request</strong>: we'll email or call you to confirm.
-                {party >= (info?.maxParty || 20) && <> Bigger than {info?.maxParty || 20}? Call us at <a className="whitespace-nowrap underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>, or see <a className="underline underline-offset-2" href={asset("events")}>private events</a>.</>}
+                {party >= (info?.maxParty || 20) && <> Bigger than {info?.maxParty || 20}? See <a className="underline underline-offset-2" href={asset("events")}>private events</a>.</>}
               </p>
             )}
           </Section>
@@ -194,35 +189,20 @@ export default function Reserve() {
             {!info ? (
               <p role="status" className="m-0 text-[0.95rem] text-ink-soft">Checking our open tables…</p>
             ) : dates.length ? (
-              <>
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Date">
-                  {shownDates.map((d) => {
-                    const p = dayParts(d), on = d === date;
-                    return (
-                      <button key={d} type="button" aria-pressed={on} aria-label={p.long} onClick={() => setDate(d)} className={cn(chip, "h-auto min-w-[4.6rem] flex-col gap-0 rounded-xl px-3 py-2 leading-tight", on && chipOn)}>
-                        <span className={cn("text-[0.72rem] font-semibold tracking-[0.12em] uppercase", on ? "text-cream/70" : "text-faint")}>{p.weekday}</span>
-                        <span className="text-[1.1rem] tabular-nums">{p.day}</span>
-                        <span className={cn("text-[0.75rem]", on ? "text-cream/70" : "text-ink-soft")}>{p.month}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {dates.length > SHOWN_DATES && (
-                  <button type="button" onClick={() => setAllDates((v) => !v)} className="mt-4 border-0 bg-transparent p-0 text-[0.95rem] text-ink underline underline-offset-2 hover:text-gold-ink">
-                    {allDates ? "Fewer dates" : `More dates (up to ${dayParts(dates.at(-1)!).long})`}
-                  </button>
-                )}
-                <p className="mt-3 mb-0 text-[0.88rem] text-faint">Tonight's tables can be booked online until 3 PM. After that, call us.</p>
-              </>
+              <ReserveCalendar
+                dates={dates} date={date} onPick={setDate}
+                today={info.today || dates[0]} until={info.until || dates.at(-1)!} closures={info.closures || []}
+                days={info.days || 30} cutoff={info.cutoff || "15:00"}
+              />
             ) : (
-              <p className="m-0 text-[0.95rem] text-ink-soft">No days are open for online booking right now. Please call us at <a className="underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>.</p>
+              <p className="m-0 text-[0.95rem] text-ink-soft">No days are open for online booking right now. Please check back soon. Walk-ins are always welcome.</p>
             )}
           </Section>
 
           <Section n={3} title="Choose a time">
             {date && info?.times ? (
               <>
-                <p className="mt-0 mb-3 text-[0.95rem] text-ink-soft">{dayParts(date).long}, {guests(party)}{loading && <IconLoader2 className="ml-2 inline animate-spin align-[-3px] text-faint" size={16} />}</p>
+                <p className="mt-0 mb-3 text-[0.95rem] text-ink-soft">{longDay(date)}, {guests(party)}{loading && <IconLoader2 className="ml-2 inline animate-spin align-[-3px] text-faint" size={16} />}</p>
                 {info.times.length ? (
                   <div className={cn("grid grid-cols-[repeat(auto-fill,minmax(6.2rem,1fr))] gap-2 transition-opacity", loading && "opacity-60")} role="group" aria-label="Time">
                     {info.times.map((t) => (
@@ -232,10 +212,10 @@ export default function Reserve() {
                     ))}
                   </div>
                 ) : (
-                  <p className="m-0 text-[0.95rem] text-ink-soft">No times left that day. Try another day, or call us.</p>
+                  <p className="m-0 text-[0.95rem] text-ink-soft">No times left that day. Please try another day.</p>
                 )}
                 {info.times.length > 0 && !info.times.some((t) => t.open) && (
-                  <p className="mt-3 mb-0 text-[0.95rem] text-ink-soft">We're fully booked online for a party of {party} that day. Try another day, or call us at <a className="whitespace-nowrap underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>.</p>
+                  <p className="mt-3 mb-0 text-[0.95rem] text-ink-soft">We're fully booked online for a party of {party} that day. Please try another day.</p>
                 )}
               </>
             ) : (
@@ -270,7 +250,7 @@ export default function Reserve() {
         <SummaryCard title={asking ? "Your request" : "Your table"}>
           <dl className="m-0 mb-5 grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-[0.95rem]">
             <dt className="text-muted-foreground">Party</dt><dd className="m-0 text-cream">{guests(party)}</dd>
-            <dt className="text-muted-foreground">Day</dt><dd className="m-0 text-cream">{date ? dayParts(date).long : "—"}</dd>
+            <dt className="text-muted-foreground">Day</dt><dd className="m-0 text-cream">{date ? longDay(date) : "—"}</dd>
             <dt className="text-muted-foreground">Time</dt><dd className="m-0 text-cream">{chosen ? chosen.label : "Choose a time"}</dd>
           </dl>
           <div className="mb-4"><FormMessage msg={msg} /></div>
@@ -279,8 +259,7 @@ export default function Reserve() {
               : (<>{asking ? "Send request" : "Reserve"} <IconArrowRight size={18} stroke={1.5} /></>)}
           </Button>
           <p className="mt-3 mb-0 text-[0.8rem] text-faint">
-            {asking ? "We'll confirm by email or phone. " : "You'll get an email with a link to change or cancel. "}
-            Prefer to call? <a className="whitespace-nowrap text-cream underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>
+            {asking ? "We'll confirm by email or phone." : "You'll get an email with a link to see or cancel it."}
           </p>
         </SummaryCard>
       </form>
@@ -314,7 +293,7 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
         <a href={asset(done.manage.replace(/^\//, ""))} className="inline-flex min-h-11 items-center rounded-full bg-ink px-6 text-cream no-underline">{request ? "See or cancel your request" : "See or cancel your reservation"}</a>
         <Button type="button" variant="outline" onClick={onAgain}>Make another reservation</Button>
       </div>
-      <p className="mt-6 mb-0 text-[0.95rem] text-ink-soft">Running late or need to change something? Call us at <a className="underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>.</p>
+      <p className="mt-6 mb-0 text-[0.95rem] text-ink-soft">Need a different time? Cancel with the link in your email and book again here.</p>
     </motion.div>
   );
 }

@@ -297,7 +297,7 @@ test("online booking checks the date, the cutoff and the details", async () => {
   await turnOn(token);
   assert.match((await book({ date: "2026-12-01", time: "18:00" }))[1].error, /close at 3 PM/);
   assert.match((await book({ date: "2026-12-06" }))[1].error, /closed that day/);
-  assert.match((await book({ date: "2027-01-05" }))[1].error, /choose a date from the list/);
+  assert.match((await book({ date: "2027-01-05" }))[1].error, /choose a date from the calendar/);
   assert.match((await book({ time: "17:10" }))[1].error, /one of the times shown/);
   assert.match((await book({ time: "20:00" }))[1].error, /one of the times shown/);
   assert.match((await book({ email: "nope" }))[1].error, /valid email/);
