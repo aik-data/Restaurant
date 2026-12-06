@@ -43,7 +43,7 @@ test("a catering request: the event, the dishes they'd like and contact info, wi
   await marsala.click();
   await expect(marsala).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("group", { name: "Salads" }).getByRole("button", { name: "Caesar Salad" }).click();
-  await page.getByText("Delivery", { exact: true }).click();
+  await page.getByRole("radio", { name: /^Delivery/ }).click();
   await page.locator("#f-address").fill("100 Main St, Tehachapi");
   await page.locator("#f-name").fill("Sam Reyes");
   await page.locator("#f-phone").fill("661-555-0101");
