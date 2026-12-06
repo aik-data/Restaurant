@@ -43,10 +43,10 @@ test("the owners turn reservations on; a guest books a table, then cancels it", 
   if (desktop) await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Reserve" })).toBeVisible();
   // A month calendar: the first open day is chosen; tonight (past 3 PM) and closed days can't be picked
   await expect(page.getByRole("group", { name: "December 2026" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Wednesday, December 2" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Wednesday, December 2", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Tuesday, December 1", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Sunday, December 6" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Thursday, December 31" })).toBeVisible(); // the whole 30 days
+  await expect(page.getByRole("button", { name: "Sunday, December 6", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Thursday, December 31", exact: true })).toBeVisible(); // the whole 30 days
   await expect(page.getByText("Tables open up 30 days ahead.")).toBeVisible();
   await expect(page.locator('main a[href^="tel:"]')).toHaveCount(0);
   await page.getByRole("group", { name: "Party size" }).getByRole("button", { name: "4", exact: true }).click();
