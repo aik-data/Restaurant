@@ -60,7 +60,7 @@ const steps = CATERING_PRICES
       { title: "Pick up, or we deliver", text: "Hot, labeled and ready to serve. Chafing dishes available." },
     ];
 const cateringCta = CATERING_PRICES ? "Start a catering order" : "Request catering";
-const dishGroups = requestDishes(D);
+const dishGroups: { group: string; items: string[] }[] = requestDishes(D);
 const directions = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent("Perfetto Italian Restaurant 209 S Green St Tehachapi CA");
 const mapSrc = "https://maps.google.com/maps?q=" + encodeURIComponent("209 S Green St, Tehachapi, CA 93561") + "&z=16&output=embed";
 const magnet = { padding: 40, strength: 4, max: 12 };

@@ -11,7 +11,7 @@
     "test:unit": "node --test tests/unit/*.test.mjs",
     "build:test": "PUBLIC_CATERING_ENDPOINT=http://localhost:8787/ astro build --outDir dist-test",
     "test:e2e": "playwright test",
-    "test": "npm run test:unit && npm run build && npm run build:test && npm run build:nomail && npm run build:prices && npm run test:e2e",
+    "test": "npm run check && npm run test:unit && npm run build && npm run build:test && npm run build:nomail && npm run build:prices && npm run test:e2e",
     "build:nomail": "PUBLIC_CATERING_ENDPOINT=none astro build --outDir dist-nomail",
     "build:prices": "PUBLIC_CATERING_ENDPOINT=http://localhost:8787/ PUBLIC_CATERING_PRICES=on astro build --outDir dist-prices"
   },
