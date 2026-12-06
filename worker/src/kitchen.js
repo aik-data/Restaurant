@@ -701,7 +701,13 @@ export async function handleKitchen(request, env, origin, path, ctx) {
 
   if (path === "/kitchen/clover" && request.method === "GET") {
     if (user.role !== "owner") return respond(403, { error: "Only the owners can see the Clover settings." }, origin);
-    return respond(200, { mode: env.PICKUP_MODE === "live" ? "live" : "test", ...(await checkClover(env, DATA.pickup.taxRate)) }, origin);
+    const out = { mode: env.PICKUP_MODE === "live" ? "live" : "test", ...(await checkClover(env, DATA.pickup.taxRate)) };
+    // What Clover's last payment notice did (pickup-orders.js keeps it): proves the webhook is set up
+    out.notice = (await getSettings(env)).cloverNotice || null;
+    if (out.notice?.status === 401) {
+      out.problems.push("Clover's last payment notice was signed with a different secret than the one saved in Cloudflare. In Clover's Hosted Checkout settings, press Generate for a new signing secret and Save, then save that same secret in Cloudflare as CLOVER_WEBHOOK_SECRET. Paid orders still come in meanwhile: the website finds them in Clover within a minute.");
+    }
+    return respond(200, out, origin);
   }
 
   // The website menu and Clover's prices (menu.js): the owners only

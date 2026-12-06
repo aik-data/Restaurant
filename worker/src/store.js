@@ -127,6 +127,8 @@ const ADDED_COLUMNS = [
   "ALTER TABLE orders ADD COLUMN pay_note TEXT",
   // A food allergy the customer told us about (Dec 2026)
   "ALTER TABLE orders ADD COLUMN allergy TEXT NOT NULL DEFAULT ''",
+  // When the Worker last asked Clover whether a waiting checkout was paid (its payment notice didn't come)
+  "ALTER TABLE checkouts ADD COLUMN checked_at TEXT",
   // The most a percent-off code takes off, in dollars (0: no limit)
   "ALTER TABLE promo_codes ADD COLUMN max_off REAL NOT NULL DEFAULT 0",
   // The owners' reservation log (reservations.js): when an owner saw a reservation that came in,
@@ -508,6 +510,38 @@ export async function staleCheckouts(env, now) {
   const before = new Date(now.getTime() - HOLD_MINUTES * 60000).toISOString();
   const { results } = await d.prepare("SELECT * FROM checkouts WHERE status = 'open' AND created_at < ?1 LIMIT 200").bind(before).all();
   return results.map(readCheckout);
+}
+
+// How long the Worker keeps looking in Clover for a checkout's payment when its notice doesn't come
+export const FIND_HOURS = 2;
+
+/**
+ * Checkouts that may have been paid without Clover's payment notice reaching the website:
+ * on Clover's payment page (or given up on) at least a minute ago, in the last FIND_HOURS.
+ */
+export async function checkoutsToFind(env, now) {
+  const d = await db(env);
+  const since = new Date(now.getTime() - FIND_HOURS * 3600e3).toISOString();
+  const before = new Date(now.getTime() - 60e3).toISOString();
+  const { results } = await d.prepare("SELECT * FROM checkouts WHERE status IN ('open', 'expired') AND session_id IS NOT NULL AND created_at >= ?1 AND created_at < ?2 ORDER BY created_at LIMIT 50").bind(since, before).all();
+  return results.map(readCheckout);
+}
+
+/** Claims a look in Clover for one checkout, at most one every `gapMs`; true if this call got it */
+export async function claimCheck(env, id, now, gapMs) {
+  const d = await db(env);
+  const r = await d.prepare("UPDATE checkouts SET checked_at = ?2 WHERE id = ?1 AND (checked_at IS NULL OR checked_at < ?3)")
+    .bind(id, now.toISOString(), new Date(now.getTime() - gapMs).toISOString()).run();
+  return Number(r.meta?.changes) === 1;
+}
+
+/** Payment ids that already paid for an order */
+export async function usedPayments(env, ids) {
+  const list = [...new Set(ids)].filter(Boolean);
+  if (!list.length) return new Set();
+  const d = await db(env);
+  const { results } = await d.prepare(`SELECT payment_id FROM orders WHERE payment_id IN (${list.map((_, i) => `?${i + 1}`).join(", ")})`).bind(...list).all();
+  return new Set(results.map((r) => r.payment_id));
 }
 
 /** A day's pickup orders, earliest pickup first */

@@ -46,7 +46,7 @@ import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, details
 import { liveStatus } from "./live.js";
 import { recentSends, recordSend, insertRequest, hasDatabase } from "./store.js";
 import { notify, inBackground } from "./push.js";
-import { handlePickup, handleCheckout, handleCloverWebhook, expireCheckouts } from "./pickup-orders.js";
+import { handlePickup, handleCheckout, handleCloverWebhook, expireCheckouts, findMissedPayments } from "./pickup-orders.js";
 import { handleKitchen } from "./kitchen.js";
 import { handlePromos, sendPromoEmails } from "./promos.js";
 import { syncMenu } from "./menu.js";
@@ -54,6 +54,9 @@ import { readAhead } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { handlePayLink } from "./paylinks.js";
 import { handleReservations, remindReservations } from "./reservations.js";
+
+// The schedule that looks for paid online orders whose Clover payment notice didn't come (wrangler.toml)
+const EVERY_MINUTE = "* * * * *";
 
 const MAX_BODY = 20000;
 // Catering and event requests from one connection in an hour (each sends two emails)
@@ -474,7 +477,7 @@ export default {
       if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
       return handlePickup(request, env, origin, ctx);
     }
-    if (path === "/pickup/checkout" || path === "/pickup/checkout/cancel") return handleCheckout(request, env, origin, path);
+    if (path === "/pickup/checkout" || path === "/pickup/checkout/cancel") return handleCheckout(request, env, origin, path, ctx);
     if (path === "/pay/link") {
       if (!hasDatabase(env)) return respond(503, { error: "Payments aren't set up yet. Please call us." }, origin);
       return handlePayLink(request, env, origin, nowFor(env));
@@ -485,9 +488,14 @@ export default {
     return handleRequest(request, env, origin, ctx);
   },
 
+  // Every minute: paid online orders whose Clover payment notice didn't come (pickup-orders.js).
   // Every 15 minutes: promo emails that are due (thank-you offers, scheduled promo emails),
   // unpaid checkouts that ran out, and the morning reminders to tonight's reservations
   async scheduled(event, env, ctx) {
+    if (event?.cron === EVERY_MINUTE) {
+      ctx.waitUntil(findMissedPayments(env, ctx).catch((err) => console.error("Looking for missed Clover payments failed:", err.message)));
+      return;
+    }
     ctx.waitUntil(sendPromoEmails(env).catch((err) => console.error("Promo emails failed:", err.message)));
     ctx.waitUntil(expireCheckouts(env).catch((err) => console.error("Expiring unpaid checkouts failed:", err.message)));
     ctx.waitUntil(remindReservations(env, nowFor(env)).catch((err) => console.error("Reservation reminders failed:", err.message)));

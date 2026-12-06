@@ -336,6 +336,8 @@ export const menuAct = (token: string, action: Record<string, unknown>) => call<
 export type CloverCheck = {
   mode: "test" | "live"; merchantId: boolean; ecommKey: boolean; apiToken: boolean; webhookSecret: boolean;
   merchant: string; tax: string; payments: string; problems: string[];
+  /** What Clover's last payment notice did: status 200 and result "OK" made an order; 401 had the wrong signature */
+  notice: { at: string; status: number; result: string; paid: boolean } | null;
 };
 export const checkClover = (token: string) => call<CloverCheck>("GET", "kitchen/clover", undefined, token);
 

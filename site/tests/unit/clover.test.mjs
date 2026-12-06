@@ -10,7 +10,7 @@ import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import worker from "../../../worker/src/index.js";
-import { checkoutLines, signatureOk, readNotice, startOfDay, _clearTaxCache } from "../../../worker/src/clover.js";
+import { checkoutLines, signatureOk, readNotice, startOfDay, findCheckoutPayment, _clearTaxCache } from "../../../worker/src/clover.js";
 import { pickupTotals } from "../../src/lib/pickup.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
@@ -49,7 +49,8 @@ globalThis.fetch = async (url, opts = {}) => {
       return p ? json(p) : json({ message: "Not found" }, 404);
     }
     if (rest === "/orders" && opts.method === "POST") return clover.orderFails ? json({ message: "Forbidden" }, 403) : json({ id: "FREEORDER1", ...body }); // an order with nothing to pay
-    if (rest === "/payments" || rest === "/refunds" || rest === "/orders" || rest === "/items" || rest === "/modifier_groups") return json({ elements: [] }); // in-store sales and the menu: sales.test.mjs, menu.test.mjs
+    if (rest === "/orders" && opts.method !== "POST") return json({ elements: clover.orders.filter((o) => inWindow(u, o.createdTime)) }); // the orders Clover's payment page made
+    if (rest === "/payments" || rest === "/refunds" || rest === "/items" || rest === "/modifier_groups") return json({ elements: [] }); // in-store sales and the menu: sales.test.mjs, menu.test.mjs
     if (rest.startsWith("/orders/")) return json({ id: rest.slice(8), ...body });
     if (rest.startsWith("/order_types")) return opts.method === "POST" ? json({ id: "OT1", ...body }) : json({ elements: [] });
     if (rest === "/print_event") return clover.printFails ? json({ message: "No order printer" }, 400) : json({ id: "PE1", state: "CREATED", orderRef: body.orderRef });
@@ -66,6 +67,15 @@ globalThis.fetch = async (url, opts = {}) => {
   return json({ message: "Unknown fake Clover address " + u.pathname }, 404);
 };
 
+/** An order's createdTime within the filter=createdTime>=… and createdTime<… asked for */
+function inWindow(u, t) {
+  for (const f of u.searchParams.getAll("filter")) {
+    const m = /^createdTime(>=|<)(\d+)$/.exec(f);
+    if (m && (m[1] === ">=" ? t < Number(m[2]) : t >= Number(m[2]))) return false;
+  }
+  return true;
+}
+
 const ORIGIN = "https://perfettotehachapi.com";
 let env;
 beforeEach(() => {
@@ -73,7 +83,7 @@ beforeEach(() => {
   sent = [];
   calls = [];
   clover = {
-    sessions: 0, checkouts: [], payments: {},
+    sessions: 0, checkouts: [], payments: {}, orders: [],
     taxRates: [{ id: "OTHER", name: "Liquor", rate: 1000000 }, { id: "TAX825", name: "Sales Tax", rate: 825000, isDefault: true }],
   };
   env = {
@@ -136,7 +146,53 @@ async function pay(sessionId, paymentId = "PAY1", { amount, tip = 0, orderId = "
   return notice({ id: paymentId, data: sessionId });
 }
 
+/**
+ * The customer pays, but Clover's notice never reaches the website: Clover has the payment,
+ * and the order its payment page made of the website's dishes (a line per dish, quantity 1 each)
+ */
+function payQuietly(sessionId, paymentId = "PAY1", { orderId = "CLOVERORDER1", amount, after = 5000 } = {}) {
+  const c = clover.checkouts.find((x) => x.id === sessionId);
+  const lines = c.body.shoppingCart.lineItems;
+  const total = lines.reduce((n, l) => n + l.price * l.unitQty, 0);
+  const tax = Math.round(lines.filter((l) => l.taxRates).reduce((n, l) => n + l.price * l.unitQty, 0) * 0.0825);
+  const at = Date.parse(env.TEST_NOW) + after;
+  const payment = { id: paymentId, amount: amount ?? total + tax, tipAmount: 0, taxAmount: tax, result: "SUCCESS", createdTime: at };
+  clover.payments[paymentId] = { ...payment, order: { id: orderId } };
+  clover.orders.push({ id: orderId, createdTime: at, lineItems: { elements: lines.flatMap((l) => Array.from({ length: l.unitQty }, () => ({ name: l.name, price: l.price }))) }, payments: { elements: [payment] } });
+}
+const later = (seconds) => { env.TEST_NOW = new Date(Date.parse(env.TEST_NOW) + seconds * 1000).toISOString(); };
+const everyMinute = async () => {
+  const waiting = [];
+  await worker.scheduled({ cron: "* * * * *" }, env, { waitUntil: (p) => waiting.push(p) });
+  await Promise.all(waiting);
+};
+
 /* ---------- the pieces ---------- */
+
+test("finding a checkout's payment among Clover's orders: same dishes, about the same amount, not rung up in the restaurant", () => {
+  const checkout = { created_at: "2026-12-01T23:00:00.000Z", order: { items: [{ name: "Bolognese Lasagna", qty: 2 }, { name: "Caesar Salad", qty: 1 }], tip: 11.88, total: 83.33 } };
+  const at = Date.parse(checkout.created_at);
+  const line = (name, extra = {}) => ({ name, price: 100, ...extra });
+  const order = (id, names, amount, t = at + 60e3, extra = {}) => ({ id, createdTime: t, lineItems: { elements: names.map((n) => line(n, extra)) }, payments: { elements: [{ id: "P-" + id, amount, tipAmount: 0, result: "SUCCESS", createdTime: t }] } });
+  const ours = ["Bolognese Lasagna", "bolognese  lasagna", "Caesar Salad", "Tip"];
+  // Found: the same dishes (any capitals and quantities), within 3 cents
+  assert.equal(findCheckoutPayment(checkout, [order("A", ours, 8335)])?.id, "P-A");
+  assert.equal(findCheckoutPayment(checkout, [order("A", ours, 8335)]).order.id, "A");
+  // Not found: a dish more or less, more than 3 cents off, rung up from Clover's menu, made before the checkout, declined, already used
+  assert.equal(findCheckoutPayment(checkout, [order("B", [...ours, "Garlic Bread"], 8333)]), null);
+  assert.equal(findCheckoutPayment(checkout, [order("C", ["Bolognese Lasagna", "Tip"], 8333)]), null);
+  assert.equal(findCheckoutPayment(checkout, [order("D", ours, 8340)]), null);
+  assert.equal(findCheckoutPayment(checkout, [order("E", ours, 8333, at + 60e3, { item: { id: "I-LASAGNA" } })]), null);
+  assert.equal(findCheckoutPayment(checkout, [order("F", ours, 8333, at - 10 * 60e3)]), null);
+  const declined = order("G", ours, 8333);
+  declined.payments.elements[0].result = "FAIL";
+  assert.equal(findCheckoutPayment(checkout, [declined]), null);
+  assert.equal(findCheckoutPayment(checkout, [order("H", ours, 8333)], new Set(["P-H"])), null);
+  // Two that fit: the first one paid
+  assert.equal(findCheckoutPayment(checkout, [order("J", ours, 8333, at + 120e3), order("K", ours, 8333, at + 30e3)]).id, "P-K");
+  // No tip: no Tip line
+  assert.equal(findCheckoutPayment({ ...checkout, order: { ...checkout.order, tip: 0, total: 71.45 } }, [order("L", ours.slice(0, 3), 7145)]).id, "P-L");
+});
 
 test("the payment page lists the dishes with Clover's tax rate, a promo shared out exactly, and the tip untaxed", () => {
   const live = { date: "2026-12-01", soldOut: [], closures: [], ...PRICED };
@@ -281,6 +337,92 @@ test("live: the same payment can't pay for two orders", async () => {
   assert.equal((await notice({ id: "PAY1", data: "sess-2" }))[0], 200);
   const [, st] = await call("GET", "/kitchen/state", null, await login());
   assert.equal(st.orders.length, 1);
+});
+
+test("live: Clover's payment notice never comes: the page back from Clover finds the payment in Clover, and the order prints", async () => {
+  const [, body] = await call("POST", "/pickup", order());
+  // An in-store check rung up from Clover's menu for the same dishes and amount isn't it
+  payQuietly("sess-1", "INSTORE", { orderId: "INSTORE-ORDER" });
+  for (const li of clover.orders[0].lineItems.elements) li.item = { id: "I-" + li.name };
+  delete clover.payments.INSTORE;
+  payQuietly("sess-1", "PAY1", { orderId: "CLOVERORDER1", after: 8000 });
+
+  // Just back from Clover's page: still waiting, and Clover isn't asked yet
+  assert.deepEqual((await call("GET", `/pickup/checkout?id=${body.checkout}`))[1], { status: "waiting" });
+  assert.equal(calls.filter((x) => x.path === `/v3/merchants/${MID}/orders` && x.method === "GET").length, 0);
+
+  // A little later the page asks again, and the Worker finds the payment in Clover itself
+  later(20);
+  const [, back] = await call("GET", `/pickup/checkout?id=${body.checkout}`);
+  assert.equal(back.status, "paid", JSON.stringify(back));
+  assert.equal(back.order.number, "P-1001");
+  const owner = await login();
+  let [, st] = await call("GET", "/kitchen/state", null, owner);
+  assert.equal(st.orders.length, 1);
+  assert.equal(st.orders[0].payment_id, "PAY1");
+  assert.equal(st.orders[0].clover_order_id, "CLOVERORDER1");
+  assert.equal(st.orders[0].printed, "sent");
+  assert.deepEqual(calls.find((x) => x.path === `/v3/merchants/${MID}/print_event`).body, { orderRef: { id: "CLOVERORDER1" } });
+  assert.equal(sent.length, 2, "the two emails");
+
+  // The page asking again, the every-minute check and a late notice change nothing
+  later(10);
+  assert.equal((await call("GET", `/pickup/checkout?id=${body.checkout}`))[1].status, "paid");
+  await everyMinute();
+  assert.equal((await notice({ id: "PAY1", data: "sess-1" }))[0], 200);
+  [, st] = await call("GET", "/kitchen/state", null, owner);
+  assert.equal(st.orders.length, 1);
+  assert.equal(sent.length, 2);
+  // The owners' Clover check shows what the late notice did
+  const [, check] = await call("GET", "/kitchen/clover", null, owner);
+  assert.equal(check.notice.status, 200);
+  assert.equal(check.notice.result, "Already done");
+});
+
+test("live: with the page closed, the every-minute check finds paid orders; a notice with the wrong signature gets its order found at once", async () => {
+  const [, a] = await call("POST", "/pickup", order());
+  const [, b] = await call("POST", "/pickup", order({ pickupTime: "17:30", email: "tom@example.com", name: "Tom Reyes" }));
+  payQuietly("sess-1", "PAY1", { orderId: "CO1" }); // Maria paid and closed the tab; Tom didn't pay
+  const owner = await login();
+  const [, none] = await call("GET", "/kitchen/clover", null, owner);
+  assert.equal(none.notice, null, "Clover hasn't sent a notice yet");
+
+  // Not looked for in its first minute (the notice usually comes in seconds)
+  await everyMinute();
+  let [, st] = await call("GET", "/kitchen/state", null, owner);
+  assert.equal(st.orders.length, 0);
+  later(90);
+  await everyMinute();
+  [, st] = await call("GET", "/kitchen/state", null, owner);
+  assert.deepEqual(st.orders.map((o) => [o.name, o.payment_id, o.printed]), [["Maria Lopez", "PAY1", "sent"]]);
+  assert.equal((await call("GET", `/pickup/checkout?id=${a.checkout}`))[1].status, "paid");
+  assert.equal((await call("GET", `/pickup/checkout?id=${b.checkout}`))[1].status, "waiting");
+
+  // Clover's notice signed with a secret that doesn't match: refused, but the payment is found in Clover
+  const [, c] = await call("POST", "/pickup", order({ pickupTime: "17:45", email: "ann@example.com", name: "Ann Cho" }));
+  const ann = clover.checkouts.at(-1).id; // (the owners' Clover check opened a payment page too)
+  payQuietly(ann, "PAY3", { orderId: "CO3" });
+  assert.equal((await notice({ id: "PAY3", data: ann }, { secret: "an-old-secret" }))[0], 401);
+  assert.equal((await call("GET", `/pickup/checkout?id=${c.checkout}`))[1].status, "paid");
+  const [, check] = await call("GET", "/kitchen/clover", null, owner);
+  assert.equal(check.notice.status, 401);
+  assert.ok(check.problems.some((p) => /different secret/.test(p)));
+
+  // A payment found after the checkout ran out still makes the order (paid is paid)
+  later(31 * 60);
+  await cron();
+  assert.equal((await call("GET", `/pickup/checkout?id=${b.checkout}`))[1].status, "unpaid");
+  payQuietly("sess-2", "PAY2", { orderId: "CO2", after: -20 * 60e3 });
+  await everyMinute();
+  assert.equal((await call("GET", `/pickup/checkout?id=${b.checkout}`))[1].status, "paid");
+  [, st] = await call("GET", "/kitchen/state", null, owner);
+  assert.equal(st.orders.length, 3);
+
+  // After two hours nobody's looking any more
+  const asked = calls.length;
+  later(2 * 3600);
+  await everyMinute();
+  assert.equal(calls.filter((x) => x.path === `/v3/merchants/${MID}/orders`).length, calls.slice(0, asked).filter((x) => x.path === `/v3/merchants/${MID}/orders`).length);
 });
 
 test("live: a cent or two off on Clover's tax is taken as charged; more than that is flagged for the owners", async () => {

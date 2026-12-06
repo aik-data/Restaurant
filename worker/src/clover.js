@@ -17,6 +17,9 @@
  *   2. Clover posts a payment notice to /clover/webhook. The Worker checks its
  *      signature and asks Clover about the payment itself, and only then saves
  *      the order, emails it and prints it on the restaurant's order printer.
+ *      If the notice doesn't come (or its signature doesn't match), the Worker
+ *      finds the payment among Clover's recent orders instead (findCheckoutPayment):
+ *      while the customer waits on the page back from Clover, and every minute.
  *   3. Cancelling a paid order in the kitchen app refunds it.
  * An order with nothing to pay (a promo code covered it all) never goes to Clover's
  * payment page: the Worker makes the order in Clover itself (createFreeOrder) and
@@ -243,6 +246,55 @@ export const paymentWentThrough = (p) => !!p && !["FAIL", "VOIDED", "VOIDING", "
 
 /** What the customer paid, in cents, tip included */
 export const paidCents = (p) => (Number(p?.amount) || 0) + (Number(p?.tipAmount) || 0);
+
+/* ---------- finding a payment without Clover's notice ---------- */
+
+/**
+ * Orders in Clover created between two timestamps, with their dishes and payments, up to
+ * 200 (the same filter the Sales tab reads in-store orders with). For finding an online order's payment when Clover's payment notice
+ * didn't come: Clover has no way to look up a payment page's payment directly.
+ */
+export async function ordersBetween(env, from, to) {
+  const q = `filter=${encodeURIComponent(`createdTime>=${from}`)}&filter=${encodeURIComponent(`createdTime<${to}`)}&expand=lineItems,payments&limit=200`;
+  return (await rest(env, "GET", `/orders?${q}`)).elements || [];
+}
+
+const nameKey = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * Which Clover order paid for a waiting checkout. Clover's payment page makes an order of
+ * the dishes the website sent it (checkoutLines): the same names, none from Clover's own
+ * menu (orders rung up in the restaurant are), paid within a few cents of the total
+ * (Clover works the tax out line by line), made after the checkout started.
+ *   checkout: { created_at, order: { items, tip, total } }; orders: from ordersBetween;
+ *   used: payment ids already taken (by an order, or by another checkout matched first).
+ * Returns the payment ({ id, amount, ... }, its order's id as payment.order.id), or null.
+ */
+export function findCheckoutPayment(checkout, orders, used = new Set()) {
+  const o = checkout.order || {};
+  const want = cents(o.total);
+  const names = new Set((o.items || []).map((l) => nameKey(String(l.name).slice(0, 120))));
+  if (cents(o.tip) > 0) names.add("tip");
+  const from = Date.parse(checkout.created_at) - 2 * 60e3;
+  const found = [];
+  for (const order of orders || []) {
+    const lines = order.lineItems?.elements || [];
+    if (!lines.length || Number(order.createdTime) < from) continue;
+    if (lines.some((li) => li.item?.id)) continue; // rung up from Clover's menu: an in-store check
+    const got = new Set(lines.map((li) => nameKey(li.name)));
+    if (got.size !== names.size || [...names].some((n) => !got.has(n))) continue;
+    for (const p of order.payments?.elements || []) {
+      if (!p?.id || used.has(p.id) || !paymentWentThrough(p)) continue;
+      if (Math.abs(paidCents(p) - want) > 3) continue;
+      found.push({ ...p, order: { ...(p.order || {}), id: order.id }, at: Number(p.createdTime) || Number(order.createdTime) || 0 });
+    }
+  }
+  // The first one paid after the checkout started
+  found.sort((a, b) => a.at - b.at);
+  if (!found.length) return null;
+  const { at: _at, ...payment } = found[0];
+  return payment;
+}
 
 /* ---------- the order in Clover: its name and the printer ---------- */
 

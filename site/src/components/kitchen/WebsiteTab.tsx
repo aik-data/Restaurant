@@ -74,6 +74,15 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
  * prices, upcoming catering) once there's an owner PIN. Changing the staff
  * PIN signs every kitchen device out.
  */
+/** The last payment notice from Clover, in a line */
+function noticeText(n: CloverCheck["notice"]) {
+  if (!n) return "No payment notice from Clover yet";
+  const when = new Date(n.at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  if (n.status === 401) return `Clover's last payment notice (${when}) had the wrong signature`;
+  if (n.status >= 400) return `Clover's last payment notice (${when}) wasn't taken: ${n.result}`;
+  return `Clover's last payment notice came in ${when}`;
+}
+
 /** Card payments: are the Clover keys saved in Cloudflare, and do they work? */
 function Payments({ token, live, onSignedOut }: { token: string; live: boolean; onSignedOut: (why: string) => void }) {
   const [res, setRes] = useState<CloverCheck | null>(null);
@@ -115,7 +124,15 @@ function Payments({ token, live, onSignedOut }: { token: string; live: boolean; 
             {line(!!res.tax, res.tax ? `Tax rate: ${res.tax}` : "The 8.25% tax rate wasn't found")}
             {line(res.payments === "ok", res.payments === "ok" ? "The payment page opens (nothing was charged)" : "The payment page didn't open")}
             {line(res.webhookSecret, res.webhookSecret ? "Payment notices are signed" : "The payment notice secret isn't saved yet")}
+            {line(!!res.notice && res.notice.status < 400, noticeText(res.notice))}
           </ul>
+          {!res.notice && (
+            <p className="mt-2 mb-0 text-[0.9rem] leading-snug text-ink-soft">
+              Clover tells the website the moment a customer pays, once its Hosted Checkout settings have the webhook URL
+              https://perfettotehachapi.com/api/clover/webhook (press Generate, then Save, and save that signing secret in
+              Cloudflare). Until then paid orders still come in, within about a minute.
+            </p>
+          )}
           {res.problems.length > 0 && (
             <ul className="mt-2 mb-0 list-disc pl-5 text-[0.9rem] text-ink-soft">
               {res.problems.map((p) => <li key={p}>{p}</li>)}

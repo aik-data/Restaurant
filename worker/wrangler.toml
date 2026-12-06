@@ -39,9 +39,12 @@ SITE_URL = "https://perfettotehachapi.com"
 EMAILS_PER_DAY = "100"
 
 # Every 15 minutes the Worker sends promo emails that are due (src/promos.js),
-# and unpaid checkouts give back their pickup times (src/pickup-orders.js)
+# and unpaid checkouts give back their pickup times (src/pickup-orders.js).
+# Every minute it looks in Clover for online orders that were paid but whose
+# payment notice didn't reach the website (src/pickup-orders.js), so they still
+# print and show in the kitchen app. (The two must match EVERY_MINUTE in src/index.js.)
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["*/15 * * * *", "* * * * *"]
 
 # Workers Logs: errors (a failed email, a failed notification) and each request
 # are kept for a few days in the Cloudflare dashboard → this Worker → Logs.

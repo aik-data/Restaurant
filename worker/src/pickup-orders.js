@@ -24,10 +24,10 @@ import { liveStatus } from "./live.js";
 import {
   insertOrder, getOrder, hasDatabase, database, recentSends, recordSend, setOrderEmails, setOrderFields,
   insertCheckout, getCheckout, checkoutBySession, setCheckoutSession, moveCheckout, checkoutsHolding, staleCheckouts,
-  getSettings, setSetting,
+  checkoutsToFind, claimCheck, usedPayments, getSettings, setSetting,
 } from "./store.js";
 import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyCode, saveCustomer, queueThanks } from "./promos.js";
-import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder } from "./clover.js";
+import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder, ordersBetween, findCheckoutPayment } from "./clover.js";
 import { notify, inBackground } from "./push.js";
 import { linkPaymentNotice } from "./paylinks.js";
 import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
@@ -395,7 +395,7 @@ async function startCheckout(env, origin, record, promo, now) {
  * POST /pickup/checkout/cancel { id }: they came back without paying, so the pickup
  * time and promo code are free again.
  */
-export async function handleCheckout(request, env, origin, path) {
+export async function handleCheckout(request, env, origin, path, ctx) {
   if (!hasDatabase(env)) return respond(503, { error: "Online ordering isn't set up yet." }, origin);
   if (path === "/pickup/checkout/cancel") {
     if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
@@ -405,8 +405,19 @@ export async function handleCheckout(request, env, origin, path) {
     return respond(200, { ok: true }, origin);
   }
   if (request.method !== "GET") return respond(405, { error: "Method not allowed" }, origin);
-  const c = await getCheckout(env, clean(new URL(request.url).searchParams.get("id"), 64));
+  let c = await getCheckout(env, clean(new URL(request.url).searchParams.get("id"), 64));
   if (!c) return respond(404, { error: "We couldn't find that order." }, origin);
+  // Clover's payment notice hasn't made the order yet: the Worker looks for the payment in
+  // Clover itself, once they've been back a little while, and at most every few seconds
+  const now = nowFor(env);
+  if ((c.status === "open" || c.status === "expired") && c.session_id && cloverReady(env)
+    && now.getTime() - Date.parse(c.created_at) >= LOOK_AFTER_MS && (await claimCheck(env, c.id, now, LOOK_EVERY_MS))) {
+    try {
+      if (await findPaidCheckouts(env, ctx, [c])) c = await getCheckout(env, c.id);
+    } catch (err) {
+      console.error("Couldn't look for the payment in Clover:", err.message);
+    }
+  }
   if (c.status === "paid" && c.order_id) {
     const order = await getOrder(env, c.order_id);
     order.tipLabel = c.order.tipLabel;
@@ -436,8 +447,11 @@ const plain = (status, text) => new Response(text, { status, headers: { "Content
  * Clover's servers send it, so there's no website to check; instead:
  *   - the signature must match CLOVER_WEBHOOK_SECRET (once it's saved), and
  *   - the Worker asks Clover about the payment itself (with the merchant API token).
- * Then the waiting checkout becomes an order: it shows in the kitchen app, the emails
- * go out, and it prints on the restaurant's order printer. A repeat notice does nothing.
+ * Then the waiting checkout becomes an order (settleCheckout). A repeat notice does nothing.
+ * A notice with the wrong signature isn't taken on its word, but the Worker looks for the
+ * payment in Clover itself (findPaidCheckouts), so a secret that doesn't match Clover's
+ * doesn't keep a paid order from the kitchen. What each notice did is kept for the owners'
+ * Clover check (cloverNotice).
  */
 export async function handleCloverWebhook(request, env, ctx) {
   if (request.method !== "POST") return plain(405, "Method not allowed");
@@ -445,61 +459,141 @@ export async function handleCloverWebhook(request, env, ctx) {
   if (raw.length > 20000) return plain(413, "Too large");
   let body;
   try { body = JSON.parse(raw); } catch { return plain(400, "Not JSON"); }
+  if (!hasDatabase(env)) return plain(503, "Not set up");
+  const n = readNotice(body);
+  let answer;
+  try {
+    answer = await takeNotice(request, env, ctx, raw, n);
+  } catch (err) {
+    if (n.type === "PAYMENT") await keepNotice(env, n, 500, `Error: ${err.message}`);
+    throw err;
+  }
+  if (n.type === "PAYMENT") await keepNotice(env, n, ...answer);
+  return plain(...answer);
+}
+
+/** What the last payment notice from Clover did, for the owners' Clover check */
+async function keepNotice(env, n, status, text) {
+  try {
+    await setSetting(env, "cloverNotice", { at: new Date().toISOString(), status, result: String(text).slice(0, 120), paid: n.status === "APPROVED" });
+  } catch (err) {
+    console.error("Couldn't keep what Clover's payment notice did:", err.message);
+  }
+}
+
+async function takeNotice(request, env, ctx, raw, n) {
   const secret = env.CLOVER_WEBHOOK_SECRET;
   const signed = !!secret && (await signatureOk(secret, request.headers.get("Clover-Signature"), raw));
   if (secret && !signed) {
     console.error("A Clover payment notice had the wrong signature. Check CLOVER_WEBHOOK_SECRET.");
-    return plain(401, "Bad signature");
+    // Not taken on its word: the Worker looks for the payment in Clover itself
+    const c = n.type === "PAYMENT" && n.sessionId ? await checkoutBySession(env, n.sessionId) : null;
+    if (c && c.status !== "paid" && cloverReady(env)) {
+      try { await findPaidCheckouts(env, ctx, [c]); } catch (err) { console.error("Couldn't look for the payment in Clover:", err.message); }
+    }
+    return [401, "Bad signature"];
   }
-  if (!hasDatabase(env)) return plain(503, "Not set up");
-  const n = readNotice(body);
-  if (n.merchantId && env.CLOVER_MERCHANT_ID && n.merchantId !== env.CLOVER_MERCHANT_ID) return plain(200, "Another merchant");
-  if (n.type && n.type !== "PAYMENT") return plain(200, "Not a payment");
+  if (n.merchantId && env.CLOVER_MERCHANT_ID && n.merchantId !== env.CLOVER_MERCHANT_ID) return [200, "Another merchant"];
+  if (n.type && n.type !== "PAYMENT") return [200, "Not a payment"];
   if (n.status !== "APPROVED") {
     if (n.status) console.log(`Clover: a payment was ${n.status.toLowerCase()} (checkout ${n.sessionId || "?"})`);
-    return plain(200, "Not approved");
+    return [200, "Not approved"];
   }
   const c = n.sessionId ? await checkoutBySession(env, n.sessionId) : null;
   if (!c) {
     // A catering payment link's payment page (paylinks.js)
     const done = n.sessionId ? await linkPaymentNotice(env, ctx, n.sessionId, n, signed, nowFor(env)) : null;
-    if (done) return plain(...done);
+    if (done) return done;
     console.error(`Clover: a payment notice for a checkout the website doesn't know (${n.sessionId || "none"})`);
-    return plain(200, "Unknown checkout");
+    return [200, "Unknown checkout"];
   }
-  if (c.status === "paid") return plain(200, "Already done");
-  if (!n.paymentId) return plain(400, "No payment");
-  if (await orderForPayment(env, n.paymentId)) return plain(200, "Payment already used");
+  if (c.status === "paid") return [200, "Already done"];
+  if (!n.paymentId) return [400, "No payment"];
 
   // Clover's own word on the payment
   let payment = null;
   if (env.CLOVER_API_TOKEN && env.CLOVER_MERCHANT_ID) {
     try {
       payment = await getPayment(env, n.paymentId);
-      if (payment === null && !signed) return plain(400, "No such payment");
+      if (payment === null && !signed) return [400, "No such payment"];
     } catch (err) {
       console.error("Couldn't check the payment with Clover:", err.message);
-      if (!signed) return plain(503, "Couldn't check the payment");
+      if (!signed) return [503, "Couldn't check the payment"];
     }
   } else if (!signed) {
-    return plain(503, "Can't check the payment");
+    return [503, "Can't check the payment"];
   }
-  if (payment && !paymentWentThrough(payment)) return plain(200, "Payment didn't go through");
+  return settleCheckout(env, ctx, c, n.paymentId, payment);
+}
 
-  // Only one notice makes the order
+/**
+ * A paid checkout becomes an order: it shows in the kitchen app, the emails go out, and it
+ * prints on the restaurant's order printer. Only one caller makes the order (Clover's
+ * notice and the Worker's own look in Clover can come at once). Returns [status, text].
+ */
+async function settleCheckout(env, ctx, c, paymentId, payment) {
+  if (c.status === "paid") return [200, "Already done"];
+  if (await orderForPayment(env, paymentId)) return [200, "Payment already used"];
+  if (payment && !paymentWentThrough(payment)) return [200, "Payment didn't go through"];
   const before = c.status;
-  if (!(await moveCheckout(env, c.id, [before], "paying"))) return plain(200, "Already being handled");
+  if (!(await moveCheckout(env, c.id, [before], "paying"))) return [200, "Already being handled"];
   const now = nowFor(env);
   let order;
   try {
-    order = await orderFromCheckout(env, c, n.paymentId, payment, now);
+    order = await orderFromCheckout(env, c, paymentId, payment, now);
   } catch (err) {
     await moveCheckout(env, c.id, ["paying"], before);
     throw err;
   }
-  await moveCheckout(env, c.id, ["paying"], "paid", { order_id: order.id, payment_id: n.paymentId });
+  await moveCheckout(env, c.id, ["paying"], "paid", { order_id: order.id, payment_id: paymentId });
   await inBackground(ctx, Promise.all([afterOrder(env, ctx, order, c.order.specials, now), printInClover(env, order)]));
-  return plain(200, "OK");
+  return [200, "OK"];
+}
+
+// The page back from Clover looks in Clover itself once they've been back this long, and at most this often
+const LOOK_AFTER_MS = 10_000;
+const LOOK_EVERY_MS = 8_000;
+
+/**
+ * Looks in Clover for the payments of checkouts whose payment notice hasn't made the order
+ * (it can go missing, or be signed with a secret that doesn't match). Clover's payment page
+ * makes an order of the website's dishes, so a paid checkout is found among Clover's recent
+ * orders (findCheckoutPayment), then checked with Clover like a notice's payment and made
+ * into the order. Returns how many it found.
+ */
+export async function findPaidCheckouts(env, ctx, checkouts) {
+  if (!checkouts.length || !env.CLOVER_API_TOKEN || !env.CLOVER_MERCHANT_ID) return 0;
+  const from = Math.min(...checkouts.map((c) => Date.parse(c.created_at))) - 2 * 60e3;
+  const orders = await ordersBetween(env, from, nowFor(env).getTime() + 5 * 60e3);
+  if (!orders.length) return 0;
+  const used = await usedPayments(env, orders.flatMap((o) => (o.payments?.elements || []).map((p) => p.id)));
+  let found = 0;
+  for (const c of checkouts) {
+    const p = findCheckoutPayment(c, orders, used);
+    if (!p) continue;
+    used.add(p.id);
+    let payment = p;
+    try {
+      const full = await getPayment(env, p.id);
+      if (full === null) continue; // Clover has no such payment after all
+      payment = { ...p, ...full, order: full.order?.id ? full.order : p.order };
+    } catch (err) {
+      console.error("Couldn't check the payment with Clover:", err.message);
+    }
+    const [, text] = await settleCheckout(env, ctx, c, p.id, payment);
+    if (text === "OK") {
+      found++;
+      console.log(`Clover: found the payment for checkout ${c.id} without its payment notice`);
+    }
+  }
+  return found;
+}
+
+/** Every minute: checkouts paid in the last couple of hours whose payment notice didn't come */
+export async function findMissedPayments(env, ctx) {
+  if (!hasDatabase(env) || !cloverReady(env) || env.PICKUP_MODE !== "live") return 0;
+  const waiting = await checkoutsToFind(env, nowFor(env));
+  return waiting.length ? findPaidCheckouts(env, ctx, waiting) : 0;
 }
 
 /** An order that already has this payment (the same payment can't pay for two orders) */
