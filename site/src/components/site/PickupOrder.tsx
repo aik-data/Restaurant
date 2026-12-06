@@ -541,7 +541,7 @@ export default function PickupOrder() {
                     type="checkbox"
                     checked={allergyOn}
                     onChange={(e) => { setAllergyOn(e.target.checked); if (!e.target.checked && invalid.has("allergy")) setInvalid((s) => { const n = new Set(s); n.delete("allergy"); return n; }); }}
-                    aria-controls="p-allergy-box"
+                    aria-controls={allergyOn ? "p-allergy-box" : undefined}
                     className="mt-0.5 size-[18px] shrink-0 accent-[var(--ink)]"
                   />
                   <span>Someone in this order has a <strong className="font-semibold">food allergy</strong></span>

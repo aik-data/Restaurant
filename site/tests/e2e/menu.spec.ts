@@ -186,38 +186,38 @@ test("one section at a time, and add-ons made from Clover items, switched on per
 
   // An item in Clover's Add On category goes on as an add-on, not a dish
   const extra = card(page, "In Clover, not on the website");
-  await extra.getByRole("listitem").filter({ hasText: "White Sauce" }).getByRole("button", { name: "Put on the website" }).click();
+  await extra.getByRole("listitem").filter({ hasText: "Extra Cheese" }).getByRole("button", { name: "Put on the website" }).click();
   await expect(editor.getByRole("radio", { name: "An add-on" })).toHaveAttribute("aria-checked", "true");
-  await expect(editor).toContainText("$4 from Clover (White Sauce)");
-  await expect(editor.getByLabel("Name on the menu")).toHaveValue("White Sauce");
+  await expect(editor).toContainText("$4 from Clover (Extra Cheese)");
+  await expect(editor.getByLabel("Name on the menu")).toHaveValue("Extra Cheese");
   await editor.locator("summary").filter({ hasText: "Pasta" }).click();
   await editor.getByLabel("Bolognese Lasagna").check();
   await editor.getByRole("button", { name: "Make it an add-on" }).click();
-  await saved(page, "Made White Sauce an add-on ($4, from Clover): with 1 dish");
-  await expect(menu.getByRole("button", { name: /^White Sauce\s*From Clover\s*\+\$4 · with 1 dish/ })).toBeVisible();
+  await saved(page, "Made Extra Cheese an add-on ($4, from Clover): with 1 dish");
+  await expect(menu.getByRole("button", { name: /^Extra Cheese\s*From Clover\s*\+\$4 · with 1 dish/ })).toBeVisible();
   // ...or from the Add-ons section
   await menu.getByRole("button", { name: "New add-on from Clover" }).click();
-  await menu.getByRole("button", { name: /^Meat Ball · Add On \$10/ }).click();
+  await menu.getByRole("button", { name: /^Truffle Oil · Add On \$10/ }).click();
   await expect(editor.getByRole("radio", { name: "An add-on" })).toHaveAttribute("aria-checked", "true");
   await editor.getByRole("button", { name: "Make it an add-on" }).click();
-  await saved(page, "Made Meat Ball an add-on ($10, from Clover): not offered with any dish");
-  await expect(menu.getByRole("listitem").filter({ hasText: "Meat Ball" })).toContainText("Not offered with any dish");
+  await saved(page, "Made Truffle Oil an add-on ($10, from Clover): not offered with any dish");
+  await expect(menu.getByRole("listitem").filter({ hasText: "Truffle Oil" })).toContainText("Not offered with any dish");
 
-  // Carbonara's editor: white sauce on, shrimp off
+  // Carbonara's editor: extra cheese on, shrimp off
   await sections.getByRole("radio", { name: /^Pasta/ }).click();
   await menu.getByRole("button", { name: /^Carbonara/ }).click();
   const addOns = editor.locator("section").filter({ has: page.getByRole("heading", { name: "Add-ons" }) });
   await expect(addOns.getByRole("switch", { name: /^Chicken/ })).toHaveAttribute("aria-checked", "true");
-  await expect(addOns.getByRole("switch", { name: /^White Sauce/ })).toHaveAttribute("aria-checked", "false");
-  await addOns.getByRole("switch", { name: /^White Sauce/ }).click();
+  await expect(addOns.getByRole("switch", { name: /^Extra Cheese/ })).toHaveAttribute("aria-checked", "false");
+  await addOns.getByRole("switch", { name: /^Extra Cheese/ }).click();
   await addOns.getByRole("switch", { name: /^Shrimp/ }).click();
   await editor.getByRole("button", { name: "Save" }).click();
   await saved(page, "Saved Carbonara on the website menu");
   await expect(editor).toHaveCount(0);
   // The add-on's own editor shows it, and the dishes it goes with
   await sections.getByRole("radio", { name: /^Add-ons/ }).click();
-  await expect(menu.getByRole("button", { name: /^White Sauce.*with 2 dishes/ })).toBeVisible();
-  await menu.getByRole("button", { name: /^White Sauce/ }).click();
+  await expect(menu.getByRole("button", { name: /^Extra Cheese.*with 2 dishes/ })).toBeVisible();
+  await menu.getByRole("button", { name: /^Extra Cheese/ }).click();
   await expect(editor.getByLabel("Carbonara")).toBeChecked();
   await expect(editor.getByLabel("Bolognese Lasagna")).toBeChecked();
   await expect(editor.getByLabel("Chicken Marsala")).not.toBeChecked();
@@ -229,12 +229,12 @@ test("one section at a time, and add-ons made from Clover items, switched on per
   await page.getByRole("button", { name: "Add Bolognese Lasagna" }).click();
   const sheet = page.getByRole("dialog");
   await sheet.getByRole("radio", { name: "Soup" }).check();
-  await sheet.getByRole("checkbox", { name: /Add white sauce/ }).check();
-  await expect(sheet.getByRole("checkbox", { name: /Add meat ball/ })).toHaveCount(0);
+  await sheet.getByRole("checkbox", { name: /Add extra cheese/ }).check();
+  await expect(sheet.getByRole("checkbox", { name: /Add truffle oil/ })).toHaveCount(0);
   await expect(sheet.getByRole("button", { name: /Add to order · \$30/ })).toBeVisible();
   await sheet.getByRole("button", { name: /Add to order/ }).click();
   const summary = page.locator("aside").filter({ hasText: "Your order" });
-  await expect(summary).toContainText("white sauce");
+  await expect(summary).toContainText("extra cheese");
   await expect(summary).toContainText("$30");
 
   // The home page menu says so: not every pasta has shrimp now, so each that does says it
@@ -243,8 +243,8 @@ test("one section at a time, and add-ons made from Clover items, switched on per
   await expect(page.locator('astro-island[component-url*="MenuBoard"]')).not.toHaveAttribute("ssr", /.*/);
   await page.getByRole("tab", { name: "Pasta" }).click();
   const panel = page.getByRole("tabpanel");
-  await expect(panel.getByRole("listitem").filter({ hasText: "Carbonara" })).toContainText("Add white sauce +$4.");
-  await expect(panel.getByRole("listitem").filter({ hasText: "Bolognese Lasagna" })).toContainText("Add shrimp +$8 or white sauce +$4.");
+  await expect(panel.getByRole("listitem").filter({ hasText: "Carbonara" })).toContainText("Add extra cheese +$4.");
+  await expect(panel.getByRole("listitem").filter({ hasText: "Bolognese Lasagna" })).toContainText("Add shrimp +$8 or extra cheese +$4.");
   await expect(panel).toContainText("Add chicken $7");
 });
 
