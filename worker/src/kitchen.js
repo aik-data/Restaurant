@@ -49,7 +49,7 @@
  *   POST /kitchen/push/test        { endpoint }       sends this phone a test notification
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { addDays, pickupMenu, pickupSlots, stockList, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
+import { addDays, pickupMenu, pickupSlots, pickupHours, daysText, stockList, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, outOfStock, soupsFrom, tonightSoldOut } from "./live.js";
 import { cloverItem, database, menuEdits, getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
 import { MAX_LINK, emailPayLink, linkForOwners, linkWords, makePayLink } from "./paylinks.js";
@@ -200,7 +200,8 @@ async function state(env, { who, role }) {
     // Tonight's soup and the soups saved to pick from
     soups: soupsFrom(settings, live.date),
     schedule: DATA.info.schedule,
-    pickup: { leadMinutes: DATA.pickup.leadMinutes },
+    // The prep time, and when online orders are taken (the Hours tab sets it)
+    pickup: { leadMinutes: DATA.pickup.leadMinutes, hours: pickupHours(DATA, live) },
     // Online reservations on or off, tonight's, and big-party requests waiting (the tab's badge);
     // for the owners, the reservations new to them (the reservation log)
     reservations: await reservationSummary(env, settings.reservations, live.date, role),
@@ -490,6 +491,20 @@ async function apply(env, { who, role }, a, today) {
       if (!hit.length) return done;
       const names = hit.slice(0, 3).map((r) => `R-${1000 + r.id} (${r.name}, ${c.end ? shortDate(r.date) + " at " : ""}${timeLabel(toMinutes(r.time))})`).join(", ") + (hit.length > 3 ? ` and ${hit.length - 3} more` : "");
       return `${done}. ${hit.length === 1 ? "A reservation is" : `${hit.length} reservations are`} booked ${type === "hours" ? "outside those hours" : "then"}: ${names}. Change or cancel ${hit.length === 1 ? "it" : "them"} in the Reservations tab so the guests know.`;
+    }
+    case "pickupHours": {
+      // When online orders are taken: the days, the first pickup, the last order
+      const open = DATA.info.schedule.days;
+      const days = [...new Set((Array.isArray(a.days) ? a.days : []).map(Number))].filter((n) => open.includes(n)).sort((x, y) => x - y);
+      if (!days.length) refuse("Choose at least one day for online orders. To stop them for one night, use “Pause online orders tonight” on the Orders tab instead.");
+      if (!HHMM.test(a.start || "") || !HHMM.test(a.until || "")) refuse("Choose the first pickup time and the time orders stop.");
+      const lead = DATA.pickup.leadMinutes;
+      const start = toMinutes(a.start), until = toMinutes(a.until);
+      if (until + lead < start) refuse(`Orders have to be taken until at least ${timeLabel(start - lead)}, so there's time to make the first pickup.`);
+      if (until + lead > 24 * 60 - 15) refuse("The last pickup has to be before midnight.");
+      const ph = { days, start: a.start, until: a.until };
+      await setSetting(env, "pickupHours", ph);
+      return log(`Set online pickup hours: ${daysText(days)}, pickup from ${timeLabel(start)}, orders until ${timeLabel(until)} (last pickups ${timeLabel(until + lead)})`);
     }
     case "closure.remove": {
       const list = s.closures || [];

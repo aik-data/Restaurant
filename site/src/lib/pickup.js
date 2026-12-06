@@ -85,6 +85,64 @@ export function nextOpenDay(today, schedule, live) {
   return null;
 }
 
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * When online orders are taken: { days: [2, 3, 4, 5, 6], start: "16:30", until: "19:30" }.
+ * The owners' choice in the kitchen app's Hours tab (live.pickupHours) once they've made
+ * one, else menu-data.js (pickup.hours). days: weekdays (0 = Sunday), only ones the
+ * restaurant is open; start: the first pickup; until: the last order (the last pickups
+ * are the prep time after it).
+ */
+export function pickupHours(data, live) {
+  const cfg = data.pickup, schedule = data.info.schedule;
+  const d = cfg.hours || {};
+  const fallback = {
+    days: (d.days || schedule.days).filter((n) => schedule.days.includes(n)),
+    start: HHMM.test(d.start || "") ? d.start : schedule.open,
+    until: HHMM.test(d.until || "") ? d.until : toHHMM(toMinutes(schedule.close) - 2 * cfg.leadMinutes),
+  };
+  const o = live?.pickupHours;
+  if (!o || !Array.isArray(o.days) || !HHMM.test(o.start || "") || !HHMM.test(o.until || "")) return fallback;
+  const days = [...new Set(o.days.map(Number))].filter((n) => schedule.days.includes(n)).sort((a, b) => a - b);
+  return days.length ? { days, start: o.start, until: o.until } : fallback;
+}
+
+/** The kitchen app's special hours on a date ({ open, close }), or null */
+const specialHoursOn = (ymd, live) => {
+  const c = (live?.closures || []).find((x) => x.start <= ymd && ymd <= (x.end || x.start));
+  return c && c.type === "hours" ? c : null;
+};
+
+/**
+ * Online pickup on one date, in minutes after midnight: { open: first pickup, last: last
+ * pickup }, or null when there's none (the restaurant is closed, or it isn't a pickup day).
+ * A day with special hours follows them: pickups from opening, ending as long before
+ * closing as on a regular night.
+ */
+export function pickupWindow(data, live, ymd) {
+  const hours = hoursOn(ymd, data.info.schedule, live);
+  if (!hours) return null;
+  const ph = pickupHours(data, live);
+  const lastRegular = toMinutes(ph.until) + data.pickup.leadMinutes;
+  if (specialHoursOn(ymd, live)) {
+    const gap = Math.max(0, toMinutes(data.info.schedule.close) - lastRegular);
+    return { open: toMinutes(hours.open), last: toMinutes(hours.close) - gap };
+  }
+  if (!ph.days.includes(weekdayOf(ymd))) return null;
+  return { open: toMinutes(ph.start), last: lastRegular };
+}
+
+/** The next date (after today) with online pickup: { date, open (minutes), last, inDays } */
+export function nextPickupDay(today, data, live) {
+  for (let i = 1; i <= 60; i++) {
+    const d = addDays(today, i);
+    const w = pickupWindow(data, live, d);
+    if (w) return { date: d, ...w, inDays: i };
+  }
+  return null;
+}
+
 /** A dish that can be sold online: it has one price, and isn't alcohol */
 const orderable = (it) => typeof it.price === "number" && !it.alcohol;
 
@@ -274,7 +332,7 @@ export function optionsText(line) {
  * Returns { date, open, reason, message, asap, slots: [{ time: "17:15", label, full }], readyText, busy }
  *   asap: "as soon as possible", { time: "17:40", label }: now plus the prep time,
  *         rounded up to 5 minutes (or opening time, or the first time with room)
- *   slots: the later times, every 15 minutes until 30 minutes before closing
+ *   slots: the later times, every 15 minutes until the last pickup (pickupWindow)
  * reason: "" | "paused" | "closed" | "done" | "full"
  */
 export function pickupSlots(data, live, now = new Date()) {
@@ -284,20 +342,20 @@ export function pickupSlots(data, live, now = new Date()) {
   const t = tehachapiNow(now);
   const base = { date: t.date, open: false, asap: null, slots: [], readyText: cfg.readyText, busy: false };
   const next = () => {
-    const n = nextOpenDay(t.date, schedule, live);
+    const n = nextPickupDay(t.date, data, live);
     if (!n) return "";
     const day = n.inDays === 1 ? "tomorrow" : new Date(n.date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
-    return ` Online ordering opens again ${day} at ${timeLabel(toMinutes(n.open))}.`;
+    return ` Online ordering opens again ${day} at ${timeLabel(n.open)}.`;
   };
 
-  const hours = hoursOn(t.date, schedule, live);
-  if (!hours) return { ...base, reason: "closed", message: "We're closed today." + next() };
+  const win = pickupWindow(data, live, t.date);
+  if (!win) return { ...base, reason: "closed", message: (hoursOn(t.date, schedule, live) ? "There's no online ordering today." : "We're closed today.") + next() };
   if (live.paused) return { ...base, reason: "paused", message: "Online ordering is paused for tonight. Please call us to order." };
 
   const step = cfg.slotMinutes;
   const lead = Math.max(cfg.leadMinutes, live.busyMinutes || 0);
-  const first = Math.max(toMinutes(hours.open), Math.ceil((t.minutes + lead) / step) * step);
-  const last = toMinutes(hours.close) - cfg.lastPickup;
+  const first = Math.max(win.open, Math.ceil((t.minutes + lead) / step) * step);
+  const last = win.last;
   if (first > last) return { ...base, reason: "done", message: "Online ordering is closed for tonight." + next() };
 
   // Orders count toward the 15 minutes they fall in (an "as soon as possible" order at 5:40 counts for 5:45)
@@ -310,7 +368,7 @@ export function pickupSlots(data, live, now = new Date()) {
   if (!free) return { ...base, slots: all, reason: "full", message: "Tonight's pickup times are all taken. Please call us." };
 
   // As soon as possible: ready this many minutes from now, or at opening time
-  const soonest = Math.max(toMinutes(hours.open), Math.ceil((t.minutes + lead) / 5) * 5);
+  const soonest = Math.max(win.open, Math.ceil((t.minutes + lead) / 5) * 5);
   const asapMin = free === all[0] ? Math.min(soonest, toMinutes(free.time)) : toMinutes(free.time);
   const asap = { time: toHHMM(asapMin), label: timeLabel(asapMin) };
   const busy = lead > cfg.leadMinutes;
@@ -328,13 +386,14 @@ export function daysText(days) {
 }
 
 /**
- * The regular online ordering hours, for the pickup page and home page:
- * "Tuesday – Saturday · pickup 4:30 – 7:30 PM · order ahead any time that day, until 7:00 PM"
+ * The regular online ordering hours (pickupHours), for the pickup page and home page:
+ * "Tuesday – Saturday · pickup 4:30 – 8:00 PM · order ahead any time that day, until 7:30 PM"
  */
-export function orderingHours(data) {
-  const cfg = data.pickup, s = data.info.schedule;
-  const last = toMinutes(s.close) - cfg.lastPickup;
-  return `${daysText(s.days)} · pickup ${timeLabel(toMinutes(s.open)).replace(" PM", "")} – ${timeLabel(last)} · order ahead any time that day, until ${timeLabel(last - cfg.leadMinutes)}`;
+export function orderingHours(data, live) {
+  const ph = pickupHours(data, live);
+  const from = toMinutes(ph.start), until = toMinutes(ph.until), last = until + data.pickup.leadMinutes;
+  const fromText = from < 12 * 60 === last < 12 * 60 ? timeLabel(from).replace(/ [AP]M$/, "") : timeLabel(from);
+  return `${daysText(ph.days)} · pickup ${fromText} – ${timeLabel(last)} · order ahead any time that day, until ${timeLabel(until)}`;
 }
 
 /**
@@ -349,11 +408,11 @@ export function orderingStatus(data, live, now = new Date()) {
   const s = pickupSlots(data, live, now);
   const t = tehachapiNow(now);
   const nextText = () => {
-    const n = nextOpenDay(t.date, data.info.schedule, live || {});
+    const n = nextPickupDay(t.date, data, live || {});
     if (!n) return "";
     const fmt = (o) => new Date(n.date + "T12:00:00Z").toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
     const day = n.inDays === 1 ? `tomorrow (${fmt({ weekday: "long" })})` : n.inDays < 7 ? fmt({ weekday: "long" }) : fmt({ weekday: "long", month: "long", day: "numeric" });
-    return `Opens again ${day} for pickup from ${timeLabel(toMinutes(n.open))}.`;
+    return `Opens again ${day} for pickup from ${timeLabel(n.open)}.`;
   };
   const closed = (reason, title, detail, call = false) => ({ state: "closed", reason, title, detail, call });
   if (s.reason === "closed") return closed("closed", "Online ordering is closed today", nextText() || "Please call us.");
@@ -363,12 +422,12 @@ export function orderingStatus(data, live, now = new Date()) {
 
   // Open: the last order is the last pickup time with room, minus tonight's prep time
   const cfg = data.pickup;
-  const hours = hoursOn(t.date, data.info.schedule, live || {});
+  const win = pickupWindow(data, live || {}, t.date);
   const lead = Math.max(cfg.leadMinutes, live?.busyMinutes || 0);
   const free = s.slots.filter((x) => !x.full);
   const lastPickup = free.length ? toMinutes(free[free.length - 1].time) : toMinutes(s.asap.time);
   const orderBy = timeLabel(Math.max(t.minutes, lastPickup - lead));
-  const opens = toMinutes(hours.open);
+  const opens = win.open;
   const detail = t.minutes < opens
     ? `Order ahead now for pickup from ${timeLabel(opens)} ${opens >= 16 * 60 ? "tonight" : "today"}. Taking orders until ${orderBy}.`
     : `Earliest pickup about ${s.asap.label}${s.busy ? " (we're busy tonight)" : ""}. Taking orders until ${orderBy}.`;
@@ -385,8 +444,8 @@ export function orderingStatus(data, live, now = new Date()) {
 export function pickupFocus(data, live, now = new Date()) {
   if (!pickupSlots(data, live, now).open) return false;
   const t = tehachapiNow(now);
-  const hours = hoursOn(t.date, data.info.schedule, live);
-  return !!hours && t.minutes >= toMinutes(hours.open) - (data.pickup.focusLeadMinutes ?? 60);
+  const win = pickupWindow(data, live, t.date);
+  return !!win && t.minutes >= win.open - (data.pickup.focusLeadMinutes ?? 60);
 }
 
 // Money is added up in whole cents, so tax rounds the way a register does ($5.445 -> $5.45)

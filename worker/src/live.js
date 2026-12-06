@@ -94,6 +94,9 @@ export async function liveStatus(env, now = new Date()) {
     specials: await Promise.all(tonightSpecials(s, today).map((sp) => specialFor(env, sp))),
     soup: soupsFrom(s, today).tonight,
     closures: (s.closures || []).filter((c) => (c.end || c.start) >= today).sort((a, b) => a.start.localeCompare(b.start)),
+    // When online orders are taken (days, first pickup, last order), once the owners set it in the
+    // Hours tab; lib/pickup.js pickupHours falls back to menu-data.js
+    pickupHours: s.pickupHours || null,
     blackout: (s.blackout || []).filter((d) => d >= today).sort(),
     notice: noticeFrom(s, today),
     slotLimit: s.slotLimit || 0,

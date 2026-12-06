@@ -21,13 +21,13 @@ test("a pickup order is checked, totaled and sent, and shows its kitchen ticket"
   await setNow(page);
   await page.goto("pickup");
 
-  // 3 PM now: "as soon as possible" is opening time (4:30), then every 15 minutes to 30 before closing (7:30)
+  // 3 PM now: "as soon as possible" is opening time (4:30), then every 15 minutes to 8:00 (orders until 7:30)
   const when = page.getByLabel("When would you like it?");
   await expect(when).toHaveValue("asap");
   const options = when.locator("option");
   await expect(options.first()).toHaveText("As soon as possible (about 4:30 PM)");
   await expect(options.nth(1)).toHaveText("4:45 PM");
-  await expect(options.last()).toHaveText("7:30 PM");
+  await expect(options.last()).toHaveText("8:00 PM");
   await expect(page.getByText("Test mode:")).toBeVisible();
   // Wine and beer aren't sold online
   await expect(page.getByRole("button", { name: /Add .*Chianti/ })).toHaveCount(0);
@@ -263,14 +263,14 @@ test("the top of the pickup page says whether online ordering is open, and until
   await setNow(page, "2026-12-01T18:00:00Z");
   await page.goto("pickup");
   await expect(box.locator("[data-os-title]")).toHaveText("Online ordering is open");
-  await expect(box.locator("[data-os-detail]")).toHaveText("Order ahead now for pickup from 4:30 PM tonight. Taking orders until 7:00 PM.");
-  await expect(box).toContainText("Online ordering: Tuesday – Saturday · pickup 4:30 – 7:30 PM · order ahead any time that day, until 7:00 PM");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Order ahead now for pickup from 4:30 PM tonight. Taking orders until 7:30 PM.");
+  await expect(box).toContainText("Online ordering: Tuesday – Saturday · pickup 4:30 – 8:00 PM · order ahead any time that day, until 7:30 PM");
   await expect(box.locator("[data-os-head]")).toHaveAttribute("data-state", "open");
   await expect(box.getByRole("link", { name: /Call/ })).toBeHidden();
   // Tuesday 5:30 PM: the earliest pickup
   await setNow(page, "2026-12-02T01:30:00Z");
   await page.goto("pickup");
-  await expect(box.locator("[data-os-detail]")).toHaveText("Earliest pickup about 6:00 PM. Taking orders until 7:00 PM.");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Earliest pickup about 6:00 PM. Taking orders until 7:30 PM.");
   await expect(page.getByRole("button", { name: /Place test order/ })).toBeEnabled();
 });
 

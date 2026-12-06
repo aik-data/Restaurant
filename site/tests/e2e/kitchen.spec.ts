@@ -210,6 +210,32 @@ test("hours: a day that's already on the list can't be added twice", async ({ pa
   await expect(page.getByRole("listitem").filter({ hasText: "Dec 24" })).toHaveCount(1);
 });
 
+test("hours: the owners set when online pickup orders are taken, and the pickup page follows", async ({ page }) => {
+  await resetEmails();
+  await setNow(page); // Tuesday 3 PM
+  await signIn(page);
+  await tab(page, "Hours").click();
+  const card = page.locator("section").filter({ has: page.getByRole("heading", { name: "Online pickup orders" }) });
+  await expect(card.getByLabel("Take orders until")).toHaveValue("19:30");
+  await expect(card.getByTestId("pickup-hours-summary")).toContainText("Pickup from 4:30 PM. The last orders are ready about 8:00 PM");
+  const save = card.getByRole("button", { name: "Save pickup hours" });
+  await expect(save).toBeDisabled();
+  // No online orders on Tuesdays, pickup from 5:00, orders until 7:00
+  await card.getByText("Tue", { exact: true }).click();
+  await card.getByLabel("First pickup").selectOption("17:00");
+  await card.getByLabel("Take orders until").selectOption("19:00");
+  await expect(card.getByTestId("pickup-hours-summary")).toContainText("The last orders are ready about 7:30 PM");
+  await save.click();
+  await saved(page, "Set online pickup hours: Wednesday – Saturday, pickup from 5:00 PM, orders until 7:00 PM (last pickups 7:30 PM)");
+  await expect(save).toBeDisabled();
+
+  await page.goto("pickup");
+  const box = page.locator("[data-ordering-status]");
+  await expect(box.locator("[data-os-title]")).toHaveText("Online ordering is closed today");
+  await expect(box.locator("[data-os-detail]")).toHaveText("Opens again tomorrow (Wednesday) for pickup from 5:00 PM.");
+  await expect(box).toContainText("Online ordering: Wednesday – Saturday · pickup 5:00 – 7:30 PM · order ahead any time that day, until 7:00 PM");
+});
+
 test("removing the home page notice hides it on the home page", async ({ page }) => {
   await resetEmails();
   await setNow(page);

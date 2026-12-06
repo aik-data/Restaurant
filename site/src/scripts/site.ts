@@ -12,7 +12,7 @@
 import { scroll } from "motion";
 import { openStatus } from "@/lib/status";
 import { loadLive, LIVE_EVENT, type Live } from "@/lib/live";
-import { liveSchedule, orderingStatus, pickupFocus, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { liveSchedule, orderingHours, orderingStatus, pickupFocus, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { BACKEND } from "@/lib/endpoint";
 import { money } from "@/lib/format";
 import { asset } from "@/lib/utils";
@@ -189,8 +189,12 @@ const tickOrdering = () => {
       text("[data-os-detail]", st.detail);
       const call = el.querySelector<HTMLElement>("[data-os-call]");
       if (call) call.hidden = !st.call;
+      // The regular hours as the owners set them in the kitchen app's Hours tab
       const hours = el.querySelector<HTMLElement>("[data-os-hours]");
-      if (hours) hours.hidden = false;
+      if (hours) {
+        text("[data-os-hours]", `Online ordering: ${orderingHours({ pickup, info: { schedule } }, live)}`);
+        hours.hidden = false;
+      }
     } catch {
       /* keep the regular hours */
     }

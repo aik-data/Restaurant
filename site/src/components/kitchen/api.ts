@@ -101,7 +101,8 @@ export type State = {
   requests: Request[];
   log: { at: string; who: string; action: string }[];
   schedule: { days: number[]; open: string; close: string };
-  pickup: { leadMinutes: number };
+  /** The prep time, and when online orders are taken (the Hours tab): weekdays (0 = Sunday), first pickup, last order */
+  pickup: { leadMinutes: number; hours: { days: number[]; start: string; until: string } };
   soldOutTonight: string[]; // dish ids sold out for tonight (back by themselves tomorrow morning)
   /** The soups made before (newest first) and tonight's ("" for none yet) */
   soups?: { list: string[]; tonight: string };

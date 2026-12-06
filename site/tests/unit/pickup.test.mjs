@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERFETTO as D } from "../../src/lib/menu-data.js";
 import { PRICED } from "../clover-prices.mjs";
-import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, daysText, needsDressing, dressingText, sideText, sidesWords, isSoupDish } from "../../src/lib/pickup.js";
+import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, pickupHours, daysText, needsDressing, dressingText, sideText, sidesWords, isSoupDish } from "../../src/lib/pickup.js";
 import { withMenu } from "../../src/lib/menu-live.js";
 import { CLOVER_PRICES } from "../clover-prices.mjs";
 
@@ -29,20 +29,22 @@ test("pickup menu: priced dishes only, no alcohol, tonight's special first", () 
   assert.equal(slug("Chicken a la Cacciatore"), "chicken-a-la-cacciatore");
 });
 
-test("pickup times: as soon as possible, then 4:30 to 7:30 every 15 minutes, at least 30 minutes out", () => {
+test("pickup times: as soon as possible, then 4:30 to 8:00 every 15 minutes, at least 30 minutes out (orders until 7:30)", () => {
   let r = pickupSlots(D, {}, at("2026-12-01T15:00")); // Tuesday afternoon, before opening
   assert.equal(r.open, true);
   assert.deepEqual(r.asap, { time: "16:30", label: "4:30 PM" }, "as soon as possible = opening time");
   assert.equal(times(r)[0], "16:45", "later times start after the as-soon-as-possible time");
-  assert.equal(times(r).at(-1), "19:30");
-  assert.equal(r.slots.length, 12);
+  assert.equal(times(r).at(-1), "20:00");
+  assert.equal(r.slots.length, 14);
   r = pickupSlots(D, {}, at("2026-12-01T17:07"));
   assert.equal(r.asap.time, "17:40", "now + 30 minutes, rounded up to 5");
   assert.equal(times(r)[0], "17:45");
   r = pickupSlots(D, {}, at("2026-12-01T18:01"));
   assert.equal(r.asap.time, "18:35");
   assert.equal(times(r)[0], "18:45");
-  r = pickupSlots(D, {}, at("2026-12-01T19:10"));
+  r = pickupSlots(D, {}, at("2026-12-01T19:30"));
+  assert.deepEqual([r.open, r.asap.time, r.slots.length], [true, "20:00", 0], "7:30 is the last order, for 8:00");
+  r = pickupSlots(D, {}, at("2026-12-01T19:31"));
   assert.equal(r.reason, "done");
   assert.match(r.message, /opens again tomorrow at 4:30 PM/);
 });
@@ -60,7 +62,7 @@ test("closed days, pause, busy mode, special hours and full slots", () => {
   assert.match(r.readyText, /60 minutes/);
   const xmas = { closures: [{ id: "a", start: "2026-12-24", type: "hours", open: "16:30", close: "18:00" }, { id: "b", start: "2026-12-25", end: "2026-12-26", type: "closed" }] };
   r = pickupSlots(D, xmas, at("2026-12-24T15:00"));
-  assert.equal(times(r).at(-1), "17:30");
+  assert.equal(times(r).at(-1), "18:00", "special hours: pickups until closing, as on a regular night");
   r = pickupSlots(D, xmas, at("2026-12-26T15:00"));
   assert.equal(r.reason, "closed");
   assert.match(r.message, /Tuesday/);
@@ -230,8 +232,8 @@ test("the home page leads with pickup while online ordering is open, from an hou
   assert.equal(focus("2026-12-01T15:29"), false);
   assert.equal(focus("2026-12-01T15:30"), true, "an hour before opening");
   assert.equal(focus("2026-12-01T18:30"), true);
-  assert.equal(focus("2026-12-01T19:00"), true, "7:30 is still possible");
-  assert.equal(focus("2026-12-01T19:01"), false, "too late for the last pickup");
+  assert.equal(focus("2026-12-01T19:30"), true, "8:00 is still possible");
+  assert.equal(focus("2026-12-01T19:31"), false, "too late for the last pickup");
   assert.equal(focus("2026-12-07T17:00"), false, "Monday: closed");
   assert.equal(focus("2026-12-01T17:00", { paused: true }), false, "paused in the kitchen app");
   assert.equal(focus("2026-12-24T17:00", { closures: [{ start: "2026-12-24", type: "closed" }] }), false, "a holiday");
@@ -241,23 +243,23 @@ test("the home page leads with pickup while online ordering is open, from an hou
 
 test("online ordering open or closed, in words: when it opens and the last time to order", () => {
   const st = (local, live = {}) => orderingStatus(D, live, at(local));
-  assert.equal(orderingHours(D), "Tuesday – Saturday · pickup 4:30 – 7:30 PM · order ahead any time that day, until 7:00 PM");
+  assert.equal(orderingHours(D), "Tuesday – Saturday · pickup 4:30 – 8:00 PM · order ahead any time that day, until 7:30 PM");
   assert.equal(daysText([2, 3, 4, 5, 6]), "Tuesday – Saturday");
   assert.equal(daysText([1, 3]), "Monday, Wednesday");
 
   let s = st("2026-12-01T10:00");
   assert.equal(s.state, "open", "Tuesday morning: order ahead");
   assert.equal(s.title, "Online ordering is open");
-  assert.equal(s.detail, "Order ahead now for pickup from 4:30 PM tonight. Taking orders until 7:00 PM.");
+  assert.equal(s.detail, "Order ahead now for pickup from 4:30 PM tonight. Taking orders until 7:30 PM.");
   s = st("2026-12-01T17:30");
-  assert.equal(s.detail, "Earliest pickup about 6:00 PM. Taking orders until 7:00 PM.");
-  assert.equal(st("2026-12-01T19:00").state, "open", "7:00 is the last minute");
+  assert.equal(s.detail, "Earliest pickup about 6:00 PM. Taking orders until 7:30 PM.");
+  assert.equal(st("2026-12-01T19:30").state, "open", "7:30 is the last minute");
   s = st("2026-12-01T17:30", { busyMinutes: 45 });
-  assert.equal(s.detail, "Earliest pickup about 6:15 PM (we're busy tonight). Taking orders until 6:45 PM.", "busy mode moves the last order earlier");
-  s = st("2026-12-01T17:30", { slotLimit: 1, counts: { "19:15": 1, "19:30": 1 } });
-  assert.equal(s.detail, "Earliest pickup about 6:00 PM. Taking orders until 6:30 PM.", "the last times are full");
+  assert.equal(s.detail, "Earliest pickup about 6:15 PM (we're busy tonight). Taking orders until 7:15 PM.", "busy mode moves the last order earlier");
+  s = st("2026-12-01T17:30", { slotLimit: 1, counts: { "19:45": 1, "20:00": 1 } });
+  assert.equal(s.detail, "Earliest pickup about 6:00 PM. Taking orders until 7:00 PM.", "the last times are full");
 
-  s = st("2026-12-01T19:01");
+  s = st("2026-12-01T19:31");
   assert.deepEqual([s.state, s.reason, s.title, s.detail], ["closed", "done", "Online ordering is closed for tonight", "Opens again tomorrow (Wednesday) for pickup from 4:30 PM."]);
   s = st("2026-12-05T21:00");
   assert.equal(s.detail, "Opens again Tuesday for pickup from 4:30 PM.", "Saturday night");
@@ -265,12 +267,38 @@ test("online ordering open or closed, in words: when it opens and the last time 
   assert.deepEqual([s.title, s.detail], ["Online ordering is closed today", "Opens again Tuesday for pickup from 4:30 PM."]);
   s = st("2026-12-01T17:30", { paused: true });
   assert.deepEqual([s.state, s.title, s.call], ["closed", "Online ordering is paused tonight", true]);
-  s = st("2026-12-01T17:30", { slotLimit: 1, counts: { "18:00": 1, "18:15": 1, "18:30": 1, "18:45": 1, "19:00": 1, "19:15": 1, "19:30": 1 } });
+  s = st("2026-12-01T17:30", { slotLimit: 1, counts: { "18:00": 1, "18:15": 1, "18:30": 1, "18:45": 1, "19:00": 1, "19:15": 1, "19:30": 1, "19:45": 1, "20:00": 1 } });
   assert.deepEqual([s.state, s.title, s.call], ["closed", "Tonight's pickup times are all taken", true]);
   s = st("2026-12-05T21:00", { closures: [{ start: "2026-12-08", end: "2026-12-31", type: "closed" }] });
   assert.equal(s.detail, "Opens again Friday, January 1 for pickup from 4:30 PM.", "a long holiday gives the date");
   s = st("2026-12-24T11:00", { closures: [{ start: "2026-12-24", type: "hours", open: "12:00", close: "15:00" }] });
-  assert.equal(s.detail, "Order ahead now for pickup from 12:00 PM today. Taking orders until 2:00 PM.", "special hours");
+  assert.equal(s.detail, "Order ahead now for pickup from 12:00 PM today. Taking orders until 2:30 PM.", "special hours");
+});
+
+test("the owners' pickup hours (the kitchen app's Hours tab): days, first pickup, last order", () => {
+  const mine = { pickupHours: { days: [3, 4, 5, 6], start: "17:00", until: "19:00" } }; // Wednesday – Saturday, 5:00, orders until 7:00
+  assert.deepEqual(pickupHours(D, {}), { days: [2, 3, 4, 5, 6], start: "16:30", until: "19:30" }, "menu-data.js until they choose");
+  assert.deepEqual(pickupHours(D, mine), mine.pickupHours);
+  assert.equal(orderingHours(D, mine), "Wednesday – Saturday · pickup 5:00 – 7:30 PM · order ahead any time that day, until 7:00 PM");
+  // Wednesday: pickups 5:00 to 7:30
+  let r = pickupSlots(D, mine, at("2026-12-02T15:00"));
+  assert.deepEqual([r.asap.time, times(r).at(-1)], ["17:00", "19:30"]);
+  assert.equal(pickupSlots(D, mine, at("2026-12-02T19:01")).reason, "done");
+  assert.equal(orderingStatus(D, mine, at("2026-12-02T10:00")).detail, "Order ahead now for pickup from 5:00 PM tonight. Taking orders until 7:00 PM.");
+  // Tuesday: the restaurant is open but there's no online ordering
+  r = pickupSlots(D, mine, at("2026-12-01T15:00"));
+  assert.equal(r.reason, "closed");
+  assert.match(r.message, /^There's no online ordering today\. Online ordering opens again tomorrow at 5:00 PM\.$/);
+  assert.equal(orderingStatus(D, mine, at("2026-12-01T15:00")).detail, "Opens again tomorrow (Wednesday) for pickup from 5:00 PM.");
+  assert.equal(pickupFocus(D, mine, at("2026-12-01T17:00")), false);
+  assert.equal(pickupFocus(D, mine, at("2026-12-02T16:00")), true, "an hour before the first pickup");
+  // Special hours still open pickup that day, ending as long before closing as a regular night (30 minutes here)
+  r = pickupSlots(D, { ...mine, closures: [{ id: "a", start: "2026-12-01", type: "hours", open: "12:00", close: "15:00" }] }, at("2026-12-01T11:00"));
+  assert.deepEqual([r.asap.time, times(r).at(-1)], ["12:00", "14:30"]);
+  // Days the restaurant isn't open, or nonsense, don't count
+  assert.deepEqual(pickupHours(D, { pickupHours: { days: [0, 1, 2], start: "16:30", until: "19:30" } }).days, [2]);
+  assert.deepEqual(pickupHours(D, { pickupHours: { days: [0], start: "16:30", until: "19:30" } }), pickupHours(D, {}));
+  assert.deepEqual(pickupHours(D, { pickupHours: { days: [2], start: "4:30", until: "19:30" } }), pickupHours(D, {}));
 });
 
 test("the Caesar salad upgrade: in place of the house salad for $4 more, with its own dressing", () => {

@@ -1,9 +1,10 @@
 /*
- * Hours: holiday closures, vacations and special hours (the website's open /
- * closed line, holiday hours list and pickup times follow them). Days catering
- * is fully booked are on the Catering tab.
+ * Hours: when online pickup orders are taken (days, first pickup, last order),
+ * holiday closures, vacations and special hours (the website's open / closed line,
+ * holiday hours list and pickup times follow them). Days catering is fully booked
+ * are on the Catering tab.
  */
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { IconBrandGoogle, IconTrash } from "@tabler/icons-react";
 import { addDays, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cn } from "@/lib/utils";
@@ -24,10 +25,12 @@ export default function HoursTab({ state, run, busy }: { state: State; run: Run;
   const { schedule, live, today } = state;
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(300px,1fr)_minmax(0,2fr)] xl:items-start">
-      <Card title="Regular hours">
-        <p className="m-0 text-[1rem] text-ink">{daysText(schedule.days)}, {hours(schedule.open, schedule.close)}</p>
-        <p className="mt-1 mb-0 text-[0.88rem] text-ink-soft">Online pickup times run until 30 minutes before closing.</p>
-      </Card>
+      <div className="grid gap-4">
+        <Card title="Regular hours">
+          <p className="m-0 text-[1rem] text-ink">{daysText(schedule.days)}, {hours(schedule.open, schedule.close)}</p>
+        </Card>
+        <PickupHours state={state} run={run} busy={busy} />
+      </div>
 
       <Card title="Holidays and special hours" hint="Closed days and different hours show on the website and stop online orders for those times.">
         {live.closures.length ? (
@@ -58,6 +61,68 @@ export default function HoursTab({ state, run, busy }: { state: State; run: Run;
       </Card>
 
     </div>
+  );
+}
+
+/** Times every 15 minutes from 11 AM to 11:45 PM, for the pickup hours */
+const TIMES = Array.from({ length: 52 }, (_, i) => 11 * 60 + i * 15);
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+/** When online pickup orders are taken: the days, the first pickup and the last order */
+function PickupHours({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
+  const { schedule, pickup } = state;
+  const saved = pickup.hours;
+  const [f, setF] = useState(saved);
+  const [err, setErr] = useState("");
+  // Saved elsewhere (another device): show what counts now
+  useEffect(() => setF(saved), [saved.days.join(","), saved.start, saved.until]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lead = pickup.leadMinutes;
+  const last = toMinutes(f.until) + lead;
+  const changed = f.days.join(",") !== saved.days.join(",") || f.start !== saved.start || f.until !== saved.until;
+  const toggle = (d: number) => setF({ ...f, days: f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d].sort((a, b) => a - b) });
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setErr("");
+    if (!f.days.length) return setErr("Choose at least one day. To stop online orders for one night, use “Pause online orders tonight” on the Orders tab instead.");
+    if (last < toMinutes(f.start)) return setErr(`Take orders until at least ${timeLabel(toMinutes(f.start) - lead)}, so there's time to make the first pickup.`);
+    await run({ action: "pickupHours", days: f.days, start: f.start, until: f.until });
+  }
+  const options = (sel: string) => {
+    const list = TIMES.includes(toMinutes(sel)) ? TIMES : [...TIMES, toMinutes(sel)].sort((a, b) => a - b);
+    return list.map((m) => <option key={m} value={hhmm(m)}>{timeLabel(m)}</option>);
+  };
+  return (
+    <Card title="Online pickup orders" hint="When customers can order online. Orders can be placed any time on these days, for pickup that evening.">
+      <form onSubmit={save} className="grid gap-4" noValidate>
+        <fieldset className="m-0 border-0 p-0">
+          <legend className="mb-2 text-[0.92rem] font-medium text-ink">Days</legend>
+          <div className="flex flex-wrap gap-2">
+            {schedule.days.map((d) => (
+              <label key={d} className={cn("flex min-h-11 cursor-pointer items-center gap-2 rounded-full border px-4 text-[0.95rem] focus-within:ring-2 focus-within:ring-gold focus-within:ring-offset-2", f.days.includes(d) ? "border-ink bg-ink text-cream" : "border-ink/20 text-ink")}>
+                <input type="checkbox" className="sr-only" checked={f.days.includes(d)} onChange={() => toggle(d)} />
+                {DAYS[d].slice(0, 3)}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label htmlFor="ph-start">First pickup</Label>
+            <select id="ph-start" className={fieldClass} value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })}>{options(f.start)}</select>
+          </div>
+          <div>
+            <Label htmlFor="ph-until">Take orders until</Label>
+            <select id="ph-until" className={fieldClass} value={f.until} onChange={(e) => setF({ ...f, until: e.target.value })}>{options(f.until)}</select>
+          </div>
+        </div>
+        <p className="m-0 text-[0.9rem] leading-snug text-ink-soft" data-testid="pickup-hours-summary">
+          Pickup from {timeLabel(toMinutes(f.start))}. The last orders are ready about {timeLabel(last)} ({lead} minutes to make them; longer when you set a busy night).
+          {last > toMinutes(schedule.close) ? <strong className="font-semibold text-tomato"> That's after closing at {timeLabel(toMinutes(schedule.close))}.</strong> : null}
+        </p>
+        {err && <p role="alert" className="m-0 text-[0.92rem] text-tomato">{err}</p>}
+        <Btn type="submit" kind="dark" disabled={busy || !changed}>Save pickup hours</Btn>
+      </form>
+    </Card>
   );
 }
 

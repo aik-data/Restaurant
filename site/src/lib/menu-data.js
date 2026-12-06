@@ -63,16 +63,20 @@ export const PERFETTO = {
 
   /* ---------------- ONLINE PICKUP ORDERS ----------------
    * The pickup page offers every dish on the menu that has a price in Clover, except
-   * alcohol (alcohol: true). Pickup times run from opening until lastPickup
-   * minutes before closing, every slotMinutes, starting leadMinutes from now
-   * (the kitchen app's busy mode can make that longer for a night).
+   * alcohol (alcohol: true). Pickup times run every slotMinutes, starting
+   * leadMinutes from now (the kitchen app's busy mode can make that longer for a
+   * night). `hours` is when online orders are taken until the owners set it in the
+   * kitchen app's Hours tab: on these days (the restaurant's open days if left
+   * out), pickup from `start`, orders until `until` (so the last pickups are
+   * leadMinutes after that). On a day with special hours, pickups follow that day's
+   * hours, ending as long before its closing time as they do on a regular night.
    * taxRate: Tehachapi sales tax as a decimal. Check it matches the tax rate
    * set in Clover. */
   pickup: {
     leadMinutes: 30,
     readyText: "about 25 to 30 minutes",
     slotMinutes: 15,
-    lastPickup: 30,
+    hours: { start: "16:30", until: "19:30" },
     taxRate: 0.0825,
     tipPercents: [15, 18, 20],
     maxQty: 20,

@@ -83,9 +83,10 @@ const ld = {
     {/* Online reservations on (the kitchen app turns them on): the Reserve links show. Remembered from the
         last visit so they don't pop in late; site.ts corrects it once the kitchen app's settings load. */}
     <script is:inline>try { if (localStorage.getItem("pf-reserve") === "1") document.documentElement.setAttribute("data-reserve", "on"); } catch (e) {}</script>
-    {/* Lead with pickup while online ordering is open tonight (from an hour before opening), else with
-        catering and private parties. Decided here from the regular hours so nothing flickers; site.ts
-        corrects it once the kitchen app's settings (holidays, paused) have loaded. Same rule as pickupFocus(). */}
+    {/* Lead with pickup while online ordering is open tonight (from an hour before the first pickup), else
+        with catering and private parties. Decided here from the regular pickup hours so nothing flickers;
+        site.ts corrects it once the kitchen app's settings (pickup hours, holidays, paused) have loaded.
+        Same rule as pickupFocus(). */}
     <script is:inline>
       (function () {
         try {
@@ -96,9 +97,9 @@ const ld = {
             .formatToParts(new Date()).forEach(function (x) { p[x.type] = x.value; });
           var m = function (t) { var a = t.split(":"); return +a[0] * 60 + +a[1]; };
           var day = p.year + "-" + p.month + "-" + p.day, wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday), now = +p.hour * 60 + +p.minute;
-          var s = c.schedule, k = c.pickup, open = m(s.open);
+          var s = c.schedule, k = c.pickup, h = k.hours, open = m(h.start), days = h.days || s.days;
           var first = Math.max(open, Math.ceil((now + k.leadMinutes) / k.slotMinutes) * k.slotMinutes);
-          if (s.days.indexOf(wd) >= 0 && (s.closed || []).indexOf(day) < 0 && now >= open - (k.focusLeadMinutes || 60) && first <= m(s.close) - k.lastPickup) root.setAttribute("data-focus", "pickup");
+          if (s.days.indexOf(wd) >= 0 && days.indexOf(wd) >= 0 && (s.closed || []).indexOf(day) < 0 && now >= open - (k.focusLeadMinutes || 60) && first <= m(h.until) + k.leadMinutes) root.setAttribute("data-focus", "pickup");
         } catch (e) {}
       })();
     </script>

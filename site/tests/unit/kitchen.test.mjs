@@ -332,6 +332,42 @@ test("with an owner PIN: the staff PIN opens the kitchen view, the owner PIN eve
   assert.equal((await call("GET", "/kitchen/state", null, forged))[0], 401);
 });
 
+test("online pickup hours: the owners set the days, the first pickup and the last order; the website and the order form follow", async () => {
+  env.OWNER_PIN = OWNER;
+  const [, o] = await signIn(OWNER);
+  const [, k] = await signIn("246810");
+  let [, st] = await call("GET", "/kitchen/state", null, o.token);
+  assert.deepEqual(st.pickup.hours, { days: [2, 3, 4, 5, 6], start: "16:30", until: "19:30" }, "orders until 7:30 to start with");
+  assert.equal(st.slots.slots.at(-1).time, "20:00");
+  assert.equal((await status()).pickupHours, null);
+
+  // The kitchen view can't change them
+  assert.equal((await act(k.token, { action: "pickupHours", days: [2], start: "16:30", until: "19:00" }))[0], 403);
+  // Nonsense is refused: no days, a closed day only, orders stopping before there's time for the first pickup
+  assert.match((await act(o.token, { action: "pickupHours", days: [], start: "16:30", until: "19:30" }))[1].error, /at least one day/);
+  assert.match((await act(o.token, { action: "pickupHours", days: [0, 1], start: "16:30", until: "19:30" }))[1].error, /at least one day/);
+  assert.match((await act(o.token, { action: "pickupHours", days: [2], start: "17:00", until: "16:00" }))[1].error, /until at least 4:30 PM/);
+  assert.match((await act(o.token, { action: "pickupHours", days: [2], start: "4:30", until: "19:30" }))[1].error, /first pickup time/);
+
+  // Wednesday to Saturday, pickup from 5:00, orders until 7:00 (a Monday in the list is dropped: the restaurant's closed)
+  const [code, after] = await act(o.token, { action: "pickupHours", days: [1, 3, 4, 5, 6], start: "17:00", until: "19:00" });
+  assert.equal(code, 200, JSON.stringify(after));
+  assert.equal(after.done, "Set online pickup hours: Wednesday – Saturday, pickup from 5:00 PM, orders until 7:00 PM (last pickups 7:30 PM)");
+  assert.deepEqual(after.pickup.hours, { days: [3, 4, 5, 6], start: "17:00", until: "19:00" });
+  assert.deepEqual((await status()).pickupHours, { days: [3, 4, 5, 6], start: "17:00", until: "19:00" });
+  // It's Tuesday: no online orders today
+  assert.equal(after.slots.reason, "closed");
+  const [refused, why] = await call("POST", "/pickup", order());
+  assert.equal(refused, 400);
+  assert.match(why.error, /no online ordering today/i);
+  // Wednesday afternoon: pickups from 5:00 to 7:30
+  env.TEST_NOW = "2026-12-02T23:00:00Z";
+  [, st] = await call("GET", "/kitchen/state", null, o.token);
+  assert.deepEqual([st.slots.asap.time, st.slots.slots.at(-1).time], ["17:00", "19:30"]);
+  assert.equal((await call("POST", "/pickup", order({ pickupTime: "17:30" })))[0], 200);
+  assert.equal((await call("POST", "/pickup", order({ pickupTime: "20:00", email: "tom@example.com" })))[0], 400, "after the last pickup");
+});
+
 test("the kitchen view: orders without prices or email, upcoming catering without money, no change log", async () => {
   env.OWNER_PIN = OWNER;
   await call("POST", "/pickup", order());
