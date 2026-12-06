@@ -29,7 +29,9 @@ test("a catering request: the event, the dishes they'd like and contact info, wi
   // Nothing filled in: the required fields light up
   await page.getByRole("button", { name: /Send request/ }).click();
   await expect(status(page)).toContainText("Please fill in the highlighted fields.");
-  await expect(page.locator("[aria-invalid=true]")).toHaveCount(5);
+  for (const id of ["f-eventType", "f-date", "f-guests", "f-name", "f-phone", "f-email"]) await expect(page.locator("#" + id)).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("[aria-invalid=true]")).toHaveCount(6);
+  for (const id of ["f-time", "f-notes"]) await expect(page.locator("#" + id)).not.toHaveAttribute("aria-invalid", "true");
 
   await page.locator("#f-eventType").click();
   await page.getByRole("option", { name: "Holiday party" }).click();
