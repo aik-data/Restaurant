@@ -29,3 +29,20 @@ service = "perfetto-catering"
 # Cloudflare dashboard → perfetto-site → Logs
 [observability]
 enabled = true
+
+# ---------------------------------------------------------------------------
+# THE SANDBOX: a private copy of the website for trying new features before
+# they go live (see the sandbox notes in ../worker/wrangler.toml). Nothing above
+# changes for it: main still publishes perfetto-site at perfettotehachapi.com.
+# Cloudflare builds the "staging" branch with `npm run build:staging` and
+# publishes it with `npx wrangler deploy --env staging`, as perfetto-site-staging
+# at https://perfetto-site-staging.eatperfetto.workers.dev (no custom domain).
+# Its /api/ goes to the sandbox order system, never the real one. The build
+# says "SANDBOX" across the top of every page and asks search engines to stay away.
+# ---------------------------------------------------------------------------
+[env.staging]
+name = "perfetto-site-staging"
+
+[[env.staging.services]]
+binding = "API"
+service = "perfetto-catering-staging"

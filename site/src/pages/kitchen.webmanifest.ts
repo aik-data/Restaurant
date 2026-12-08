@@ -1,13 +1,15 @@
-/* The kitchen app's web app manifest: name, icons and colors for "Add to Home Screen". */
+/* The kitchen app's web app manifest: name, icons and colors for "Add to Home Screen".
+   The sandbox copy's app is "Kitchen SANDBOX", so it's never mixed up with the real one. */
 import type { APIRoute } from "astro";
 import { asset } from "@/lib/utils";
+import { SANDBOX } from "@/lib/sandbox";
 
 export const GET: APIRoute = () =>
   new Response(
     JSON.stringify(
       {
-        name: "Perfetto Kitchen",
-        short_name: "Kitchen",
+        name: SANDBOX ? "Perfetto Kitchen SANDBOX" : "Perfetto Kitchen",
+        short_name: SANDBOX ? "Kitchen SANDBOX" : "Kitchen",
         description: "Tonight's orders, sold-out dishes, holiday hours and the website notice for Perfetto Italian Restaurant.",
         id: asset("kitchen"),
         start_url: asset("kitchen"),

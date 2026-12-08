@@ -5,6 +5,8 @@ import Footer from "@/components/site/Footer.astro";
 import ListPopup from "@/components/site/ListPopup";
 import { CATERING_CTA, D } from "@/lib/data";
 import { asset } from "@/lib/utils";
+import { SANDBOX } from "@/lib/sandbox";
+import SandboxBadge from "@/components/site/SandboxBadge.astro";
 import { pic, type Pic } from "@/lib/images";
 import { IconConfetti, IconMapPin, IconPhone } from "@tabler/icons-react";
 import serifFont from "@/assets/fonts/newsreader-roman.woff2?url";
@@ -77,7 +79,7 @@ const ld = {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    {!index && <meta name="robots" content="noindex" />}
+    {(!index || SANDBOX) && <meta name="robots" content="noindex" />}
     <script is:inline>document.documentElement.classList.add("js");</script>
     {/* Online reservations on (the kitchen app turns them on): the Reserve links show. Remembered from the
         last visit so they don't pop in late; site.ts corrects it once the kitchen app's settings load. */}
@@ -146,6 +148,7 @@ const ld = {
     </main>
 
     <Footer page={page} />
+    <SandboxBadge />
 
 
     {home && (

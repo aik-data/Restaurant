@@ -57,3 +57,54 @@ enabled = true
 binding = "DB"
 database_name = "perfetto-kitchen"
 database_id = "70289c88-dd8c-4b7c-b1a5-2ab389b12d9a"
+
+# ---------------------------------------------------------------------------
+# THE SANDBOX: a private copy of the order system for trying new features
+# (DoorDash delivery, say) before they go live. Nothing above changes for it:
+# `wrangler deploy` (what Cloudflare runs for main) still publishes only
+# perfetto-catering, with the settings above. `wrangler deploy --env staging`,
+# which Cloudflare runs for the "staging" branch, publishes this copy as
+# perfetto-catering-staging, and the sandbox website
+# (perfetto-site-staging, site/wrangler.toml) talks only to it.
+#
+# What keeps it away from the real restaurant:
+#   - its own database, perfetto-kitchen-staging: no real orders, customers,
+#     email list, reservations or kitchen settings
+#   - online pickup in test mode: no payment, orders marked TEST, and nothing
+#     is printed in Clover
+#   - no schedules: no promo emails, reservation reminders or nightly sales
+#     email (and nothing for it to find in Clover)
+#   - its own secrets, set on perfetto-catering-staging in the dashboard.
+#     Never give it CLOVER_ECOMM_KEY or CLOVER_WEBHOOK_SECRET, so it can't take a
+#     card. For menu prices it needs CLOVER_MERCHANT_ID and a Clover API token
+#     (best: a new token that can only read the inventory), then "Refresh from
+#     Clover" in the sandbox kitchen app's Menu tab. Set CATERING_TO_EMAIL to
+#     your own address, so test requests don't land in the restaurant's inbox,
+#     and use different KITCHEN_PIN and OWNER_PIN values.
+#   - a small share of the email plan: Resend's daily limit is for the whole
+#     account, so the sandbox stops at 20 a day to leave room for real orders.
+#     Test with your own email address.
+# ---------------------------------------------------------------------------
+[env.staging]
+name = "perfetto-catering-staging"
+# No schedules in the sandbox (an empty list removes them)
+triggers = { crons = [] }
+
+[env.staging.vars]
+ALLOWED_ORIGINS = "https://perfetto-site-staging.eatperfetto.workers.dev"
+PICKUP_MODE = "test"
+# "SANDBOX" in every sender's name, so a test email is never mistaken for a real one
+CATERING_FROM_EMAIL = "Perfetto SANDBOX Catering <catering@perfettotehachapi.com>"
+EVENTS_FROM_EMAIL = "Perfetto SANDBOX Events <events@perfettotehachapi.com>"
+PICKUP_FROM_EMAIL = "Perfetto SANDBOX Pickup <pickup@perfettotehachapi.com>"
+PROMO_FROM_EMAIL = "Perfetto SANDBOX <specials@perfettotehachapi.com>"
+RESERVATIONS_FROM_EMAIL = "Perfetto SANDBOX Reservations <reservations@perfettotehachapi.com>"
+TIMESHEET_FROM_EMAIL = "Perfetto SANDBOX Timesheets <timesheets@perfettotehachapi.com>"
+SITE_URL = "https://perfetto-site-staging.eatperfetto.workers.dev"
+EMAILS_PER_DAY = "20"
+PUSH_SUBJECT = "https://perfetto-site-staging.eatperfetto.workers.dev"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "perfetto-kitchen-staging"
+database_id = "15e533ab-15d6-4cca-a428-ebfea9ccb9cc"

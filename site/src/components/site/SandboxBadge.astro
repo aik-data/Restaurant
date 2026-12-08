@@ -1,0 +1,13 @@
+---
+/* "SANDBOX" in the corner of every page of the sandbox copy (lib/sandbox.ts), so a test
+   page is never mistaken for the real website. Nothing in the real site's build. */
+import { SANDBOX } from "@/lib/sandbox";
+---
+{SANDBOX && (
+  <div
+    role="note"
+    class="pointer-events-none fixed bottom-3 left-3 z-[200] rounded-full bg-[#B42318] px-3.5 py-1.5 text-[0.8rem] font-semibold tracking-wide text-white shadow-lg"
+  >
+    SANDBOX · test copy, nothing here is real
+  </div>
+)}

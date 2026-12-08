@@ -6,6 +6,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "build:cloudflare": "npm run test:unit && SITE_URL=https://perfettotehachapi.com BASE_PATH=/ astro build",
+    "build:staging": "npm run test:unit && SITE_URL=https://perfetto-site-staging.eatperfetto.workers.dev BASE_PATH=/ PUBLIC_SANDBOX=on astro build",
     "preview": "astro preview",
     "check": "astro check",
     "test:unit": "node --test tests/unit/*.test.mjs",
