@@ -39,6 +39,8 @@ export type Live = {
   slotLimit: number;
   counts: Record<string, number>;
   pickupMode: "test" | "live";
+  /** Delivery by DoorDash is offered on the pickup page (worker/src/deliveries.js) */
+  delivery?: boolean;
   /** Clover's prices and the owners' menu changes, laid over the menu by lib/menu-live.js (null: none yet) */
   menu?: MenuOverlay | null;
   /** The limited menu is on: the pickup page has only the dishes on it (the owners switch it in the kitchen app) */

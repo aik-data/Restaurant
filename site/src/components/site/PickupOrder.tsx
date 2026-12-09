@@ -18,7 +18,13 @@ import { MobileTotal } from "./order/EstimateCard";
 const DRAFT_KEY = "perfetto-pickup-draft";
 // While the customer is on Clover's payment page: which checkout, and what to put back if they return without paying
 const PAYING_KEY = "perfetto-pickup-paying";
-type Paying = { id: string; promo: string; tip: Tip; customTip: string; specials: boolean };
+type Paying = { id: string; promo: string; tip: Tip; customTip: string; specials: boolean; delivery?: boolean };
+/** A DoorDash delivery price the server keeps (worker/src/deliveries.js): fee is what the customer pays */
+type Quote = { quote: string; fee: number; dropoffLabel: string; at: string; got: number };
+/** A quote is good for 5 minutes at DoorDash: an older one is asked again before ordering */
+const QUOTE_FRESH_MS = 4 * 60_000;
+/** Enough of an address to ask DoorDash about: a street number and a few words */
+const addressReady = (a: string) => a.trim().length >= 8 && /\d/.test(a);
 const ASAP = "asap";
 type Tip = { kind: "percent" | "amount" | "none"; value: number };
 type Msg = { kind: "ok" | "err"; body: ReactNode; cause?: string } | null;
@@ -37,10 +43,12 @@ type Done = {
   number: string; asap: boolean; pickupLabel: string; test: boolean; confirmationSent: boolean; email: string;
   lines: Line[]; subtotal: number; discount?: number; promoCode?: string | null; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
   allergy?: string;
+  /** A delivery order: where, its price, and DoorDash's tracking link once it's booked */
+  delivery?: { address: string; charge: number; booked: boolean; dropoffLabel: string; trackingUrl: string | null } | null;
 };
 /** A personal promo code the server checked (it belongs to the email address on the order) */
 type Promo = { code: string; type: "dollars" | "percent"; value: number; min: number; max?: number; label: string; text: string; expiresText: string };
-const blank = { name: "", phone: "", email: "", notes: "", allergy: "", website: "" };
+const blank = { name: "", phone: "", email: "", notes: "", allergy: "", website: "", address: "", instructions: "" };
 /** How long the food allergy can be (worker/src/pickup-orders.js ALLERGY_MAX) */
 const ALLERGY_MAX = 150;
 
@@ -107,6 +115,12 @@ export default function PickupOrder() {
   const [promo, setPromo] = useState<Promo | null>(null);
   const [promoMsg, setPromoMsg] = useState("");
   const [checking, setChecking] = useState(false);
+  // Delivery by DoorDash (only when the restaurant offers it): the price comes from DoorDash for the address
+  const [delivery, setDelivery] = useState(false);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [quoting, setQuoting] = useState(false);
+  const [quoteMsg, setQuoteMsg] = useState("");
+  const [addrIdeas, setAddrIdeas] = useState<string[]>([]);
   const promoFromLink = useRef(false);
   const draftReady = useRef(false);
   const summaryRef = useRef<HTMLElement>(null);
@@ -148,6 +162,7 @@ export default function PickupOrder() {
       if (was.tip) setTip(was.tip);
       if (was.customTip) setCustomTip(was.customTip);
       setSpecials(!!was.specials);
+      if (was.delivery) setDelivery(true);
       if (was.promo) { setPromoInput(was.promo); setPromoOpen(true); promoFromLink.current = true; }
     }
     setMsg({ kind: "err", body: "Your payment wasn't finished, so your order wasn't placed. Everything is still here: place it again when you're ready." });
@@ -209,7 +224,7 @@ export default function PickupOrder() {
       setRemembered(true);
       setF((x) => ({ ...x, ...me }));
     }
-    const d = loadDraft<{ cart: Record<string, number>; f: typeof blank; allergyOn?: boolean }>(DRAFT_KEY);
+    const d = loadDraft<{ cart: Record<string, number>; f: typeof blank; allergyOn?: boolean; delivery?: boolean }>(DRAFT_KEY);
     if (d) {
       // Lines that need salad or soup, or a dressing, but don't have one (saved before we asked) are left out
       const dishes = new Map<string, MenuItem>((pickupMenu(D, null) as MenuSection[]).flatMap((s) => s.items).map((it) => [it.id, it]));
@@ -223,6 +238,7 @@ export default function PickupOrder() {
       const typed = Object.fromEntries(Object.entries(d.f || {}).filter(([, v]) => typeof v === "string" && v.trim()));
       setF({ ...blank, ...me, ...typed, website: "" });
       setAllergyOn(!!d.allergyOn || !!typed.allergy);
+      if (d.delivery) setDelivery(true);
     }
     draftReady.current = true;
   }, []);
@@ -230,10 +246,10 @@ export default function PickupOrder() {
     if (!draftReady.current || done) return;
     const id = window.setTimeout(() => {
       const empty = !Object.values(cart).some((q) => q > 0) && !f.name && !f.phone && !f.email && !f.notes && !f.allergy && !allergyOn;
-      if (empty) clearDraft(DRAFT_KEY); else saveDraft(DRAFT_KEY, { cart, f: { ...f, website: "" }, allergyOn });
+      if (empty) clearDraft(DRAFT_KEY); else saveDraft(DRAFT_KEY, { cart, f: { ...f, website: "" }, allergyOn, delivery });
     }, 400);
     return () => window.clearTimeout(id);
-  }, [cart, f, done, allergyOn]);
+  }, [cart, f, done, allergyOn, delivery]);
 
   const menu = useMemo(() => pickupMenu(D, live) as MenuSection[], [live]);
   const slots = useMemo(() => pickupSlots(D, live, now) as Slots, [live, now]);
@@ -243,12 +259,70 @@ export default function PickupOrder() {
     const { id, side, addOns, dressing, gf } = parseLineKey(key);
     return { id, qty, ...(side ? { side } : {}), ...(dressing ? { dressing } : {}), ...(addOns.length ? { addOns } : {}), ...(gf ? { gf: true } : {}) };
   });
-  const totals = pickupTotals(D, live, items, tip, promo);
+  // Delivery only while the restaurant offers it (the owners can turn it off mid-evening)
+  const delivering = delivery && !!live?.delivery;
+  const totals = pickupTotals(D, live, items, tip, promo, delivering && quote ? { fee: quote.fee } : null);
   const itemCount = items.reduce((n, i) => n + i.qty, 0);
   const testMode = !live || live.pickupMode !== "live";
   const chosen = time === ASAP ? slots.asap : slots.slots.find((s) => s.time === time);
   // Only once tonight's times have loaded, so the page built ahead of time matches
-  const whenText = !loaded || !slots.open || !chosen ? "" : time === ASAP ? `As soon as possible, about ${chosen.label}` : `Today at ${chosen.label}`;
+  const whenText = !loaded || !slots.open || !chosen ? ""
+    : delivering ? (quote?.dropoffLabel ? `Arriving about ${quote.dropoffLabel}` : time === ASAP ? "As soon as possible" : `Ready at ${chosen.label}`)
+    : time === ASAP ? `As soon as possible, about ${chosen.label}` : `Today at ${chosen.label}`;
+
+  /** A delivery price from DoorDash for the address and time (the server keeps it; the order names it) */
+  async function fetchQuote(): Promise<Quote | null> {
+    if (!addressReady(f.address)) return null;
+    setQuoting(true);
+    setQuoteMsg("");
+    try {
+      const res = await fetch(backendUrl("pickup/delivery"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ address: f.address.trim(), instructions: f.instructions.trim(), phone: f.phone.trim(), name: f.name.trim(), items, tip, pickupTime: time }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body.quote) {
+        const q = { quote: body.quote, fee: body.fee, dropoffLabel: body.dropoffLabel || "", at: body.at, got: Date.now() };
+        setQuote(q);
+        return q;
+      }
+      setQuote(null);
+      setQuoteMsg(body.error || "We couldn't get a delivery price just now. Please try again, or choose pickup.");
+    } catch {
+      setQuote(null);
+      setQuoteMsg("We couldn't get a delivery price just now. Please try again, or choose pickup.");
+    } finally {
+      setQuoting(false);
+    }
+    return null;
+  }
+
+  // A new address, note or time: the old price no longer applies; a new one comes a moment after typing stops
+  useEffect(() => {
+    setQuote(null);
+    setQuoteMsg("");
+    if (!delivering || !hasBackend || !addressReady(f.address) || !slots.open) return;
+    const id = window.setTimeout(() => { fetchQuote(); }, 900);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [delivering, f.address, f.instructions, time, slots.open]);
+
+  // Addresses while typing (not for one just picked from the list)
+  useEffect(() => {
+    const q = f.address.trim();
+    if (!delivering || !hasBackend || q.length < 4 || addrIdeas.includes(f.address)) return;
+    let gone = false;
+    const id = window.setTimeout(async () => {
+      try {
+        const res = await fetch(backendUrl("pickup/address?q=" + encodeURIComponent(q)), { headers: { Accept: "application/json" } });
+        const body = await res.json().catch(() => ({}));
+        if (!gone && Array.isArray(body.suggestions)) setAddrIdeas(body.suggestions);
+      } catch { /* no suggestions: typing still works */ }
+    }, 300);
+    return () => { gone = true; window.clearTimeout(id); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [delivering, f.address]);
 
   // A dish the kitchen just marked sold out comes out of the cart, with a note
   useEffect(() => {
@@ -361,6 +435,7 @@ export default function PickupOrder() {
     const bad = new Set<string>();
     (["name", "phone", "email"] as const).forEach((k) => { if (fieldInvalid(k, f[k])) bad.add(k); });
     if (allergyOn && !f.allergy.trim()) bad.add("allergy");
+    if (delivering && !addressReady(f.address)) bad.add("address");
     setInvalid(bad);
     if (!items.length) {
       setMsg({ kind: "err", body: "Add at least one dish to your order.", cause: "items" });
@@ -379,8 +454,8 @@ export default function PickupOrder() {
       return;
     }
     if (bad.size) {
-      setMsg({ kind: "err", body: bad.size === 1 && bad.has("allergy") ? "Tell us what the food allergy is, or untick the allergy box." : "Please fill in the highlighted fields." });
-      document.getElementById("p-" + ["name", "phone", "email", "allergy"].find((k) => bad.has(k)))?.focus();
+      setMsg({ kind: "err", body: bad.size === 1 && bad.has("allergy") ? "Tell us what the food allergy is, or untick the allergy box." : bad.size === 1 && bad.has("address") ? "Enter the delivery address: street number and name, city and ZIP." : "Please fill in the highlighted fields." });
+      document.getElementById("p-" + ["address", "name", "phone", "email", "allergy"].find((k) => bad.has(k)))?.focus();
       return;
     }
     if (!hasBackend) {
@@ -389,19 +464,38 @@ export default function PickupOrder() {
     }
 
     setSending(true);
+    // Delivery: the price must be one DoorDash still holds. An old one is asked again first, and a new price is shown before paying
+    let q = quote;
+    let expectTotal = totals.total;
+    if (delivering) {
+      if (!q || Date.now() - q.got > QUOTE_FRESH_MS) {
+        const was = q;
+        q = await fetchQuote();
+        if (!q) { setSending(false); setMsg({ kind: "err", body: "We couldn't get a delivery price. Please check the address, or choose pickup.", cause: "address" }); return; }
+        if (was && q.fee !== was.fee) {
+          setSending(false);
+          setMsg({ kind: "err", body: `The delivery price is now ${cash(q.fee)} (it was ${cash(was.fee)}). Check your total, then place your order again.` });
+          return;
+        }
+        expectTotal = pickupTotals(D, live, items, tip, promo, { fee: q.fee }).total;
+      }
+    }
     try {
       const res = await fetch(backendUrl("pickup"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         // expectTotal: if a price changed since the page loaded, the server says so instead of charging a different total
-        body: JSON.stringify({ items, pickupTime: time, tip, ...f, allergy: allergyOn ? f.allergy.trim() : "", hasAllergy: allergyOn, specials, promo: promo?.code || "", expectTotal: totals.total }),
+        body: JSON.stringify({
+          items, pickupTime: time, tip, ...f, allergy: allergyOn ? f.allergy.trim() : "", hasAllergy: allergyOn, specials, promo: promo?.code || "", expectTotal,
+          ...(delivering && q ? { fulfillment: "delivery", address: f.address.trim(), instructions: f.instructions.trim(), deliveryQuote: q.quote } : { fulfillment: "pickup", address: "", instructions: "" }),
+        }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.pay) {
         // Live: on to Clover's payment page. The cart is saved now (not in a moment) in case they come back without paying.
-        saveDraft(DRAFT_KEY, { cart, f: { ...f, website: "" }, allergyOn });
+        saveDraft(DRAFT_KEY, { cart, f: { ...f, website: "" }, allergyOn, delivery: delivering });
         saveMe({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() });
-        try { sessionStorage.setItem(PAYING_KEY, JSON.stringify({ id: body.checkout, promo: promo?.code || "", tip, customTip, specials } satisfies Paying)); } catch { /* fine */ }
+        try { sessionStorage.setItem(PAYING_KEY, JSON.stringify({ id: body.checkout, promo: promo?.code || "", tip, customTip, specials, delivery: delivering } satisfies Paying)); } catch { /* fine */ }
         setLeaving(true);
         window.location.assign(body.pay);
         return;
@@ -423,6 +517,9 @@ export default function PickupOrder() {
         setMsg({ kind: "err", body: body.error, cause: /pickup time/i.test(body.error) ? "time" : undefined });
         // The code stopped working (used, expired): take it off so the total is right again
         if (body.promo) { setPromo(null); setPromoMsg(body.error); setPromoOpen(true); }
+        // DoorDash's price changed: show the new one, so the total is right when they place it again
+        if (body.deliveryChanged && body.quote) setQuote({ ...body.quote, got: Date.now() });
+        if (body.field === "address") setQuoteMsg(body.error);
         // Something changed (a dish sold out, a time filled up or passed): catch up
         loadLive(true).then((l) => { setLive(l); setNow(new Date()); });
       } else throw new Error("send failed");
@@ -464,10 +561,45 @@ export default function PickupOrder() {
             <OptionsSheet it={picking} cart={cart} onClose={() => setPicking(null)} onAdd={addLine} />
           </Section>
 
-          <Section n={2} title="Pickup time">
+          <Section n={2} title={live?.delivery ? "Pickup or delivery" : "Pickup time"}>
             {loaded && slots.open && slots.asap ? (
               <div className="max-w-[440px]">
-                <Field id="pickup-time" label="When would you like it?">
+                {live?.delivery && (
+                  <div role="radiogroup" aria-label="Pickup or delivery" className="mb-4 grid grid-cols-2 gap-2">
+                    {[{ v: false, label: "Pickup", note: "At the restaurant" }, { v: true, label: "Delivery", note: "By DoorDash" }].map((o) => (
+                      <button
+                        key={o.label}
+                        type="button"
+                        role="radio"
+                        aria-checked={delivery === o.v}
+                        onClick={() => setDelivery(o.v)}
+                        className={cn("rounded-md border px-4 py-3 text-left transition-colors", delivery === o.v ? "border-ink bg-ink text-cream" : "border-ink/20 bg-white text-ink hover:border-ink/50")}
+                      >
+                        <span className="block font-semibold">{o.label}</span>
+                        <span className={cn("block text-[0.85rem]", delivery === o.v ? "text-cream/75" : "text-ink-soft")}>{o.note}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {delivering && (
+                  <div className="mb-4 grid gap-3">
+                    <Field id="p-address" label="Delivery address" invalid={invalid.has("address")}>
+                      <Input id="p-address" type="text" list="p-address-ideas" autoComplete="street-address" value={f.address} onChange={(e) => set("address")(e.target.value)} placeholder="Street, city and ZIP" aria-invalid={invalid.has("address") || undefined} aria-describedby="p-address-price" className={inputClass} />
+                      <datalist id="p-address-ideas">{addrIdeas.map((a) => <option key={a} value={a} />)}</datalist>
+                    </Field>
+                    <Field id="p-instructions" label="Apartment, gate code or a note for the driver" optional>
+                      <Input id="p-instructions" type="text" maxLength={250} value={f.instructions} onChange={(e) => set("instructions")(e.target.value)} placeholder="e.g. Apt 4, leave at the door" className={inputClass} />
+                    </Field>
+                    <p id="p-address-price" role="status" className={cn("m-0 rounded-md px-4 py-3 text-[0.95rem]", quoteMsg ? "border border-tomato/35 bg-[#FFF4F1] text-ink" : "bg-white text-ink-soft")}>
+                      {quoteMsg
+                        ? quoteMsg
+                        : quoting ? <><IconLoader2 className="mr-1.5 inline animate-spin align-[-3px]" size={16} />Getting the delivery price from DoorDash…</>
+                        : quote ? <>Delivery <strong className="font-semibold text-ink">{cash(quote.fee)}</strong>{quote.dropoffLabel && <>, arriving about <strong className="font-semibold text-ink">{quote.dropoffLabel}</strong></>}.</>
+                        : addressReady(f.address) ? "Getting the delivery price…" : "Enter your address to see the delivery price."}
+                    </p>
+                  </div>
+                )}
+                <Field id="pickup-time" label={delivering ? "When should we have it ready?" : "When would you like it?"}>
                   <div className="relative">
                     <select
                       id="pickup-time"
@@ -491,7 +623,9 @@ export default function PickupOrder() {
                   <p role="status" className="mt-3 mb-0 rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3 text-[0.95rem] text-ink">{timeNote}</p>
                 )}
                 <p className="mt-3 mb-0 text-[0.95rem] text-ink-soft" aria-live="polite">
-                  {time === ASAP
+                  {delivering
+                    ? <>We'll have it ready {time === ASAP ? "around" : "at"} <strong className="font-semibold text-ink">{time === ASAP ? slots.asap.label : chosen?.label}</strong>, and a DoorDash driver brings it to you.</>
+                    : time === ASAP
                     ? <>It'll be ready around <strong className="font-semibold text-ink">{slots.asap.label}</strong> at {D.info.address}.</>
                     : <>It'll be ready for pickup at <strong className="font-semibold text-ink">{chosen?.label}</strong> at {D.info.address}.</>}
                   {slots.busy && " We're busy tonight, so orders are taking a little longer."}
@@ -566,7 +700,7 @@ export default function PickupOrder() {
         </div>
 
         <SummaryCard ref={summaryRef} title="Your order">
-          {whenText && <p className="mt-[-6px] mb-4 text-[0.9rem] text-muted-foreground">Pickup: <span className="text-cream">{whenText}</span></p>}
+          {whenText && <p className="mt-[-6px] mb-4 text-[0.9rem] text-muted-foreground">{delivering ? "Delivery" : "Pickup"}: <span className="text-cream">{whenText}</span></p>}
           <ul className="m-0 mb-3 max-h-[300px] list-none overflow-auto p-0 text-[0.92rem]" aria-live="polite">
             {totals.lines.length ? (
               (totals.lines as Line[]).map((l) => (
@@ -589,6 +723,7 @@ export default function PickupOrder() {
             <dt>Subtotal</dt><dd className="m-0 text-right tabular-nums">{cash(totals.subtotal)}</dd>
             {promo && totals.discount > 0 && (<><dt className="text-gold-2">Promo {promo.code}</dt><dd className="m-0 text-right text-gold-2 tabular-nums">−{cash(totals.discount)}</dd></>)}
             <dt>Tax ({(D.pickup.taxRate * 100).toFixed(2).replace(/0$/, "")}%)</dt><dd className="m-0 text-right tabular-nums">{cash(totals.tax)}</dd>
+            {delivering && (<><dt>Delivery (DoorDash)</dt><dd className="m-0 text-right tabular-nums">{quote ? cash(quote.fee) : "–"}</dd></>)}
             <dt>{totals.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(totals.tip)}</dd>
           </dl>
           <PromoBox
@@ -598,7 +733,7 @@ export default function PickupOrder() {
             onApply={applyPromo} onRemove={removePromo}
           />
           <fieldset className="m-0 mt-4 border-0 p-0">
-            <legend className="mb-2 p-0 text-[0.78rem] font-semibold tracking-[0.12em] text-muted-foreground uppercase">Add a tip</legend>
+            <legend className="mb-2 p-0 text-[0.78rem] font-semibold tracking-[0.12em] text-muted-foreground uppercase">{delivering ? "Tip your driver" : "Add a tip"}</legend>
             <div className="flex flex-wrap gap-2">
               {[{ label: "No tip", t: { kind: "none", value: 0 } as Tip }, ...D.pickup.tipPercents.map((p) => ({ label: `${p}%`, t: { kind: "percent", value: p } as Tip })), { label: "Other", t: { kind: "amount", value: Number(customTip) || 0 } as Tip }].map((o) => {
                 const on = tip.kind === o.t.kind && (o.t.kind !== "percent" || tip.value === o.t.value);
@@ -609,6 +744,7 @@ export default function PickupOrder() {
                 );
               })}
             </div>
+            {delivering && <p className="mt-2 mb-0 text-[0.8rem] text-faint">All of it goes to your DoorDash driver.</p>}
             {tip.kind === "amount" && (
               <label className="mt-3 flex items-center gap-2 text-[0.9rem] text-muted-foreground">
                 Tip amount $
@@ -625,7 +761,7 @@ export default function PickupOrder() {
               <strong className="font-semibold text-gold-2">Test mode:</strong> online payment isn't connected yet, so no card is charged. Orders go to the restaurant marked TEST.
             </p>
           )}
-          <Button type="submit" className="w-full" disabled={sending || leaving || closedNotice}>
+          <Button type="submit" className="w-full" disabled={sending || leaving || closedNotice || (delivering && quoting)}>
             {leaving ? (<><IconLoader2 className="animate-spin" size={18} /> Opening secure payment…</>)
               : sending ? (<><IconLoader2 className="animate-spin" size={18} /> {testMode ? "Placing your order…" : "One moment…"}</>)
               : (<>{testMode ? "Place test order" : `Pay ${cash(totals.total)}`} <IconArrowRight size={18} stroke={1.5} /></>)}
@@ -1213,14 +1349,19 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
       className={cn("mx-auto grid gap-10", done.test ? "max-w-[900px] grid-cols-[minmax(0,1fr)_320px] max-[860px]:grid-cols-1" : "max-w-[620px] grid-cols-1")}
     >
       <div role="status">
-        <p className="mb-2 flex items-center gap-2 text-[0.85rem] font-semibold tracking-[0.14em] text-gold-ink uppercase"><IconCheck size={18} stroke={2.5} /> Pickup order placed{done.test ? " (test)" : ""}</p>
+        <p className="mb-2 flex items-center gap-2 text-[0.85rem] font-semibold tracking-[0.14em] text-gold-ink uppercase"><IconCheck size={18} stroke={2.5} /> {done.delivery ? "Delivery" : "Pickup"} order placed{done.test ? " (test)" : ""}</p>
         <h2 ref={heading} tabIndex={-1} className="mb-3 text-[clamp(2.2rem,4vw,3rem)] outline-none">Order {done.number} is in.</h2>
         <p className="mt-0 mb-6 text-[1.1rem] text-ink-soft">
-          {done.asap
+          {done.delivery
+            ? <>A DoorDash driver brings it to <strong className="font-semibold text-ink">{done.delivery.address}</strong>{done.delivery.dropoffLabel ? <>, arriving about <strong className="font-semibold text-ink">{done.delivery.dropoffLabel}</strong></> : null}.</>
+            : done.asap
             ? <>It'll be ready around <strong className="font-semibold text-ink">{done.pickupLabel}</strong> today at {D.info.address}.</>
             : <>It'll be ready for pickup at <strong className="font-semibold text-ink">{done.pickupLabel}</strong> today at {D.info.address}.</>}
           {done.confirmationSent && done.email ? <> We emailed your confirmation to {done.email}.</> : null}
         </p>
+        {done.delivery?.trackingUrl && (
+          <p className="mt-0 mb-6"><a href={done.delivery.trackingUrl} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center rounded-full bg-ink px-5 font-medium text-cream no-underline">Track your delivery <IconArrowRight size={18} stroke={1.5} className="ml-1.5" /></a></p>
+        )}
         {done.test && <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft"><strong className="text-ink">Test order:</strong> no card was charged. The restaurant got it marked TEST.</p>}
         {!done.test && done.total > 0 && <p className="mt-0 mb-6 text-ink-soft">Paid {cash(done.total)} by card. Clover emails your receipt.</p>}
         {done.allergy && (
@@ -1240,6 +1381,7 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
           <dt>Subtotal</dt><dd className="m-0 text-right tabular-nums">{cash(done.subtotal)}</dd>
           {!!done.discount && (<><dt>Promo {done.promoCode}</dt><dd className="m-0 text-right tabular-nums">−{cash(done.discount)}</dd></>)}
           <dt>Tax</dt><dd className="m-0 text-right tabular-nums">{cash(done.tax)}</dd>
+          {done.delivery && (<><dt>Delivery (DoorDash)</dt><dd className="m-0 text-right tabular-nums">{cash(done.delivery.charge)}</dd></>)}
           <dt>{done.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(done.tip)}</dd>
           <dt className="font-semibold text-ink">Total</dt><dd className="m-0 text-right font-semibold text-ink tabular-nums">{cash(done.total)}</dd>
         </dl>

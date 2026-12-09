@@ -1,0 +1,239 @@
+/*
+ * Delivery by DoorDash for online orders (the pickup page's "Delivery" choice).
+ * ------------------------------------------------------------
+ * Only where the DoorDash keys are saved (doordash.js; just the sandbox for now) and
+ * the owners have turned delivery on (the "delivery" setting, kitchen app Settings).
+ *
+ *   1. The page asks for a quote (POST /pickup/delivery) once it has an address and a
+ *      time. The customer pays DoorDash's fee rounded up to the next dollar
+ *      (deliveryCharge in lib/pickup.js). The quote is kept here, so the order says
+ *      only which quote it used and the page can't change the price.
+ *   2. The order comes in (pickup-orders.js). A quote is good for 5 minutes, so one
+ *      that's older than 4, or for another time or another order total, is asked
+ *      again: same price, it goes on; a new price, the customer sees it before paying.
+ *   3. Once it's paid (in test mode, right away) the delivery is booked: the quote is
+ *      accepted if it's still good. If not, DoorDash is asked again and the
+ *      restaurant covers up to $2 more (EXTRA_OK_CENTS) by itself. More than that and
+ *      the order waits in the kitchen app for the owners: "Book anyway", or call the
+ *      customer. A booking that fails waits there too.
+ * The order's delivery (orders.delivery, JSON):
+ *   { address, instructions, quoteId, quotedAt, fee (DoorDash's quote, cents), charge (the
+ *     customer's, dollars), dropoffAt, status: "quoted" | "booked" | "needs_ok" | "failed",
+ *     id (the booked delivery), bookedFee (cents), extra (cents over the quote), trackingUrl,
+ *     ddStatus, dasher, pending: { id, fee, at } (a new price waiting for the owners), error, tries }
+ */
+import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
+import { deliveryCharge, pickupSlots, pickupTotals, tehachapiNow, toMinutes } from "../../site/src/lib/pickup.js";
+import { liveStatus } from "./live.js";
+import { doordashReady, quoteDelivery, acceptQuote, usPhone } from "./doordash.js";
+import { addressSuggestions } from "./address.js";
+import { getSettings, hasDatabase, recentSends, recordSend, saveQuote, getQuote, setOrderFields, dropOldQuotes } from "./store.js";
+import { notify } from "./push.js";
+import { clean, oneLine, respond, nowFor, readJson, clientKey, money } from "./shared.js";
+
+/** The restaurant covers up to this much more than the quote by itself; more waits for the owners */
+export const EXTRA_OK_CENTS = 200;
+/** A quote is good for 5 minutes at DoorDash; older than this it's asked again before it's used */
+export const QUOTE_FRESH_MS = 4 * 60e3;
+const QUOTE_GOOD_MS = 5 * 60e3 - 15e3; // still accepted until just before DoorDash lets it go
+const QUOTES_PER_HOUR = 30;
+const LOOKUPS_PER_HOUR = 150;
+
+/** Delivery is offered: the DoorDash keys are saved and the owners turned it on */
+export const deliveryOn = (env, settings) => doordashReady(env) && settings?.delivery?.on === true;
+
+/** "PF-K7MQ2X9A": our id for a DoorDash delivery (it has to be new every time) */
+function newId(prefix = "PF") {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  return prefix + "-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => letters[b % letters.length]).join("");
+}
+
+/** When the food is ready (today, "17:45") as a time for DoorDash, or null for "as soon as it can" (ready within 15 minutes) */
+export function pickupAtFor(now, hhmm) {
+  const ahead = toMinutes(hhmm) - tehachapiNow(now).minutes;
+  if (ahead <= 15) return null;
+  const at = new Date(now.getTime() + ahead * 60e3);
+  at.setUTCSeconds(0, 0);
+  return at.toISOString();
+}
+
+/** A time from DoorDash as the page shows it: "7:42 PM" */
+export const clockText = (iso) => (iso ? new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }) : "");
+
+/** What DoorDash said, for a customer */
+function customerWords(error) {
+  if (/not serviceable|outside|too far|distance|unsupported|address/i.test(error || "")) {
+    return "DoorDash can't deliver to that address. Please check it, or choose pickup.";
+  }
+  return "We couldn't get a delivery price just now. Please try again in a moment, or choose pickup.";
+}
+
+/** The page's quote, as the page shows it */
+const quoteBody = (q) => ({ quote: q.id, fee: q.charge, dropoffAt: q.dropoff_at, dropoffLabel: clockText(q.dropoff_at), at: q.created_at });
+
+/** Asks DoorDash for a price and keeps it. Returns { quote (the stored row) } or { error } */
+async function makeQuote(env, { address, instructions, phone, name, slotTime, orderValue, tip }, now) {
+  const id = newId("PF-Q");
+  const r = await quoteDelivery(env, { id, address, instructions, phone: usPhone(phone) || usPhone(DATA.info.phone), name, orderValue: Math.max(1, orderValue), pickupAt: pickupAtFor(now, slotTime), tip }, now);
+  if (!r.ok) {
+    console.error("DoorDash quote failed:", r.error);
+    return { error: customerWords(r.error), detail: r.error };
+  }
+  if (typeof r.quote.fee !== "number") return { error: customerWords("") };
+  const q = {
+    id, created_at: now.toISOString(), address, instructions: instructions || "", pickup_time: slotTime,
+    order_value: orderValue, fee: r.quote.fee, charge: deliveryCharge(r.quote.fee), dropoff_at: r.quote.dropoffAt,
+  };
+  await saveQuote(env, q);
+  return { quote: q };
+}
+
+/** Reads the delivery fields an order or a quote request sends */
+function readAddress(body) {
+  return {
+    address: oneLine(clean(body?.address, 300)),
+    instructions: oneLine(clean(body?.instructions, 250)),
+  };
+}
+
+/** The slot the page asked for ("asap" or "17:45"), as pickupSlots has it */
+function slotFor(slots, pickupTime) {
+  return pickupTime === "asap" ? slots.asap : slots.slots.find((s) => s.time === pickupTime && !s.full);
+}
+
+/**
+ * POST /pickup/delivery { address, instructions?, phone?, name?, items, tip, pickupTime }:
+ * a delivery price for the pickup page. GET /pickup/address?q=: addresses while typing.
+ */
+export async function handleDelivery(request, env, origin, path) {
+  if (!hasDatabase(env)) return respond(503, { error: "Online ordering isn't set up yet." }, origin);
+  const settings = await getSettings(env);
+  if (!deliveryOn(env, settings)) return respond(400, { error: "Delivery isn't available right now. Please choose pickup." }, origin);
+  const who = clientKey(request);
+
+  if (path === "/pickup/address" && request.method === "GET") {
+    if (who && (await recentSends(env, "address", who, 60)) >= LOOKUPS_PER_HOUR) return respond(200, { suggestions: [] }, origin);
+    if (who) await recordSend(env, "address", who);
+    return respond(200, { suggestions: await addressSuggestions(env, new URL(request.url).searchParams.get("q")) }, origin);
+  }
+  if (path !== "/pickup/delivery" || request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
+
+  const body = await readJson(request, 20000);
+  if (!body || typeof body !== "object") return respond(400, { error: "Invalid request." }, origin);
+  const { address, instructions } = readAddress(body);
+  if (address.length < 8 || !/\d/.test(address)) return respond(400, { error: "Enter the delivery address: street number and name, city and ZIP.", field: "address" }, origin);
+  const now = nowFor(env);
+  const live = await liveStatus(env, now);
+  const slots = pickupSlots(DATA, live, now);
+  if (!slots.open) return respond(400, { error: slots.message }, origin);
+  const slot = slotFor(slots, body.pickupTime);
+  if (!slot) return respond(400, { error: "That time isn't available anymore. Please choose another one." }, origin);
+  const totals = pickupTotals(DATA, live, body.items, body.tip);
+  if (who && (await recentSends(env, "dquote", who, 60)) >= QUOTES_PER_HOUR) {
+    return respond(429, { error: `That's a lot of delivery prices in an hour. Please call us at ${DATA.info.phone} to order.` }, origin);
+  }
+  if (who) await recordSend(env, "dquote", who);
+  const r = await makeQuote(env, { address, instructions, phone: body.phone, name: oneLine(clean(body.name, 100)), slotTime: slot.time, orderValue: totals.subtotal, tip: Math.round(totals.tip * 100) }, now);
+  if (r.error) return respond(400, { error: r.error, field: "address" }, origin);
+  // Now and then: quotes from yesterday are of no more use
+  if (Math.random() < 0.05) await dropOldQuotes(env, new Date(now.getTime() - 24 * 3600e3).toISOString()).catch(() => {});
+  return respond(200, { ok: true, ...quoteBody(r.quote) }, origin);
+}
+
+/**
+ * The order's delivery, checked when the order comes in (pickup-orders.js). body.deliveryQuote is
+ * the quote the page showed; slot the pickup slot; subtotal the food. Returns
+ *   { delivery } the order's delivery (the price is the quote's),
+ *   { status, error, quote? } to tell the customer (409 with quote: a new price to look at first).
+ */
+export async function deliveryForOrder(env, body, { slot, subtotal, tip, name, phone }, now) {
+  if (!deliveryOn(env, await getSettings(env))) return { status: 400, error: "Delivery isn't available right now. Please choose pickup." };
+  const { address, instructions } = readAddress(body);
+  let q = await getQuote(env, body.deliveryQuote);
+  if (!q || q.address !== address || (q.instructions || "") !== instructions) {
+    return { status: 400, error: "Please get the delivery price again for this address.", field: "address" };
+  }
+  const old = now.getTime() - Date.parse(q.created_at) > QUOTE_FRESH_MS;
+  if (old || q.pickup_time !== slot.time || Math.abs(q.order_value - subtotal) > 0.004) {
+    const r = await makeQuote(env, { address, instructions, phone, name, slotTime: slot.time, orderValue: subtotal, tip: Math.round(tip * 100) }, now);
+    if (r.error) return { status: 400, error: r.error, field: "address" };
+    if (r.quote.charge !== q.charge) {
+      return { status: 409, error: `The delivery price is now ${money(r.quote.charge)} (it was ${money(q.charge)}). Check your total, then place your order again.`, quote: quoteBody(r.quote) };
+    }
+    q = r.quote;
+  }
+  return {
+    quoteId: q.id,
+    delivery: {
+      address, instructions, quoteId: q.id, quotedAt: q.created_at, fee: q.fee, charge: q.charge, dropoffAt: q.dropoff_at, status: "quoted",
+    },
+  };
+}
+
+/**
+ * Books an order's delivery with DoorDash (after payment; in test mode, right away). The quote
+ * is accepted while it's still good; after that DoorDash is asked again and up to $2 more is
+ * covered by the restaurant. More than that waits for the owners (status "needs_ok"),
+ * unless force (an owner tapped "Book anyway"). Never fails: what happened is saved on the
+ * order (and the owners' phones are told when they need to step in). Returns the delivery.
+ */
+export async function bookDelivery(env, order, now = new Date(), { force = false, who = "" } = {}) {
+  const d = order.delivery;
+  if (!d || d.status === "booked") return d;
+  const tip = Math.round((Number(order.tip) || 0) * 100);
+  const phone = usPhone(order.phone);
+  let next = { ...d, tries: (d.tries || 0) + 1, error: null };
+  const booked = (delivery, fee, extra) => ({
+    ...next, status: "booked", id: delivery.id, bookedFee: fee, extra: Math.max(0, extra), bookedAt: now.toISOString(), bookedBy: who || null,
+    trackingUrl: delivery.trackingUrl, ddStatus: delivery.status || "created", dropoffAt: delivery.dropoffAt || d.dropoffAt, pending: null,
+  });
+  const fresh = (iso) => now.getTime() - Date.parse(iso) < QUOTE_GOOD_MS;
+
+  // The price the owners said yes to, or the customer's own quote, while DoorDash still holds it
+  const held = force && d.pending && fresh(d.pending.at) ? d.pending : d.status === "quoted" && fresh(d.quotedAt) ? { id: d.quoteId, fee: d.fee } : null;
+  if (held) {
+    const r = await acceptQuote(env, held.id, { tip, phone }, now);
+    if (r.ok) next = booked(r.delivery, r.delivery.fee ?? held.fee, (r.delivery.fee ?? held.fee) - d.fee);
+    else console.error(`Booking ${order.number}'s delivery with its quote failed:`, r.error);
+  }
+  if (next.status !== "booked") {
+    // Asked again: the restaurant covers a little more by itself
+    const r = await quoteDelivery(env, {
+      id: newId("PF-" + order.number), address: d.address, instructions: d.instructions, phone: phone || usPhone(DATA.info.phone), name: order.name,
+      orderValue: Math.max(1, Number(order.subtotal) || 0), pickupAt: pickupAtFor(now, order.pickup_time), tip,
+    }, now);
+    if (!r.ok || typeof r.quote.fee !== "number") {
+      next = { ...next, status: "failed", error: (r.error || "DoorDash didn't give a price.").slice(0, 300) };
+    } else {
+      const extra = r.quote.fee - d.fee;
+      if (extra > EXTRA_OK_CENTS && !force) {
+        next = { ...next, status: "needs_ok", pending: { id: r.quote.id, fee: r.quote.fee, at: now.toISOString() } };
+      } else {
+        const a = await acceptQuote(env, r.quote.id, { tip, phone }, now);
+        next = a.ok ? booked(a.delivery, a.delivery.fee ?? r.quote.fee, (a.delivery.fee ?? r.quote.fee) - d.fee) : { ...next, status: "failed", error: a.error.slice(0, 300) };
+      }
+    }
+  }
+  await setOrderFields(env, order.id, { delivery: next });
+  order.delivery = next;
+  if (next.status === "needs_ok") {
+    await notify(env, {
+      title: `${order.number}: DoorDash's price went up`,
+      body: `${money(next.pending.fee / 100)} now, ${money(d.fee / 100)} quoted. Open the kitchen app to book it anyway, or call ${order.name}.`,
+      tag: order.number + "-delivery",
+    });
+  } else if (next.status === "failed") {
+    await notify(env, { title: `${order.number}: the DoorDash delivery isn't booked`, body: `Open the kitchen app to try again, or call ${order.name}. ${next.error}`.slice(0, 180), tag: order.number + "-delivery" });
+  }
+  return next;
+}
+
+/** How a delivery stands, in a few words (the kitchen app, the receipt) */
+export function deliveryWords(d) {
+  if (!d) return "";
+  if (d.status === "booked") return `DoorDash booked${d.ddStatus && d.ddStatus !== "created" ? ` (${String(d.ddStatus).replace(/_/g, " ")})` : ""}${d.dropoffAt ? `, drop-off about ${clockText(d.dropoffAt)}` : ""}`;
+  if (d.status === "needs_ok") return `DoorDash's price went up to ${money(d.pending.fee / 100)} (quoted ${money(d.fee / 100)}): book it anyway, or call the customer`;
+  if (d.status === "failed") return `DoorDash delivery not booked: ${d.error || "try again"}`;
+  return "DoorDash delivery waiting to be booked";
+}
+

@@ -59,6 +59,7 @@ import { readAhead } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { handlePayLink } from "./paylinks.js";
 import { handleReservations, remindReservations } from "./reservations.js";
+import { handleDelivery } from "./deliveries.js";
 
 // The schedule that looks for paid online orders whose Clover payment notice didn't come (wrangler.toml)
 const EVERY_MINUTE = "* * * * *";
@@ -563,6 +564,8 @@ export default {
       return handlePickup(request, env, origin, ctx);
     }
     if (path === "/pickup/checkout" || path === "/pickup/checkout/cancel") return handleCheckout(request, env, origin, path, ctx);
+    // Delivery by DoorDash: a price for the pickup page, and addresses while typing (deliveries.js)
+    if (path === "/pickup/delivery" || path === "/pickup/address") return handleDelivery(request, env, origin, path);
     if (path === "/pay/link") {
       if (!hasDatabase(env)) return respond(503, { error: "Payments aren't set up yet. Please call us." }, origin);
       return handlePayLink(request, env, origin, nowFor(env));

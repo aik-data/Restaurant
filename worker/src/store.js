@@ -103,11 +103,17 @@ const SCHEMA = [
   // on `starts` on, '' for every pay period (their first rate); set_at/by: who set it, and when
   "CREATE TABLE IF NOT EXISTS employee_rates (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, starts TEXT NOT NULL, cents INTEGER, set_at TEXT NOT NULL, set_by TEXT NOT NULL DEFAULT '')",
   "CREATE UNIQUE INDEX IF NOT EXISTS employee_rates_one ON employee_rates (employee_id, starts)",
+  // DoorDash delivery quotes shown on the pickup page (deliveries.js): id is our external_delivery_id
+  // (it books that delivery), fee DoorDash's in cents, charge what the customer pays in dollars;
+  // the order carries the quote it used, so the page can't change the price
+  "CREATE TABLE IF NOT EXISTS delivery_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, address TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', pickup_time TEXT NOT NULL, order_value REAL NOT NULL, fee INTEGER NOT NULL, charge REAL NOT NULL, dropoff_at TEXT, used_at TEXT)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there
 const ADDED_COLUMNS = [
   "ALTER TABLE orders ADD COLUMN asap INTEGER NOT NULL DEFAULT 0",
+  // A delivery order's DoorDash delivery (deliveries.js), as JSON; null for pickup
+  "ALTER TABLE orders ADD COLUMN delivery TEXT",
   // Did the order email reach the restaurant's inbox, and the confirmation the customer? (empty for orders from before)
   "ALTER TABLE orders ADD COLUMN emailed INTEGER",
   "ALTER TABLE orders ADD COLUMN confirmation_sent INTEGER",
@@ -291,6 +297,8 @@ const orderNumber = (id) => "P-" + (1000 + id);
 function readOrderRow(r) {
   let items = [];
   try { items = JSON.parse(r.items); } catch { /* keep empty */ }
+  let delivery = null;
+  try { delivery = r.delivery ? JSON.parse(r.delivery) : null; } catch { /* keep none */ }
   const flag = (v) => (v == null ? null : !!v);
   const { phone_key: _k, ...row } = r;
   return {
@@ -298,6 +306,7 @@ function readOrderRow(r) {
     emailed: flag(r.emailed), confirmation_sent: flag(r.confirmation_sent),
     payment_id: r.payment_id || null, paid: r.paid == null ? null : Number(r.paid), clover_order_id: r.clover_order_id || null,
     printed: r.printed || null, refund_id: r.refund_id || null, refund_error: r.refund_error || null, pay_note: r.pay_note || null,
+    delivery,
   };
 }
 
@@ -305,18 +314,19 @@ function readOrderRow(r) {
 export async function insertOrder(env, o) {
   const d = await db(env);
   const res = await d.prepare(
-    "INSERT INTO orders (created_at, pickup_date, pickup_time, name, phone, email, items, subtotal, tax, tip, total, notes, status, test, asap, promo_code, discount, phone_key, checkout_id, payment_id, paid, clover_order_id, pay_note, allergy) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"
+    "INSERT INTO orders (created_at, pickup_date, pickup_time, name, phone, email, items, subtotal, tax, tip, total, notes, status, test, asap, promo_code, discount, phone_key, checkout_id, payment_id, paid, clover_order_id, pay_note, allergy, delivery) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
   ).bind(nowIso(), o.pickup_date, o.pickup_time, o.name, o.phone, o.email, JSON.stringify(o.items), o.subtotal, o.tax, o.tip, o.total, o.notes || "", o.test ? 1 : 0, o.asap ? 1 : 0, o.promo_code || null, o.discount || 0, phoneKey(o.phone),
-    o.checkout_id || null, o.payment_id || null, o.paid ?? null, o.clover_order_id || null, o.pay_note || null, o.allergy || "").run();
+    o.checkout_id || null, o.payment_id || null, o.paid ?? null, o.clover_order_id || null, o.pay_note || null, o.allergy || "", o.delivery ? JSON.stringify(o.delivery) : null).run();
   const id = Number(res.meta.last_row_id);
   return {
     ...o, allergy: o.allergy || "", discount: o.discount || 0, promo_code: o.promo_code || null, id, number: orderNumber(id), status: "new",
     payment_id: o.payment_id || null, paid: o.paid ?? null, clover_order_id: o.clover_order_id || null, printed: null, refund_id: null, refund_error: null, pay_note: o.pay_note || null,
+    delivery: o.delivery || null,
   };
 }
 
-// Order columns that change after the order is saved (Clover's part: printing, refunds)
-const ORDER_FIELDS = new Set(["clover_order_id", "printed", "refund_id", "refund_error", "pay_note"]);
+// Order columns that change after the order is saved (Clover's part: printing, refunds; DoorDash's delivery)
+const ORDER_FIELDS = new Set(["clover_order_id", "printed", "refund_id", "refund_error", "pay_note", "delivery"]);
 
 /** Notes Clover's part of an order. Never fails: the order is saved either way. */
 export async function setOrderFields(env, id, fields) {
@@ -324,7 +334,8 @@ export async function setOrderFields(env, id, fields) {
   if (!keys.length) return;
   try {
     const d = await db(env);
-    await d.prepare(`UPDATE orders SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")} WHERE id = ?1`).bind(id, ...keys.map((k) => fields[k] ?? null)).run();
+    const value = (k) => (k === "delivery" && fields[k] ? JSON.stringify(fields[k]) : fields[k] ?? null);
+    await d.prepare(`UPDATE orders SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")} WHERE id = ?1`).bind(id, ...keys.map(value)).run();
   } catch (err) {
     console.error("Couldn't note the order's Clover details:", err.message);
   }
@@ -733,4 +744,30 @@ export async function addPushSub(env, sub, who) {
 export async function removePushSub(env, endpoint) {
   const d = await db(env);
   await d.prepare("DELETE FROM push_subs WHERE endpoint = ?1").bind(endpoint).run();
+}
+
+/* ---------- DoorDash delivery quotes (deliveries.js) ---------- */
+
+export async function saveQuote(env, q) {
+  const d = await db(env);
+  await d.prepare("INSERT INTO delivery_quotes (id, created_at, address, instructions, pickup_time, order_value, fee, charge, dropoff_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
+    .bind(q.id, q.created_at, q.address, q.instructions || "", q.pickup_time, q.order_value, q.fee, q.charge, q.dropoff_at || null).run();
+}
+
+export async function getQuote(env, id) {
+  const d = await db(env);
+  return (await d.prepare("SELECT * FROM delivery_quotes WHERE id = ?1").bind(String(id || "")).first()) || null;
+}
+
+/** Marks a quote used by an order; false if another order already used it */
+export async function useQuote(env, id, at) {
+  const d = await db(env);
+  const r = await d.prepare("UPDATE delivery_quotes SET used_at = ?2 WHERE id = ?1 AND used_at IS NULL").bind(id, at).run();
+  return (r.meta?.changes ?? 0) > 0;
+}
+
+/** Quotes older than a day are of no more use */
+export async function dropOldQuotes(env, before) {
+  const d = await db(env);
+  await d.prepare("DELETE FROM delivery_quotes WHERE created_at < ?1").bind(before).run();
 }

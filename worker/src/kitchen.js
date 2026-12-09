@@ -58,6 +58,7 @@ import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shar
 import { refundPayment, checkClover, recentOrders, cloverReady } from "./clover.js";
 import { doordashReady, deliveryQuote, usPhone } from "./doordash.js";
 import { addressSuggestions } from "./address.js";
+import { bookDelivery } from "./deliveries.js";
 import { ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { addOnList, menuScreen, menuChange } from "./menu.js";
@@ -135,6 +136,11 @@ function forKitchen(o) {
     ...rest,
     items: (o.items || []).map(({ price, amount, ...l }) => (l.addOns ? { ...l, addOns: l.addOns.map(({ price: _p, ...a }) => a) } : l)),
     ticket: ticketLines(o, { prices: false }),
+    // A delivery: where it goes and how DoorDash is doing, without the money
+    delivery: o.delivery ? {
+      address: o.delivery.address, instructions: o.delivery.instructions, status: o.delivery.status, ddStatus: o.delivery.ddStatus || "",
+      dropoffAt: o.delivery.dropoffAt || null, trackingUrl: o.delivery.trackingUrl || null, dasher: o.delivery.dasher || null,
+    } : null,
   };
 }
 
@@ -225,6 +231,8 @@ async function state(env, { who, role }) {
     cloverPay: cloverReady(env),
     // DoorDash keys saved (doordash.js): the Settings tab offers a test delivery quote. Only the sandbox has them
     doordash: doordashReady(env),
+    // Delivery by DoorDash is on for online orders (the owners' switch in Settings; deliveries.js)
+    deliveryOn: doordashReady(env) && settings.delivery?.on === true,
     // The nightly sales email (nightly.js): on unless turned off, and whether email is set up
     nightly: { on: settings.nightlyEmail !== false, ready: !!(env.RESEND_API_KEY && env.CATERING_TO_EMAIL && env.CATERING_FROM_EMAIL), sent: settings.nightlySent?.at ? settings.nightlySent.date : null },
     // Forgotten clock-outs to fix (the Employees tab's badge; timesheet.js)
@@ -560,6 +568,23 @@ async function apply(env, { who, role }, a, today) {
       if ((a.status === "cancelled") !== (order.status === "cancelled")) await promoForCancelled(env, order, a.status === "cancelled", nowFor(env));
       const words = { new: "back to new", ready: order.status === "new" ? "ready" : "back to ready", picked_up: "picked up", cancelled: "cancelled" };
       return log(`Marked ${order.number} ${words[a.status] || a.status}${refunded}`);
+    }
+    case "delivery": {
+      // Delivery by DoorDash on the pickup page (deliveries.js): only once the DoorDash keys are saved
+      if (!doordashReady(env)) refuse("Save the DoorDash keys in Cloudflare first.");
+      const on = a.on === true;
+      await setSetting(env, "delivery", { ...(s.delivery || {}), on, at: new Date().toISOString(), who });
+      return log(on ? "Turned on delivery by DoorDash for online orders" : "Turned off delivery by DoorDash for online orders");
+    }
+    case "delivery.book": {
+      // "Book anyway" (DoorDash's price went up more than the restaurant covers by itself) or "Try again"
+      const order = await getOrder(env, Number(a.id));
+      if (!order?.delivery) refuse("That order isn't a delivery.");
+      if (order.delivery.status === "booked") refuse(`${order.number}'s delivery is already booked.`);
+      if (order.status === "cancelled") refuse(`${order.number} is cancelled.`);
+      const d = await bookDelivery(env, order, nowFor(env), { force: true, who });
+      if (d.status !== "booked") refuse(`DoorDash didn't book it: ${d.error || "try again in a moment"}. You can call the customer at ${order.phone}.`);
+      return log(`Booked the DoorDash delivery for ${order.number} (${money(d.bookedFee / 100)}${d.extra ? `, ${money(d.extra / 100)} more than quoted` : ""})`);
     }
     case "staffPin": {
       const pin = String(a.pin ?? "").trim();

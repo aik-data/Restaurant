@@ -28,6 +28,13 @@ export type Order = {
   printed?: string | null; // paid online: "sent" once it went to the Clover printer, else why not
   // Owners only, for orders paid online through Clover
   payment_id?: string | null; paid?: number | null; refund_id?: string | null; refund_error?: string | null; pay_note?: string | null;
+  delivery?: Delivery | null; // a DoorDash delivery (worker/src/deliveries.js); null: pickup
+};
+/** An order's DoorDash delivery; the money (fee, charge, extra, pending) is for the owners only */
+export type Delivery = {
+  address: string; instructions?: string; status: "quoted" | "booked" | "needs_ok" | "failed"; ddStatus?: string;
+  dropoffAt?: string | null; trackingUrl?: string | null; dasher?: string | null; error?: string | null;
+  fee?: number; charge?: number; bookedFee?: number; extra?: number; pending?: { id: string; fee: number; at: string } | null;
 };
 /** An order with everything (the owners' History tab) */
 export type FullOrder = Order & { email: string; subtotal: number; tax: number; tip: number; total: number; emailed: boolean | null; confirmation_sent: boolean | null; items: (Line & { price: number; amount: number })[] };
@@ -114,6 +121,7 @@ export type State = {
   nightly?: { on: boolean; ready: boolean; sent: string | null }; // owners only: the nightly sales email
   cloverPay?: boolean; // owners only: can payment links take cards (Clover keys saved)?
   doordash?: boolean; // owners only: DoorDash keys saved (the sandbox), so Settings offers a test delivery quote
+  deliveryOn?: boolean; // owners only: delivery by DoorDash is on for online orders
   rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
   /**
    * Online reservations on or off, tonight's count, and big-party requests waiting for an answer.

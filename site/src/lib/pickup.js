@@ -490,24 +490,34 @@ export function promoText(promo) {
 }
 
 /**
+ * What the customer pays for delivery: DoorDash's fee rounded up to the next whole
+ * dollar ($9.75 -> $10, $10.00 stays $10). feeCents: DoorDash's quote, in cents.
+ */
+export const deliveryCharge = (feeCents) => Math.ceil(Math.max(0, Number(feeCents) || 0) / 100);
+
+/**
  * The totals. promo (optional), from a personal promo code the server checked:
  * { type: "dollars" | "percent", value, min, max? }, min being the food total it needs
  * and max the most a percent-off code takes off (0 or none: no limit).
  * The discount comes off the food before tax (a restaurant's own discount lowers
  * the taxable amount); a tip by percent is worked out on the food before the discount.
  * Below the minimum there's no discount and promoShort says how much more to add.
+ * delivery (optional): { fee } in dollars (deliveryCharge of a DoorDash quote, checked by
+ * the server): added after tax (a delivery charge listed on its own isn't taxed), and the
+ * tip is then the Dasher's (all of it goes to DoorDash for them).
  * @param {any} data
  * @param {any} live
  * @param {any} items
  * @param {any} tip
  * @param {{ type: string, value: number, min: number, max?: number } | null} [promo]
+ * @param {{ fee: number } | null} [delivery]
  */
-export function pickupTotals(data, live, items, tip, promo = null) {
+export function pickupTotals(data, live, items, tip, promo = null, delivery = null) {
   const cfg = data.pickup;
   const menu = new Map(pickupMenu(data, live).flatMap((s) => s.items).map((it) => [it.id, it]));
   const problems = [];
   const list = Array.isArray(items) ? items : [];
-  if (list.length > 100) return { lines: [], subtotal: 0, discount: 0, promoShort: 0, tax: 0, tip: 0, tipLabel: "No tip", total: 0, problems: ["That order is too big to place online. Please call us."] };
+  if (list.length > 100) return { lines: [], subtotal: 0, discount: 0, promoShort: 0, tax: 0, tip: 0, tipLabel: "No tip", deliveryFee: 0, total: 0, problems: ["That order is too big to place online. Please call us."] };
   // The same dish ordered the same way twice counts as one line; the per-dish limit counts every way of ordering it
   const wanted = new Map();
   const perDish = new Map();
@@ -576,13 +586,15 @@ export function pickupTotals(data, live, items, tip, promo = null) {
   }
   const tax = Math.round(((sub - off) * Math.round(cfg.taxRate * 10000)) / 10000);
   let tipC = 0, tipLabel = "No tip";
+  const tipWord = delivery ? "Dasher tip" : "Tip";
   if (tip?.kind === "percent" && cfg.tipPercents.includes(Number(tip.value))) {
     tipC = Math.round((sub * Number(tip.value)) / 100);
-    tipLabel = `Tip (${Number(tip.value)}%)`;
+    tipLabel = `${tipWord} (${Number(tip.value)}%)`;
   } else if (tip?.kind === "amount") {
     const v = Number(tip.value);
     if (Number.isFinite(v) && v > 0) tipC = Math.min(cents(v), 50000);
-    if (tipC > 0) tipLabel = "Tip";
+    if (tipC > 0) tipLabel = tipWord;
   }
-  return { lines, subtotal: dollars(sub), discount: dollars(off), promoShort: dollars(short), tax: dollars(tax), tip: dollars(tipC), tipLabel, total: dollars(sub - off + tax + tipC), problems };
+  const feeC = delivery ? cents(Math.max(0, Number(delivery.fee) || 0)) : 0;
+  return { lines, subtotal: dollars(sub), discount: dollars(off), promoShort: dollars(short), tax: dollars(tax), tip: dollars(tipC), tipLabel, deliveryFee: dollars(feeC), total: dollars(sub - off + tax + tipC + feeC), problems };
 }

@@ -91,46 +91,96 @@ function problem(status, data, env) {
   return said ? `DoorDash said: ${said}` : `DoorDash didn't give a quote (${status}).`;
 }
 
-/**
- * A delivery quote from the restaurant to `address`. orderValue is the food's value in dollars.
- * Returns { ok: true, fee, currency, pickupAt, dropoffAt, id } (fee in dollars) or { ok: false, error }.
- * Books nothing: a quote lapses by itself after 5 minutes.
- */
-export async function deliveryQuote(env, { address, phone, orderValue }, now = new Date()) {
-  if (!doordashReady(env)) return { ok: false, error: "The DoorDash keys aren't saved in Cloudflare yet." };
-  const id = "PF-QUOTE-" + now.getTime().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase();
-  const body = {
-    external_delivery_id: id,
-    ...PICKUP(),
-    dropoff_address: address,
-    dropoff_phone_number: phone,
-    order_value: Math.round(orderValue * 100),
-  };
+/** A request to DoorDash: { ok, status, data } (status 0: no answer at all) */
+async function dd(env, method, path, body, now = new Date()) {
   let token;
   try {
     token = await doordashToken(env, now);
   } catch {
-    return { ok: false, error: "DOORDASH_SIGNING_SECRET in Cloudflare isn't a signing secret (it has characters a signing secret can't have). Copy it again from the DoorDash Developer Portal." };
+    return { ok: false, status: -1, data: {}, error: "DOORDASH_SIGNING_SECRET in Cloudflare isn't a signing secret (it has characters a signing secret can't have). Copy it again from the DoorDash Developer Portal." };
   }
-  let res, data;
   try {
-    res = await fetch(`${api(env)}/drive/v2/quotes`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+    const res = await fetch(`${api(env)}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
     });
-    data = await res.json().catch(() => ({}));
+    const data = await res.json().catch(() => ({}));
+    return res.ok ? { ok: true, status: res.status, data } : { ok: false, status: res.status, data, error: problem(res.status, data, env) };
   } catch (err) {
     console.error("DoorDash didn't answer:", err?.message || err);
-    return { ok: false, error: "DoorDash didn't answer just now. Try again in a moment." };
+    return { ok: false, status: 0, data: {}, error: "DoorDash didn't answer just now. Try again in a moment." };
   }
-  if (!res.ok) return { ok: false, error: problem(res.status, data, env) };
+}
+
+/** A delivery as the website keeps it, from DoorDash's answer (a quote or a delivery) */
+function readDelivery(data, fallbackId) {
   return {
-    ok: true,
-    id: data.external_delivery_id || id,
-    fee: typeof data.fee === "number" ? data.fee / 100 : null,
+    id: data.external_delivery_id || fallbackId,
+    fee: typeof data.fee === "number" ? data.fee : null, // cents
     currency: data.currency || "USD",
+    status: data.delivery_status || "",
     pickupAt: data.pickup_time_estimated || null,
     dropoffAt: data.dropoff_time_estimated || null,
+    trackingUrl: data.tracking_url || null,
+    dasher: data.dasher_name || null,
+    dasherPhone: data.dasher_dropoff_phone_number || data.dasher_phone_number || null,
+    supportRef: data.support_reference || null,
   };
+}
+
+/**
+ * A quote for a delivery from the restaurant (books nothing; it lapses after 5 minutes).
+ * q: { id (our external_delivery_id), address, phone, name?, instructions?, orderValue (dollars), pickupAt? (ISO: when the food is ready), tip? (cents) }
+ * Returns { ok: true, quote: readDelivery } or { ok: false, error, status }.
+ */
+export async function quoteDelivery(env, q, now = new Date()) {
+  if (!doordashReady(env)) return { ok: false, status: -1, error: "The DoorDash keys aren't saved in Cloudflare yet." };
+  const body = {
+    external_delivery_id: q.id,
+    ...PICKUP(),
+    dropoff_address: q.address,
+    dropoff_phone_number: q.phone,
+    order_value: Math.round(q.orderValue * 100),
+  };
+  if (q.name) body.dropoff_contact_given_name = String(q.name).slice(0, 60);
+  if (q.instructions) body.dropoff_instructions = String(q.instructions).slice(0, 300);
+  if (q.pickupInstructions) body.pickup_instructions = String(q.pickupInstructions).slice(0, 300);
+  if (q.pickupAt) body.pickup_time = q.pickupAt;
+  if (q.tip > 0) body.tip = Math.round(q.tip);
+  const r = await dd(env, "POST", "/drive/v2/quotes", body, now);
+  return r.ok ? { ok: true, quote: readDelivery(r.data, q.id) } : { ok: false, status: r.status, error: r.error };
+}
+
+/** Books the delivery a quote is for (within 5 minutes of the quote). tip in cents goes to the Dasher */
+export async function acceptQuote(env, id, { tip = 0, phone } = {}, now = new Date()) {
+  const body = {};
+  if (tip > 0) body.tip = Math.round(tip);
+  if (phone) body.dropoff_phone_number = phone;
+  const r = await dd(env, "POST", `/drive/v2/quotes/${encodeURIComponent(id)}/accept`, body, now);
+  return r.ok ? { ok: true, delivery: readDelivery(r.data, id) } : { ok: false, status: r.status, error: r.error };
+}
+
+/** Where a booked delivery is now */
+export async function getDelivery(env, id, now = new Date()) {
+  const r = await dd(env, "GET", `/drive/v2/deliveries/${encodeURIComponent(id)}`, null, now);
+  return r.ok ? { ok: true, delivery: readDelivery(r.data, id) } : { ok: false, status: r.status, error: r.error };
+}
+
+/** Cancels a booked delivery (DoorDash may charge for one a Dasher is already on) */
+export async function cancelDelivery(env, id, now = new Date()) {
+  const r = await dd(env, "PUT", `/drive/v2/deliveries/${encodeURIComponent(id)}/cancel`, null, now);
+  return r.ok ? { ok: true, delivery: readDelivery(r.data, id) } : { ok: false, status: r.status, error: r.error };
+}
+
+/**
+ * The owners' test quote (Settings): from the restaurant to `address`. orderValue in dollars.
+ * Returns { ok: true, fee, currency, pickupAt, dropoffAt, id } (fee in dollars) or { ok: false, error }.
+ */
+export async function deliveryQuote(env, { address, phone, orderValue }, now = new Date()) {
+  const id = "PF-QUOTE-" + now.getTime().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase();
+  const r = await quoteDelivery(env, { id, address, phone, orderValue }, now);
+  if (!r.ok) return { ok: false, error: r.error };
+  const q = r.quote;
+  return { ok: true, id: q.id, fee: q.fee == null ? null : q.fee / 100, currency: q.currency, pickupAt: q.pickupAt, dropoffAt: q.dropoffAt };
 }

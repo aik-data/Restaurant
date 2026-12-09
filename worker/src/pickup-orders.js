@@ -30,6 +30,7 @@ import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyC
 import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder, ordersBetween, findCheckoutPayment } from "./clover.js";
 import { notify, inBackground } from "./push.js";
 import { linkPaymentNotice } from "./paylinks.js";
+import { deliveryForOrder, bookDelivery, clockText } from "./deliveries.js";
 import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
 
 const WIDTH = 32; // characters across a receipt printer
@@ -56,13 +57,17 @@ const stars = "*".repeat(WIDTH);
  * staff see; the owners see it all)
  */
 export function ticketLines(order, { prices = true } = {}) {
+  const d = order.delivery;
+  const head = d ? "DOORDASH DELIVERY" : "ONLINE PICKUP";
   const out = [
-    order.test ? "ONLINE PICKUP          ** TEST **" : "ONLINE PICKUP",
-    pad(order.number, (order.asap ? "ASAP ~" : "Pickup ") + timeLabel(toMinutes(order.pickup_time))),
+    order.test ? pad(head, "** TEST **") : head,
+    pad(order.number, (order.asap ? "ASAP ~" : d ? "Ready " : "Pickup ") + timeLabel(toMinutes(order.pickup_time))),
     order.name,
     order.phone,
-    rule,
   ];
+  // Where the Dasher takes it (the kitchen bags and labels it for them)
+  if (d) out.push(...wrap("Deliver to: " + d.address), ...(d.instructions ? wrap("Note: " + d.instructions) : []));
+  out.push(rule);
   if (order.allergy) out.push(stars, "FOOD ALLERGY:", ...wrap(order.allergy), stars);
   for (const l of order.items) {
     out.push(prices ? pad(`${l.qty}  ${l.name}`.slice(0, WIDTH - 9), money(l.amount)) : `${l.qty}  ${l.name}`.slice(0, WIDTH));
@@ -78,7 +83,10 @@ export function ticketLines(order, { prices = true } = {}) {
   if (prices) {
     out.push(pad("Subtotal", money(order.subtotal)));
     if (order.discount) out.push(pad(`Promo ${prettyCode(order.promo_code)}`.slice(0, WIDTH - 9), "-" + money(order.discount)));
-    out.push(pad("Tax", money(order.tax)), pad("Tip", money(order.tip)), pad("TOTAL", money(order.total)));
+    out.push(pad("Tax", money(order.tax)));
+    if (order.delivery) out.push(pad("Delivery", money(order.delivery.charge)), pad("Dasher tip", money(order.tip)));
+    else out.push(pad("Tip", money(order.tip)));
+    out.push(pad("TOTAL", money(order.total)));
   }
   out.push(order.test ? "TEST ORDER: NOT CHARGED" : order.payment_id ? "PAID ONLINE" : "NOTHING TO PAY");
   return out;
@@ -90,7 +98,9 @@ function itemsTableHtml(order) {
     order.items.map((l) => row(`${l.qty} × ${escapeHtml(l.name)}${optionsText(l) ? `<br><span style="color:#6b5e57;font-size:14px;">${escapeHtml(optionsText(l))}</span>` : ""}`, money(l.amount))).join("") +
     row("Subtotal", money(order.subtotal), "color:#6b5e57;") +
     (order.discount ? row(`Promo code ${escapeHtml(prettyCode(order.promo_code))}`, "-" + money(order.discount), "color:#6b5e57;") : "") +
-    row("Tax", money(order.tax), "color:#6b5e57;") + row(escapeHtml(order.tipLabel || "Tip"), money(order.tip), "color:#6b5e57;") +
+    row("Tax", money(order.tax), "color:#6b5e57;") +
+    (order.delivery ? row("Delivery (DoorDash)", money(order.delivery.charge), "color:#6b5e57;") : "") +
+    row(escapeHtml(order.tipLabel || (order.delivery ? "Dasher tip" : "Tip")), money(order.tip), "color:#6b5e57;") +
     row(`<strong>${order.payment_id ? "Total paid" : "Total"}</strong>`, `<strong>${money(order.total)}</strong>`, "border-top:2px solid #2b211c;") +
     `</table>`;
 }
@@ -100,12 +110,23 @@ const testBanner = (who) => `<p style="margin:0 0 16px;background:#fff4cc;border
 /** "ASAP, about 5:40 PM" or "5:45 PM" */
 const whenText = (order) => (order.asap ? "ASAP, about " : "") + timeLabel(toMinutes(order.pickup_time));
 
+/** A delivery order, for the emails: where it goes, when it should arrive, the DoorDash tracking link */
+function deliveryHtml(order, { forCustomer }) {
+  const d = order.delivery;
+  const arrive = d.dropoffAt ? clockText(d.dropoffAt) : "";
+  const parts = [`<p style="margin:0 0 16px;font-size:18px;"><strong>${forCustomer ? (arrive ? `Arriving about ${arrive}` : "On its way soon") : `DoorDash delivery: ready ${order.asap ? "by about " : "at "}${timeLabel(toMinutes(order.pickup_time))}`}</strong><br><span style="font-size:15px;">To ${escapeHtml(d.address)}${d.instructions ? ` (${escapeHtml(d.instructions)})` : ""}</span></p>`];
+  if (d.trackingUrl) parts.push(`<p style="margin:0 0 16px;"><a href="${escapeHtml(d.trackingUrl)}" style="display:inline-block;background:#2b211c;color:#fff;text-decoration:none;border-radius:999px;padding:10px 18px;">${forCustomer ? "Track your delivery" : "Track the Dasher"}</a></p>`);
+  else if (!forCustomer && d.status !== "booked") parts.push(`<p style="margin:0 0 16px;background:#fde8e3;border-radius:8px;padding:10px 14px;"><strong>DoorDash isn't booked yet.</strong> Open the kitchen app to book it.</p>`);
+  return parts.join("");
+}
+
 function restaurantPickupEmail(order) {
-  const subject = `${order.test ? "TEST " : ""}${order.allergy ? "FOOD ALLERGY: " : ""}Pickup order ${order.number}: ${whenText(order)} today, ${money(order.total)}`;
-  const html = layout(`Pickup order ${order.number}`, `
+  const kind = order.delivery ? "Delivery order" : "Pickup order";
+  const subject = `${order.test ? "TEST " : ""}${order.allergy ? "FOOD ALLERGY: " : ""}${kind} ${order.number}: ${whenText(order)} today, ${money(order.total)}`;
+  const html = layout(`${kind} ${order.number}`, `
     ${order.test ? testBanner("Online ordering is in test mode.") : ""}
     ${order.allergy ? `<p style="margin:0 0 16px;background:#fde8e3;border:2px solid #b8402f;border-radius:8px;padding:12px 14px;font-size:16px;"><strong style="color:#b8402f;">Food allergy:</strong> ${escapeHtml(order.allergy)}</p>` : ""}
-    <p style="margin:0 0 16px;font-size:18px;"><strong>${order.asap ? `As soon as possible: ready by about ${timeLabel(toMinutes(order.pickup_time))}` : `Pickup at ${timeLabel(toMinutes(order.pickup_time))} today`}</strong></p>
+    ${order.delivery ? deliveryHtml(order, { forCustomer: false }) : `<p style="margin:0 0 16px;font-size:18px;"><strong>${order.asap ? `As soon as possible: ready by about ${timeLabel(toMinutes(order.pickup_time))}` : `Pickup at ${timeLabel(toMinutes(order.pickup_time))} today`}</strong></p>`}
     ${detailsTableHtml([["Name", order.name], ["Phone", order.phone], ["Email", order.email]])}
     ${itemsTableHtml(order)}
     ${order.notes ? `<h2 style="font-size:16px;margin:20px 0 6px;">Notes</h2><p style="margin:0;white-space:pre-wrap;">${escapeHtml(order.notes)}</p>` : ""}
@@ -118,6 +139,7 @@ function restaurantPickupEmail(order) {
 }
 
 function customerPickupEmail(order) {
+  if (order.delivery) return customerDeliveryEmail(order);
   const when = timeLabel(toMinutes(order.pickup_time));
   const ready = order.asap ? `Ready around ${when} today` : `Ready for pickup at ${when} today`;
   const first = order.name.split(" ")[0];
@@ -136,6 +158,30 @@ function customerPickupEmail(order) {
     order.items.map((l) => `${l.qty} x ${l.name}${optionsText(l) ? ` (${optionsText(l)})` : ""}: ${money(l.amount)}`).join("\n") +
     (order.discount ? `\nPromo code ${prettyCode(order.promo_code)}: -${money(order.discount)}` : "") +
     `\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}` +
+    (order.allergy ? `\n\nFood allergy: ${order.allergy}. We've flagged your order for the kitchen. For a severe allergy, please call us too.` : "") +
+    `\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
+  return { subject, html, text };
+}
+
+function customerDeliveryEmail(order) {
+  const d = order.delivery;
+  const arrive = d.dropoffAt ? clockText(d.dropoffAt) : "";
+  const first = order.name.split(" ")[0];
+  const subject = `${order.test ? "TEST: " : ""}Your Perfetto delivery order ${order.number}${arrive ? `: arriving about ${arrive}` : ""}`;
+  const html = layout(`Thanks, ${first}! Your delivery order is in.`, `
+    ${order.test ? testBanner("This was a test of our online ordering.") : ""}
+    ${deliveryHtml(order, { forCustomer: true })}
+    <p style="margin:0 0 16px;">Order number <strong>${order.number}</strong>. We cook it fresh, then a DoorDash driver brings it to you${d.trackingUrl ? ": the link above shows where they are" : ""}.</p>
+    ${itemsTableHtml(order)}
+    ${order.allergy ? `<p style="margin:16px 0 0;"><strong>Food allergy:</strong> ${escapeHtml(order.allergy)}. We've flagged your order for the kitchen. For a severe allergy, please call us too.</p>` : ""}
+    ${order.notes ? `<p style="margin:16px 0 0;"><strong>Your notes:</strong> ${escapeHtml(order.notes)}</p>` : ""}
+    <p style="margin:24px 0 0;">Need to change something? Call us at <a href="${DATA.info.phoneHref}" style="color:#b8402f;">${escapeHtml(DATA.info.phone)}</a>.</p>
+    <p style="margin:16px 0 0;">Thank you,<br>The Perfetto family</p>
+  `);
+  const text = `Thanks, ${first}! Your Perfetto delivery order ${order.number} is in.\n${arrive ? `Arriving about ${arrive}` : "On its way soon"} to ${d.address}.${d.trackingUrl ? `\nTrack it: ${d.trackingUrl}` : ""}\n\n` +
+    order.items.map((l) => `${l.qty} x ${l.name}${optionsText(l) ? ` (${optionsText(l)})` : ""}: ${money(l.amount)}`).join("\n") +
+    (order.discount ? `\nPromo code ${prettyCode(order.promo_code)}: -${money(order.discount)}` : "") +
+    `\nDelivery: ${money(d.charge)}\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}` +
     (order.allergy ? `\n\nFood allergy: ${order.allergy}. We've flagged your order for the kitchen. For a severe allergy, please call us too.` : "") +
     `\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
   return { subject, html, text };
@@ -167,6 +213,10 @@ function doneBody(order) {
     tax: order.tax, tip: order.tip, tipLabel: order.tipLabel || (order.tip ? "Tip" : "No tip"), total: order.total,
     ticket: ticketLines(order), emailed: order.emailed !== false, confirmationSent: order.confirmation_sent !== false,
     allergy: order.allergy || "",
+    delivery: order.delivery ? {
+      address: order.delivery.address, charge: order.delivery.charge, booked: order.delivery.status === "booked",
+      dropoffLabel: order.delivery.dropoffAt ? clockText(order.delivery.dropoffAt) : "", trackingUrl: order.delivery.trackingUrl || null,
+    } : null,
   };
 }
 
@@ -184,7 +234,7 @@ async function afterOrder(env, ctx, order, specials, now) {
     console.error("Couldn't save the customer or the thank-you offer:", err.message);
   }
   const pushed = notify(env, {
-    title: `New pickup order ${order.number}${order.test ? " (test)" : ""}${order.allergy ? " · FOOD ALLERGY" : ""}`,
+    title: `New ${order.delivery ? "delivery" : "pickup"} order ${order.number}${order.test ? " (test)" : ""}${order.allergy ? " · FOOD ALLERGY" : ""}`,
     body: `${whenText(order)} · ${order.name} · ${itemCount(order)}${order.allergy ? ` · Allergy: ${order.allergy}` : ""}`,
     tag: order.number,
   });
@@ -251,8 +301,8 @@ async function printInClover(env, order) {
     const when = (order.asap ? "ASAP ~" : "") + timeLabel(toMinutes(order.pickup_time));
     const naming = async () => ({
       orderTypeId: await orderTypeId(env),
-      title: `${order.number} PICKUP ${when}${order.allergy ? " ALLERGY" : ""}`,
-      note: `${order.allergy ? `FOOD ALLERGY: ${order.allergy}\n` : ""}Online pickup ${when} · ${order.name} · ${order.phone}${order.payment_id ? "" : " · NOTHING TO PAY"}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
+      title: `${order.number} ${order.delivery ? "DOORDASH" : "PICKUP"} ${when}${order.allergy ? " ALLERGY" : ""}`,
+      note: `${order.allergy ? `FOOD ALLERGY: ${order.allergy}\n` : ""}${order.delivery ? `DoorDash delivery to ${order.delivery.address}` : "Online pickup"} ${when} · ${order.name} · ${order.phone}${order.payment_id ? "" : " · NOTHING TO PAY"}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
     });
     let named = false;
     if (!cloverId && order.payment_id) cloverId = (await getPayment(env, order.payment_id))?.order?.id || null;
@@ -313,9 +363,17 @@ export async function handlePickup(request, env, origin, ctx) {
     if (found.error) return respond(400, { error: found.error, promo: true }, origin);
     promo = found.promo;
   }
-  const totals = pickupTotals(DATA, live, body.items, body.tip, promo);
+  let totals = pickupTotals(DATA, live, body.items, body.tip, promo);
   if (totals.problems.length) return respond(400, { error: totals.problems[0] }, origin);
   if (!totals.lines.length) return respond(400, { error: "Please add at least one dish." }, origin);
+  // Delivery by DoorDash (deliveries.js): the price is the quote the page showed, asked again if it's old
+  let delivery = null;
+  if (body.fulfillment === "delivery") {
+    const r = await deliveryForOrder(env, body, { slot, subtotal: totals.subtotal, tip: totals.tip, name, phone }, now);
+    if (r.error) return respond(r.status, { error: r.error, field: r.field, ...(r.quote ? { deliveryChanged: true, quote: r.quote } : {}) }, origin);
+    delivery = r.delivery;
+    totals = pickupTotals(DATA, live, body.items, body.tip, promo, { fee: delivery.charge });
+  }
   if (promo && totals.promoShort > 0) {
     return respond(400, { error: `Your promo code is for orders of ${money(promo.min)} or more. Add ${money(totals.promoShort)} more, or remove the code.`, promo: true }, origin);
   }
@@ -332,7 +390,7 @@ export async function handlePickup(request, env, origin, ctx) {
   const record = {
     pickup_date: live.date, pickup_time: slot.time, asap, name, phone, email, notes, allergy,
     items: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, total: totals.total,
-    promo_code: promo?.code || null, discount: totals.discount, tipLabel: totals.tipLabel,
+    promo_code: promo?.code || null, discount: totals.discount, tipLabel: totals.tipLabel, delivery,
   };
   // Live: the customer pays on Clover's page first; the order is made when Clover confirms it
   if (liveMode && Math.round(totals.total * 100) > 0) {
@@ -352,6 +410,8 @@ export async function handlePickup(request, env, origin, ctx) {
   }
   if (promo) await attachPromo(env, promo.code, order.id, now);
   if (who) await recordSend(env, "pickup", who);
+  // A delivery is booked before the emails, so they have DoorDash's tracking link
+  if (order.delivery) await bookDelivery(env, order, now);
   // Nothing to pay: no payment made the order in Clover, so it's made there now and printed
   const [thanks] = await Promise.all([afterOrder(env, ctx, order, body.specials === true, now), liveMode ? printInClover(env, order) : null]);
   // (The thank-you offer isn't shown on the website: it just arrives by email.)
@@ -546,7 +606,11 @@ async function settleCheckout(env, ctx, c, paymentId, payment) {
     throw err;
   }
   await moveCheckout(env, c.id, ["paying"], "paid", { order_id: order.id, payment_id: paymentId });
-  await inBackground(ctx, Promise.all([afterOrder(env, ctx, order, c.order.specials, now), printInClover(env, order)]));
+  // A delivery is booked first, so the emails have DoorDash's tracking link
+  await inBackground(ctx, (async () => {
+    if (order.delivery) await bookDelivery(env, order, now).catch((err) => console.error(`Booking ${order.number}'s delivery failed:`, err.message));
+    await Promise.all([afterOrder(env, ctx, order, c.order.specials, now), printInClover(env, order)]);
+  })());
   return [200, "OK"];
 }
 

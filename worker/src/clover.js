@@ -143,7 +143,10 @@ export function checkoutLines(totals, tax) {
     if (extra) out.push(item(each + 1, extra));
     if (l.qty - extra) out.push(item(each, l.qty - extra));
   });
-  if (cents(totals.tip) > 0) out.push({ name: "Tip", price: cents(totals.tip), unitQty: 1, note: "Thank you!" });
+  // Delivery by DoorDash: listed on its own, so it isn't taxed (deliveries.js); the tip is then the Dasher's
+  const delivery = totals.delivery?.charge ?? totals.deliveryFee ?? 0;
+  if (cents(delivery) > 0) out.push({ name: "Delivery (DoorDash)", price: cents(delivery), unitQty: 1, note: "DoorDash delivery" });
+  if (cents(totals.tip) > 0) out.push({ name: totals.delivery || cents(delivery) > 0 ? "Dasher tip" : "Tip", price: cents(totals.tip), unitQty: 1, note: "Thank you!" });
   return out;
 }
 
@@ -274,7 +277,9 @@ export function findCheckoutPayment(checkout, orders, used = new Set()) {
   const o = checkout.order || {};
   const want = cents(o.total);
   const names = new Set((o.items || []).map((l) => nameKey(String(l.name).slice(0, 120))));
-  if (cents(o.tip) > 0) names.add("tip");
+  const delivered = cents(o.delivery?.charge || 0) > 0;
+  if (delivered) names.add(nameKey("Delivery (DoorDash)"));
+  if (cents(o.tip) > 0) names.add(delivered ? nameKey("Dasher tip") : "tip");
   const from = Date.parse(checkout.created_at) - 2 * 60e3;
   const found = [];
   for (const order of orders || []) {

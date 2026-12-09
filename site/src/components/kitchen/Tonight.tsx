@@ -8,11 +8,11 @@
  * also see a note here when reservations come in (the Reservations tab's log).
  */
 import { useState, type FormEvent } from "react";
-import { IconAlertTriangle, IconCalendarUser, IconLogout, IconPhone, IconPrinter, IconReceipt, IconSearch, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCalendarUser, IconExternalLink, IconLogout, IconPhone, IconPrinter, IconReceipt, IconSearch, IconTruckDelivery, IconX } from "@tabler/icons-react";
 import { optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Order, State } from "./api";
+import type { Delivery, Order, State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, Toggle } from "./ui";
 import { usePush, useWakeLock } from "./device";
@@ -385,6 +385,51 @@ export function PayFlags({ o }: { o: Order }) {
   );
 }
 
+const clock = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }) : "");
+/** DoorDash's delivery_status in plain words */
+const DD_WORDS: Record<string, string> = {
+  created: "Looking for a driver", confirmed: "Driver assigned", enroute_to_pickup: "Driver on the way here", arrived_at_pickup: "Driver is here",
+  picked_up: "Picked up by the driver", enroute_to_dropoff: "On the way to the customer", arrived_at_dropoff: "Driver at the customer's",
+  delivered: "Delivered", cancelled: "Cancelled by DoorDash", returned: "Brought back to the restaurant",
+};
+
+/** A delivery order: where it goes, how DoorDash is doing, and the owners' part when it needs them */
+function DeliveryBox({ d, o, owner, run, busy }: { d: Delivery; o: Order; owner: boolean; run: Run; busy: boolean }) {
+  const words = d.status === "booked" ? (DD_WORDS[d.ddStatus || "created"] || String(d.ddStatus).replace(/_/g, " ")) : "";
+  return (
+    <div className="mt-3 rounded-lg bg-[#EAF2FB] px-3.5 py-3 text-[0.95rem] text-ink">
+      <p className="m-0 flex items-center gap-2 font-semibold"><IconTruckDelivery size={19} stroke={1.75} aria-hidden="true" /> DoorDash delivery</p>
+      <p className="mt-1 mb-0">{d.address}{d.instructions ? <span className="block text-[0.9rem] text-ink-soft">Note: {d.instructions}</span> : null}</p>
+      {d.status === "booked" && (
+        <p className="mt-1.5 mb-0 text-[0.92rem]">
+          <strong className="font-semibold">{words}</strong>{d.dasher ? ` · ${d.dasher}` : ""}{d.dropoffAt ? ` · drop-off about ${clock(d.dropoffAt)}` : ""}
+          {owner && d.extra ? <span className="block text-ink-soft">Cost {cash(d.extra / 100)} more than quoted (covered by the restaurant).</span> : null}
+          {d.trackingUrl && <a href={d.trackingUrl} target="_blank" rel="noopener" className="ml-1 inline-flex items-center gap-1 underline underline-offset-2">Track <IconExternalLink size={14} stroke={1.75} aria-hidden="true" /></a>}
+        </p>
+      )}
+      {(d.status === "needs_ok" || d.status === "failed" || d.status === "quoted") && o.status !== "cancelled" && (
+        <div className="mt-2 rounded-md bg-white px-3 py-2.5">
+          <p className="m-0 flex gap-2 text-[0.92rem] leading-snug">
+            <IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-tomato" aria-hidden="true" />
+            <span>
+              {d.status === "needs_ok" && d.pending && d.fee != null
+                ? <>DoorDash's price went up to <strong>{cash(d.pending.fee / 100)}</strong> (the customer paid for {cash(d.fee / 100)}). Book it anyway, or call {o.name} to deliver it yourselves, switch to pickup, or cancel.</>
+                : d.status === "needs_ok" ? <>DoorDash's price went up. Book it anyway, or call {o.name}.</>
+                : d.status === "failed" ? <>The DoorDash delivery isn't booked{d.error ? `: ${d.error}` : ""}. Try again, or call {o.name}.</>
+                : <>The DoorDash delivery isn't booked yet.</>}
+            </span>
+          </p>
+          {owner ? (
+            <Btn kind="dark" disabled={busy} className="mt-2" onClick={() => run({ action: "delivery.book", id: o.id })}>
+              {d.status === "needs_ok" ? "Book anyway" : "Book with DoorDash"}
+            </Btn>
+          ) : <p className="mt-1.5 mb-0 text-[0.86rem] text-ink-soft">The owners can book it from their kitchen app.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean; run: Run; busy: boolean; onPrint: (lines: string[]) => void }) {
   const [ticket, setTicket] = useState(false);
   const st = STATUS[o.status];
@@ -397,7 +442,7 @@ function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean;
             {o.asap && <span className="mr-2 inline-block rounded-md bg-tomato px-2 py-1 align-[0.3em] font-sans text-[0.72rem] font-semibold tracking-[0.08em] text-white">ASAP</span>}
             {o.asap ? "~" : ""}{timeLabel(toMinutes(o.pickup_time))}
           </p>
-          <p className="m-0 mt-1 text-[0.86rem] text-ink-soft">{o.number}{o.test && <span className="ml-2 font-semibold text-gold-ink">TEST</span>}</p>
+          <p className="m-0 mt-1 text-[0.86rem] text-ink-soft">{o.number}{o.delivery && <span className="ml-2 font-semibold text-[#1F5FA8]">DELIVERY</span>}{o.test && <span className="ml-2 font-semibold text-gold-ink">TEST</span>}</p>
         </div>
         <span className={cn("rounded-full px-3 py-1 text-[0.8rem] font-semibold", st.cls)}>{st.label}</span>
       </div>
@@ -406,6 +451,7 @@ function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean;
         <IconPhone size={16} stroke={1.6} aria-hidden="true" /> {o.phone}
       </a>
       {o.allergy && <AllergyFlag text={o.allergy} />}
+      {o.delivery && <DeliveryBox d={o.delivery} o={o} owner={owner} run={run} busy={busy} />}
       <ul className="m-0 mt-3 list-none border-t border-ink/10 p-0 pt-2">
         {o.items.map((l, i) => (
           <li key={i} className="flex justify-between gap-3 py-1 text-[1rem]">
@@ -421,13 +467,13 @@ function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean;
       <EmailFlags emailed={o.emailed} confirmation={o.confirmation_sent} />
       <PayFlags o={o} />
       <p className="mt-3 mb-0 flex justify-between border-t border-ink/10 pt-2 text-[0.95rem] text-ink-soft">
-        <span>{o.test ? "Test: not charged" : <><strong className="font-semibold text-[#2F7A47]">Paid online</strong>{!owner && " · nothing to collect"}</>}{(o.tip ?? 0) > 0 ? ` · tip ${cash(o.tip!)}` : ""}</span>
+        <span>{o.test ? "Test: not charged" : <><strong className="font-semibold text-[#2F7A47]">Paid online</strong>{!owner && " · nothing to collect"}</>}{(o.tip ?? 0) > 0 ? ` · ${o.delivery ? "driver's tip" : "tip"} ${cash(o.tip!)}` : ""}{owner && o.delivery?.charge != null ? ` · delivery ${cash(o.delivery.charge)}` : ""}</span>
         {o.total != null && <strong className="text-ink tabular-nums">{cash(o.total)}</strong>}
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2">
         {o.status === "new" && <Btn kind="gold" disabled={busy} onClick={() => set("ready")} className="flex-1">Ready</Btn>}
-        {o.status === "ready" && <Btn kind="dark" disabled={busy} onClick={() => set("picked_up")} className="flex-1">Picked up</Btn>}
+        {o.status === "ready" && <Btn kind="dark" disabled={busy} onClick={() => set("picked_up")} className="flex-1">{o.delivery ? "Driver took it" : "Picked up"}</Btn>}
         {(o.status === "picked_up" || (owner && o.status === "cancelled")) && <Btn kind="light" disabled={busy} onClick={() => set(o.status === "cancelled" ? "new" : "ready")}>Undo</Btn>}
         <Btn kind="light" aria-expanded={ticket} onClick={() => setTicket((t) => !t)}><IconReceipt size={18} stroke={1.6} /> Ticket</Btn>
       </div>

@@ -34,6 +34,7 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
       <StaffAccess state={state} run={run} busy={busy} />
       <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
       {state.nightly && <Nightly n={state.nightly} run={run} busy={busy} />}
+      {state.doordash && <DeliverySwitch on={!!state.deliveryOn} run={run} busy={busy} />}
       {state.doordash && <DoorDashQuote token={token} onSignedOut={onSignedOut} />}
 
       <Card title="Recent changes" hint="Every change made in this app, newest first.">
@@ -142,6 +143,15 @@ function Payments({ token, live, onSignedOut }: { token: string; live: boolean; 
           )}
         </div>
       )}
+    </Card>
+  );
+}
+
+/** Delivery by DoorDash on the pickup page: on or off */
+function DeliverySwitch({ on, run, busy }: { on: boolean; run: Run; busy: boolean }) {
+  return (
+    <Card title="Delivery by DoorDash" hint="Customers can choose delivery on the pickup page. They pay DoorDash's price rounded up to the next dollar, and their tip goes to the driver. If DoorDash's price goes up before it's booked, the restaurant covers up to $2; more than that waits here for you.">
+      <Toggle on={on} disabled={busy} onChange={(v) => run({ action: "delivery", on: v })} label="Offer delivery on the pickup page" detail={on ? "On: customers can choose delivery." : "Off: pickup only."} />
     </Card>
   );
 }
