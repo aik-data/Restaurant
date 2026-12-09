@@ -30,54 +30,35 @@ the real site, so the sandbox stops at 20 emails a day.
 
 ## One-time setup in Cloudflare
 
-Done already: the database perfetto-kitchen-staging, and the `staging` branch.
+Done already:
 
-### 1. The sandbox order system (first: the website needs it to exist)
+- the database perfetto-kitchen-staging
+- the Workers perfetto-catering-staging and perfetto-site-staging, each
+  rebuilt and published by Cloudflare on every change to the `staging`
+  branch (Settings → Build: `npx wrangler deploy --env staging`; the website's
+  build command is `npm run build:staging`). The live Workers only build from `main`.
+- the sandbox kitchen app's PINs (KITCHEN_PIN and OWNER_PIN, different from the real ones)
 
-Workers & Pages → Create → Import a repository → aik-data/Restaurant, then:
-
-- Project name: `perfetto-catering-staging`
-- Production branch: `staging`
-- Root directory: `worker`
-- Build command: leave empty
-- Deploy command: `npx wrangler deploy --env staging`
-
-Under Settings → Build → Branch control, leave builds for other branches off.
-
-Once it has published, Settings → Variables and Secrets → add these secrets:
+Still to do, in perfetto-catering-staging → Settings → Variables and Secrets
+(add each as a Secret):
 
 | Name | Value |
 |---|---|
 | `RESEND_API_KEY` | the same Resend key as the real site |
 | `CATERING_TO_EMAIL` | your own email address, so test requests don't go to the restaurant's inbox |
-| `KITCHEN_PIN` | a staff PIN for the sandbox kitchen app, different from the real one |
-| `OWNER_PIN` | an owner PIN for the sandbox, different from the real one |
 | `CLOVER_MERCHANT_ID` | the same as the real site (for menu prices) |
 | `CLOVER_API_TOKEN` | best: a new token from Clover (Account & Setup → API Tokens) that can only read the inventory |
+| `DOORDASH_DEVELOPER_ID`, `DOORDASH_KEY_ID`, `DOORDASH_SIGNING_SECRET` | the DoorDash **sandbox** access key |
 
 Never add `CLOVER_ECOMM_KEY` or `CLOVER_WEBHOOK_SECRET` here: without them the
 sandbox can't take a card. Don't add `CATERING_FROM_EMAIL` either: it's
 already in wrangler.toml, with SANDBOX in the name.
 
-### 2. The sandbox website
+A password on the sandbox (recommended): Zero Trust → turn on Access (free
+for up to 50 people), then perfetto-site-staging → Settings → Domains & Routes
+→ the workers.dev row → Enable Cloudflare Access.
 
-Workers & Pages → Create → Import a repository → aik-data/Restaurant, then:
-
-- Project name: `perfetto-site-staging`
-- Production branch: `staging`
-- Root directory: `site`
-- Build command: `npm run build:staging`
-- Deploy command: `npx wrangler deploy --env staging`
-
-No secrets needed.
-
-### 3. A password on the sandbox (recommended)
-
-perfetto-site-staging → Settings → Domains & Routes → the workers.dev row →
-Enable Cloudflare Access. Only the email addresses you allow can open it
-(free for up to 50 people).
-
-### 4. Check it
+## Check it
 
 1. Open the sandbox website: SANDBOX in the corner.
 2. Kitchen app (/kitchen) → Menu tab → Refresh from Clover, so the dishes get prices.
