@@ -358,11 +358,12 @@ export async function websiteCloverIds(env, from, to) {
 /** What the Sales tab needs of each online order that counts (not cancelled, not a test order) */
 export async function onlineSalesRows(env, from, to) {
   const d = await db(env);
-  const { results } = await d.prepare("SELECT pickup_date, pickup_time, items, subtotal, discount, tax, tip, total FROM orders WHERE pickup_date >= ?1 AND pickup_date <= ?2 AND status != 'cancelled' AND test = 0").bind(from, to).all();
+  const { results } = await d.prepare("SELECT pickup_date, pickup_time, items, subtotal, discount, tax, tip, total, delivery FROM orders WHERE pickup_date >= ?1 AND pickup_date <= ?2 AND status != 'cancelled' AND test = 0").bind(from, to).all();
   return results.map((r) => {
-    let items = [];
+    let items = [], delivery = null;
     try { items = JSON.parse(r.items); } catch { /* keep empty */ }
-    return { ...r, items, discount: Number(r.discount) || 0 };
+    try { delivery = r.delivery ? JSON.parse(r.delivery) : null; } catch { /* keep none */ }
+    return { ...r, items, delivery, discount: Number(r.discount) || 0 };
   });
 }
 
@@ -560,6 +561,22 @@ export async function ordersOn(env, date) {
   const d = await db(env);
   if (!d) return [];
   const { results } = await d.prepare("SELECT * FROM orders WHERE pickup_date = ?1 ORDER BY pickup_time, id").bind(date).all();
+  return results.map(readOrderRow);
+}
+
+/** The order a DoorDash delivery is for (by our id for it, external_delivery_id), from the last few days */
+export async function orderByDelivery(env, deliveryId, since) {
+  const d = await db(env);
+  const r = await d.prepare("SELECT * FROM orders WHERE created_at >= ?2 AND delivery IS NOT NULL AND json_extract(delivery, '$.id') = ?1 ORDER BY id DESC LIMIT 1").bind(String(deliveryId), since).first();
+  return r ? readOrderRow(r) : null;
+}
+
+/** Booked deliveries since `since` that may still be on their way (deliveries.js keeps them up to date) */
+export async function openDeliveries(env, since) {
+  const d = await db(env);
+  const { results } = await d.prepare(
+    "SELECT * FROM orders WHERE created_at >= ?1 AND delivery IS NOT NULL AND status != 'cancelled' AND json_extract(delivery, '$.status') = 'booked' AND COALESCE(json_extract(delivery, '$.ddStatus'), '') NOT IN ('delivered', 'returned', 'cancelled') ORDER BY id"
+  ).bind(since).all();
   return results.map(readOrderRow);
 }
 

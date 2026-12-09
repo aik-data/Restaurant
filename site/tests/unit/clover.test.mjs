@@ -30,6 +30,15 @@ globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(String(url));
   const body = opts.body ? JSON.parse(opts.body) : null;
   if (u.host === "api.resend.com") { sent.push(body); return json({ id: "x" }); }
+  // A fake DoorDash (delivery orders): a quote is $9.75; accepting one books it
+  if (u.host === "doordash.test") {
+    calls.push({ method: opts.method || "GET", path: u.pathname, body, host: "doordash" });
+    if (u.pathname === "/drive/v2/quotes") return json({ external_delivery_id: body.external_delivery_id, fee: 975, delivery_status: "quote", dropoff_time_estimated: "2026-12-02T01:45:00Z" });
+    const m = u.pathname.match(/^\/drive\/v2\/quotes\/(.+)\/accept$/);
+    if (m) return json({ external_delivery_id: decodeURIComponent(m[1]), fee: 975, delivery_status: "created", tracking_url: "https://track.doordash.test/x", dropoff_time_estimated: "2026-12-02T01:45:00Z" });
+    if (u.pathname.endsWith("/cancel")) return json({ external_delivery_id: "x", delivery_status: "cancelled" });
+    return json({ message: "Not found" }, 404);
+  }
   calls.push({ method: opts.method || "GET", path: u.pathname, search: u.search, body, headers: opts.headers || {} });
   const auth = opts.headers?.Authorization;
   if (u.origin === API && u.pathname === "/invoicingcheckoutservice/v1/checkouts") {
@@ -633,4 +642,77 @@ test("the owners can check the Clover connection without charging anyone; staff 
 
   const [staff] = await call("GET", "/kitchen/clover", null, await login("246810"));
   assert.equal(staff, 403);
+});
+
+/* ---------- delivery by DoorDash, paid on Clover's page ---------- */
+
+const DOORDASH = {
+  DOORDASH_DEVELOPER_ID: "1a2b3c4d-1111-2222-3333-444455556666", DOORDASH_KEY_ID: "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff",
+  DOORDASH_SIGNING_SECRET: crypto.randomBytes(32).toString("base64url"), DOORDASH_API_BASE: "https://doordash.test",
+};
+const ADDRESS = "100 W Tehachapi Blvd, Tehachapi, CA 93561";
+/** Delivery on, and a delivery order's fields with a fresh DoorDash price */
+async function deliveryOrder(extra = {}) {
+  Object.assign(env, DOORDASH);
+  await act(await login(), { action: "delivery", on: true });
+  const o = order(extra);
+  const [qc, q] = await call("POST", "/pickup/delivery", { address: ADDRESS, items: o.items, tip: o.tip, pickupTime: o.pickupTime });
+  assert.equal(qc, 200, JSON.stringify(q));
+  return { ...o, fulfillment: "delivery", address: ADDRESS, instructions: "", deliveryQuote: q.quote };
+}
+const accepted = () => calls.filter((c) => c.host === "doordash" && c.path.endsWith("/accept")).length;
+
+test("live delivery: Clover's page lists the delivery on its own, untaxed, with the Dasher's tip; DoorDash is booked only once it's paid", async () => {
+  const [code, body] = await call("POST", "/pickup", await deliveryOrder());
+  assert.equal(code, 200, JSON.stringify(body));
+  assert.equal(body.total, 93.33, "$83.33 and $10 for delivery");
+  const lines = clover.checkouts[0].body.shoppingCart.lineItems;
+  assert.deepEqual(lines.slice(-2).map((l) => [l.name, l.price, l.unitQty, l.taxRates]), [["Delivery (DoorDash)", 1000, 1, undefined], ["Dasher tip", 1188, 1, undefined]]);
+  assert.equal(accepted(), 0, "not booked before it's paid");
+
+  const [wc, wt] = await pay("sess-1");
+  assert.equal(wc, 200, wt);
+  assert.equal(accepted(), 1, "booked once Clover says it's paid");
+  const [, st] = await call("GET", "/kitchen/state", null, await login());
+  const o = st.orders[0];
+  assert.equal(o.payment_id, "PAY1");
+  assert.equal(o.paid, 93.33);
+  assert.equal(o.delivery.status, "booked");
+  assert.equal(o.delivery.trackingUrl, "https://track.doordash.test/x");
+  // A repeat of the notice books nothing twice
+  await pay("sess-1");
+  assert.equal(accepted(), 1);
+
+  // Cancelled: the delivery first, then the whole amount back to the card
+  const [cc, res] = await act(await login(), { action: "order.status", id: o.id, status: "cancelled" });
+  assert.equal(cc, 200, JSON.stringify(res));
+  assert.match(res.done, /^Marked P-\d+ cancelled, cancelled the DoorDash delivery and refunded \$93\.33 to the customer's card$/);
+});
+
+test("live delivery: a payment Clover's notice missed is still found (the delivery and Dasher tip lines count as the website's) and booked", async () => {
+  await call("POST", "/pickup", await deliveryOrder());
+  payQuietly("sess-1", "PAY1", { orderId: "CO1" });
+  later(90);
+  await everyMinute();
+  const [, st] = await call("GET", "/kitchen/state", null, await login());
+  assert.deepEqual(st.orders.map((o) => [o.payment_id, o.delivery?.status]), [["PAY1", "booked"]]);
+  assert.equal(accepted(), 1);
+});
+
+test("live delivery with a free-delivery code: no delivery line on Clover's page, and DoorDash is still booked (the restaurant pays it)", async () => {
+  const o = await deliveryOrder();
+  const [gc, g] = await act(await login(), { action: "code.gift", email: "maria@example.com", offer: { type: "delivery", value: 0, min: 50, validDays: 30 } });
+  assert.equal(gc, 200, JSON.stringify(g));
+  const code = /PF-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(g.done)[0];
+  const [pc, body] = await call("POST", "/pickup", { ...o, promo: code });
+  assert.equal(pc, 200, JSON.stringify(body));
+  assert.equal(body.total, 83.33, "the same as a pickup order");
+  const names = clover.checkouts[0].body.shoppingCart.lineItems.map((l) => l.name);
+  assert.ok(!names.some((n) => /Delivery/.test(n)), names.join(", "));
+  assert.equal(names.at(-1), "Dasher tip");
+  await pay("sess-1");
+  const [, st] = await call("GET", "/kitchen/state", null, await login());
+  assert.equal(st.orders[0].delivery.status, "booked");
+  assert.equal(st.orders[0].delivery.free, true);
+  assert.equal(st.orders[0].delivery.bookedFee, 975);
 });

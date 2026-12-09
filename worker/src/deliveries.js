@@ -20,14 +20,24 @@
  *   { address, instructions, quoteId, quotedAt, fee (DoorDash's quote, cents), charge (the
  *     customer's, dollars), dropoffAt, status: "quoted" | "booked" | "needs_ok" | "failed",
  *     id (the booked delivery), bookedFee (cents), extra (cents over the quote), trackingUrl,
- *     ddStatus, dasher, pending: { id, fee, at } (a new price waiting for the owners), error, tries }
+ *     ddStatus, dasher, pending: { id, fee, at } (a new price waiting for the owners), error, tries,
+ *     pickupAt (the Dasher at the restaurant, DoorDash's estimate), checkedAt, cancelError }
+ *   status "cancelled": the order was cancelled (and the delivery with it, if it was booked).
+ *
+ * After it's booked, DoorDash tells the website how the delivery is going (POST /doordash/webhook,
+ * set in the Developer Portal: the kitchen app's Settings shows the address and the key to
+ * paste there), and the website asks DoorDash itself every couple of minutes while the
+ * kitchen app is open, or on the every-minute schedule (refreshDeliveries), in case a notice
+ * doesn't come. Once the Dasher has the food the order is marked picked up. If DoorDash
+ * cancels it, it waits in the kitchen app for the owners again ("Book with DoorDash").
+ * Cancelling the order in the kitchen app cancels the delivery first (cancelOrderDelivery).
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { deliveryCharge, pickupSlots, pickupTotals, tehachapiNow, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
-import { doordashReady, quoteDelivery, acceptQuote, usPhone } from "./doordash.js";
+import { doordashReady, quoteDelivery, acceptQuote, getDelivery, cancelDelivery, usPhone, webhookKey } from "./doordash.js";
 import { addressSuggestions } from "./address.js";
-import { getSettings, hasDatabase, recentSends, recordSend, saveQuote, getQuote, setOrderFields, dropOldQuotes } from "./store.js";
+import { getSettings, hasDatabase, recentSends, recordSend, saveQuote, getQuote, setOrderFields, setOrderStatus, dropOldQuotes, orderByDelivery, openDeliveries } from "./store.js";
 import { notify } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, clientKey, money } from "./shared.js";
 
@@ -146,7 +156,7 @@ export async function handleDelivery(request, env, origin, path) {
  *   { delivery } the order's delivery (the price is the quote's),
  *   { status, error, quote? } to tell the customer (409 with quote: a new price to look at first).
  */
-export async function deliveryForOrder(env, body, { slot, subtotal, tip, name, phone }, now) {
+export async function deliveryForOrder(env, body, { slot, subtotal, tip, name, phone, free = false }, now) {
   if (!deliveryOn(env, await getSettings(env))) return { status: 400, error: "Delivery isn't available right now. Please choose pickup." };
   const { address, instructions } = readAddress(body);
   let q = await getQuote(env, body.deliveryQuote);
@@ -157,7 +167,7 @@ export async function deliveryForOrder(env, body, { slot, subtotal, tip, name, p
   if (old || q.pickup_time !== slot.time || Math.abs(q.order_value - subtotal) > 0.004) {
     const r = await makeQuote(env, { address, instructions, phone, name, slotTime: slot.time, orderValue: subtotal, tip: Math.round(tip * 100) }, now);
     if (r.error) return { status: 400, error: r.error, field: "address" };
-    if (r.quote.charge !== q.charge) {
+    if (r.quote.charge !== q.charge && !free) {
       return { status: 409, error: `The delivery price is now ${money(r.quote.charge)} (it was ${money(q.charge)}). Check your total, then place your order again.`, quote: quoteBody(r.quote) };
     }
     q = r.quote;
@@ -185,7 +195,8 @@ export async function bookDelivery(env, order, now = new Date(), { force = false
   let next = { ...d, tries: (d.tries || 0) + 1, error: null };
   const booked = (delivery, fee, extra) => ({
     ...next, status: "booked", id: delivery.id, bookedFee: fee, extra: Math.max(0, extra), bookedAt: now.toISOString(), bookedBy: who || null,
-    trackingUrl: delivery.trackingUrl, ddStatus: delivery.status || "created", dropoffAt: delivery.dropoffAt || d.dropoffAt, pending: null,
+    trackingUrl: delivery.trackingUrl, ddStatus: delivery.status || "created", dropoffAt: delivery.dropoffAt || d.dropoffAt, pickupAt: delivery.pickupAt || null,
+    dasher: null, pending: null, cancelError: null, cancelledAt: null, checkedAt: null,
   });
   const fresh = (iso) => now.getTime() - Date.parse(iso) < QUOTE_GOOD_MS;
 
@@ -237,3 +248,220 @@ export function deliveryWords(d) {
   return "DoorDash delivery waiting to be booked";
 }
 
+
+/* ---------- after it's booked: how it's going, and cancelling ---------- */
+
+/** DoorDash's delivery statuses in the order they happen: a notice that comes late never takes one back */
+const FORWARD = ["created", "confirmed", "enroute_to_pickup", "arrived_at_pickup", "picked_up", "enroute_to_dropoff", "arrived_at_dropoff", "delivered", "cancelled", "enroute_to_return", "arrived_at_return", "returned"];
+/** Nothing more happens after these */
+const FINISHED = new Set(["delivered", "returned"]);
+/** The Dasher has the food */
+const WITH_DASHER = new Set(["picked_up", "enroute_to_dropoff", "arrived_at_dropoff", "delivered"]);
+/** Still on its way (not finished, not cancelled): the website keeps asking DoorDash how it's going */
+export const stillGoing = (d) => d?.status === "booked" && !FINISHED.has(d.ddStatus) && d.ddStatus !== "cancelled";
+
+/** DoorDash's notices (event_name) as delivery statuses. Older and newer names both */
+const EVENTS = {
+  DELIVERY_CREATED: "created",
+  DASHER_CONFIRMED: "confirmed",
+  DASHER_ENROUTE_TO_PICKUP: "enroute_to_pickup",
+  DASHER_CONFIRMED_PICKUP_ARRIVAL: "arrived_at_pickup",
+  DASHER_CONFIRMED_STORE_ARRIVAL: "arrived_at_pickup",
+  DASHER_ARRIVED_AT_PICKUP: "arrived_at_pickup",
+  DASHER_PICKED_UP: "picked_up",
+  DASHER_ENROUTE_TO_DROPOFF: "enroute_to_dropoff",
+  DASHER_CONFIRMED_DROPOFF_ARRIVAL: "arrived_at_dropoff",
+  DASHER_CONFIRMED_CONSUMER_ARRIVAL: "arrived_at_dropoff",
+  DASHER_ARRIVED_AT_DROPOFF: "arrived_at_dropoff",
+  DASHER_DROPPED_OFF: "delivered",
+  DELIVERY_DELIVERED: "delivered",
+  DELIVERY_CANCELLED: "cancelled",
+  DELIVERY_RETURN_INITIALIZED: "enroute_to_return",
+  DASHER_ENROUTE_TO_RETURN: "enroute_to_return",
+  DASHER_CONFIRMED_RETURN_ARRIVAL: "arrived_at_return",
+  DELIVERY_RETURNED: "returned",
+  DASHER_RETURNED: "returned",
+};
+
+/** A notice from DoorDash, as a change to a delivery (readDelivery's fields and why it was cancelled) */
+export function readNotice(body) {
+  const event = String(body?.event_name || body?.event || "").toUpperCase();
+  const said = String(body?.delivery_status || "").toLowerCase();
+  return {
+    id: String(body?.external_delivery_id || ""),
+    event,
+    status: EVENTS[event] || (FORWARD.includes(said) ? said : ""),
+    dasher: body?.dasher_name || null,
+    dasherPhone: body?.dasher_dropoff_phone_number || body?.dasher_phone_number || null,
+    trackingUrl: body?.tracking_url || null,
+    pickupAt: body?.pickup_time_estimated || null,
+    dropoffAt: body?.dropoff_time_estimated || null,
+    reason: body?.cancellation_reason_message || body?.cancellation_reason || null,
+  };
+}
+
+/** "dasher_cancelled" -> "dasher cancelled" */
+const reasonWords = (r) => String(r || "").replace(/_/g, " ").trim().slice(0, 140);
+
+/**
+ * Saves what DoorDash said about an order's delivery (a notice, or the website asking).
+ * u: { status, dasher, dasherPhone, trackingUrl, pickupAt, dropoffAt, reason }. Once the
+ * Dasher has the food, the order is marked picked up; if DoorDash cancelled it, the owners
+ * are told and it waits for them in the kitchen app. Returns the delivery.
+ */
+export async function deliveryUpdate(env, order, u, now = new Date()) {
+  const d = order.delivery;
+  if (!d) return d;
+  const next = { ...d, checkedAt: now.toISOString() };
+  for (const k of ["dasher", "dasherPhone", "trackingUrl", "pickupAt", "dropoffAt"]) if (u[k]) next[k] = u[k];
+  const was = d.ddStatus || "created";
+  const moved = u.status && u.status !== was && !FINISHED.has(was) && FORWARD.indexOf(u.status) > FORWARD.indexOf(was);
+  let tell = null;
+  if (moved) {
+    next.ddStatus = u.status;
+    next.ddAt = now.toISOString();
+    if (u.status === "cancelled" && d.status === "booked") {
+      // DoorDash cancelled it (no Dasher came, say): the owners book it again or call the customer
+      next.status = "failed";
+      next.error = `DoorDash cancelled the delivery${u.reason ? ` (${reasonWords(u.reason)})` : ""}`;
+      if (order.status !== "cancelled") tell = { title: `${order.number}: DoorDash cancelled the delivery`, body: `Open the kitchen app to book it again, or call ${order.name}.` };
+    }
+    if (u.status === "enroute_to_return" && order.status !== "cancelled") {
+      tell = { title: `${order.number}: the Dasher is bringing the food back`, body: `DoorDash couldn't deliver it${u.reason ? ` (${reasonWords(u.reason)})` : ""}. Call ${order.name}.` };
+    }
+  }
+  await setOrderFields(env, order.id, { delivery: next });
+  order.delivery = next;
+  // The Dasher just took the food: picked up, as the "Driver took it" button would mark it (once: an
+  // owner's Undo stays undone)
+  if (moved && WITH_DASHER.has(next.ddStatus) && !WITH_DASHER.has(was) && (order.status === "new" || order.status === "ready")) {
+    await setOrderStatus(env, order.id, "picked_up");
+    order.status = "picked_up";
+  }
+  if (tell) await notify(env, { ...tell, tag: order.number + "-delivery" }).catch(() => {});
+  return next;
+}
+
+/** Orders from this far back can still have a delivery on its way */
+const OPEN_FOR_MS = 36 * 3600e3;
+/** The website asks DoorDash about a delivery at most this often (a notice from DoorDash counts) */
+const CHECK_EVERY_MS = 2 * 60e3;
+
+/**
+ * Asks DoorDash how deliveries that are on their way are going, in case a notice didn't come:
+ * those not heard about for a couple of minutes, at most `limit` at a time. While the kitchen
+ * app is open (kitchen.js), and on the every-minute schedule (index.js). Never fails.
+ */
+export async function refreshDeliveries(env, now = new Date(), { limit = 4 } = {}) {
+  if (!doordashReady(env) || !hasDatabase(env)) return 0;
+  let checked = 0;
+  try {
+    const due = (await openDeliveries(env, new Date(now.getTime() - OPEN_FOR_MS).toISOString()))
+      .filter((o) => stillGoing(o.delivery) && !(now.getTime() - Date.parse(o.delivery.checkedAt || o.delivery.bookedAt || 0) < CHECK_EVERY_MS))
+      .slice(0, limit);
+    for (const o of due) {
+      const r = await getDelivery(env, o.delivery.id, now);
+      if (r.ok) await deliveryUpdate(env, o, { ...r.delivery, reason: r.delivery.cancelReason }, now);
+      else await setOrderFields(env, o.id, { delivery: { ...o.delivery, checkedAt: now.toISOString() } }); // try again in a while
+      checked++;
+    }
+  } catch (err) {
+    console.error("Checking on DoorDash deliveries failed:", err.message);
+  }
+  return checked;
+}
+
+/** "Bearer abc", "Basic abc" or "abc" is the key; compared without giving away how much matched */
+async function keyMatches(header, key) {
+  const given = String(header || "").trim().replace(/^(bearer|basic)\s+/i, "");
+  if (!given || !key) return false;
+  // As typed, or the way standard Basic authentication sends it (base64 of "name:key")
+  const tries = [given];
+  try {
+    const decoded = atob(given);
+    tries.push(decoded, decoded.slice(decoded.indexOf(":") + 1));
+  } catch { /* not base64 */ }
+  const hash = async (t) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)));
+  const b = await hash(key);
+  let ok = false;
+  for (const t of tries) {
+    const a = await hash(t);
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+    if (diff === 0) ok = true;
+  }
+  return ok;
+}
+
+const plain = (status, text) => new Response(text, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+
+/**
+ * POST /doordash/webhook: DoorDash's notice of how a delivery is going (set in the DoorDash
+ * Developer Portal → Webhooks, with the key from the kitchen app's Settings in its
+ * Authorization box; DoorDash sends that text with each notice). A notice about a delivery
+ * the website doesn't know is thanked and forgotten, so DoorDash doesn't keep sending it.
+ */
+export async function handleDoorDashWebhook(request, env) {
+  if (request.method !== "POST") return plain(405, "Method not allowed");
+  if (!doordashReady(env) || !hasDatabase(env)) return plain(503, "Not set up");
+  if (!(await keyMatches(request.headers.get("Authorization"), await webhookKey(env)))) return plain(401, "Not allowed");
+  const raw = await request.text();
+  if (raw.length > 50000) return plain(413, "Too large");
+  let body;
+  try { body = JSON.parse(raw); } catch { return plain(400, "Not JSON"); }
+  const u = readNotice(body);
+  if (!u.id) return plain(200, "No delivery");
+  const now = nowFor(env);
+  const order = await orderByDelivery(env, u.id, new Date(now.getTime() - 7 * 24 * 3600e3).toISOString());
+  if (!order) return plain(200, "Not ours");
+  await deliveryUpdate(env, order, u, now);
+  return plain(200, "OK");
+}
+
+/**
+ * The order is being cancelled (kitchen.js): its delivery goes with it. A booked one is
+ * cancelled with DoorDash, unless it's already delivered or done; one that wasn't booked yet
+ * just won't be. Returns words for the change log ("" when there's nothing to say).
+ */
+export async function cancelOrderDelivery(env, order, now = new Date()) {
+  const d = order.delivery;
+  if (!d || d.status === "cancelled") return "";
+  if (d.status !== "booked") {
+    await setOrderFields(env, order.id, { delivery: { ...d, status: "cancelled", pending: null, cancelledAt: now.toISOString() } });
+    return "";
+  }
+  if (d.ddStatus === "delivered") return "";
+  if (FINISHED.has(d.ddStatus) || d.ddStatus === "cancelled") {
+    await setOrderFields(env, order.id, { delivery: { ...d, status: "cancelled", cancelledAt: now.toISOString() } });
+    return "";
+  }
+  const r = await cancelDelivery(env, d.id, now);
+  if (r.ok) {
+    await setOrderFields(env, order.id, { delivery: { ...d, status: "cancelled", ddStatus: "cancelled", cancelledAt: now.toISOString(), cancelError: null } });
+    return WITH_DASHER.has(d.ddStatus) || ["confirmed", "enroute_to_pickup", "arrived_at_pickup"].includes(d.ddStatus)
+      ? ", cancelled the DoorDash delivery (a Dasher was already on it, so DoorDash may still charge for it)"
+      : ", cancelled the DoorDash delivery";
+  }
+  console.error(`Cancelling ${order.number}'s delivery failed:`, r.error);
+  await setOrderFields(env, order.id, { delivery: { ...d, cancelError: String(r.error).slice(0, 300) } });
+  return `. DoorDash didn't cancel the delivery (${String(r.error).replace(/^DoorDash said: /, "").slice(0, 160)}): call DoorDash support so the Dasher doesn't bring it`;
+}
+
+/**
+ * What delivery cost and brought in over some orders (History and Sales; leave out the
+ * cancelled ones first): { orders, free (free with a code), charged (customers paid, dollars),
+ * cost (DoorDash's fees for the booked ones, dollars), covered (cost - charged: what the
+ * restaurant paid itself; less than 0 when rounding up brought in more than DoorDash cost) }
+ */
+export function deliveryTally(orders) {
+  let n = 0, free = 0, charged = 0, cost = 0;
+  for (const o of orders) {
+    const d = o.delivery;
+    if (!d) continue;
+    n++;
+    if (d.free) free++;
+    charged += Math.round((Number(d.charge) || 0) * 100);
+    if (d.status === "booked") cost += Math.round(Number(d.bookedFee) || 0);
+  }
+  return { orders: n, free, charged: charged / 100, cost: cost / 100, covered: (cost - charged) / 100 };
+}

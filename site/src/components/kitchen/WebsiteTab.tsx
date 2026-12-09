@@ -5,7 +5,7 @@
  * sandbox), a test DoorDash delivery quote.
  */
 import { useEffect, useState, type FormEvent } from "react";
-import { IconAlertTriangle, IconArrowRight, IconCircleCheck, IconCircleX, IconDeviceMobile, IconLoader2, IconLock, IconLogout } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowRight, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconLock, IconLogout } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { addressSuggestions, checkClover, doordashQuote, SignedOut, type CloverCheck, type DeliveryQuote, type State } from "./api";
 import type { Run } from "./KitchenApp";
@@ -34,7 +34,7 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
       <StaffAccess state={state} run={run} busy={busy} />
       <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
       {state.nightly && <Nightly n={state.nightly} run={run} busy={busy} />}
-      {state.doordash && <DeliverySwitch on={!!state.deliveryOn} run={run} busy={busy} />}
+      {state.doordash && <DeliverySwitch on={!!state.deliveryOn} hook={state.doordashWebhook || null} run={run} busy={busy} />}
       {state.doordash && <DoorDashQuote token={token} onSignedOut={onSignedOut} />}
 
       <Card title="Recent changes" hint="Every change made in this app, newest first.">
@@ -148,11 +148,39 @@ function Payments({ token, live, onSignedOut }: { token: string; live: boolean; 
 }
 
 /** Delivery by DoorDash on the pickup page: on or off */
-function DeliverySwitch({ on, run, busy }: { on: boolean; run: Run; busy: boolean }) {
+function DeliverySwitch({ on, hook, run, busy }: { on: boolean; hook: { url: string; key: string } | null; run: Run; busy: boolean }) {
   return (
     <Card title="Delivery by DoorDash" hint="Customers can choose delivery on the pickup page. They pay DoorDash's price rounded up to the next dollar, and their tip goes to the driver. If DoorDash's price goes up before it's booked, the restaurant covers up to $2; more than that waits here for you.">
       <Toggle on={on} disabled={busy} onChange={(v) => run({ action: "delivery", on: v })} label="Offer delivery on the pickup page" detail={on ? "On: customers can choose delivery." : "Off: pickup only."} />
+      {hook && (
+        <div className="mt-4 border-t border-ink/10 pt-3 text-[0.92rem]">
+          <p className="m-0 font-semibold text-ink">Live delivery updates</p>
+          <p className="mt-1 mb-2 text-ink-soft">
+            So orders show where the driver is: in the DoorDash Developer Portal → Webhooks, add a webhook with this address, choose Basic authentication, and paste the key in its Authorization box. Without it, the app still checks with DoorDash every couple of minutes.
+          </p>
+          <CopyRow label="Address" value={hook.url} />
+          <CopyRow label="Key" value={hook.key} />
+        </div>
+      )}
     </Card>
+  );
+}
+
+/** A value to paste somewhere else, with a Copy button */
+function CopyRow({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(value); setCopied(true); window.setTimeout(() => setCopied(false), 2500); }
+    catch { window.prompt(`Copy the ${label.toLowerCase()}:`, value); }
+  };
+  return (
+    <div className="mt-1.5 flex items-center gap-2">
+      <span className="w-16 shrink-0 text-ink-soft">{label}</span>
+      <code className="min-w-0 flex-1 truncate rounded-md bg-paper-2 px-2 py-1.5 font-mono text-[0.84rem] text-ink">{value}</code>
+      <Btn kind="light" onClick={copy} aria-label={`Copy the ${label.toLowerCase()}`}>
+        {copied ? <IconCheck size={17} aria-hidden="true" /> : <IconCopy size={17} stroke={1.6} aria-hidden="true" />} {copied ? "Copied" : "Copy"}
+      </Btn>
+    </div>
   );
 }
 

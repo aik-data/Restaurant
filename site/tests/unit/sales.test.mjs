@@ -216,6 +216,7 @@ test("the whole restaurant: in store and online together, next to the same day l
     store: { sales: 80, checks: 2, tax: 5.78, tips: 8, refunds: 5 },
     online: { sales: 66, orders: 1, tax: 5.45, tips: 11.88, discounts: 0 },
     catering: { sales: 0, payments: 0 },
+    delivery: { orders: 0, free: 0, charged: 0, cost: 0, covered: 0 },
   });
   assert.equal(r.before.sales, 40);
   assert.equal(r.before.checks, 1);

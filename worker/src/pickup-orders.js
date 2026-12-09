@@ -84,13 +84,16 @@ export function ticketLines(order, { prices = true } = {}) {
     out.push(pad("Subtotal", money(order.subtotal)));
     if (order.discount) out.push(pad(`Promo ${prettyCode(order.promo_code)}`.slice(0, WIDTH - 9), "-" + money(order.discount)));
     out.push(pad("Tax", money(order.tax)));
-    if (order.delivery) out.push(pad("Delivery", money(order.delivery.charge)), pad("Dasher tip", money(order.tip)));
+    if (order.delivery) out.push(pad(d.free ? `Delivery (promo ${prettyCode(order.promo_code)})`.slice(0, WIDTH - 9) : "Delivery", deliveryAmount(d)), pad("Dasher tip", money(order.tip)));
     else out.push(pad("Tip", money(order.tip)));
     out.push(pad("TOTAL", money(order.total)));
   }
   out.push(order.test ? "TEST ORDER: NOT CHARGED" : order.payment_id ? "PAID ONLINE" : "NOTHING TO PAY");
   return out;
 }
+
+/** What the customer paid for delivery: "$10.00", or "FREE" with a free-delivery code */
+const deliveryAmount = (d) => (d.free ? "FREE" : money(d.charge));
 
 function itemsTableHtml(order) {
   const row = (a, b, style = "") => `<tr><td style="padding:6px 0;border-top:1px solid #eee3d1;${style}">${a}</td><td style="padding:6px 0;border-top:1px solid #eee3d1;text-align:right;white-space:nowrap;${style}">${b}</td></tr>`;
@@ -99,7 +102,7 @@ function itemsTableHtml(order) {
     row("Subtotal", money(order.subtotal), "color:#6b5e57;") +
     (order.discount ? row(`Promo code ${escapeHtml(prettyCode(order.promo_code))}`, "-" + money(order.discount), "color:#6b5e57;") : "") +
     row("Tax", money(order.tax), "color:#6b5e57;") +
-    (order.delivery ? row("Delivery (DoorDash)", money(order.delivery.charge), "color:#6b5e57;") : "") +
+    (order.delivery ? row(order.delivery.free ? `Delivery (DoorDash), free with code ${escapeHtml(prettyCode(order.promo_code))}` : "Delivery (DoorDash)", deliveryAmount(order.delivery), "color:#6b5e57;") : "") +
     row(escapeHtml(order.tipLabel || (order.delivery ? "Dasher tip" : "Tip")), money(order.tip), "color:#6b5e57;") +
     row(`<strong>${order.payment_id ? "Total paid" : "Total"}</strong>`, `<strong>${money(order.total)}</strong>`, "border-top:2px solid #2b211c;") +
     `</table>`;
@@ -181,7 +184,7 @@ function customerDeliveryEmail(order) {
   const text = `Thanks, ${first}! Your Perfetto delivery order ${order.number} is in.\n${arrive ? `Arriving about ${arrive}` : "On its way soon"} to ${d.address}.${d.trackingUrl ? `\nTrack it: ${d.trackingUrl}` : ""}\n\n` +
     order.items.map((l) => `${l.qty} x ${l.name}${optionsText(l) ? ` (${optionsText(l)})` : ""}: ${money(l.amount)}`).join("\n") +
     (order.discount ? `\nPromo code ${prettyCode(order.promo_code)}: -${money(order.discount)}` : "") +
-    `\nDelivery: ${money(d.charge)}\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}` +
+    `\nDelivery: ${d.free ? `FREE (code ${prettyCode(order.promo_code)})` : money(d.charge)}\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}` +
     (order.allergy ? `\n\nFood allergy: ${order.allergy}. We've flagged your order for the kitchen. For a severe allergy, please call us too.` : "") +
     `\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
   return { subject, html, text };
@@ -214,7 +217,7 @@ function doneBody(order) {
     ticket: ticketLines(order), emailed: order.emailed !== false, confirmationSent: order.confirmation_sent !== false,
     allergy: order.allergy || "",
     delivery: order.delivery ? {
-      address: order.delivery.address, charge: order.delivery.charge, booked: order.delivery.status === "booked",
+      address: order.delivery.address, charge: order.delivery.charge, free: !!order.delivery.free, booked: order.delivery.status === "booked",
       dropoffLabel: order.delivery.dropoffAt ? clockText(order.delivery.dropoffAt) : "", trackingUrl: order.delivery.trackingUrl || null,
     } : null,
   };
@@ -363,19 +366,27 @@ export async function handlePickup(request, env, origin, ctx) {
     if (found.error) return respond(400, { error: found.error, promo: true }, origin);
     promo = found.promo;
   }
+  if (promo?.type === "delivery" && body.fulfillment !== "delivery") {
+    return respond(400, { error: "That code is for free delivery. Choose delivery to use it, or remove the code.", promo: true }, origin);
+  }
   let totals = pickupTotals(DATA, live, body.items, body.tip, promo);
   if (totals.problems.length) return respond(400, { error: totals.problems[0] }, origin);
   if (!totals.lines.length) return respond(400, { error: "Please add at least one dish." }, origin);
   // Delivery by DoorDash (deliveries.js): the price is the quote the page showed, asked again if it's old
   let delivery = null;
   if (body.fulfillment === "delivery") {
-    const r = await deliveryForOrder(env, body, { slot, subtotal: totals.subtotal, tip: totals.tip, name, phone }, now);
+    // A free-delivery code: a new DoorDash price needn't go back to the customer, it's free to them either way
+    const free = promo?.type === "delivery" && totals.subtotal >= promo.min;
+    const r = await deliveryForOrder(env, body, { slot, subtotal: totals.subtotal, tip: totals.tip, name, phone, free }, now);
     if (r.error) return respond(r.status, { error: r.error, field: r.field, ...(r.quote ? { deliveryChanged: true, quote: r.quote } : {}) }, origin);
     delivery = r.delivery;
     totals = pickupTotals(DATA, live, body.items, body.tip, promo, { fee: delivery.charge });
+    // Free with the code: the customer pays nothing for it, the restaurant pays DoorDash (Sales shows it)
+    if (totals.deliveryFree) delivery = { ...delivery, free: true, quoteCharge: delivery.charge, charge: 0 };
   }
   if (promo && totals.promoShort > 0) {
-    return respond(400, { error: `Your promo code is for orders of ${money(promo.min)} or more. Add ${money(totals.promoShort)} more, or remove the code.`, promo: true }, origin);
+    const what = promo.type === "delivery" ? "Free delivery is" : "Your promo code is";
+    return respond(400, { error: `${what} for orders of ${money(promo.min)} or more. Add ${money(totals.promoShort)} more, or remove the code.`, promo: true }, origin);
   }
   // A price changed (in Clover, or the owners' menu) since the page worked out the total: show the new one first
   if (typeof body.expectTotal === "number" && Math.round(body.expectTotal * 100) !== Math.round(totals.total * 100)) {

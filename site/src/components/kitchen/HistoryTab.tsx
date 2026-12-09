@@ -11,6 +11,7 @@ import { IconChevronDown, IconDownload, IconLoader2, IconSearch } from "@tabler/
 import { addDays, optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import DeliveryCosts from "./DeliveryCosts";
 import { fetchHistory, SignedOut, type History, type FullOrder as Order } from "./api";
 import SalesOverview from "./SalesOverview";
 import { Btn, Card, fieldClass, Label, shortDate } from "./ui";
@@ -128,6 +129,7 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
             <Stat label="Sales tax" value={cash(t.tax)} />
             <Stat label="Average order" value={t.orders ? cash(Math.round((t.total / t.orders) * 100) / 100) : "—"} />
           </section>
+          <DeliveryCosts t={data.delivery} />
           <p className="m-0 px-1 text-[0.86rem] text-ink-soft">
             {shortDate(data.from)}{data.from !== data.to ? ` to ${shortDate(data.to)}` : ""}{data.q ? `, matching "${data.q}"` : ""}.
             {t.cancelled > 0 && ` ${t.cancelled} cancelled order${t.cancelled === 1 ? " isn't" : "s aren't"} counted.`}

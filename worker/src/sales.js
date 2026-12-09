@@ -31,6 +31,7 @@ import { normName, slug, withMenu } from "../../site/src/lib/menu-live.js";
 import { addDays, toMinutes } from "../../site/src/lib/pickup.js";
 import { storeWindow, startOfDay } from "./clover.js";
 import { outOfStock } from "./live.js";
+import { deliveryTally } from "./deliveries.js";
 import { cloverDayStatus, cloverDays, cloverItems, getSettings, menuLinks, rereadCloverDays, onlineSalesRows, paidPayLinks, saveCloverDays, setSetting, websiteCloverIds } from "./store.js";
 import { TIME_ZONE, isDate } from "./shared.js";
 
@@ -367,7 +368,7 @@ function dishReport(now, before, names) {
   return { dishes: sold, unsold: [...unsold.values()].sort((a, b) => b.before - a.before || a.name.localeCompare(b.name)) };
 }
 
-const blankSum = () => ({ storeSales: 0, storeChecks: 0, storeTax: 0, storeTips: 0, refunds: 0, onlineSales: 0, onlineOrders: 0, onlineTax: 0, onlineTips: 0, discounts: 0, cateringSales: 0, cateringPayments: 0 });
+const blankSum = () => ({ storeSales: 0, storeChecks: 0, storeTax: 0, storeTips: 0, refunds: 0, onlineSales: 0, onlineOrders: 0, onlineTax: 0, onlineTips: 0, discounts: 0, deliveryCharged: 0, cateringSales: 0, cateringPayments: 0, delivery: null });
 
 function finish(t) {
   const sales = t.storeSales + t.onlineSales + t.cateringSales;
@@ -375,10 +376,12 @@ function finish(t) {
   const tax = t.storeTax + t.onlineTax, tips = t.storeTips + t.onlineTips;
   return {
     sales: dollars(sales), checks, average: checks ? dollars((t.storeSales + t.onlineSales) / checks) : 0,
-    tax: dollars(tax), tips: dollars(tips), refunds: dollars(t.refunds), taken: dollars(sales + tax + tips - t.refunds),
+    tax: dollars(tax), tips: dollars(tips), refunds: dollars(t.refunds), taken: dollars(sales + tax + tips + t.deliveryCharged - t.refunds),
     store: { sales: dollars(t.storeSales), checks: t.storeChecks, tax: dollars(t.storeTax), tips: dollars(t.storeTips), refunds: dollars(t.refunds) },
     online: { sales: dollars(t.onlineSales), orders: t.onlineOrders, tax: dollars(t.onlineTax), tips: dollars(t.onlineTips), discounts: dollars(t.discounts) },
     catering: { sales: dollars(t.cateringSales), payments: t.cateringPayments },
+    // DoorDash delivery on online orders: what customers paid for it (in taken) and what DoorDash cost
+    delivery: t.delivery || deliveryTally([]),
   };
 }
 
@@ -410,6 +413,7 @@ function summarize(dates, store, online, catering, detail) {
     if (!day) continue;
     const food = cents(o.subtotal) - cents(o.discount);
     t.onlineSales += food; t.onlineOrders++; t.onlineTax += cents(o.tax); t.onlineTips += cents(o.tip); t.discounts += cents(o.discount);
+    if (o.delivery) t.deliveryCharged += cents(o.delivery.charge || 0);
     day.online += food; day.checks++;
     if (!detail) continue;
     web.count++; web.amount += cents(o.total);
@@ -424,6 +428,7 @@ function summarize(dates, store, online, catering, detail) {
     day.catering += cents(l.paid);
     paidLinks.count++; paidLinks.amount += cents(l.paid);
   }
+  t.delivery = deliveryTally(online.filter((o) => byDay.has(o.pickup_date)));
   const out = { total: finish(t), partialDays: partial };
   if (!detail) return out;
   if (web.count) tenders.set(web.name, web);

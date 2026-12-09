@@ -476,6 +476,7 @@ const dollars = (c) => c / 100;
  */
 /** "$5 off" or "15% off" */
 export function promoLabel(promo) {
+  if (promo.type === "delivery") return "Free delivery";
   return promo.type === "percent" ? `${promo.value}% off` : `$${Number.isInteger(promo.value) ? promo.value : promo.value.toFixed(2)} off`;
 }
 
@@ -484,6 +485,7 @@ export const promoMax = (promo) => (promo?.type === "percent" && Number(promo.ma
 
 /** "$5 off a pickup order of $30 or more", "25% off a pickup order (up to $50 off)" */
 export function promoText(promo) {
+  if (promo.type === "delivery") return "Free delivery" + (promo.min > 0 ? ` on an order of $${promo.min} or more` : " on a delivery order");
   const max = promoMax(promo);
   return promoLabel(promo) + (promo.min > 0 ? ` a pickup order of $${promo.min} or more` : " a pickup order") +
     (max ? ` (up to $${Number.isInteger(max) ? max : max.toFixed(2)} off)` : "");
@@ -497,8 +499,10 @@ export const deliveryCharge = (feeCents) => Math.ceil(Math.max(0, Number(feeCent
 
 /**
  * The totals. promo (optional), from a personal promo code the server checked:
- * { type: "dollars" | "percent", value, min, max? }, min being the food total it needs
- * and max the most a percent-off code takes off (0 or none: no limit).
+ * { type: "dollars" | "percent" | "delivery", value, min, max? }, min being the food total it
+ * needs and max the most a percent-off code takes off (0 or none: no limit). A "delivery" code
+ * takes nothing off the food: it makes the delivery free (deliveryFree; the restaurant pays
+ * DoorDash), and on a pickup order it does nothing (promoNeedsDelivery).
  * The discount comes off the food before tax (a restaurant's own discount lowers
  * the taxable amount); a tip by percent is worked out on the food before the discount.
  * Below the minimum there's no discount and promoShort says how much more to add.
@@ -517,7 +521,7 @@ export function pickupTotals(data, live, items, tip, promo = null, delivery = nu
   const menu = new Map(pickupMenu(data, live).flatMap((s) => s.items).map((it) => [it.id, it]));
   const problems = [];
   const list = Array.isArray(items) ? items : [];
-  if (list.length > 100) return { lines: [], subtotal: 0, discount: 0, promoShort: 0, tax: 0, tip: 0, tipLabel: "No tip", deliveryFee: 0, total: 0, problems: ["That order is too big to place online. Please call us."] };
+  if (list.length > 100) return { lines: [], subtotal: 0, discount: 0, promoShort: 0, tax: 0, tip: 0, tipLabel: "No tip", deliveryFee: 0, deliveryFree: false, promoNeedsDelivery: false, total: 0, problems: ["That order is too big to place online. Please call us."] };
   // The same dish ordered the same way twice counts as one line; the per-dish limit counts every way of ordering it
   const wanted = new Map();
   const perDish = new Map();
@@ -576,9 +580,12 @@ export function pickupTotals(data, live, items, tip, promo = null, delivery = nu
     lines.push(line);
   }
   const sub = lines.reduce((n, l) => n + cents(l.amount), 0);
-  let off = 0, short = 0;
+  let off = 0, short = 0, free = false;
+  const forDelivery = promo?.type === "delivery";
   if (promo && sub > 0) {
-    if (sub < cents(promo.min || 0)) short = cents(promo.min) - sub;
+    if (forDelivery && !delivery) { /* a free-delivery code on a pickup order: nothing */ }
+    else if (sub < cents(promo.min || 0)) short = cents(promo.min) - sub;
+    else if (forDelivery) free = true;
     else if (promo.type === "percent") {
       const pct = Math.round((sub * Number(promo.value)) / 100);
       off = Math.min(sub, promoMax(promo) ? Math.min(pct, cents(promoMax(promo))) : pct);
@@ -595,6 +602,9 @@ export function pickupTotals(data, live, items, tip, promo = null, delivery = nu
     if (Number.isFinite(v) && v > 0) tipC = Math.min(cents(v), 50000);
     if (tipC > 0) tipLabel = tipWord;
   }
-  const feeC = delivery ? cents(Math.max(0, Number(delivery.fee) || 0)) : 0;
-  return { lines, subtotal: dollars(sub), discount: dollars(off), promoShort: dollars(short), tax: dollars(tax), tip: dollars(tipC), tipLabel, deliveryFee: dollars(feeC), total: dollars(sub - off + tax + tipC + feeC), problems };
+  const feeC = delivery && !free ? cents(Math.max(0, Number(delivery.fee) || 0)) : 0;
+  return {
+    lines, subtotal: dollars(sub), discount: dollars(off), promoShort: dollars(short), tax: dollars(tax), tip: dollars(tipC), tipLabel,
+    deliveryFee: dollars(feeC), deliveryFree: free, promoNeedsDelivery: forDelivery && !delivery, total: dollars(sub - off + tax + tipC + feeC), problems,
+  };
 }

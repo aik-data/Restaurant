@@ -11,6 +11,8 @@
  *          POST /__now {"now": ISO time} sets the Worker's clock (the browser
  *          tests set the page's clock to match). The kitchen app's staff PIN is 246810, the owner PIN 975310.
  *          POST /__mode {"mode": "live"} switches online ordering to live (Clover payments; /__reset goes back to test).
+ *          GET /__doordash lists what the Worker asked the fake DoorDash; POST /__doordash {"status": "picked_up",
+ *          "dasher": "Sam"} moves every booked delivery along (the Worker's next check with DoorDash sees it).
  *          POST /__catering {"prices": true} switches the Worker's catering prices on (for the :8790 copy;
  *          /__reset goes back to menu-data.js's setting).
  *          A fake Clover answers the Worker's Clover requests, and its payment page is
@@ -139,10 +141,38 @@ async function cloverPays(id) {
   return c.redirectUrls.success;
 }
 
+/*
+ * A fake DoorDash (delivery orders, once the owners turn delivery on): every quote is $9.75,
+ * accepting one books it, and POST /__doordash {"status", "dasher"} moves every booked delivery
+ * along (GET /__doordash lists what the Worker asked). And a fake address search (Photon).
+ */
+const doordash = { calls: [], deliveries: new Map() };
+function fakeDoorDash(u, opts) {
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  doordash.calls.push({ method: opts.method || "GET", path: u.pathname, body });
+  const reply = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+  const eta = (min) => new Date((env.TEST_NOW ? Date.parse(env.TEST_NOW) : Date.now()) + min * 60e3).toISOString();
+  if (u.pathname === "/drive/v2/quotes") return reply({ external_delivery_id: body.external_delivery_id, fee: 975, currency: "USD", delivery_status: "quote", pickup_time_estimated: eta(120), dropoff_time_estimated: eta(150) });
+  const accept = /^\/drive\/v2\/quotes\/(.+)\/accept$/.exec(u.pathname);
+  if (accept) {
+    const id = decodeURIComponent(accept[1]);
+    doordash.deliveries.set(id, { status: "created", dasher: "" });
+    return reply({ external_delivery_id: id, fee: 975, delivery_status: "created", tracking_url: `http://localhost:8787/__doordash/track/${id}`, dropoff_time_estimated: eta(150) });
+  }
+  const one = /^\/drive\/v2\/deliveries\/([^/]+)(\/cancel)?$/.exec(u.pathname);
+  const d = one && doordash.deliveries.get(decodeURIComponent(one[1]));
+  if (d && one[2]) { d.status = "cancelled"; return reply({ external_delivery_id: one[1], delivery_status: "cancelled" }); }
+  if (d) return reply({ external_delivery_id: one[1], delivery_status: d.status, dasher_name: d.dasher || undefined, pickup_time_estimated: eta(90), dropoff_time_estimated: eta(120) });
+  return reply({ message: "Not found" }, 404);
+}
+const photon = () => new Response(JSON.stringify({ features: [{ properties: { countrycode: "US", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } }] }), { headers: { "Content-Type": "application/json" } });
+
 // The Worker sends email (Resend) and notifications (push services) with fetch(); keep them instead
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(String(url));
   if (u.host === "clover.test" || u.host === "scl.clover.test") return fakeClover(u, opts);
+  if (u.host === "doordash.test") return fakeDoorDash(u, opts);
+  if (u.host === "photon.test") return photon();
   if (!String(url).startsWith("https://api.resend.com")) {
     pushes.push({ url: String(url), bytes: opts.body?.length || 0 });
     return new Response("", { status: 201 });
@@ -177,6 +207,12 @@ const env = {
   CLOVER_WEBHOOK_SECRET: CLOVER_SECRET,
   CLOVER_API_BASE: "https://clover.test",
   CLOVER_ECOMM_BASE: "https://scl.clover.test",
+  // DoorDash (delivery is offered once the owners turn it on in Settings): the fake DoorDash above
+  DOORDASH_DEVELOPER_ID: "1a2b3c4d-1111-2222-3333-444455556666",
+  DOORDASH_KEY_ID: "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff",
+  DOORDASH_SIGNING_SECRET: "c2FuZGJveC1zaWduaW5nLXNlY3JldC1mb3ItdGVzdHMtb25seQ",
+  DOORDASH_API_BASE: "https://doordash.test",
+  PHOTON_BASE: "https://photon.test",
 };
 
 http
@@ -191,9 +227,21 @@ http
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify(pushes));
     }
+    if (req.url === "/__doordash") {
+      if (req.method === "POST") {
+        const { status: st, dasher = "" } = JSON.parse(body || "{}");
+        for (const d of doordash.deliveries.values()) Object.assign(d, { status: st, dasher });
+        res.writeHead(204);
+        return res.end();
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify(doordash.calls));
+    }
     if (req.url === "/__reset") {
       sent.length = 0;
       pushes.length = 0;
+      doordash.calls.length = 0;
+      doordash.deliveries.clear();
       env.DB = fakeD1();
       delete env.TEST_NOW;
       env.PICKUP_MODE = "test";
@@ -251,14 +299,19 @@ http
       res.writeHead(204);
       return res.end();
     }
+    // The Worker's work after answering (ctx.waitUntil: the kitchen app's check with DoorDash, say) is
+    // finished before the answer goes back, so a test sees it right away
+    const waiting = [];
     const r = await worker.fetch(
       new Request("http://localhost:8787" + req.url, {
         method: req.method,
         headers: req.headers,
         body: ["GET", "HEAD", "OPTIONS"].includes(req.method) ? undefined : body,
       }),
-      env
+      env,
+      { waitUntil: (p) => waiting.push(p) }
     );
+    await Promise.all(waiting);
     res.writeHead(r.status, Object.fromEntries(r.headers));
     res.end(Buffer.from(await r.arrayBuffer())); // as bytes, as sent
   })

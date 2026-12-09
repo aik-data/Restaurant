@@ -56,9 +56,9 @@ import { MAX_LINK, emailPayLink, linkForOwners, linkWords, makePayLink } from ".
 import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shared.js";
 import { refundPayment, checkClover, recentOrders, cloverReady } from "./clover.js";
-import { doordashReady, deliveryQuote, usPhone } from "./doordash.js";
+import { doordashReady, deliveryQuote, usPhone, webhookKey } from "./doordash.js";
 import { addressSuggestions } from "./address.js";
-import { bookDelivery } from "./deliveries.js";
+import { bookDelivery, cancelOrderDelivery, deliveryTally, refreshDeliveries } from "./deliveries.js";
 import { ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { addOnList, menuScreen, menuChange } from "./menu.js";
@@ -129,6 +129,9 @@ async function checkPass(env, request) {
 
 /* ---------- what the app shows ---------- */
 
+/** The website's address (links the owners paste elsewhere) */
+const siteBase = (env) => String(env.SITE_URL || "https://perfettotehachapi.com").replace(/\/+$/, "");
+
 /** An order as kitchen staff see it: what to cook and who it's for, no money and no email address */
 function forKitchen(o) {
   const { subtotal, tax, tip, total, email, discount, promo_code, payment_id, paid, clover_order_id, refund_id, refund_error, pay_note, ...rest } = o;
@@ -139,7 +142,8 @@ function forKitchen(o) {
     // A delivery: where it goes and how DoorDash is doing, without the money
     delivery: o.delivery ? {
       address: o.delivery.address, instructions: o.delivery.instructions, status: o.delivery.status, ddStatus: o.delivery.ddStatus || "",
-      dropoffAt: o.delivery.dropoffAt || null, trackingUrl: o.delivery.trackingUrl || null, dasher: o.delivery.dasher || null,
+      dropoffAt: o.delivery.dropoffAt || null, pickupAt: o.delivery.pickupAt || null, trackingUrl: o.delivery.trackingUrl || null, dasher: o.delivery.dasher || null,
+      error: o.delivery.error || null, cancelError: o.delivery.cancelError || null,
     } : null,
   };
 }
@@ -233,6 +237,8 @@ async function state(env, { who, role }) {
     doordash: doordashReady(env),
     // Delivery by DoorDash is on for online orders (the owners' switch in Settings; deliveries.js)
     deliveryOn: doordashReady(env) && settings.delivery?.on === true,
+    // Where DoorDash sends how deliveries are going, and the key it sends (Settings: to paste in DoorDash's Developer Portal)
+    doordashWebhook: doordashReady(env) ? { url: siteBase(env) + "/api/doordash/webhook", key: await webhookKey(env) } : null,
     // The nightly sales email (nightly.js): on unless turned off, and whether email is set up
     nightly: { on: settings.nightlyEmail !== false, ready: !!(env.RESEND_API_KEY && env.CATERING_TO_EMAIL && env.CATERING_FROM_EMAIL), sent: settings.nightlySent?.at ? settings.nightlySent.date : null },
     // Forgotten clock-outs to fix (the Employees tab's badge; timesheet.js)
@@ -549,18 +555,20 @@ async function apply(env, { who, role }, a, today) {
       if (role !== "owner" && order.status === "cancelled") throw new NotAllowed("Only the owners can bring back a cancelled order.");
       if (!["new", "ready", "picked_up", "cancelled"].includes(a.status)) refuse("Unknown order status.");
       if (order.refund_id && a.status !== "cancelled") refuse(`${order.number} was refunded, so it can't be brought back. If the customer still wants it, take the order by phone.`);
-      // Cancelling an order paid online refunds the card through Clover
+      // Cancelling a delivery order cancels the DoorDash delivery first (deliveries.js)
       let refunded = "";
+      if (a.status === "cancelled" && order.status !== "cancelled" && order.delivery) refunded += await cancelOrderDelivery(env, order, nowFor(env));
+      // Cancelling an order paid online refunds the card through Clover
       if (a.status === "cancelled" && order.status !== "cancelled" && order.payment_id && !order.refund_id) {
         const r = await refundPayment(env, { paymentId: order.payment_id, cloverOrderId: order.clover_order_id, key: `refund-${order.payment_id}` });
         const amount = money(order.paid ?? order.total);
         if (r.ok) {
           await setOrderFields(env, order.id, { refund_id: r.id || "refunded", refund_error: null });
-          refunded = ` and refunded ${amount} to the customer's card`;
+          refunded += ` and refunded ${amount} to the customer's card`;
         } else {
           console.error(`Refund of ${order.number} failed:`, r.error);
           await setOrderFields(env, order.id, { refund_error: r.error.slice(0, 300) });
-          refunded = `. The ${amount} refund didn't go through, so refund it on the Clover device (Transactions)`;
+          refunded += `. The ${amount} refund didn't go through, so refund it on the Clover device (Transactions)`;
         }
       }
       await setOrderStatus(env, order.id, a.status);
@@ -705,6 +713,8 @@ async function history(env, url, today) {
     more,
     days: [...byDay.values()].map(asDollars),
     totals: { ...asDollars(all), cancelled, test },
+    // DoorDash delivery: what customers paid for it and what DoorDash cost (deliveries.js)
+    delivery: deliveryTally(list.filter((o) => o.status !== "cancelled")),
     dishes: [...dishes.values()].sort((a, b) => b.qty - a.qty || b.amount - a.amount).slice(0, 10).map((d) => ({ ...d, amount: d.amount / 100 })),
   };
 }
@@ -741,7 +751,16 @@ export async function handleKitchen(request, env, origin, path, ctx) {
   if (!user) return respond(401, { error: "Please sign in again." }, origin);
   const who = user.who;
 
-  if (path === "/kitchen/state" && request.method === "GET") return respond(200, await state(env, user), origin);
+  if (path === "/kitchen/state" && request.method === "GET") {
+    // While the app is open: ask DoorDash about deliveries on their way, in case a notice didn't come. The
+    // app waits a moment for the answer, so it shows now; a slow one finishes after and shows on the next refresh
+    const checking = refreshDeliveries(env, nowFor(env));
+    if (ctx?.waitUntil) ctx.waitUntil(checking);
+    let timer;
+    await Promise.race([checking, new Promise((r) => { timer = setTimeout(r, 1500); })]);
+    clearTimeout(timer);
+    return respond(200, await state(env, user), origin);
+  }
 
   if (path === "/kitchen/clover" && request.method === "GET") {
     if (user.role !== "owner") return respond(403, { error: "Only the owners can see the Clover settings." }, origin);

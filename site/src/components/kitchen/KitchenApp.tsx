@@ -361,7 +361,7 @@ export default function KitchenApp() {
         ) : view === "hours" ? (
           <HoursTab state={state} run={run} busy={busy} />
         ) : view === "promos" ? (
-          <PromosTab token={token} today={state.today} openDays={state.schedule.days} run={run} busy={busy} onSignedOut={signedOutOwner} />
+          <PromosTab token={token} today={state.today} openDays={state.schedule.days} run={run} busy={busy} onSignedOut={signedOutOwner} deliveryOn={!!state.deliveryOn} />
         ) : (
           <WebsiteTab state={state} run={run} busy={busy} who={active.name} unlocked={!!unlock} onSignOut={() => (unlock ? lock() : signOut())} token={token} onSignedOut={signedOutOwner} />
         )}

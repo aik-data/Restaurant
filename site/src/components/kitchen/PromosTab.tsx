@@ -6,7 +6,7 @@
  * from the backend's /kitchen/promos, /kitchen/customers and /kitchen/customer
  * (worker/src/promos.js), and changes go through the app's usual actions.
  */
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { IconBan, IconCalendarX, IconChevronDown, IconCircleCheck, IconClock, IconDownload, IconLoader2, IconMail, IconSearch, IconSend, IconTicket } from "@tabler/icons-react";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -29,11 +29,17 @@ const DAY_PLURAL = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays",
 const DRAFT_KEY = "perfetto-promo-draft";
 
 const dollars = (n: number) => (Number.isInteger(n) ? `$${n}` : cash(n));
-const offerLabel = (o: { type: string; value: number }) => (o.type === "percent" ? `${o.value}% off` : `${dollars(o.value)} off`);
+const offerLabel = (o: { type: string; value: number }) => (o.type === "delivery" ? "Free delivery" : o.type === "percent" ? `${o.value}% off` : `${dollars(o.value)} off`);
+/** Delivery by DoorDash is on (Settings), so a code can be for free delivery */
+const DeliveryOn = createContext(false);
+/** A free-delivery code's order minimum to start from */
+const FREE_DELIVERY_MIN = "50";
 const listOf = (names: string[]) => (names.length < 3 ? names.join(" and ") : names.slice(0, -1).join(", ") + " and " + names.at(-1));
 /** "$5 off a pickup order of $25 or more, good for 14 days, on Tuesdays and Wednesdays"; "25% off a pickup order, up to $50 off, ..." */
 function offerText(o: Offer) {
-  const parts = [offerLabel(o) + (o.min > 0 ? ` a pickup order of ${dollars(o.min)} or more` : " a pickup order")];
+  const parts = [o.type === "delivery"
+    ? "Free delivery" + (o.min > 0 ? ` on an order of ${dollars(o.min)} or more` : " on a delivery order")
+    : offerLabel(o) + (o.min > 0 ? ` a pickup order of ${dollars(o.min)} or more` : " a pickup order")];
   if (o.type === "percent" && o.max) parts.push(`up to ${dollars(o.max)} off`);
   if (o.until) parts.push(`good through ${shortDate(o.until)}`);
   else if (o.validDays) parts.push(`good for ${o.validDays} days after it's sent`);
@@ -44,8 +50,8 @@ function offerText(o: Offer) {
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const dayOf = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric" }) : "");
 
-export default function PromosTab({ token, today, openDays, run, busy, onSignedOut }: {
-  token: string; today: string; openDays: number[]; run: Run; busy: boolean; onSignedOut: (why: string) => void;
+export default function PromosTab({ token, today, openDays, run, busy, onSignedOut, deliveryOn = false }: {
+  token: string; today: string; openDays: number[]; run: Run; busy: boolean; onSignedOut: (why: string) => void; deliveryOn?: boolean;
 }) {
   const [view, setView] = useState<View>(() => {
     const v = new URLSearchParams(location.hash.split("?")[1] || "").get("view") as View | null;
@@ -95,6 +101,7 @@ export default function PromosTab({ token, today, openDays, run, busy, onSignedO
   }, [run, reload]);
 
   return (
+    <DeliveryOn.Provider value={deliveryOn}>
     <div className="grid gap-4">
       <div className="mt-2 flex items-end justify-between gap-3 px-1">
         <h2 className="m-0 font-display text-[1.8rem] text-ink">Promotions</h2>
@@ -114,13 +121,14 @@ export default function PromosTab({ token, today, openDays, run, busy, onSignedO
         <CodesView data={data} today={today} q={codeQ} setQ={setCodeQ} status={codeStatus} setStatus={setCodeStatus} from={codeFrom} setFrom={setCodeFrom} run={change} busy={busy} />
       )}
     </div>
+    </DeliveryOn.Provider>
   );
 }
 
 /* ---------- a discount: $ or % off, minimum, how long, which days ---------- */
 
 /** max: the most a percent-off code takes off, in dollars ("" for no limit; drafts saved before it have none) */
-type OfferDraft = { type: "none" | "dollars" | "percent"; value: string; min: string; max?: string; validDays: string; days: number[] };
+type OfferDraft = { type: "none" | "dollars" | "percent" | "delivery"; value: string; min: string; max?: string; validDays: string; days: number[] };
 
 /** "On a $300 order: $50 off instead of $75." for 25% off, at most $50 */
 function maxExample(pct: number, max: number) {
@@ -130,22 +138,38 @@ function maxExample(pct: number, max: number) {
 }
 
 function OfferFields({ id, o, set, openDays, allowNone = true }: { id: string; o: OfferDraft; set: (o: OfferDraft) => void; openDays: number[]; allowNone?: boolean }) {
-  const kinds = [...(allowNone ? [{ value: "none" as const, label: "No code" }] : []), { value: "dollars" as const, label: "$ off" }, { value: "percent" as const, label: "% off" }];
+  const deliveryOn = useContext(DeliveryOn);
+  const kinds = [
+    ...(allowNone ? [{ value: "none" as const, label: "No code" }] : []), { value: "dollars" as const, label: "$ off" }, { value: "percent" as const, label: "% off" },
+    ...(deliveryOn || o.type === "delivery" ? [{ value: "delivery" as const, label: "Free delivery" }] : []),
+  ];
+  const free = o.type === "delivery";
   return (
     <div className="grid gap-4">
       <div>
         <p className="m-0 mb-1.5 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">{allowNone ? "Personal code" : "Discount"}</p>
-        <Choice label={allowNone ? "Personal code" : "Discount"} options={kinds} value={o.type} onChange={(type) => set({ ...o, type, value: type === "percent" ? "10" : type === "dollars" ? "5" : o.value })} />
+        <Choice label={allowNone ? "Personal code" : "Discount"} options={kinds} value={o.type} onChange={(type) => set({
+          ...o, type, value: type === "percent" ? "10" : type === "dollars" ? "5" : type === "delivery" ? "0" : o.value,
+          // Free delivery starts from orders of $50 or more (the owners change it here, code by code)
+          min: type === "delivery" && o.type !== "delivery" ? FREE_DELIVERY_MIN : o.type === "delivery" && type !== "delivery" ? "30" : o.min,
+        })} />
       </div>
+      {free && (
+        <p className="m-0 -mt-1 text-[0.86rem] text-ink-soft">
+          The delivery is free on a delivery order of at least the minimum: the customer pays nothing for it and the restaurant pays DoorDash. Nothing comes off the food. Sales shows what delivery cost.
+        </p>
+      )}
       {o.type !== "none" && (
         <>
-          <div className="grid grid-cols-3 gap-3 max-[520px]:grid-cols-1">
+          <div className={cn("grid gap-3 max-[520px]:grid-cols-1", free ? "grid-cols-2" : "grid-cols-3")}>
+            {!free && (
+              <div>
+                <Label htmlFor={`${id}-value`}>{o.type === "percent" ? "Percent off" : "Dollars off"}</Label>
+                <input id={`${id}-value`} className={fieldClass} inputMode="decimal" value={o.value} onChange={(e) => set({ ...o, value: e.target.value.replace(/[^\d.]/g, "") })} />
+              </div>
+            )}
             <div>
-              <Label htmlFor={`${id}-value`}>{o.type === "percent" ? "Percent off" : "Dollars off"}</Label>
-              <input id={`${id}-value`} className={fieldClass} inputMode="decimal" value={o.value} onChange={(e) => set({ ...o, value: e.target.value.replace(/[^\d.]/g, "") })} />
-            </div>
-            <div>
-              <Label htmlFor={`${id}-min`}>Order minimum ($)</Label>
+              <Label htmlFor={`${id}-min`}>{free ? "Free on orders of ($)" : "Order minimum ($)"}</Label>
               <input id={`${id}-min`} className={fieldClass} inputMode="decimal" value={o.min} onChange={(e) => set({ ...o, min: e.target.value.replace(/[^\d.]/g, "") })} placeholder="0" />
             </div>
             <div>
@@ -187,7 +211,7 @@ function OfferFields({ id, o, set, openDays, allowNone = true }: { id: string; o
 
 const toOffer = (o: OfferDraft, openDays: number[]): Offer | null =>
   o.type === "none" ? null : {
-    type: o.type, value: Number(o.value) || 0, min: Number(o.min) || 0, ...(o.type === "percent" && Number(o.max) > 0 ? { max: Number(o.max) } : {}),
+    type: o.type, value: o.type === "delivery" ? 0 : Number(o.value) || 0, min: Number(o.min) || 0, ...(o.type === "percent" && Number(o.max) > 0 ? { max: Number(o.max) } : {}),
     validDays: Number(o.validDays) || 14, days: o.days.length === openDays.length ? [] : o.days,
   };
 
@@ -219,7 +243,7 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
   function check() {
     if (!d.subject.trim()) return "Write a subject line.";
     if (!d.message.trim()) return "Write a message.";
-    if (offer && !(offer.value > 0)) return "Enter the discount.";
+    if (offer && offer.type !== "delivery" && !(offer.value > 0)) return "Enter the discount.";
     return "";
   }
   const payload = () => ({ subject: d.subject, message: d.message, offer, audience: d.audience, when: d.when });
@@ -775,7 +799,7 @@ function GiftForm({ c, openDays, run, busy }: { c?: Customer; openDays: number[]
   }
   async function make(e: FormEvent) {
     e.preventDefault();
-    if (!offer || !(offer.value > 0)) return;
+    if (!offer || (offer.type !== "delivery" && !(offer.value > 0))) return;
     if (!c && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) { setProblem("Type their email address: the code only works with it."); return; }
     setProblem("");
     const who = c ? { contactId: c.id } : { email: address, name: name.trim() };

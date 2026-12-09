@@ -1,8 +1,8 @@
 /*
  * DoorDash Drive: delivery by a DoorDash driver (Dasher), paid by the restaurant
- * per delivery. For now only a delivery QUOTE, from the owners' Settings tab
- * ("Test a DoorDash delivery"): can DoorDash deliver to this address, for how
- * much, and when. A quote books nothing and costs nothing.
+ * per delivery: quotes (the owners' "Test a DoorDash delivery" in Settings, and
+ * the pickup page's delivery price), booking, checking on and cancelling a
+ * delivery. Online orders' deliveries are in deliveries.js.
  *
  * Keys (Cloudflare → the Worker → Settings → Variables and Secrets), from the
  * DoorDash Developer Portal → Credentials:
@@ -126,6 +126,7 @@ function readDelivery(data, fallbackId) {
     dasher: data.dasher_name || null,
     dasherPhone: data.dasher_dropoff_phone_number || data.dasher_phone_number || null,
     supportRef: data.support_reference || null,
+    cancelReason: data.cancellation_reason_message || data.cancellation_reason || null,
   };
 }
 
@@ -159,6 +160,20 @@ export async function acceptQuote(env, id, { tip = 0, phone } = {}, now = new Da
   if (phone) body.dropoff_phone_number = phone;
   const r = await dd(env, "POST", `/drive/v2/quotes/${encodeURIComponent(id)}/accept`, body, now);
   return r.ok ? { ok: true, delivery: readDelivery(r.data, id) } : { ok: false, status: r.status, error: r.error };
+}
+
+/**
+ * The key DoorDash sends with its delivery notices (POST /doordash/webhook): pasted in the
+ * Developer Portal → Webhooks → Authorization, from the kitchen app's Settings. Made from
+ * the signing secret, so there's nothing more to save in Cloudflare (DOORDASH_WEBHOOK_SECRET,
+ * if it's saved, is used instead). A new signing secret makes a new key: paste it again.
+ */
+export async function webhookKey(env) {
+  if (env.DOORDASH_WEBHOOK_SECRET) return tidy(env.DOORDASH_WEBHOOK_SECRET);
+  if (!doordashReady(env)) return "";
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(tidy(env.DOORDASH_SIGNING_SECRET)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("perfetto doordash webhook")));
+  return "pfdd_" + b64url(sig).slice(0, 32);
 }
 
 /** Where a booked delivery is now */

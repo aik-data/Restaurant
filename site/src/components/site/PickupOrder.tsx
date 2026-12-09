@@ -44,10 +44,10 @@ type Done = {
   lines: Line[]; subtotal: number; discount?: number; promoCode?: string | null; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
   allergy?: string;
   /** A delivery order: where, its price, and DoorDash's tracking link once it's booked */
-  delivery?: { address: string; charge: number; booked: boolean; dropoffLabel: string; trackingUrl: string | null } | null;
+  delivery?: { address: string; charge: number; free?: boolean; booked: boolean; dropoffLabel: string; trackingUrl: string | null } | null;
 };
 /** A personal promo code the server checked (it belongs to the email address on the order) */
-type Promo = { code: string; type: "dollars" | "percent"; value: number; min: number; max?: number; label: string; text: string; expiresText: string };
+type Promo = { code: string; type: "dollars" | "percent" | "delivery"; value: number; min: number; max?: number; label: string; text: string; expiresText: string };
 const blank = { name: "", phone: "", email: "", notes: "", allergy: "", website: "", address: "", instructions: "" };
 /** How long the food allergy can be (worker/src/pickup-orders.js ALLERGY_MAX) */
 const ALLERGY_MAX = 150;
@@ -261,7 +261,8 @@ export default function PickupOrder() {
   });
   // Delivery only while the restaurant offers it (the owners can turn it off mid-evening)
   const delivering = delivery && !!live?.delivery;
-  const totals = pickupTotals(D, live, items, tip, promo, delivering && quote ? { fee: quote.fee } : null);
+  // Delivering: DoorDash's price once there is one (and a free-delivery code knows it's a delivery before that)
+  const totals = pickupTotals(D, live, items, tip, promo, delivering ? { fee: quote ? quote.fee : 0 } : null);
   const itemCount = items.reduce((n, i) => n + i.qty, 0);
   const testMode = !live || live.pickupMode !== "live";
   const chosen = time === ASAP ? slots.asap : slots.slots.find((s) => s.time === time);
@@ -394,7 +395,7 @@ export default function PickupOrder() {
       setChecking(false);
     }
   }
-  const removePromo = () => { setPromo(null); setPromoInput(""); setPromoMsg(""); };
+  const removePromo = () => { setPromo(null); setPromoInput(""); setPromoMsg(""); if (msg?.cause === "delivery") setMsg(null); };
   /** "Not you?": forgets the remembered name, phone and email on this device and empties them */
   const forgetMe = () => {
     saveMe(null);
@@ -449,8 +450,12 @@ export default function PickupOrder() {
       setMsg({ kind: "err", body: "Tap Apply to add your promo code, or remove it." });
       return;
     }
+    if (promo && totals.promoNeedsDelivery) {
+      setMsg({ kind: "err", body: "Your code is for free delivery. Choose delivery above to use it, or remove the code.", cause: "delivery" });
+      return;
+    }
     if (promo && totals.promoShort > 0) {
-      setMsg({ kind: "err", body: `Your promo code is for orders of $${promo.min} or more. Add ${cash(totals.promoShort)} more, or remove the code.` });
+      setMsg({ kind: "err", body: `${promo.type === "delivery" ? "Free delivery is" : "Your promo code is"} for orders of $${promo.min} or more. Add ${cash(totals.promoShort)} more, or remove the code.` });
       return;
     }
     if (bad.size) {
@@ -472,7 +477,8 @@ export default function PickupOrder() {
         const was = q;
         q = await fetchQuote();
         if (!q) { setSending(false); setMsg({ kind: "err", body: "We couldn't get a delivery price. Please check the address, or choose pickup.", cause: "address" }); return; }
-        if (was && q.fee !== was.fee) {
+        // A new price stops the order so the customer sees it, unless their code makes delivery free anyway
+        if (was && q.fee !== was.fee && !pickupTotals(D, live, items, tip, promo, { fee: q.fee }).deliveryFree) {
           setSending(false);
           setMsg({ kind: "err", body: `The delivery price is now ${cash(q.fee)} (it was ${cash(was.fee)}). Check your total, then place your order again.` });
           return;
@@ -572,7 +578,7 @@ export default function PickupOrder() {
                         type="button"
                         role="radio"
                         aria-checked={delivery === o.v}
-                        onClick={() => setDelivery(o.v)}
+                        onClick={() => { setDelivery(o.v); if (o.v && msg?.cause === "delivery") setMsg(null); }}
                         className={cn("rounded-md border px-4 py-3 text-left transition-colors", delivery === o.v ? "border-ink bg-ink text-cream" : "border-ink/20 bg-white text-ink hover:border-ink/50")}
                       >
                         <span className="block font-semibold">{o.label}</span>
@@ -723,13 +729,15 @@ export default function PickupOrder() {
             <dt>Subtotal</dt><dd className="m-0 text-right tabular-nums">{cash(totals.subtotal)}</dd>
             {promo && totals.discount > 0 && (<><dt className="text-gold-2">Promo {promo.code}</dt><dd className="m-0 text-right text-gold-2 tabular-nums">−{cash(totals.discount)}</dd></>)}
             <dt>Tax ({(D.pickup.taxRate * 100).toFixed(2).replace(/0$/, "")}%)</dt><dd className="m-0 text-right tabular-nums">{cash(totals.tax)}</dd>
-            {delivering && (<><dt>Delivery (DoorDash)</dt><dd className="m-0 text-right tabular-nums">{quote ? cash(quote.fee) : "–"}</dd></>)}
+            {delivering && (totals.deliveryFree && quote
+              ? (<><dt className="text-gold-2">Delivery (DoorDash)</dt><dd className="m-0 text-right text-gold-2 tabular-nums"><s className="mr-1.5 text-muted-foreground">{cash(quote.fee)}</s>Free</dd></>)
+              : (<><dt>Delivery (DoorDash)</dt><dd className="m-0 text-right tabular-nums">{quote ? cash(quote.fee) : "–"}</dd></>))}
             <dt>{totals.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(totals.tip)}</dd>
           </dl>
           <PromoBox
             open={promoOpen} onOpen={() => setPromoOpen(true)}
             value={promoInput} onChange={(v) => { setPromoInput(v); setPromoMsg(""); }}
-            promo={promo} short={totals.promoShort} msg={promoMsg} checking={checking}
+            promo={promo} short={totals.promoShort} needsDelivery={totals.promoNeedsDelivery} msg={promoMsg} checking={checking}
             onApply={applyPromo} onRemove={removePromo}
           />
           <fieldset className="m-0 mt-4 border-0 p-0">
@@ -1290,8 +1298,8 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
  * "Have a promo code?" in the order summary. A code works only with the email
  * address it was sent to, so Apply checks it against the email entered above.
  */
-function PromoBox({ open, onOpen, value, onChange, promo, short, msg, checking, onApply, onRemove }: {
-  open: boolean; onOpen: () => void; value: string; onChange: (v: string) => void; promo: Promo | null; short: number;
+function PromoBox({ open, onOpen, value, onChange, promo, short, needsDelivery = false, msg, checking, onApply, onRemove }: {
+  open: boolean; onOpen: () => void; value: string; onChange: (v: string) => void; promo: Promo | null; short: number; needsDelivery?: boolean;
   msg: string; checking: boolean; onApply: () => void; onRemove: () => void;
 }) {
   if (!open && !promo) {
@@ -1310,7 +1318,9 @@ function PromoBox({ open, onOpen, value, onChange, promo, short, msg, checking, 
           </p>
           <button type="button" onClick={onRemove} className="shrink-0 border-0 bg-transparent p-0 text-[0.84rem] text-cream underline underline-offset-2 hover:text-gold-2">Remove</button>
         </div>
-        {short > 0 && <p className="m-0 mt-2 text-gold-2">Add {cash(short)} more to use it.</p>}
+        {needsDelivery
+          ? <p className="m-0 mt-2 text-gold-2">Choose delivery above to use it.</p>
+          : short > 0 && <p className="m-0 mt-2 text-gold-2">Add {cash(short)} more {promo.type === "delivery" ? "for free delivery" : "to use it"}.</p>}
       </div>
     );
   }
@@ -1381,7 +1391,7 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
           <dt>Subtotal</dt><dd className="m-0 text-right tabular-nums">{cash(done.subtotal)}</dd>
           {!!done.discount && (<><dt>Promo {done.promoCode}</dt><dd className="m-0 text-right tabular-nums">−{cash(done.discount)}</dd></>)}
           <dt>Tax</dt><dd className="m-0 text-right tabular-nums">{cash(done.tax)}</dd>
-          {done.delivery && (<><dt>Delivery (DoorDash)</dt><dd className="m-0 text-right tabular-nums">{cash(done.delivery.charge)}</dd></>)}
+          {done.delivery && (<><dt>Delivery (DoorDash)</dt><dd className="m-0 text-right tabular-nums">{done.delivery.free ? "Free" : cash(done.delivery.charge)}</dd></>)}
           <dt>{done.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(done.tip)}</dd>
           <dt className="font-semibold text-ink">Total</dt><dd className="m-0 text-right font-semibold text-ink tabular-nums">{cash(done.total)}</dd>
         </dl>

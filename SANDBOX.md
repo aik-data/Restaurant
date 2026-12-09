@@ -65,3 +65,30 @@ for up to 50 people), then perfetto-site-staging → Settings → Domains & Rout
 3. Turn online ordering on in the sandbox kitchen app's Hours tab if needed,
    and place a pickup order: it shows in the sandbox kitchen app as TEST.
 4. Look at the real kitchen app: the test order isn't there.
+
+## Delivery by DoorDash
+
+With the DoorDash keys saved, the owners turn delivery on in the sandbox
+kitchen app: Settings → Delivery by DoorDash. Customers then choose Pickup or
+Delivery on the pickup page. The price is DoorDash's quote rounded up to the
+dollar; the tip goes to the Dasher.
+
+**Live delivery updates (optional).** The kitchen app checks DoorDash every
+couple of minutes on its own. For updates the moment they happen:
+
+1. Kitchen app → Settings → Delivery by DoorDash → Live delivery updates:
+   copy the Address and the Key.
+2. DoorDash Developer Portal → Webhooks → add an endpoint: paste the Address,
+   choose Basic authentication, and paste the Key in the Authorization box.
+
+**Try a delivery.** Place a delivery order on the sandbox site, then in the
+Developer Portal open the Delivery Simulator and move the delivery along
+(Dasher assigned, picked up, delivered). The order's card in the kitchen app
+follows. Cancel the order in the kitchen app and DoorDash's delivery is
+cancelled too.
+
+**Free delivery codes.** Promos tab → new promo email or gift → Free delivery,
+and set "Free on orders of ($)" (50 to start; each code keeps the minimum it
+was sent with). The code only works on delivery orders, and only while
+delivery is on. Sales and History show what deliveries cost, what customers
+paid for them, and what the restaurant covered.

@@ -43,6 +43,7 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, hoursOn, pickupTotals, promoLabel, promoText, tehachapiNow, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, THANKS_DEFAULT, thanksOffer, welcomeFor, welcomeOffer } from "./live.js";
+import { doordashReady } from "./doordash.js";
 import { database, getSettings, hasDatabase, phoneKey, recentSends, recordSend, setSetting, vaultPutOnce } from "./store.js";
 import { clean, clientKey, escapeHtml, isDate, isEmail, money, nowFor, oneLine, readJson, respond, sendEmail, senderFor } from "./shared.js";
 
@@ -210,6 +211,9 @@ export async function findPromo(env, raw, email, pickupDate) {
   if (row.kind === "welcome" && (await orderedBefore(d, env, e))) {
     return { error: "That welcome code is for a first online order, and this email address has ordered with us before. Thanks for coming back!" };
   }
+  if (row.type === "delivery" && !(await deliveryOk(env))) {
+    return { error: "That code is for free delivery, and we aren't delivering right now. Please call us if you have a question." };
+  }
   return { promo: { code, ...promoOf(row), expires: row.expires } };
 }
 
@@ -285,16 +289,17 @@ function codeBox(code, promo, expires) {
 }
 
 /** Who the code works for; first: a welcome code, for a first online order only */
-const codeWho = (email, first) => (first
+const codeWho = (email, first, delivery = false) => (first
   ? `the code works on your first online pickup order, placed with this email address (${email})`
+  : delivery ? `the code works once, on a delivery order placed online with this email address (${email})`
   : `the code works once, on a pickup order placed with this email address (${email})`);
 
-const codeTerms = (email, first = false) =>
-  `<p style="margin:0 0 14px;font-size:13px;color:#6b5e57;">Just for you: ${escapeHtml(codeWho(email, first))}. Tap Order pickup and it's filled in, or enter it at checkout.</p>`;
+const codeTerms = (email, first = false, promo = null) =>
+  `<p style="margin:0 0 14px;font-size:13px;color:#6b5e57;">Just for you: ${escapeHtml(codeWho(email, first, promo?.type === "delivery"))}. ${promo?.type === "delivery" ? "Tap Order online, choose Delivery, and it's filled in, or enter it at checkout." : "Tap Order pickup and it's filled in, or enter it at checkout."}</p>`;
 
 const codeTextLines = (code, promo, expires, email, orderUrl, first = false) =>
   `Your code: ${prettyCode(code)}\n${promoText(promo)}${promo.days?.length ? `, on ${dayList(promo.days)}` : ""}.\nGood through ${longDate(expires)}.\n\n` +
-  `Order pickup: ${orderUrl}\nJust for you: ${codeWho(email, first)}.`;
+  `Order ${promo?.type === "delivery" ? "online" : "pickup"}: ${orderUrl}\nJust for you: ${codeWho(email, first, promo?.type === "delivery")}.`;
 
 /** A promo email's frame: the same plain letter as the order emails, with why they got it and how to stop */
 function letter(inner, why, unsubscribeUrl) {
@@ -342,8 +347,8 @@ export function thanksEmail({ name, email, code, promo, expires, test, onList, l
     <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
     <p style="margin:0 0 14px;">Thank you for ordering pickup from Perfetto. We hope you loved it! Here's ${escapeHtml(promoText(promo))}, from our family to yours.</p>
     ${codeBox(code, promo, expires)}
-    ${button(orderUrl, "Order pickup")}
-    ${codeTerms(email)}
+    ${button(orderUrl, promo?.type === "delivery" ? "Order delivery" : "Order pickup")}
+    ${codeTerms(email, false, promo)}
     <p style="margin:16px 0 0;">See you soon,<br>The Perfetto family</p>
   `, why, links.page);
   const text = `Hi${first ? ` ${first}` : ""},\n\nThank you for ordering pickup from Perfetto. We hope you loved it! Here's ${promoText(promo)}.\n\n` +
@@ -360,8 +365,8 @@ export function campaignEmail({ name, email, subject, message, code, promo, expi
     <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
     ${paragraphs(message)}
     ${code ? codeBox(code, promo, expires) : ""}
-    ${button(orderUrl, "Order pickup")}
-    ${code ? codeTerms(email) : ""}
+    ${button(orderUrl, promo?.type === "delivery" ? "Order delivery" : "Order pickup")}
+    ${code ? codeTerms(email, false, promo) : ""}
     <p style="margin:16px 0 0;">The Perfetto family</p>
   `, why, links.page);
   const text = `Hi${first ? ` ${first}` : ""},\n\n${message.trim()}\n\n` +
@@ -373,14 +378,16 @@ export function campaignEmail({ name, email, subject, message, code, promo, expi
 export function giftEmail({ name, email, code, promo, expires, note, links, site }) {
   const first = firstName(name);
   const orderUrl = `${site}/pickup?code=${prettyCode(code)}`;
-  const subject = `${first ? `${first}, here's` : "Here's"} ${promoLabel(promo)} your next pickup order`;
+  const subject = promo?.type === "delivery"
+    ? `${first ? `${first}, here's` : "Here's"} free delivery on your next order`
+    : `${first ? `${first}, here's` : "Here's"} ${promoLabel(promo)} your next pickup order`;
   const why = "You're getting this because the Perfetto family made this code just for you.";
   const html = letter(`
     <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
     ${paragraphs(note || "A little thank-you from all of us at Perfetto.")}
     ${codeBox(code, promo, expires)}
-    ${button(orderUrl, "Order pickup")}
-    ${codeTerms(email)}
+    ${button(orderUrl, promo?.type === "delivery" ? "Order delivery" : "Order pickup")}
+    ${codeTerms(email, false, promo)}
     <p style="margin:16px 0 0;">The Perfetto family</p>
   `, why, links.page);
   const text = `Hi${first ? ` ${first}` : ""},\n\n${(note || "A little thank-you from all of us at Perfetto.").trim()}\n\n` +
@@ -580,6 +587,7 @@ async function checkCode(request, env, origin) {
     promo: { code: prettyCode(p.code), type: p.type, value: p.value, min: p.min, max: p.max, expires: p.expires, days: p.days, label: promoLabel(p), text: promoText(p), expiresText: longDate(p.expires) },
     discount: totals.discount, short: totals.promoShort,
   }, origin);
+  // (A free-delivery code: the page works out the free delivery itself, with pickupTotals and its delivery price)
 }
 
 async function join(request, env, origin) {
@@ -910,10 +918,12 @@ const whole = (v) => Number.isInteger(Number(v)) ? Number(v) : NaN;
 const roundCents = (v) => Math.round(Number(v) * 100) / 100;
 
 /** A promo email's or a gift's offer, as the app sends it; null for none */
-export function readOffer(o, today, refuse) {
+export function readOffer(o, today, refuse, deliveryOk = false) {
   if (!o || typeof o !== "object" || !o.type || o.type === "none") return null;
-  const type = o.type === "percent" ? "percent" : "dollars";
-  const value = type === "percent" ? whole(o.value) : roundCents(o.value);
+  if (o.type === "delivery" && !deliveryOk) refuse("Free delivery codes work once delivery is on (Settings → Delivery by DoorDash).");
+  // Free delivery: nothing off the food, the delivery's free (on a delivery order of at least the minimum)
+  const type = o.type === "percent" ? "percent" : o.type === "delivery" ? "delivery" : "dollars";
+  const value = type === "percent" ? whole(o.value) : type === "delivery" ? 0 : roundCents(o.value);
   if (type === "dollars" && !(value >= 1 && value <= 100)) refuse("The discount is $1 to $100.");
   if (type === "percent" && !(value >= 5 && value <= 50)) refuse("The discount is 5% to 50%.");
   const min = roundCents(o.min || 0);
@@ -934,6 +944,9 @@ export function readOffer(o, today, refuse) {
   const days = Array.isArray(o.days) ? [...new Set(o.days.map(Number))].filter((d) => open.includes(d)).sort() : [];
   return { type, value, min, max, validDays, until, days: days.length === open.length ? [] : days };
 }
+
+/** Delivery by DoorDash is on (deliveries.js deliveryOn), so a free-delivery code can be used */
+const deliveryOk = async (env) => doordashReady(env) && (await getSettings(env)).delivery?.on === true;
 
 function readEmailText(a, refuse) {
   const subject = oneLine(clean(a.subject, 120));
@@ -977,7 +990,7 @@ export async function promoAction(env, who, a, today, refuse) {
     }
     case "campaign.test": {
       const { subject, message } = readEmailText(a, refuse);
-      const offer = readOffer(a.offer, today, refuse);
+      const offer = readOffer(a.offer, today, refuse, await deliveryOk(env));
       const from = senderFor(env, "promo");
       if (!env.RESEND_API_KEY || !from) refuse("Email isn't set up yet.");
       const sample = "PFTEST0000"; // never a real code: 0 isn't in the codes' alphabet
@@ -997,7 +1010,7 @@ export async function promoAction(env, who, a, today, refuse) {
     }
     case "campaign.send": {
       const { subject, message } = readEmailText(a, refuse);
-      const offer = readOffer(a.offer, today, refuse);
+      const offer = readOffer(a.offer, today, refuse, await deliveryOk(env));
       if (!AUDIENCES[a.audience]) refuse("Choose who it goes to.");
       if (!env.RESEND_API_KEY || !senderFor(env, "promo")) refuse("Email isn't set up yet.");
       const people = (await contactsWithOrders(env)).filter((c) => inAudience(a.audience, c, today));
@@ -1057,7 +1070,7 @@ export async function promoAction(env, who, a, today, refuse) {
         c = await d.prepare("SELECT * FROM contacts WHERE email = ?1").bind(email).first();
       }
       if (!c) refuse("That customer wasn't found.");
-      const offer = readOffer({ ...a.offer, type: a.offer?.type || "dollars" }, today, refuse);
+      const offer = readOffer({ ...a.offer, type: a.offer?.type || "dollars" }, today, refuse, await deliveryOk(env));
       if (!offer) refuse("Choose the discount.");
       const note = clean(a.note, 600);
       const expires = offer.until || addDays(today, offer.validDays);

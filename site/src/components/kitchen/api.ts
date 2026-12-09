@@ -32,8 +32,9 @@ export type Order = {
 };
 /** An order's DoorDash delivery; the money (fee, charge, extra, pending) is for the owners only */
 export type Delivery = {
-  address: string; instructions?: string; status: "quoted" | "booked" | "needs_ok" | "failed"; ddStatus?: string;
-  dropoffAt?: string | null; trackingUrl?: string | null; dasher?: string | null; error?: string | null;
+  address: string; instructions?: string; status: "quoted" | "booked" | "needs_ok" | "failed" | "cancelled"; ddStatus?: string;
+  dropoffAt?: string | null; pickupAt?: string | null; trackingUrl?: string | null; dasher?: string | null; error?: string | null; cancelError?: string | null;
+  free?: boolean; quoteCharge?: number;
   fee?: number; charge?: number; bookedFee?: number; extra?: number; pending?: { id: string; fee: number; at: string } | null;
 };
 /** An order with everything (the owners' History tab) */
@@ -59,7 +60,10 @@ export type SalesTotals = {
   store: { sales: number; checks: number; tax: number; tips: number; refunds: number };
   online: { sales: number; orders: number; tax: number; tips: number; discounts: number };
   catering: { sales: number; payments: number }; // catering payment links paid through the website
+  delivery?: DeliveryTally;
 };
+/** DoorDash delivery over some orders (worker/src/deliveries.js deliveryTally), in dollars */
+export type DeliveryTally = { orders: number; free: number; charged: number; cost: number; covered: number };
 export type Sales = {
   from: string; to: string; today: string;
   compare: { from: string; to: string };
@@ -86,6 +90,7 @@ export type History = {
   from: string; to: string; q: string; orders: FullOrder[]; more: boolean;
   days: (Totals & { date: string })[];
   totals: Totals & { cancelled: number; test: number };
+  delivery?: DeliveryTally;
   dishes: { name: string; qty: number; amount: number }[];
 };
 export type Dish = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean };
@@ -122,6 +127,7 @@ export type State = {
   cloverPay?: boolean; // owners only: can payment links take cards (Clover keys saved)?
   doordash?: boolean; // owners only: DoorDash keys saved (the sandbox), so Settings offers a test delivery quote
   deliveryOn?: boolean; // owners only: delivery by DoorDash is on for online orders
+  doordashWebhook?: { url: string; key: string } | null; // owners only: where DoorDash sends how deliveries are going, and the key it sends
   rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
   /**
    * Online reservations on or off, tonight's count, and big-party requests waiting for an answer.
@@ -185,7 +191,7 @@ export type OverInfo = { text: string; peak: number; limit: number; from: string
 
 /** A discount as the owners set it: $ or % off, the food total it needs, how long it lasts, which days it works */
 /** max: the most a percent-off code takes off, in dollars (none or 0: no limit) */
-export type Offer = { type: "dollars" | "percent"; value: number; min: number; max?: number; validDays?: number | null; until?: string | null; days?: number[] };
+export type Offer = { type: "dollars" | "percent" | "delivery"; value: number; min: number; max?: number; validDays?: number | null; until?: string | null; days?: number[] };
 export type ThanksOffer = { on: boolean; amount: number; min: number; days: number; hours: number };
 /** The welcome code for joining the email list: for a first online order */
 export type WelcomeOffer = { on: boolean; amount: number; min: number; days: number };
