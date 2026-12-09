@@ -398,7 +398,7 @@ test("the Caesar salad upgrade: priced from Clover, offered in place of the hous
   await page.locator("#menu").scrollIntoViewIfNeeded();
   await expect(page.locator('astro-island[component-url*="MenuBoard"]')).not.toHaveAttribute("ssr", /.*/);
   await page.getByRole("tab", { name: "Entrées" }).click();
-  await expect(page.getByRole("tabpanel")).toContainText("Served with a house salad or soup · Upgrade to a Caesar salad +$4");
+  await expect(page.getByRole("tabpanel")).toContainText("Served with garlic bread and a house salad or soup · Upgrade to a Caesar salad +$4");
 });
 
 test("saved specials and the limited menu: a special runs again in one tap; online pickup switches to a short menu that prints as Limited Menu", async ({ page }) => {

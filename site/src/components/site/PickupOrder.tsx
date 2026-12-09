@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { MotionConfig, motion, useInView, useReducedMotion } from "motion/react";
 import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLeaf, IconLoader2, IconPlus, IconStarFilled, IconX } from "@tabler/icons-react";
 import { D } from "@/lib/data";
-import { isSoupSide, lineKey, needsDressing, optionsText, sidesWords, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { customerOptionsText, isSoupSide, lineKey, needsDressing, optionsText, sidesWords, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { loadLive, type Live } from "@/lib/live";
 import { backendUrl } from "@/lib/endpoint";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
@@ -28,11 +28,11 @@ type AddOn = { id: string; name: string; price: number };
 /** dressings: the salad dressings to choose from (only with the side dressingWith, the house salad, when that's set) */
 /** sidePrices: what a side to trade up to costs more ({ "Caesar salad": 4 }); soup: tonight's soup (the soup of the day, or with the soup side) */
 /** gf: the kitchen can make it gluten-free; glutenFree: what that costs more, once it can be ordered that way online */
-type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean; sides?: string[]; sidePrices?: Record<string, number>; soup?: string; addOns?: AddOn[]; dressings?: string[]; dressingWith?: string; gf?: boolean; glutenFree?: number };
-type Line = { key: string; id: string; name: string; qty: number; price: number; amount: number; side?: string; sidePrice?: number; dressing?: string; addOns?: AddOn[]; gf?: boolean };
+type MenuItem = { id: string; name: string; desc: string; price: number; veg: boolean; soldOut: boolean; special?: boolean; sides?: string[]; sidePrices?: Record<string, number>; soup?: string; addOns?: AddOn[]; dressings?: string[]; dressingWith?: string; gf?: boolean; glutenFree?: number; included?: string[] };
+type Line = { key: string; id: string; name: string; qty: number; price: number; amount: number; side?: string; sidePrice?: number; dressing?: string; addOns?: AddOn[]; gf?: boolean; included?: string[]; extra?: boolean };
 /** Entrées and pasta: the customer picks salad or soup (and the salad's dressing), any extras and gluten-free, when they add the dish; a salad, its dressing */
 const hasOptions = (it: MenuItem) => !!(it.sides?.length || it.addOns?.length || it.dressings?.length || it.glutenFree != null);
-type MenuSection = { id: string; title: string; items: MenuItem[] };
+type MenuSection = { id: string; title: string; items: MenuItem[]; note?: string };
 type Done = {
   number: string; asap: boolean; pickupLabel: string; test: boolean; confirmationSent: boolean; email: string;
   lines: Line[]; subtotal: number; discount?: number; promoCode?: string | null; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
@@ -573,7 +573,7 @@ export default function PickupOrder() {
                 <li key={l.key} className="flex justify-between gap-4 border-b border-border py-2">
                   <span>
                     <span className="tabular-nums text-faint">{l.qty} ×</span> {l.name}
-                    {optionsText(l) && <span className="block text-[0.84rem] text-muted-foreground">{optionsText(l)}</span>}
+                    {customerOptionsText(l) && <span className="block text-[0.84rem] text-muted-foreground">{customerOptionsText(l)}</span>}
                   </span>
                   <span className="whitespace-nowrap text-gold-2 tabular-nums">{cash(l.amount)}</span>
                 </li>
@@ -909,6 +909,7 @@ function MenuPager({ menu, cart, onQty, onPick }: { menu: MenuSection[]; cart: R
                 <h3 className={cn("kicker m-0", s.id === "special" && "text-tomato")}>{s.title}</h3>
                 <span className="text-[0.8rem] text-faint [@media(hover:hover)]:hidden" aria-hidden="true">Swipe for more ‹ ›</span>
               </div>
+              {s.note && <p className="m-0 mt-1 text-[0.92rem] text-ink-soft" data-section-note="">{s.note}</p>}
               {s.items.map((it) => (
                 <DishRow key={it.id} it={it} cart={cart} onQty={onQty} onPick={() => onPick(it)} />
               ))}
@@ -1072,8 +1073,17 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
         {sides.length > 0 && (
           <fieldset className="m-0 border-0 px-6 pt-1 pb-4" aria-describedby={missing ? "opt-side-err" : undefined}>
             <legend className="mb-2 flex w-full items-baseline justify-between p-0 text-[0.8rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">
-              Comes with <span className="text-[0.75rem] font-medium tracking-normal normal-case">Choose one</span>
+              Comes with {!dish.included?.length && <span className="text-[0.75rem] font-medium tracking-normal normal-case">Choose one</span>}
             </legend>
+            {/* What it comes with at no charge (garlic bread), then the side to choose */}
+            {dish.included?.map((x) => (
+              <p key={x} className="m-0 mb-2.5 flex min-h-13 items-center gap-3 rounded-lg border border-ink/10 bg-paper-2 px-4 text-[1rem] text-ink" data-included="">
+                <IconCheck size={20} stroke={2.25} className="shrink-0 text-gold-ink" aria-hidden="true" />
+                <span className="flex-1">{x}</span>
+                <span className="text-[0.88rem] text-ink-soft">Included</span>
+              </p>
+            ))}
+            {!!dish.included?.length && <p className="m-0 mb-2 text-[0.9rem] text-ink-soft">Plus your choice of one:</p>}
             <div className={cn("grid gap-2.5", sides.length > 2 ? "grid-cols-1" : "grid-cols-2")}>
               {sides.map((x, i) => (
                 <label key={x} className={cn(choice, missing && "border-tomato")}>
@@ -1231,7 +1241,7 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
         <ul className="m-0 mb-4 list-none border-t border-border p-0">
           {done.lines.map((l, i) => (
             <li key={i} className="flex justify-between gap-4 border-b border-border py-2.5">
-              <span>{l.qty} × {l.name}{optionsText(l) && <span className="block text-[0.92rem] text-ink-soft">{optionsText(l)}</span>}</span>
+              <span>{l.qty} × {l.name}{customerOptionsText(l) && <span className="block text-[0.92rem] text-ink-soft">{customerOptionsText(l)}</span>}</span>
               <span className="tabular-nums">{cash(l.amount)}</span>
             </li>
           ))}

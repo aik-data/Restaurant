@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERFETTO as D } from "../../src/lib/menu-data.js";
 import { PRICED } from "../clover-prices.mjs";
-import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, pickupHours, daysText, needsDressing, dressingText, sideText, sidesWords, isSoupDish } from "../../src/lib/pickup.js";
+import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, customerOptionsText, comesWithText, isIncludedDish, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, pickupHours, daysText, needsDressing, dressingText, sideText, sidesWords, isSoupDish } from "../../src/lib/pickup.js";
 import { withMenu } from "../../src/lib/menu-live.js";
 import { CLOVER_PRICES } from "../clover-prices.mjs";
 
@@ -338,7 +338,7 @@ test("the Caesar salad upgrade: in place of the house salad for $4 more, with it
   assert.match(pickupTotals(D, off, [{ id: "chicken-marsala", qty: 1, side: "Caesar salad" }], null).problems[0], /Please choose house salad or soup with Chicken Marsala/);
   // Said under the sections that come with a side
   const sub = (id) => withMenu(D, PRICED.menu).menu.find((s) => s.id === id).subtitle;
-  assert.match(sub("entrees"), /Served with a house salad or soup · Upgrade to a Caesar salad \+\$4/);
+  assert.match(sub("entrees"), /Served with garlic bread and a house salad or soup · Upgrade to a Caesar salad \+\$4/);
   assert.match(sub("pasta"), /Upgrade to a Caesar salad \+\$4/);
   assert.doesNotMatch(sub("salads") || "", /Upgrade/);
   assert.doesNotMatch(withMenu(D, off.menu).menu.find((s) => s.id === "entrees").subtitle, /Upgrade/);
@@ -370,4 +370,43 @@ test("tonight's soup: on the soup of the day and with the soup side, and on the 
   // Which dishes are the soup of the day
   assert.ok(["Soup Of The Day", "Soup du jour", "Small Soup", "Cup of soup", "Soup"].every(isSoupDish));
   assert.ok(!["French Onion Soup", "Soup and salad", "Caesar Salad"].some(isSoupDish));
+});
+
+test("garlic bread: one with every entrée, pasta and special served with a side; said to the customer, left off the kitchen's words; an extra order of it is marked", () => {
+  assert.equal(comesWithText(D), "garlic bread and a house salad or soup");
+  // Said once under the heading of each section served with a side, and on each dish
+  const menu = pickupMenu(D, PRICED);
+  for (const id of ["entrees", "pasta"]) {
+    const s = menu.find((x) => x.id === id);
+    assert.equal(s.note, "Comes with garlic bread and a house salad or soup", id);
+    assert.ok(s.items.every((it) => it.included?.[0] === "Garlic bread"), id);
+  }
+  assert.equal(menu.find((x) => x.id === "appetizers").note, undefined);
+  assert.ok(menu.find((x) => x.id === "appetizers").items.every((it) => !it.included));
+  // Tonight's specials: when they all come with a side, said once; otherwise on the ones that do
+  const one = pickupMenu(D, { ...PRICED, specials: [{ id: "special-osso", name: "Osso Buco", price: 32, sides: true }] });
+  assert.equal(one[0].note, "Comes with garlic bread and a house salad or soup");
+  assert.deepEqual(one[0].items[0].included, ["Garlic bread"]);
+  const mixed = pickupMenu(D, { ...PRICED, specials: [{ id: "special-osso", name: "Osso Buco", price: 32, sides: true }, { id: "special-cake", name: "Lemon Cake", price: 9 }] });
+  assert.equal(mixed[0].note, undefined);
+  assert.deepEqual(mixed[0].items.map((it) => it.included || null), [["Garlic bread"], null]);
+
+  // The customer's order says it; the kitchen's words (ticket, kitchen app, Clover) don't
+  const live = { ...PRICED, menu: { ...PRICED.menu, added: [{ id: "c-garlic", section: "appetizers", name: "Garlic Bread", desc: "", price: 4 }] } };
+  const t = pickupTotals(D, live, [{ id: "chicken-marsala", qty: 2, side: "House salad", dressing: "Ranch" }, { id: "c-garlic", qty: 1 }, { id: "caesar-salad", qty: 1 }], null);
+  assert.deepEqual(t.problems, []);
+  const [marsala, bread, caesar] = t.lines;
+  assert.deepEqual(marsala.included, ["Garlic bread"]);
+  assert.equal(customerOptionsText(marsala), "Garlic bread · House salad · Ranch dressing");
+  assert.equal(optionsText(marsala), "House salad · Ranch dressing");
+  assert.equal(marsala.amount, 54, "it costs nothing more");
+  // Garlic bread ordered on its own: an extra order, paid
+  assert.equal(bread.extra, true);
+  assert.equal(bread.included, undefined);
+  assert.equal(optionsText(bread), "Extra order");
+  assert.equal(customerOptionsText(bread), "Extra order");
+  assert.equal(bread.amount, 4);
+  assert.equal(caesar.extra, undefined);
+  assert.equal(customerOptionsText(caesar), "", "a salad on its own comes with nothing more");
+  assert.ok(isIncludedDish("Garlic Bread", D) && isIncludedDish("Extra garlic bread", D) && !isIncludedDish("Garlic Shrimp", D));
 });

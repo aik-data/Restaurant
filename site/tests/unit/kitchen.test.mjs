@@ -10,6 +10,7 @@ import worker from "../../../worker/src/index.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { saveCloverItems } from "../../../worker/src/store.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
+import { CLOVER_PRICES } from "../clover-prices.mjs";
 
 // Skipped (not failed) where Node is too old for its built-in SQLite
 const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
@@ -680,4 +681,30 @@ test("at most 6 specials a night: the 7th waits until one comes off", async () =
   [code, st] = await act(token, { action: "special", name: names[6], ref: "item:S6" });
   assert.equal(code, 200, JSON.stringify(st));
   assert.deepEqual((await status()).specials.map((x) => x.name), [...names.slice(1, 6), "Gnocchi"]);
+});
+
+test("garlic bread: the customer's copy says it comes with each entrée; the kitchen ticket leaves it off; an extra paid order is marked on the ticket and in the app", async () => {
+  // The owners added Garlic Bread from Clover, on the pickup page
+  await env.DB.prepare("UPDATE settings SET value = ?1 WHERE key = 'menuOverlay'")
+    .bind(JSON.stringify({ ...CLOVER_PRICES, added: [{ id: "c-garlic", section: "appetizers", name: "Garlic Bread", desc: "", price: 4 }] })).run();
+  const [code, body] = await call("POST", "/pickup", order({ items: [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "c-garlic", qty: 1 }] }));
+  assert.equal(code, 200, JSON.stringify(body));
+  // The kitchen ticket: the lasagna without garlic bread, the extra order marked
+  const ticket = body.ticket.join("\n");
+  assert.match(ticket, /2  Bolognese Lasagna[^\n]*\n   Side: Soup\n/);
+  assert.match(ticket, /1  Garlic Bread[^\n]*\n   EXTRA ORDER \(paid\)\n/);
+  assert.equal((ticket.match(/garlic bread/gi) || []).length, 1, "only the paid one is on the ticket");
+  // The restaurant's email is the ticket's words; the customer's says what comes with each dish
+  const [toUs, toThem] = sent;
+  assert.doesNotMatch(toUs.text, /Garlic bread ·/);
+  assert.match(toUs.html, /Garlic Bread<br><span[^>]*>Extra order</);
+  assert.match(toThem.text, /2 x Bolognese Lasagna \(Garlic bread · Soup\): \$52\n/);
+  assert.match(toThem.text, /1 x Garlic Bread \(Extra order\): \$4\n/);
+  assert.match(toThem.html, /Garlic bread · Soup/);
+  // The kitchen app's order: the extra order marked, nothing added to the lasagna
+  const token = await login();
+  const [, st] = await call("GET", "/kitchen/state", null, token);
+  const [lasagna, bread] = st.orders[0].items;
+  assert.equal(bread.extra, true);
+  assert.deepEqual(lasagna.included, ["Garlic bread"]);
 });

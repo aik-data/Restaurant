@@ -17,6 +17,7 @@ import { D } from "@/lib/data";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { nameScore } from "@/lib/menu-live.js";
+import { comesWithText } from "@/lib/pickup.js";
 import type { Special as Tonight } from "@/lib/live";
 import type { SavedSpecial, State } from "./api";
 import type { Run } from "./KitchenApp";
@@ -32,11 +33,8 @@ export default function MenuTab({ state, run, busy, token, onSignedOut, onMenuCh
   return <MenuManager state={state} run={run} busy={busy} token={token} onSignedOut={onSignedOut} onChanged={onMenuChanged} say={say} special={(menu) => <Special state={state} run={run} busy={busy} menu={menu} />} />;
 }
 
-/** "house salad or soup" */
-const SIDES = (() => {
-  const s = D.pickup.servedWith.sides.map((x) => x.toLowerCase());
-  return s.length > 1 ? s.slice(0, -1).join(", ") + " or " + s[s.length - 1] : s[0] || "";
-})();
+/** "garlic bread and a house salad or soup": what a special served like an entrée comes with */
+const SIDES = comesWithText(D);
 const orList = (xs: string[]) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1] : xs[0] || "");
 const DESC_MAX = 300;
 /** The specials shown before "All N specials" */
@@ -164,7 +162,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
           </div>
 
           <div className="divide-y divide-ink/10">
-            <Toggle label={`Comes with ${SIDES}`} detail={f.sides ? "Customers choose one when they order it online, like an entrée (and a dressing with the salad)." : "Served on its own."} on={f.sides} onChange={(v) => setF({ ...f, sides: v })} />
+            <Toggle label={`Comes with ${SIDES}`} detail={f.sides ? "Customers choose the salad or soup when they order it online, like an entrée (and a dressing with the salad)." : "Served on its own."} on={f.sides} onChange={(v) => setF({ ...f, sides: v })} />
             {(menu?.addOns ?? []).map((a) => (
               <Toggle
                 key={a.id}

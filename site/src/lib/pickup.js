@@ -177,6 +177,9 @@ const orderable = (it) => typeof it.price === "number" && !it.alcohol;
  * Tonight's soup (live.soup, set in the kitchen app) is `soup` on the soup of
  * the day dish (its description starts "Tonight: Minestrone.") and on every dish
  * with a soup side; the menu page never shows it.
+ * A dish served with a side also has `included` (what it comes with at no
+ * charge: garlic bread), and its section a `note` ("Comes with garlic bread and
+ * a house salad or soup"); tonight's specials too, when they all come with a side.
  * Prices, add-ons and wording come from live.menu when there is one (Clover's
  * prices, the owners' changes), laid over menu-data.js by withMenu().
  */
@@ -191,6 +194,8 @@ export function pickupMenu(data, live) {
   const ups = data.upgrades || [];
   const withSides = (item) => {
     item.sides = (served?.sides || []).flatMap((x) => [x, ...ups.filter((u) => u.instead === x).map((u) => u.name)]);
+    // What it comes with too, at no charge (garlic bread)
+    if (served?.included?.length) item.included = [...served.included];
     const priced = ups.filter((u) => item.sides.includes(u.name));
     if (priced.length) item.sidePrices = Object.fromEntries(priced.map((u) => [u.name, u.price]));
   };
@@ -208,12 +213,15 @@ export function pickupMenu(data, live) {
     if (isSoupDish(item.name)) Object.assign(item, { soup, desc: [`Tonight: ${soup}.`, item.desc].filter(Boolean).join(" ") });
     else if (item.sides?.some(isSoupSide)) item.soup = soup;
   };
+  // Under the heading of a section served with a side: "Comes with garlic bread and a house salad or soup"
+  const comesWith = comesWithText(data);
   const sections = data.menu
     .map((s) => {
       const servedWithSide = !!served && (served.sections || []).includes(s.id);
       return {
         id: s.id,
         title: s.title,
+        ...(servedWithSide && served.sides?.length && comesWith ? { note: `Comes with ${comesWith}` } : {}),
         items: s.items
           .filter((it) => orderable(it) && !out.has(it.id || slug(it.name)) && (!limited || it.limited))
           .map((it) => {
@@ -247,7 +255,12 @@ export function pickupMenu(data, live) {
       if (extras.length) item.addOns = extras;
       return item;
     });
-  if (specials.length) sections.unshift({ id: "special", title: specials.length > 1 ? "Tonight's specials" : "Tonight's special", items: specials });
+  if (specials.length) {
+    const special = { id: "special", title: specials.length > 1 ? "Tonight's specials" : "Tonight's special", items: specials };
+    // Every special tonight comes with a side: said once, as for the entrées
+    if (comesWith && specials.every((it) => it.sides?.length)) special.note = `Comes with ${comesWith}`;
+    sections.unshift(special);
+  }
   return sections;
 }
 
@@ -324,12 +337,38 @@ export const sideText = (line) => {
 /** The sides to choose from, in words: "house salad, Caesar salad or soup" (the ones that cost more as they're written) */
 export const sidesWords = (it) => orList((it.sides || []).map((x) => (it.sidePrices?.[x] != null ? x : x.toLowerCase())));
 
+/** "a, b and c" */
+const andList = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs[0] || "");
+
+/**
+ * What a dish served with a side comes with, in words: "garlic bread and a house salad or soup"
+ * (pickup.servedWith: what's included, then the sides to choose from). "" when nothing is.
+ */
+export function comesWithText(data) {
+  const served = data.pickup?.servedWith;
+  if (!served?.sides?.length) return "";
+  return andList([...(served.included || []).map((x) => x.toLowerCase()), "a " + orList(served.sides.map((x) => x.toLowerCase()))]);
+}
+
+const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z]/g, "");
+/** Is this dish one of the things a dish served with a side already comes with ("Garlic Bread", ordered on its own)? */
+export const isIncludedDish = (name, data) => (data.pickup?.servedWith?.included || []).some((x) => squash(x) && squash(name).includes(squash(x)));
+
+/**
+ * optionsText for the customer (their order on the pickup page, their email): what the dish
+ * comes with at no charge first. "Garlic bread · House salad · Ranch dressing · add chicken"
+ * The kitchen's ticket leaves that out (optionsText), since the line always adds it.
+ */
+export const customerOptionsText = (line) => [...(line?.included || []), optionsText(line)].filter(Boolean).join(" · ");
+
 /** "Ranch dressing" ("Ranch dressing" as it is) */
 export const dressingText = (name) => (/\bdressing$/i.test(name) ? name : `${name} dressing`);
 
 /** What comes with a line, for the order summary, emails and the kitchen: "Gluten-free · House salad · Ranch dressing · add chicken, shrimp" ("" for a plain dish) */
 export function optionsText(line) {
   const parts = [];
+  // Garlic bread ordered on its own, on top of what comes with the entrées
+  if (line?.extra) parts.push("Extra order");
   if (line?.gf) parts.push("Gluten-free");
   // The soup of the day: which soup it was
   if (line?.soup && !isSoupSide(line.side)) parts.push(line.soup);
@@ -563,6 +602,9 @@ export function pickupTotals(data, live, items, tip, promo = null) {
     // Which soup it was tonight (the soup of the day, or the soup side)
     if (it.soup && (isSoupDish(it.name) || isSoupSide(side))) line.soup = it.soup;
     if (extras.length) line.addOns = extras.map((a) => ({ id: a.id, name: a.name, price: a.price }));
+    // What it comes with at no charge (garlic bread), for the customer; or, ordered on its own, an extra order of it
+    if (it.included?.length) line.included = [...it.included];
+    else if (isIncludedDish(it.name, data)) line.extra = true;
     lines.push(line);
   }
   const sub = lines.reduce((n, l) => n + cents(l.amount), 0);

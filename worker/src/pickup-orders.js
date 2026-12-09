@@ -19,7 +19,7 @@
  * half an hour, and cancelling a paid order in the kitchen app refunds it.
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
-import { pickupSlots, pickupTotals, toMinutes, timeLabel, optionsText, sideText, isSoupSide } from "../../site/src/lib/pickup.js";
+import { pickupSlots, pickupTotals, toMinutes, timeLabel, optionsText, customerOptionsText, sideText, isSoupSide } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
 import {
   insertOrder, getOrder, hasDatabase, database, recentSends, recordSend, setOrderEmails, setOrderFields,
@@ -66,6 +66,8 @@ export function ticketLines(order, { prices = true } = {}) {
   if (order.allergy) out.push(stars, "FOOD ALLERGY:", ...wrap(order.allergy), stars);
   for (const l of order.items) {
     out.push(prices ? pad(`${l.qty}  ${l.name}`.slice(0, WIDTH - 9), money(l.amount)) : `${l.qty}  ${l.name}`.slice(0, WIDTH));
+    // Garlic bread ordered on its own: on top of what comes with the entrées (which the ticket doesn't list)
+    if (l.extra) out.push("   EXTRA ORDER (paid)");
     // Gluten-free, which soup (the soup of the day), the side, dressing and extras, indented under the dish
     if (l.gf) out.push("   GLUTEN-FREE");
     if (l.soup && !isSoupSide(l.side)) out.push(`   Soup: ${l.soup}`.slice(0, WIDTH));
@@ -84,10 +86,11 @@ export function ticketLines(order, { prices = true } = {}) {
   return out;
 }
 
-function itemsTableHtml(order) {
+/** The dishes and totals. options: what's said under each dish (the customer's copy says the garlic bread that comes with it) */
+function itemsTableHtml(order, options = optionsText) {
   const row = (a, b, style = "") => `<tr><td style="padding:6px 0;border-top:1px solid #eee3d1;${style}">${a}</td><td style="padding:6px 0;border-top:1px solid #eee3d1;text-align:right;white-space:nowrap;${style}">${b}</td></tr>`;
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:15px;">` +
-    order.items.map((l) => row(`${l.qty} × ${escapeHtml(l.name)}${optionsText(l) ? `<br><span style="color:#6b5e57;font-size:14px;">${escapeHtml(optionsText(l))}</span>` : ""}`, money(l.amount))).join("") +
+    order.items.map((l) => row(`${l.qty} × ${escapeHtml(l.name)}${options(l) ? `<br><span style="color:#6b5e57;font-size:14px;">${escapeHtml(options(l))}</span>` : ""}`, money(l.amount))).join("") +
     row("Subtotal", money(order.subtotal), "color:#6b5e57;") +
     (order.discount ? row(`Promo code ${escapeHtml(prettyCode(order.promo_code))}`, "-" + money(order.discount), "color:#6b5e57;") : "") +
     row("Tax", money(order.tax), "color:#6b5e57;") + row(escapeHtml(order.tipLabel || "Tip"), money(order.tip), "color:#6b5e57;") +
@@ -126,14 +129,14 @@ function customerPickupEmail(order) {
     ${order.test ? testBanner("This was a test of our online ordering.") : ""}
     <p style="margin:0 0 16px;font-size:18px;"><strong>${ready}</strong><br><span style="font-size:15px;">${escapeHtml(DATA.info.name)}, ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)}</span></p>
     <p style="margin:0 0 16px;">Order number <strong>${order.number}</strong>. Give us your name at the counter.</p>
-    ${itemsTableHtml(order)}
+    ${itemsTableHtml(order, customerOptionsText)}
     ${order.allergy ? `<p style="margin:16px 0 0;"><strong>Food allergy:</strong> ${escapeHtml(order.allergy)}. We've flagged your order for the kitchen. For a severe allergy, please call us too.</p>` : ""}
     ${order.notes ? `<p style="margin:16px 0 0;"><strong>Your notes:</strong> ${escapeHtml(order.notes)}</p>` : ""}
     <p style="margin:24px 0 0;">Need to change something? Call us at <a href="${DATA.info.phoneHref}" style="color:#b8402f;">${escapeHtml(DATA.info.phone)}</a>.</p>
     <p style="margin:16px 0 0;">Thank you,<br>The Perfetto family</p>
   `);
   const text = `Thanks, ${first}! Your Perfetto pickup order ${order.number} is in.\n${ready}, ${DATA.info.address}, ${DATA.info.city}.\n\n` +
-    order.items.map((l) => `${l.qty} x ${l.name}${optionsText(l) ? ` (${optionsText(l)})` : ""}: ${money(l.amount)}`).join("\n") +
+    order.items.map((l) => `${l.qty} x ${l.name}${customerOptionsText(l) ? ` (${customerOptionsText(l)})` : ""}: ${money(l.amount)}`).join("\n") +
     (order.discount ? `\nPromo code ${prettyCode(order.promo_code)}: -${money(order.discount)}` : "") +
     `\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}` +
     (order.allergy ? `\n\nFood allergy: ${order.allergy}. We've flagged your order for the kitchen. For a severe allergy, please call us too.` : "") +
