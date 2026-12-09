@@ -56,6 +56,7 @@ import { MAX_LINK, emailPayLink, linkForOwners, linkWords, makePayLink } from ".
 import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shared.js";
 import { refundPayment, checkClover, recentOrders, cloverReady } from "./clover.js";
+import { doordashReady, deliveryQuote, usPhone } from "./doordash.js";
 import { ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { addOnList, menuScreen, menuChange } from "./menu.js";
@@ -221,6 +222,8 @@ async function state(env, { who, role }) {
     staffPinChanged: !!(await storedStaffPin(env)),
     // Catering payment links can take cards (paylinks.js)
     cloverPay: cloverReady(env),
+    // DoorDash keys saved (doordash.js): the Settings tab offers a test delivery quote. Only the sandbox has them
+    doordash: doordashReady(env),
     // The nightly sales email (nightly.js): on unless turned off, and whether email is set up
     nightly: { on: settings.nightlyEmail !== false, ready: !!(env.RESEND_API_KEY && env.CATERING_TO_EMAIL && env.CATERING_FROM_EMAIL), sent: settings.nightlySent?.at ? settings.nightlySent.date : null },
     // Forgotten clock-outs to fix (the Employees tab's badge; timesheet.js)
@@ -723,6 +726,21 @@ export async function handleKitchen(request, env, origin, path, ctx) {
       out.problems.push("Clover's last payment notice was signed with a different secret than the one saved in Cloudflare. In Clover's Hosted Checkout settings, press Generate for a new signing secret and Save, then save that same secret in Cloudflare as CLOVER_WEBHOOK_SECRET. Paid orders still come in meanwhile: the website finds them in Clover within a minute.");
     }
     return respond(200, out, origin);
+  }
+
+  // A test DoorDash delivery quote (doordash.js): the owners only. Books nothing, costs nothing
+  if (path === "/kitchen/doordash/quote" && request.method === "POST") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can try DoorDash." }, origin);
+    if (!doordashReady(env)) return respond(400, { error: "The DoorDash keys aren't saved in Cloudflare yet." }, origin);
+    const body = await readJson(request, 2000);
+    const address = oneLine(clean(body?.address, 300));
+    const phone = usPhone(body?.phone) || usPhone(DATA.info.phone);
+    const orderValue = Number(body?.orderValue);
+    if (address.length < 8) return respond(400, { error: "Enter the full delivery address: street, city, state and ZIP." }, origin);
+    if (!(orderValue > 0 && orderValue <= 1000)) return respond(400, { error: "Enter the order's value, between $1 and $1,000." }, origin);
+    const quote = await deliveryQuote(env, { address, phone, orderValue }, nowFor(env));
+    if (!quote.ok) return respond(400, { error: quote.error }, origin);
+    return respond(200, quote, origin);
   }
 
   // The website menu and Clover's prices (menu.js): the owners only

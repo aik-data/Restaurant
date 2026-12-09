@@ -1,12 +1,13 @@
 /*
  * Settings (owners only): the notice above the home page headline, the staff
  * PIN, card payments (Clover), the nightly sales email, who changed what
- * (activity log), and this phone's sign-in.
+ * (activity log), and this phone's sign-in. Where DoorDash keys are saved (only the
+ * sandbox), a test DoorDash delivery quote.
  */
 import { useEffect, useState, type FormEvent } from "react";
 import { IconAlertTriangle, IconArrowRight, IconCircleCheck, IconCircleX, IconDeviceMobile, IconLoader2, IconLock, IconLogout } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import { checkClover, SignedOut, type CloverCheck, type State } from "./api";
+import { checkClover, doordashQuote, SignedOut, type CloverCheck, type DeliveryQuote, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, fieldClass, Label, shortDate, Toggle } from "./ui";
 
@@ -33,6 +34,7 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
       <StaffAccess state={state} run={run} busy={busy} />
       <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
       {state.nightly && <Nightly n={state.nightly} run={run} busy={busy} />}
+      {state.doordash && <DoorDashQuote token={token} onSignedOut={onSignedOut} />}
 
       <Card title="Recent changes" hint="Every change made in this app, newest first.">
         {state.log.length ? (
@@ -138,6 +140,64 @@ function Payments({ token, live, onSignedOut }: { token: string; live: boolean; 
               {res.problems.map((p) => <li key={p}>{p}</li>)}
             </ul>
           )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+const clock = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }) : "not given";
+
+/** A test DoorDash delivery quote: can a Dasher deliver there, for how much, and when. Books nothing */
+function DoorDashQuote({ token, onSignedOut }: { token: string; onSignedOut: (why: string) => void }) {
+  const [f, setF] = useState({ address: "", phone: "", orderValue: "40" });
+  const [res, setRes] = useState<DeliveryQuote | null>(null);
+  const [err, setErr] = useState("");
+  const [asking, setAsking] = useState(false);
+  async function ask(e: FormEvent) {
+    e.preventDefault();
+    setErr("");
+    setRes(null);
+    setAsking(true);
+    try {
+      setRes(await doordashQuote(token, { address: f.address.trim(), phone: f.phone.trim(), orderValue: Number(f.orderValue) }));
+    } catch (e) {
+      if (e instanceof SignedOut) onSignedOut(e.message);
+      else setErr(e instanceof Error && e.message ? e.message : "Couldn't ask DoorDash just now. Try again.");
+    } finally {
+      setAsking(false);
+    }
+  }
+  return (
+    <Card title="Test a DoorDash delivery" hint="Asks DoorDash whether a Dasher can bring an order from the restaurant to this address, what it costs and when it gets there. Nothing is booked and nothing is charged.">
+      <form onSubmit={ask} className="grid gap-3" noValidate>
+        <div>
+          <Label htmlFor="dd-address">Delivery address</Label>
+          <input id="dd-address" className={fieldClass} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="Street, city, state and ZIP" autoComplete="off" />
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <div className="min-w-[160px] flex-1">
+            <Label htmlFor="dd-phone">Customer's phone (optional)</Label>
+            <input id="dd-phone" className={fieldClass} type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="The restaurant's, if empty" />
+          </div>
+          <div className="w-[130px]">
+            <Label htmlFor="dd-value">Order value ($)</Label>
+            <input id="dd-value" className={fieldClass} inputMode="decimal" value={f.orderValue} onChange={(e) => setF({ ...f, orderValue: e.target.value.replace(/[^\d.]/g, "") })} />
+          </div>
+        </div>
+        <div><Btn type="submit" kind="dark" disabled={asking || f.address.trim().length < 8}>{asking && <IconLoader2 className="animate-spin" size={18} />} Get a quote</Btn></div>
+      </form>
+      {err && <p role="alert" className="mt-3 mb-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
+      {res && (
+        <div role="status" className="mt-3 rounded-lg bg-paper px-4 py-3 text-[0.95rem] text-ink">
+          <p className="m-0 flex items-center gap-2 font-semibold"><IconCircleCheck size={20} stroke={1.75} className="text-[#2F7A47]" aria-hidden="true" /> DoorDash can deliver there</p>
+          <ul className="mt-2 mb-0 list-none p-0">
+            <li>Delivery fee: <strong>{res.fee == null ? "not given" : `$${res.fee.toFixed(2)}`}</strong>{res.currency && res.currency !== "USD" ? ` ${res.currency}` : ""}</li>
+            <li>Dasher picks up about {clock(res.pickupAt)}</li>
+            <li>Drops off about {clock(res.dropoffAt)}</li>
+          </ul>
+          <p className="mt-2 mb-0 text-[0.84rem] text-ink-soft">A sandbox quote shows how it works; the fee may not be DoorDash's real price for Tehachapi. Quote {res.id}, good for 5 minutes.</p>
         </div>
       )}
     </Card>

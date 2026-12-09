@@ -113,6 +113,7 @@ export type State = {
   staffPinChanged?: boolean;
   nightly?: { on: boolean; ready: boolean; sent: string | null }; // owners only: the nightly sales email
   cloverPay?: boolean; // owners only: can payment links take cards (Clover keys saved)?
+  doordash?: boolean; // owners only: DoorDash keys saved (the sandbox), so Settings offers a test delivery quote
   rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
   /**
    * Online reservations on or off, tonight's count, and big-party requests waiting for an answer.
@@ -341,6 +342,11 @@ export type CloverCheck = {
   notice: { at: string; status: number; result: string; paid: boolean } | null;
 };
 export const checkClover = (token: string) => call<CloverCheck>("GET", "kitchen/clover", undefined, token);
+
+/** A DoorDash delivery quote (worker/src/doordash.js): fee in dollars, times as ISO, or null if DoorDash left them out */
+export type DeliveryQuote = { ok: true; id: string; fee: number | null; currency: string; pickupAt: string | null; dropoffAt: string | null };
+export const doordashQuote = (token: string, q: { address: string; phone: string; orderValue: number }) =>
+  call<DeliveryQuote>("POST", "kitchen/doordash/quote", q, token);
 
 /* ---------- the timesheet (worker/src/timesheet.js; the rules in lib/timesheet.js) ---------- */
 /** What clocking in or out did: "Clocked in, 4:02 PM" / "Clocked out, 4:02 PM – 9:15 PM" */
