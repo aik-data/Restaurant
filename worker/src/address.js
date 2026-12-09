@@ -1,0 +1,46 @@
+/*
+ * Address suggestions while typing (the owners' "Test a DoorDash delivery" for now;
+ * a customer's delivery address later). From Photon (photon.komoot.io), a free
+ * address search built on OpenStreetMap that needs no key and is meant for
+ * search-as-you-type. Results lean toward Tehachapi and only US street addresses
+ * are kept. Photon is shared and free, so it's for light use: if the restaurant
+ * ever sends it a lot, a paid service (Google, Mapbox) slots in here.
+ * PHOTON_BASE is only set by the tests.
+ */
+const photon = (env) => env.PHOTON_BASE || "https://photon.komoot.io";
+// Downtown Tehachapi: suggestions near the restaurant come first
+const NEAR = { lat: 35.1322, lon: -118.449 };
+const STATES = { California: "CA", Nevada: "NV", Arizona: "AZ", Oregon: "OR" };
+
+/** One Photon result as a mailing address: "100 Main St, Tehachapi, CA 93561", or "" if it isn't one */
+export function addressLabel(p) {
+  if (!p || p.countrycode !== "US") return "";
+  const street = p.street ? [p.housenumber, p.street].filter(Boolean).join(" ") : p.type === "street" || p.type === "house" ? p.name || "" : "";
+  const city = p.city || p.town || p.village || p.locality || p.district || p.county || "";
+  if (!street || !city) return "";
+  const state = STATES[p.state] || p.state || "";
+  return `${street}, ${city}, ${[state, p.postcode].filter(Boolean).join(" ")}`.replace(/,\s*$/, "");
+}
+
+/** Up to 5 addresses matching what's typed so far ([] when there's too little or Photon doesn't answer) */
+export async function addressSuggestions(env, text) {
+  const q = String(text || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (q.length < 4) return [];
+  const url = new URL("/api/", photon(env));
+  url.search = new URLSearchParams({ q, lat: String(NEAR.lat), lon: String(NEAR.lon), limit: "10", lang: "en" }).toString();
+  try {
+    const res = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "perfetto-kitchen-app" } });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const out = [];
+    for (const f of data?.features || []) {
+      const label = addressLabel(f?.properties);
+      if (label && !out.includes(label)) out.push(label);
+      if (out.length === 5) break;
+    }
+    return out;
+  } catch (err) {
+    console.error("Address suggestions failed:", err?.message || err);
+    return [];
+  }
+}

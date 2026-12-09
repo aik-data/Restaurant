@@ -57,6 +57,7 @@ import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shared.js";
 import { refundPayment, checkClover, recentOrders, cloverReady } from "./clover.js";
 import { doordashReady, deliveryQuote, usPhone } from "./doordash.js";
+import { addressSuggestions } from "./address.js";
 import { ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { addOnList, menuScreen, menuChange } from "./menu.js";
@@ -726,6 +727,12 @@ export async function handleKitchen(request, env, origin, path, ctx) {
       out.problems.push("Clover's last payment notice was signed with a different secret than the one saved in Cloudflare. In Clover's Hosted Checkout settings, press Generate for a new signing secret and Save, then save that same secret in Cloudflare as CLOVER_WEBHOOK_SECRET. Paid orders still come in meanwhile: the website finds them in Clover within a minute.");
     }
     return respond(200, out, origin);
+  }
+
+  // Address suggestions while typing (address.js): the owners' test delivery quote
+  if (path === "/kitchen/address" && request.method === "GET") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can look up addresses." }, origin);
+    return respond(200, { suggestions: await addressSuggestions(env, new URL(request.url).searchParams.get("q")) }, origin);
   }
 
   // A test DoorDash delivery quote (doordash.js): the owners only. Books nothing, costs nothing

@@ -345,6 +345,9 @@ export const checkClover = (token: string) => call<CloverCheck>("GET", "kitchen/
 
 /** A DoorDash delivery quote (worker/src/doordash.js): fee in dollars, times as ISO, or null if DoorDash left them out */
 export type DeliveryQuote = { ok: true; id: string; fee: number | null; currency: string; pickupAt: string | null; dropoffAt: string | null };
+/** Up to 5 addresses matching what's typed so far (worker/src/address.js) */
+export const addressSuggestions = (token: string, q: string) =>
+  call<{ suggestions: string[] }>("GET", "kitchen/address?q=" + encodeURIComponent(q), undefined, token);
 export const doordashQuote = (token: string, q: { address: string; phone: string; orderValue: number }) =>
   call<DeliveryQuote>("POST", "kitchen/doordash/quote", q, token);
 

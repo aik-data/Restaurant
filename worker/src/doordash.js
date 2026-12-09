@@ -36,8 +36,8 @@ function fromB64url(s) {
 export async function doordashToken(env, now = new Date()) {
   const iat = Math.floor(now.getTime() / 1000);
   const header = b64urlText(JSON.stringify({ alg: "HS256", typ: "JWT", "dd-ver": "DD-JWT-V1" }));
-  const payload = b64urlText(JSON.stringify({ aud: "doordash", iss: env.DOORDASH_DEVELOPER_ID, kid: env.DOORDASH_KEY_ID, exp: iat + TOKEN_SECONDS, iat }));
-  const key = await crypto.subtle.importKey("raw", fromB64url(env.DOORDASH_SIGNING_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const payload = b64urlText(JSON.stringify({ aud: "doordash", iss: tidy(env.DOORDASH_DEVELOPER_ID), kid: tidy(env.DOORDASH_KEY_ID), exp: iat + TOKEN_SECONDS, iat }));
+  const key = await crypto.subtle.importKey("raw", fromB64url(tidy(env.DOORDASH_SIGNING_SECRET)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${header}.${payload}`)));
   return `${header}.${payload}.${b64url(sig)}`;
 }
@@ -57,11 +57,37 @@ const PICKUP = () => ({
   pickup_phone_number: usPhone(DATA.info.phone),
 });
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A saved key without stray spaces, line breaks or quotes around it (easy to paste in by mistake) */
+const tidy = (v) => String(v ?? "").trim().replace(/^["']+|["']+$/g, "").trim();
+
+/**
+ * What the saved keys look like, never what they are: DoorDash's developer ID and key ID
+ * are each a UUID (8-4-4-4-12 letters and digits), the signing secret is a longer code
+ * that isn't. Tells the owners which one was pasted wrong (exported for the tests).
+ */
+export function keyShapes(env) {
+  const dev = tidy(env.DOORDASH_DEVELOPER_ID), kid = tidy(env.DOORDASH_KEY_ID), secret = tidy(env.DOORDASH_SIGNING_SECRET);
+  const notes = [];
+  if (!UUID.test(dev)) notes.push(`DOORDASH_DEVELOPER_ID doesn't look like a developer ID (${dev.length} characters; it should be 36, like 1a2b3c4d-...)`);
+  if (!UUID.test(kid)) notes.push(`DOORDASH_KEY_ID doesn't look like a key ID (${kid.length} characters; it should be 36, like 1a2b3c4d-...)`);
+  if (UUID.test(secret)) notes.push("DOORDASH_SIGNING_SECRET looks like an ID, not the signing secret: the values may be in the wrong boxes");
+  else if (!/^[A-Za-z0-9_\-+/=]{20,}$/.test(secret)) notes.push(`DOORDASH_SIGNING_SECRET doesn't look like a signing secret (${secret.length} characters)`);
+  if (dev && dev === kid) notes.push("DOORDASH_DEVELOPER_ID and DOORDASH_KEY_ID are the same: one of them is wrong");
+  return notes;
+}
+
 /** DoorDash's answer when it says no, in words for the owners */
-function problem(status, data) {
+function problem(status, data, env) {
   const fields = Array.isArray(data?.field_errors) ? data.field_errors.map((f) => [f.field, f.error].filter(Boolean).join(": ")).filter(Boolean) : [];
   const said = [data?.message, ...fields].filter(Boolean).join(" · ");
-  if (status === 401 || status === 403) return `DoorDash didn't accept the keys (${status}). Check DOORDASH_DEVELOPER_ID, DOORDASH_KEY_ID and DOORDASH_SIGNING_SECRET in Cloudflare.${said ? " DoorDash said: " + said : ""}`;
+  if (status === 401 || status === 403) {
+    const shapes = keyShapes(env);
+    const hint = shapes.length
+      ? " What's saved in Cloudflare: " + shapes.join("; ") + "."
+      : " All three look the right shape, so the signing secret probably belongs to a different access key: in the DoorDash Developer Portal, make a new Sandbox access key and save all three of its values again.";
+    return `DoorDash didn't accept the keys (${status}).${hint}${said ? " DoorDash said: " + said : ""}`;
+  }
   return said ? `DoorDash said: ${said}` : `DoorDash didn't give a quote (${status}).`;
 }
 
@@ -80,11 +106,17 @@ export async function deliveryQuote(env, { address, phone, orderValue }, now = n
     dropoff_phone_number: phone,
     order_value: Math.round(orderValue * 100),
   };
+  let token;
+  try {
+    token = await doordashToken(env, now);
+  } catch {
+    return { ok: false, error: "DOORDASH_SIGNING_SECRET in Cloudflare isn't a signing secret (it has characters a signing secret can't have). Copy it again from the DoorDash Developer Portal." };
+  }
   let res, data;
   try {
     res = await fetch(`${api(env)}/drive/v2/quotes`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${await doordashToken(env, now)}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     data = await res.json().catch(() => ({}));
@@ -92,7 +124,7 @@ export async function deliveryQuote(env, { address, phone, orderValue }, now = n
     console.error("DoorDash didn't answer:", err?.message || err);
     return { ok: false, error: "DoorDash didn't answer just now. Try again in a moment." };
   }
-  if (!res.ok) return { ok: false, error: problem(res.status, data) };
+  if (!res.ok) return { ok: false, error: problem(res.status, data, env) };
   return {
     ok: true,
     id: data.external_delivery_id || id,

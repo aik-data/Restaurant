@@ -10,21 +10,25 @@ import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import worker from "../../../worker/src/index.js";
-import { doordashToken, deliveryQuote, usPhone, doordashReady } from "../../../worker/src/doordash.js";
+import { doordashToken, deliveryQuote, usPhone, doordashReady, keyShapes } from "../../../worker/src/doordash.js";
+import { addressLabel } from "../../../worker/src/address.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
 const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
 
 const DD = "https://doordash.test";
 const SECRET = crypto.randomBytes(32).toString("base64url");
-const KEYS = { DOORDASH_DEVELOPER_ID: "dev-123", DOORDASH_KEY_ID: "key-456", DOORDASH_SIGNING_SECRET: SECRET, DOORDASH_API_BASE: DD };
+const DEV = "1a2b3c4d-1111-2222-3333-444455556666";
+const KID = "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff";
+const KEYS = { DOORDASH_DEVELOPER_ID: DEV, DOORDASH_KEY_ID: KID, DOORDASH_SIGNING_SECRET: SECRET, DOORDASH_API_BASE: DD };
 
 /* ---------- a fake DoorDash (and email service) ---------- */
-let calls, answer;
+let calls, answer, photon;
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(String(url));
   if (u.host === "api.resend.com") return json({ id: "x" });
+  if (u.host === "photon.test") { calls.push({ path: u.pathname, q: u.searchParams.get("q") }); return json(photon); }
   const body = opts.body ? JSON.parse(opts.body) : null;
   calls.push({ method: opts.method || "GET", path: u.pathname, body, auth: opts.headers?.Authorization || "" });
   return answer(body);
@@ -39,6 +43,7 @@ let env;
 beforeEach(() => {
   calls = [];
   answer = quoted;
+  photon = { features: [] };
   env = {
     DB: hasSqlite ? fakeD1() : null,
     KITCHEN_PIN: "246810",
@@ -47,6 +52,7 @@ beforeEach(() => {
     PICKUP_MODE: "test",
     TEST_NOW: "2026-12-02T01:00:00Z", // 5 PM in Tehachapi
     ...KEYS,
+    PHOTON_BASE: "https://photon.test",
   };
 });
 const call = async (method, path, body, token) => {
@@ -66,7 +72,7 @@ nodeTest("the token is a DoorDash JWT signed with the signing secret", async () 
   const read = (s) => JSON.parse(Buffer.from(s, "base64url").toString());
   assert.deepEqual(read(h), { alg: "HS256", typ: "JWT", "dd-ver": "DD-JWT-V1" });
   const iat = now.getTime() / 1000;
-  assert.deepEqual(read(p), { aud: "doordash", iss: "dev-123", kid: "key-456", exp: iat + 300, iat });
+  assert.deepEqual(read(p), { aud: "doordash", iss: DEV, kid: KID, exp: iat + 300, iat });
   const expected = crypto.createHmac("sha256", Buffer.from(SECRET, "base64url")).update(`${h}.${p}`).digest("base64url");
   assert.equal(sig, expected);
 });
@@ -115,6 +121,7 @@ nodeTest("DoorDash saying no comes back in words", async () => {
   answer = () => json({ code: "authentication_error", message: "The [iss] claim is invalid" }, 401);
   r = await deliveryQuote(KEYS, { address: "100 Main St, Tehachapi, CA", phone: "+16618221711", orderValue: 40 });
   assert.match(r.error, /didn't accept the keys \(401\)/);
+  assert.match(r.error, /different access key/);
   assert.match(r.error, /\[iss\] claim is invalid/);
 
   answer = () => { throw new Error("network down"); };
@@ -164,4 +171,51 @@ test("without the DoorDash keys (the live site) there's no DoorDash in Settings"
   assert.equal(st, 400);
   assert.match(r.error, /keys aren't saved/);
   assert.equal(calls.length, 0);
+});
+
+nodeTest("pasted keys: spaces and quotes around them are ignored", async () => {
+  const now = new Date("2026-12-02T01:00:00Z");
+  const messy = { DOORDASH_DEVELOPER_ID: ` ${DEV}\n`, DOORDASH_KEY_ID: `"${KID}"`, DOORDASH_SIGNING_SECRET: ` ${SECRET} \n` };
+  assert.equal(await doordashToken(messy, now), await doordashToken(KEYS, now));
+  assert.deepEqual(keyShapes(messy), []);
+});
+
+nodeTest("a key in the wrong box is named, without showing it", () => {
+  const swapped = keyShapes({ DOORDASH_DEVELOPER_ID: DEV, DOORDASH_KEY_ID: SECRET, DOORDASH_SIGNING_SECRET: KID });
+  assert.equal(swapped.length, 2);
+  assert.match(swapped[0], /DOORDASH_KEY_ID doesn't look like a key ID \(43 characters/);
+  assert.match(swapped[1], /DOORDASH_SIGNING_SECRET looks like an ID/);
+  assert.ok(!swapped.join(" ").includes(SECRET) && !swapped.join(" ").includes(KID));
+});
+
+nodeTest("a signing secret with characters it can't have says so, and DoorDash isn't asked", async () => {
+  const r = await deliveryQuote({ ...KEYS, DOORDASH_SIGNING_SECRET: "not a secret!!" }, { address: "100 Main St, Tehachapi, CA", phone: "+16618221711", orderValue: 40 });
+  assert.match(r.error, /isn't a signing secret/);
+  assert.equal(calls.length, 0);
+});
+
+nodeTest("address suggestions are US street addresses, written for mail", () => {
+  assert.equal(addressLabel({ countrycode: "US", housenumber: "209", street: "South Green Street", city: "Tehachapi", state: "California", postcode: "93561" }), "209 South Green Street, Tehachapi, CA 93561");
+  assert.equal(addressLabel({ countrycode: "US", street: "Highline Road", town: "Golden Hills", state: "California" }), "Highline Road, Golden Hills, CA");
+  assert.equal(addressLabel({ countrycode: "US", name: "Tehachapi", type: "city", state: "California" }), "");
+  assert.equal(addressLabel({ countrycode: "CA", housenumber: "1", street: "Main St", city: "Toronto" }), "");
+});
+
+test("owners get address suggestions while typing, near Tehachapi first", async () => {
+  photon = { features: [
+    { properties: { countrycode: "US", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } },
+    { properties: { countrycode: "US", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } },
+    { properties: { countrycode: "US", name: "Tehachapi", type: "city", state: "California" } },
+  ] };
+  const token = await login("975310");
+  let [st, r] = await call("GET", "/kitchen/address?q=" + encodeURIComponent("100 W Teh"), null, token);
+  assert.equal(st, 200);
+  assert.deepEqual(r.suggestions, ["100 West Tehachapi Boulevard, Tehachapi, CA 93561"]);
+  assert.equal(calls.at(-1).q, "100 W Teh");
+  [st, r] = await call("GET", "/kitchen/address?q=10", null, token);
+  assert.deepEqual(r.suggestions, []); // too little typed: Photon isn't asked
+  assert.equal(calls.length, 1);
+  const staff = await login("246810");
+  [st] = await call("GET", "/kitchen/address?q=100%20Main", null, staff);
+  assert.equal(st, 403);
 });

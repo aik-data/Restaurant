@@ -7,7 +7,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { IconAlertTriangle, IconArrowRight, IconCircleCheck, IconCircleX, IconDeviceMobile, IconLoader2, IconLock, IconLogout } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import { checkClover, doordashQuote, SignedOut, type CloverCheck, type DeliveryQuote, type State } from "./api";
+import { addressSuggestions, checkClover, doordashQuote, SignedOut, type CloverCheck, type DeliveryQuote, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, fieldClass, Label, shortDate, Toggle } from "./ui";
 
@@ -155,6 +155,20 @@ function DoorDashQuote({ token, onSignedOut }: { token: string; onSignedOut: (wh
   const [res, setRes] = useState<DeliveryQuote | null>(null);
   const [err, setErr] = useState("");
   const [asking, setAsking] = useState(false);
+  const [ideas, setIdeas] = useState<string[]>([]);
+  // Address suggestions while typing, a moment after the last key (not for one just picked)
+  useEffect(() => {
+    const q = f.address.trim();
+    if (q.length < 4 || ideas.includes(f.address)) return;
+    let gone = false;
+    const timer = setTimeout(async () => {
+      try {
+        const r = await addressSuggestions(token, q);
+        if (!gone) setIdeas(r.suggestions);
+      } catch { /* no suggestions: typing still works */ }
+    }, 300);
+    return () => { gone = true; clearTimeout(timer); };
+  }, [f.address, token]); // eslint-disable-line react-hooks/exhaustive-deps
   async function ask(e: FormEvent) {
     e.preventDefault();
     setErr("");
@@ -174,7 +188,8 @@ function DoorDashQuote({ token, onSignedOut }: { token: string; onSignedOut: (wh
       <form onSubmit={ask} className="grid gap-3" noValidate>
         <div>
           <Label htmlFor="dd-address">Delivery address</Label>
-          <input id="dd-address" className={fieldClass} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="Street, city, state and ZIP" autoComplete="off" />
+          <input id="dd-address" className={fieldClass} list="dd-address-ideas" value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="Start typing: street, city" autoComplete="off" />
+          <datalist id="dd-address-ideas">{ideas.map((a) => <option key={a} value={a} />)}</datalist>
         </div>
         <div className="flex flex-wrap gap-3">
           <div className="min-w-[160px] flex-1">
