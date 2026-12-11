@@ -80,11 +80,11 @@ export default function EmailLink() {
             <p>
               <a href={`${asset("pickup")}?code=${encodeURIComponent(w.code)}`} className="inline-flex h-12 items-center gap-2 rounded-full bg-ink px-6 font-semibold text-cream no-underline! transition-colors hover:bg-ink/85">Order pickup with your code</a>
             </p>
-            <p>We'll also email you our specials and seasonal dishes now and then, and every email has a link to stop them.</p>
+            <p>We'll also email you coupons and important updates now and then, and every email has a link to stop them.</p>
           </>
         ) : (
           <>
-            <p>Thanks for joining. We'll email you our specials and seasonal dishes, and every email has a link to stop them.</p>
+            <p>Thanks for joining. We'll email you coupons and important updates, and every email has a link to stop them.</p>
             <p><a href={asset("pickup")}>Order pickup tonight</a> or <a href={asset("")}>see the menu</a>.</p>
           </>
         )}
@@ -95,7 +95,7 @@ export default function EmailLink() {
     return (
       <div role="status">
         <h1 className="display-2 mb-4">You're unsubscribed</h1>
-        <p>We won't send you specials or offers anymore. If you order from us, you'll still get your order confirmation.</p>
+        <p>We won't send you coupons or updates anymore. If you order from us, you'll still get your order confirmation.</p>
         <p>Changed your mind? You can <a href={asset("join")}>join again</a> anytime.</p>
       </div>
     );
@@ -103,7 +103,7 @@ export default function EmailLink() {
   return (
     <div>
       <h1 className="display-2 mb-4">Unsubscribe from Perfetto emails?</h1>
-      <p>You'll stop getting our specials and offers, including thank-you codes. Order confirmations still come when you order.</p>
+      <p>You'll stop getting our coupons and updates, including thank-you codes. Order confirmations still come when you order.</p>
       <button
         type="button"
         onClick={() => send("list/unsubscribe")}

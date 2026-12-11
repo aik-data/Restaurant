@@ -99,7 +99,7 @@ export default function PickupOrder() {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [confirmSlow, setConfirmSlow] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  // "Email me Perfetto specials" (never ticked for them)
+  // "Email me Perfetto coupons and important updates" (never ticked for them)
   const [specials, setSpecials] = useState(false);
   // A personal promo code: what's typed, and the code once the server says it works for this email address
   const [promoOpen, setPromoOpen] = useState(false);
@@ -533,7 +533,7 @@ export default function PickupOrder() {
                   onChange={(e) => setSpecials(e.target.checked)}
                   className="mt-0.5 size-[18px] shrink-0 accent-[var(--ink)]"
                 />
-                <span>Email me Perfetto specials and seasonal dishes (unsubscribe anytime)</span>
+                <span>Email me Perfetto coupons and important updates (unsubscribe anytime)</span>
               </label>
               <div className="col-span-full">
                 <label className="flex cursor-pointer items-start gap-3 text-[0.98rem] leading-snug text-ink">

@@ -146,7 +146,7 @@ test("owners: a promo email with a personal code for each person, scheduled for 
   await setNow(page);
   await placePickupOrder({ specials: true });
   await placePickupOrder({ specials: true, name: "Sam Reyes", email: "sam@example.com", phone: "(661) 555-0101", pickupTime: "17:30" });
-  await placePickupOrder({ name: "Ann Lee", email: "ann@example.com", phone: "(661) 555-0102", pickupTime: "17:45" }); // didn't tick "Email me specials"
+  await placePickupOrder({ name: "Ann Lee", email: "ann@example.com", phone: "(661) 555-0102", pickupTime: "17:45" }); // didn't tick "Email me Perfetto coupons"
   await ownerPromos(page);
 
   const everyone = page.getByRole("radio", { name: /Everyone on the list/ });

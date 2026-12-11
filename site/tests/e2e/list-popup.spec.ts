@@ -42,7 +42,7 @@ test("the email pop-up waits until they've looked around, then signs them up for
   await pop.getByRole("button", { name: "Join" }).click();
   await expect(pop.getByRole("status")).toContainText("check your email and tap the link to confirm, and your $5 off code comes right after");
   const mail = (await sentEmails()).filter((m) => m.to[0] === "new.guest@example.com");
-  expect(mail.map((m) => m.subject)).toEqual(["Confirm your email for Perfetto specials"]);
+  expect(mail.map((m) => m.subject)).toEqual(["Confirm your email for Perfetto coupons and updates"]);
 
   // It goes by itself a few seconds later, and doesn't come back
   await page.clock.runFor(11_000);
@@ -113,7 +113,7 @@ test("with the welcome code turned off, the pop-up offers promo codes by email i
   await page.clock.runFor(6_500);
   const pop = page.getByRole("dialog", { name: "Coupons by email" });
   await expect(pop).toBeVisible();
-  await expect(pop).toContainText("Promo codes made just for you, plus our specials.");
+  await expect(pop).toContainText("Coupons made just for you, plus important updates.");
   await expect(pop).not.toContainText("Code good for");
 });
 

@@ -239,7 +239,7 @@ export default function Reserve() {
               </Field>
               <label className="col-span-full -mt-1 flex cursor-pointer items-start gap-3 text-[0.92rem] leading-snug text-ink-soft">
                 <input type="checkbox" checked={specials} onChange={(e) => setSpecials(e.target.checked)} className="mt-0.5 size-[18px] shrink-0 accent-[var(--ink)]" />
-                <span>Email me Perfetto specials and seasonal dishes (unsubscribe anytime)</span>
+                <span>Email me Perfetto coupons and important updates (unsubscribe anytime)</span>
               </label>
               {/* Spam trap: people don't see it, bots fill it in */}
               <input type="text" name="website" tabIndex={-1} autoComplete="off" value={f.website} onChange={(e) => set("website")(e.target.value)} className="absolute left-[-9999px] h-px w-px opacity-0" aria-hidden="true" />

@@ -3,7 +3,7 @@
  * ------------------------------------------------------------
  * Customers: every pickup order adds (or updates) a contact, one per email
  * address. A contact is on the email list only if they asked: the "Email me
- * Perfetto specials" box at checkout, or the sign-up form (which emails a link
+ * Perfetto coupons and important updates" box at checkout, or the sign-up form (which emails a link
  * to confirm, so nobody can sign up someone else). Every promo email has an
  * unsubscribe link, and the one-click unsubscribe header Gmail and Yahoo show.
  *
@@ -153,7 +153,7 @@ const confirmLink = async (env, contactId) => `${siteUrl(env)}/email?a=confirm&c
 
 /**
  * Adds or updates the customer behind an order (or a reservation: source 'reservation');
- * optIn = they ticked "Email me Perfetto specials"
+ * optIn = they ticked "Email me Perfetto coupons and important updates"
  */
 export async function saveCustomer(env, { name, email, phone }, optIn, now, source = "order") {
   const d = await database(env);
@@ -320,7 +320,7 @@ export function welcomeEmail({ name, email, code, promo, expires, links, site })
   const why = "You're getting this because you joined the Perfetto email list.";
   const html = letter(`
     <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
-    <p style="margin:0 0 14px;">Thanks for joining our email list! Here's your welcome code for your first online pickup order. We'll also send you our specials and seasonal dishes now and then.</p>
+    <p style="margin:0 0 14px;">Thanks for joining our email list! Here's your welcome code for your first online pickup order. We'll also send you coupons and important updates now and then.</p>
     ${codeBox(code, promo, expires)}
     ${button(orderUrl, "Order pickup")}
     ${codeTerms(email, true)}
@@ -337,7 +337,7 @@ export function thanksEmail({ name, email, code, promo, expires, test, onList, l
   const orderUrl = `${site}/pickup?code=${prettyCode(code)}`;
   const subject = `${test ? "TEST: " : ""}Thanks${first ? `, ${first}` : ""}! Here's ${promoLabel(promo)} your next pickup order`;
   const why = "You're getting this one-time thank-you because you ordered pickup online from Perfetto." +
-    (onList ? "" : ` Want our specials too? <a href="${escapeHtml(site)}/join" style="color:#6b5e57;">Join our email list</a>.`);
+    (onList ? "" : ` Want more coupons and updates? <a href="${escapeHtml(site)}/join" style="color:#6b5e57;">Join our email list</a>.`);
   const html = letter(`
     <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
     <p style="margin:0 0 14px;">Thank you for ordering pickup from Perfetto. We hope you loved it! Here's ${escapeHtml(promoText(promo))}, from our family to yours.</p>
@@ -391,19 +391,19 @@ export function giftEmail({ name, email, code, promo, expires, note, links, site
 /** "Tap to confirm" after the sign-up form */
 export function confirmEmail({ name, url }) {
   const first = firstName(name);
-  const subject = "Confirm your email for Perfetto specials";
+  const subject = "Confirm your email for Perfetto coupons and updates";
   const html = `<!doctype html><html><body style="margin:0;padding:0;">
 <div style="max-width:600px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;font-size:15px;color:#2b211c;line-height:1.55;">
   <p style="margin:0 0 18px;font-family:Georgia,serif;font-style:italic;font-size:20px;color:#7a1f1f;">Perfetto</p>
   <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
-  <p style="margin:0 0 14px;">Tap the button to join the Perfetto email list. We send specials and seasonal dishes, and every email has a link to stop them.</p>
+  <p style="margin:0 0 14px;">Tap the button to join the Perfetto email list. We send coupons and important updates, and every email has a link to stop them.</p>
   ${button(url, "Yes, add me to the list")}
   <p style="margin:0 0 14px;font-size:13px;color:#6b5e57;">Didn't sign up? Just ignore this email and you won't hear from us.</p>
   <p style="margin:28px 0 0;padding-top:12px;border-top:1px solid #eee3d1;font-size:12px;color:#6b5e57;">
     ${escapeHtml(DATA.info.name)} · ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)} · ${escapeHtml(DATA.info.phone)}
   </p>
 </div></body></html>`;
-  const text = `Hi${first ? ` ${first}` : ""},\n\nTo join the Perfetto email list, open this link:\n${url}\n\nWe send specials and seasonal dishes. Didn't sign up? Just ignore this email.\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city}`;
+  const text = `Hi${first ? ` ${first}` : ""},\n\nTo join the Perfetto email list, open this link:\n${url}\n\nWe send coupons and important updates. Didn't sign up? Just ignore this email.\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city}`;
   return { subject, html, text };
 }
 

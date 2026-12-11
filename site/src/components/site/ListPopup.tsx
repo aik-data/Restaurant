@@ -114,7 +114,7 @@ export default function ListPopup() {
       <p id="list-pop-text" className="m-0 mb-2.5 text-[0.88rem] leading-snug text-cream/75 min-[561px]:mb-3 min-[561px]:text-[0.9rem]">
         {welcome
           ? `Join our email list and get a code for ${welcomeLabel(welcome)} your first pickup order${welcome.min > 0 ? ` of ${dollars(welcome.min)}+` : ""}.`
-          : "Promo codes made just for you, plus our specials."}
+          : "Coupons made just for you, plus important updates."}
       </p>
       <ListSignup variant="popup" onJoined={() => setJoined(true)} />
       {!joined && (
