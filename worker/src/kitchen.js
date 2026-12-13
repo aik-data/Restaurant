@@ -837,7 +837,7 @@ export async function handleKitchen(request, env, origin, path, ctx) {
   // Customers, the email list and promo codes: the owners only
   const ownerReads = {
     "/kitchen/customers": (url, today) => customersData(env, url, today),
-    "/kitchen/customer": async (url) => (await customerData(env, Number(url.searchParams.get("id")))) || refuse("That customer wasn't found."),
+    "/kitchen/customer": async (url, today) => (await customerData(env, Number(url.searchParams.get("id")), today)) || refuse("That customer wasn't found."),
     "/kitchen/promos": (url, today) => promosData(env, url, today),
   };
   if (ownerReads[path] && request.method === "GET") {

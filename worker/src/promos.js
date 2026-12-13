@@ -44,6 +44,7 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, hoursOn, pickupTotals, promoLabel, promoText, tehachapiNow, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, THANKS_DEFAULT, thanksOffer, welcomeFor, welcomeOffer } from "./live.js";
 import { database, getSettings, hasDatabase, phoneKey, recentSends, recordSend, setSetting, vaultPutOnce } from "./store.js";
+import { guestHistory } from "./guests.js";
 import { clean, clientKey, escapeHtml, isDate, isEmail, money, nowFor, oneLine, readJson, respond, sendEmail, senderFor } from "./shared.js";
 
 export { THANKS_DEFAULT, thanksOffer };
@@ -735,16 +736,23 @@ export async function handlePromos(request, env, origin, path) {
 
 /* ---------- the owners' Customers tab (kitchen.js checks it's the owners) ---------- */
 
-/** Every contact with their order count, spend and last order, newest activity first */
+/**
+ * Every contact with their order count, spend and last order, and their reservations (made, not
+ * declined) and visits (seated), newest activity first. Matched by email address here; a
+ * customer's own page (guests.js) also finds what they did under their phone number.
+ */
 async function contactsWithOrders(env) {
   const d = await database(env);
   const { results } = await d.prepare(
-    `SELECT c.*, COALESCE(s.n, 0) AS orders, COALESCE(s.spent, 0) AS spent, s.first AS first_order, s.last AS last_order
+    `SELECT c.*, COALESCE(s.n, 0) AS orders, COALESCE(s.spent, 0) AS spent, s.first AS first_order, s.last AS last_order,
+       COALESCE(v.n, 0) AS reservations, COALESCE(v.seated, 0) AS visits, v.last AS last_visit
      FROM contacts c LEFT JOIN (SELECT lower(email) AS e, COUNT(*) AS n, SUM(total) AS spent, MIN(pickup_date) AS first, MAX(pickup_date) AS last
        FROM orders WHERE status != 'cancelled' ${orderFilter(env)} GROUP BY lower(email)) s ON s.e = c.email
-     ORDER BY COALESCE(s.last, substr(c.created_at, 1, 10)) DESC, c.id DESC LIMIT 5000`
+     LEFT JOIN (SELECT lower(email) AS e, COUNT(*) AS n, SUM(CASE WHEN status = 'seated' THEN 1 ELSE 0 END) AS seated, MAX(CASE WHEN status = 'seated' THEN date END) AS last
+       FROM reservations WHERE status != 'declined' AND email != '' GROUP BY lower(email)) v ON v.e = c.email
+     ORDER BY MAX(COALESCE(s.last, ''), COALESCE(v.last, ''), substr(c.created_at, 1, 10)) DESC, c.id DESC LIMIT 5000`
   ).all();
-  return results.map((r) => ({ ...r, orders: Number(r.orders), spent: Math.round(Number(r.spent) * 100) / 100 }));
+  return results.map((r) => ({ ...r, orders: Number(r.orders), spent: Math.round(Number(r.spent) * 100) / 100, reservations: Number(r.reservations), visits: Number(r.visits), last_visit: r.last_visit || null }));
 }
 
 /** Who each promo email can go to: people on the list, narrowed down */
@@ -768,7 +776,7 @@ export async function customersData(env, url, today) {
   const filters = {
     all: () => true,
     list: (c) => c.list === "subscribed",
-    regulars: (c) => c.orders >= 3,
+    regulars: (c) => c.orders >= 3 || c.visits >= 3,
     lapsed: (c) => c.orders > 0 && c.last_order < addDays(today, -60),
     unsubscribed: (c) => c.list === "unsubscribed",
     notordered: notOrdered,
@@ -789,8 +797,11 @@ export async function customersData(env, url, today) {
   };
 }
 
-/** One customer: their orders, codes and the promo emails they got */
-export async function customerData(env, id) {
+/**
+ * One customer: their orders, codes and the promo emails they got, and their history and KPIs
+ * across online orders, reservations and catering (guests.js: stats, tags, timeline)
+ */
+export async function customerData(env, id, today) {
   const d = await database(env);
   const c = await d.prepare("SELECT * FROM contacts WHERE id = ?1").bind(id).first();
   if (!c) return null;
@@ -799,11 +810,14 @@ export async function customerData(env, id) {
     d.prepare(`SELECT p.*, camp.subject, ${ORDER_COLUMNS} FROM promo_codes p LEFT JOIN campaigns camp ON camp.id = p.campaign_id LEFT JOIN orders r ON r.id = p.order_id WHERE p.contact_id = ?1 ORDER BY p.created_at DESC LIMIT 30`).bind(id).all(),
     d.prepare("SELECT o.kind, o.status, o.sent_at, o.send_after, o.note, camp.subject FROM outbox o LEFT JOIN campaigns camp ON camp.id = o.campaign_id WHERE o.contact_id = ?1 ORDER BY o.id DESC LIMIT 30").bind(id).all(),
   ]);
+  const history = await guestHistory(env, c, today);
   return {
     contact: c,
     orders: orders.results.map((o) => ({ ...o, number: "P-" + (1000 + o.id) })),
     codes: codes.results.map(codeForApp),
     emails: emails.results,
+    ...history,
+    stats: { ...history.stats, codes: { ...history.stats.codes, received: codes.results.length } },
   };
 }
 

@@ -293,6 +293,13 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await expect(ann).toContainText("Not on list");
   await ann.click();
   await expect(page.getByText("Gets the thank-you code after a first order, not your promo emails.")).toBeVisible();
+  // Her numbers, then everything she's done, newest first
+  await expect(page.locator("dl").filter({ hasText: "Spent online" })).toContainText(/Online orders\s*2/);
+  await expect(page.locator("dl").filter({ hasText: "Spent online" })).toContainText(/Visits\s*0/);
+  await expect(page.locator("dl").filter({ hasText: "Last order" })).toContainText(/Codes\s*Used 1 of \d · saved \$5\.00/);
+  const history = page.getByRole("list", { name: "History" });
+  await expect(history.getByRole("listitem")).toHaveCount(2);
+  await expect(history.getByRole("listitem").first()).toContainText(`Online pickup order · ${annOrder.number} · code −$5.00`);
   await page.getByRole("button", { name: "Make a code for Ann" }).click();
   // 25% off, but never more than $10 off one order
   await page.getByRole("radio", { name: "% off" }).click();
