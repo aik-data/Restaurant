@@ -494,7 +494,6 @@ function CodeRow({ c, today, run, busy, showWho = true }: { c: Code; today: stri
       {c.note && <p className="m-0 text-[0.86rem] text-ink-soft italic">"{c.note}"</p>}
       {state === "unused" && (
         <div className="mt-2 flex flex-wrap gap-2">
-          <Btn kind="light" disabled={busy} onClick={() => run({ action: "code.extend", code: c.code, days: 7 })}>Extend 7 days</Btn>
           <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Cancel ${c.code}? It stops working right away.`)) run({ action: "code.void", code: c.code }); }}>Cancel code</Btn>
         </div>
       )}

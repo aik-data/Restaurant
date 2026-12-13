@@ -250,7 +250,7 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await welcomeToggle.click();
   await saved(page, /Set the welcome code/);
 
-  // Every code: find one, give it more time, cancel it
+  // Every code: find one, cancel it (a code ends on its date: there's no extending it)
   await thanksCard.getByRole("button", { name: "See thank-you codes" }).click();
   await expect(page.getByLabel("From")).toHaveValue("thanks");
   await expect(page.getByRole("list", { name: "Codes" }).getByRole("listitem")).toHaveCount(2);
@@ -259,9 +259,7 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await expect(code).toContainText("Not used yet");
   await expect(code).toContainText("$5 off a pickup order of $30 or more · Thank-you · test");
   await expect(code).toContainText("Good through Wed, Dec 16");
-  await code.getByRole("button", { name: "Extend 7 days" }).click();
-  await saved(page, `Extended promo code ${mariaCode} to Wednesday, December 23`);
-  await expect(code).toContainText("Good through Wed, Dec 23");
+  await expect(code.getByRole("button", { name: /Extend/ })).toHaveCount(0);
   page.once("dialog", (d) => d.accept());
   await code.getByRole("button", { name: "Cancel code" }).click();
   await saved(page, `Cancelled promo code ${mariaCode}`);
@@ -281,7 +279,7 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await expect(used).toContainText(annCode);
   await expect(used).toContainText("Used");
   await expect(used).toContainText(`Used on ${annOrder.number} (pickup Wed, Dec 2): $5.00 off a $${annOrder.total.toFixed(2)} order`);
-  await expect(used.getByRole("button", { name: "Extend 7 days" })).toHaveCount(0);
+  await expect(used.getByRole("button", { name: "Cancel code" })).toHaveCount(0);
   await which.getByRole("radio", { name: /^Expired or cancelled/ }).click();
   await expect(page.getByRole("list", { name: "Codes" }).getByRole("listitem")).toHaveText([new RegExp(mariaCode)]);
   await which.getByRole("radio", { name: /^Not used yet/ }).click();

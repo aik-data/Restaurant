@@ -946,7 +946,7 @@ function readEmailText(a, refuse) {
 /**
  * The owners' promo changes. Returns the words for the change log.
  * Actions: offer.set, welcome.set, campaign.test, campaign.send, campaign.stop, code.void,
- * code.extend, code.gift, contact.unsubscribe, contact.invite
+ * code.gift, contact.unsubscribe, contact.invite (a code isn't extended: it ends on its date)
  */
 export async function promoAction(env, who, a, today, refuse) {
   const d = await database(env);
@@ -1033,16 +1033,6 @@ export async function promoAction(env, who, a, today, refuse) {
       const r = await d.prepare("UPDATE promo_codes SET void_at = ?2 WHERE code = ?1 AND used_at IS NULL AND void_at IS NULL").bind(code, now.toISOString()).run();
       if (Number(r.meta?.changes) !== 1) refuse("That code is already used or cancelled.");
       return `Cancelled promo code ${prettyCode(code)}`;
-    }
-    case "code.extend": {
-      const code = normalizeCode(a.code);
-      const row = await d.prepare("SELECT * FROM promo_codes WHERE code = ?1").bind(code).first();
-      if (!row || row.used_at || row.void_at) refuse("That code is already used or cancelled.");
-      const days = whole(a.days ?? 7);
-      if (!(days >= 1 && days <= 60)) refuse("Extend a code by 1 to 60 days.");
-      const expires = addDays(row.expires > today ? row.expires : today, days);
-      await d.prepare("UPDATE promo_codes SET expires = ?2 WHERE code = ?1").bind(code, expires).run();
-      return `Extended promo code ${prettyCode(code)} to ${longDate(expires)}`;
     }
     case "code.gift": {
       // For a customer in the app (contactId), or anyone by the email address the owners type in:
