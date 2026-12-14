@@ -1,13 +1,15 @@
 ---
-/* "SANDBOX" in the corner of every page of the sandbox copy (lib/sandbox.ts), so a test
-   page is never mistaken for the real website. Nothing in the real site's build. */
+/* "SANDBOX" at the top of every page of the sandbox copy (lib/sandbox.ts), so a test
+   page is never mistaken for the real website. A small tab hanging from the top edge,
+   where it covers nothing (the order bar and the kitchen app's tabs are at the bottom).
+   Nothing in the real site's build. */
 import { SANDBOX } from "@/lib/sandbox";
 ---
 {SANDBOX && (
   <div
     role="note"
-    class="pointer-events-none fixed bottom-3 left-3 z-[200] rounded-full bg-[#B42318] px-3.5 py-1.5 text-[0.8rem] font-semibold tracking-wide text-white shadow-lg"
+    class="pointer-events-none fixed top-0 left-1/2 z-[200] -translate-x-1/2 rounded-b-md bg-[#B42318] px-2.5 pt-[calc(1px+env(safe-area-inset-top))] pb-0.5 text-[0.68rem] font-semibold tracking-wide whitespace-nowrap text-white shadow-md"
   >
-    SANDBOX · test copy, nothing here is real
+    SANDBOX<span class="hidden sm:inline"> · test copy, nothing here is real</span>
   </div>
 )}
