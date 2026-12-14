@@ -103,6 +103,8 @@ export async function liveStatus(env, now = new Date()) {
     slotLimit: s.slotLimit || 0,
     counts: await slotCounts(env, today, now),
     pickupMode: env.PICKUP_MODE === "live" ? "live" : "test",
+    // The sandbox takes pickup orders at any hour, for testing (lib/pickup.js; never set on the live site)
+    anyTime: env.PICKUP_ANY_TIME === "on" && env.PICKUP_MODE !== "live",
     // Delivery is offered on the pickup page (deliveries.js, delivery-settings.js): the owners turned it
     // on (booked by hand, or automatically where DoorDash's or Uber's keys are saved), and who brings it
     delivery: deliveryOn(env, s),

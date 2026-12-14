@@ -133,6 +133,14 @@ export function pickupWindow(data, live, ymd) {
   return { open: toMinutes(ph.start), last: lastRegular };
 }
 
+/**
+ * The sandbox takes orders at any hour, so it can be tried out whenever (live.anyTime, from
+ * PICKUP_ANY_TIME in the sandbox's wrangler.toml; never on the live site): pickup every day,
+ * from now until 11:45 PM, whatever the hours, closed days and special hours say.
+ */
+const ANY_TIME = { open: 0, last: 23 * 60 + 45 };
+const windowNow = (data, live, ymd) => (live?.anyTime ? ANY_TIME : pickupWindow(data, live || {}, ymd));
+
 /** The next date (after today) with online pickup: { date, open (minutes), last, inDays } */
 export function nextPickupDay(today, data, live) {
   for (let i = 1; i <= 60; i++) {
@@ -363,7 +371,7 @@ export function pickupSlots(data, live, now = new Date()) {
       : ` Online ordering opens again ${r.day} at 12:00 AM, for pickup from ${r.first}.`;
   };
 
-  const win = pickupWindow(data, live, t.date);
+  const win = windowNow(data, live, t.date);
   if (!win) return { ...base, reason: "closed", message: (hoursOn(t.date, schedule, live) ? "There's no online ordering today." : "We're closed today.") + next() };
   if (live.paused) return { ...base, reason: "paused", message: "Online ordering is paused for tonight. Please call us to order." };
 
@@ -438,7 +446,7 @@ export function orderingStatus(data, live, now = new Date()) {
 
   // Open: the last order is the last pickup time with room, minus tonight's prep time
   const cfg = data.pickup;
-  const win = pickupWindow(data, live || {}, t.date);
+  const win = windowNow(data, live, t.date);
   const lead = Math.max(cfg.leadMinutes, live?.busyMinutes || 0);
   const free = s.slots.filter((x) => !x.full);
   const lastPickup = free.length ? toMinutes(free[free.length - 1].time) : toMinutes(s.asap.time);
@@ -446,7 +454,7 @@ export function orderingStatus(data, live, now = new Date()) {
   const opens = win.open;
   const detail = t.minutes < opens
     ? `Order ahead now for pickup from ${timeLabel(opens)} ${opens >= 16 * 60 ? "tonight" : "today"}. Taking orders until ${orderBy}.`
-    : `Earliest pickup about ${s.asap.label}${s.busy ? " (we're busy tonight)" : ""}. Taking orders until ${orderBy}.`;
+    : `Earliest pickup about ${s.asap.label}${s.busy ? " (we're busy tonight)" : ""}. Taking orders until ${orderBy}.${live?.anyTime ? " (Sandbox: open any time, for testing.)" : ""}`;
   return { state: "open", reason: "", title: "Online ordering is open", detail, call: false };
 }
 
@@ -460,7 +468,7 @@ export function orderingStatus(data, live, now = new Date()) {
 export function pickupFocus(data, live, now = new Date()) {
   if (!pickupSlots(data, live, now).open) return false;
   const t = tehachapiNow(now);
-  const win = pickupWindow(data, live, t.date);
+  const win = windowNow(data, live, t.date);
   return !!win && t.minutes >= win.open - (data.pickup.focusLeadMinutes ?? 60);
 }
 

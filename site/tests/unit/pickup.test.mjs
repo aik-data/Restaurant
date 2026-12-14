@@ -82,6 +82,25 @@ test("closed days, pause, busy mode, special hours and full slots", () => {
   assert.equal(r.slots.find((s) => s.time === "18:00").full, false);
 });
 
+test("the sandbox takes orders at any hour, any day (live.anyTime); the live site never does", () => {
+  const any = { anyTime: true };
+  // Sunday 6 AM, a closed day: open, as soon as possible in 30 minutes, pickups until 11:45 PM
+  let r = pickupSlots(D, any, at("2026-12-06T06:00"));
+  assert.deepEqual([r.open, r.reason, r.asap.time, times(r)[0], times(r).at(-1)], [true, "", "06:30", "06:45", "23:45"]);
+  assert.match(orderingStatus(D, any, at("2026-12-06T06:00")).detail, /^Earliest pickup about 6:30 AM\. Taking orders until 11:15 PM\. \(Sandbox: open any time, for testing\.\)$/);
+  assert.equal(pickupFocus(D, any, at("2026-12-06T06:00")), true);
+  // A closed holiday and late on a regular night: still open
+  r = pickupSlots(D, { ...any, closures: [{ id: "c", start: "2026-12-25", type: "closed" }] }, at("2026-12-25T21:00"));
+  assert.deepEqual([r.open, r.asap.time], [true, "21:30"]);
+  // Pause and busy mode still work, so they can be tried out too
+  assert.equal(pickupSlots(D, { ...any, paused: true }, at("2026-12-06T06:00")).reason, "paused");
+  assert.equal(pickupSlots(D, { ...any, busyMinutes: 60 }, at("2026-12-06T06:00")).asap.time, "07:00");
+  // Too late for the last pickup (orders never run past midnight)
+  assert.equal(pickupSlots(D, any, at("2026-12-06T23:30")).reason, "done");
+  // Without it: closed
+  assert.equal(pickupSlots(D, {}, at("2026-12-06T06:00")).reason, "closed");
+});
+
 test("closures fold into the schedule for the open/closed line", () => {
   const s = liveSchedule(D.info.schedule, { closures: [{ start: "2026-12-24", type: "hours", open: "16:30", close: "18:00" }, { start: "2026-12-25", end: "2026-12-27", type: "closed" }] });
   assert.deepEqual(s.hours["2026-12-24"], { open: "16:30", close: "18:00" });

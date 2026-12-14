@@ -39,6 +39,8 @@ export type Live = {
   slotLimit: number;
   counts: Record<string, number>;
   pickupMode: "test" | "live";
+  /** The sandbox takes pickup orders at any hour (PICKUP_ANY_TIME; never on the live site) */
+  anyTime?: boolean;
   /** Delivery is offered on the pickup page (worker/src/deliveries.js) */
   delivery?: boolean;
   /** Who brings it: "DoorDash" or "Uber" */

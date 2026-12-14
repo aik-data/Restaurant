@@ -25,6 +25,11 @@ don't change for it.
    the corner, and every email comes from "Perfetto SANDBOX ...".
 3. Happy with it? It goes to `main`, and the real site gets it.
 
+The sandbox takes pickup (and delivery) orders at any hour, any day, so you
+can try it whenever: pickups from 30 minutes out until 11:45 PM, whatever the
+Hours tab says (PICKUP_ANY_TIME in worker/wrangler.toml; the real site keeps
+its hours). Pause and busy mode still work there.
+
 Test with your own email address. The email plan's daily limit is shared with
 the real site, so the sandbox stops at 20 emails a day.
 

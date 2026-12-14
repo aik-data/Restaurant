@@ -63,6 +63,19 @@ test("status starts from the defaults, with menu-data's home page notice", async
   assert.equal(s.notice.text, "Now booking holiday parties and catering");
 });
 
+test("the sandbox takes pickup orders at any hour (PICKUP_ANY_TIME); never on the live site", async () => {
+  env.TEST_NOW = "2026-12-06T14:00:00Z"; // Sunday 6 AM: closed
+  assert.equal((await status()).anyTime, false);
+  assert.match((await call("POST", "/pickup", order({ pickupTime: "asap" })))[1].error, /closed/i);
+  env.PICKUP_ANY_TIME = "on";
+  assert.equal((await status()).anyTime, true);
+  const [code, body] = await call("POST", "/pickup", order({ pickupTime: "asap" }));
+  assert.equal(code, 200, JSON.stringify(body));
+  assert.equal(body.pickupLabel, "6:30 AM");
+  env.PICKUP_MODE = "live";
+  assert.equal((await status()).anyTime, false, "never with real payments");
+});
+
 test("a pickup order is checked, saved, emailed, and shows in the kitchen app", async () => {
   const [code, body] = await call("POST", "/pickup", order());
   assert.equal(code, 200, JSON.stringify(body));
