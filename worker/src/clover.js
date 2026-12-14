@@ -143,10 +143,11 @@ export function checkoutLines(totals, tax) {
     if (extra) out.push(item(each + 1, extra));
     if (l.qty - extra) out.push(item(each, l.qty - extra));
   });
-  // Delivery by DoorDash: listed on its own, so it isn't taxed (deliveries.js); the tip is then the Dasher's
+  // Delivery by DoorDash or Uber: listed on its own, so it isn't taxed (deliveries.js); the tip is then the driver's
   const delivery = totals.delivery?.charge ?? totals.deliveryFee ?? 0;
-  if (cents(delivery) > 0) out.push({ name: "Delivery (DoorDash)", price: cents(delivery), unitQty: 1, note: "DoorDash delivery" });
-  if (cents(totals.tip) > 0) out.push({ name: totals.delivery || cents(delivery) > 0 ? "Dasher tip" : "Tip", price: cents(totals.tip), unitQty: 1, note: "Thank you!" });
+  const dl = deliveryLines(totals.delivery);
+  if (cents(delivery) > 0) out.push({ name: dl.delivery, price: cents(delivery), unitQty: 1, note: `${dl.by} delivery` });
+  if (cents(totals.tip) > 0) out.push({ name: totals.delivery || cents(delivery) > 0 ? dl.tip : "Tip", price: cents(totals.tip), unitQty: 1, note: "Thank you!" });
   return out;
 }
 
@@ -264,6 +265,12 @@ export async function ordersBetween(env, from, to) {
 
 const nameKey = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
 
+/** The delivery's lines on Clover's payment page: "Delivery (Uber)" and "Driver tip", or DoorDash's and "Dasher tip" */
+function deliveryLines(d) {
+  const uber = d?.courier === "uber";
+  return { by: uber ? "Uber" : "DoorDash", delivery: uber ? "Delivery (Uber)" : "Delivery (DoorDash)", tip: uber ? "Driver tip" : "Dasher tip" };
+}
+
 /**
  * Which Clover order paid for a waiting checkout. Clover's payment page makes an order of
  * the dishes the website sent it (checkoutLines): the same names, none from Clover's own
@@ -278,8 +285,9 @@ export function findCheckoutPayment(checkout, orders, used = new Set()) {
   const want = cents(o.total);
   const names = new Set((o.items || []).map((l) => nameKey(String(l.name).slice(0, 120))));
   const delivered = cents(o.delivery?.charge || 0) > 0;
-  if (delivered) names.add(nameKey("Delivery (DoorDash)"));
-  if (cents(o.tip) > 0) names.add(delivered ? nameKey("Dasher tip") : "tip");
+  const dl = deliveryLines(o.delivery);
+  if (delivered) names.add(nameKey(dl.delivery));
+  if (cents(o.tip) > 0) names.add(delivered ? nameKey(dl.tip) : "tip");
   const from = Date.parse(checkout.created_at) - 2 * 60e3;
   const found = [];
   for (const order of orders || []) {

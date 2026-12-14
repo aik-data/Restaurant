@@ -11,6 +11,7 @@
  *          POST /__now {"now": ISO time} sets the Worker's clock (the browser
  *          tests set the page's clock to match). The kitchen app's staff PIN is 246810, the owner PIN 975310.
  *          POST /__mode {"mode": "live"} switches online ordering to live (Clover payments; /__reset goes back to test).
+ *          GET /__uber lists what the Worker asked the fake Uber Direct.
  *          GET /__doordash lists what the Worker asked the fake DoorDash; POST /__doordash {"status": "picked_up",
  *          "dasher": "Sam"} moves every booked delivery along (the Worker's next check with DoorDash sees it).
  *          POST /__catering {"prices": true} switches the Worker's catering prices on (for the :8790 copy;
@@ -165,6 +166,31 @@ function fakeDoorDash(u, opts) {
   if (d) return reply({ external_delivery_id: one[1], delivery_status: d.status, dasher_name: d.dasher || undefined, pickup_time_estimated: eta(90), dropoff_time_estimated: eta(120) });
   return reply({ message: "Not found" }, 404);
 }
+/*
+ * A fake Uber Direct (once the owners choose Uber in Settings): a sign-in token, every quote $11.99,
+ * booking with a quote makes a delivery; GET /__uber lists what the Worker asked it.
+ */
+const uber = { calls: [], deliveries: new Map(), quotes: 0 };
+function fakeUber(u, opts) {
+  const reply = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+  if (u.host === "auth.uber.test") return reply({ access_token: "uber-test-token", token_type: "Bearer", expires_in: 2592000 });
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  uber.calls.push({ method: opts.method || "GET", path: u.pathname, body });
+  const eta = (min) => new Date((env.TEST_NOW ? Date.parse(env.TEST_NOW) : Date.now()) + min * 60e3).toISOString();
+  const path = u.pathname.replace(/^\/v1\/customers\/[^/]+/, "");
+  if (path === "/delivery_quotes") return reply({ kind: "delivery_quote", id: `dqt_test${++uber.quotes}`, fee: 1199, dropoff_eta: eta(160) });
+  if (path === "/deliveries") {
+    const id = `del_test${uber.deliveries.size + 1}`;
+    uber.deliveries.set(id, { status: "pending" });
+    return reply({ kind: "delivery", id, status: "pending", fee: 1199 + (body.tip || 0), tip: body.tip || 0, tracking_url: `http://localhost:8787/__uber/track/${id}`, dropoff_eta: eta(160) });
+  }
+  const one = /^\/deliveries\/([^/]+)(\/cancel)?$/.exec(path);
+  const d = one && uber.deliveries.get(one[1]);
+  if (d && one[2]) d.status = "canceled";
+  if (d) return reply({ kind: "delivery", id: one[1], status: d.status, courier: null });
+  return reply({ code: "not_found" }, 404);
+}
+
 // Downtown Tehachapi for any address, except Stallion Springs (about 10 miles out: too far to deliver by hand)
 const photon = (u) => {
   const far = /stallion/i.test(u.searchParams.get("q") || "");
@@ -179,6 +205,7 @@ globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(String(url));
   if (u.host === "clover.test" || u.host === "scl.clover.test") return fakeClover(u, opts);
   if (u.host === "doordash.test") return fakeDoorDash(u, opts);
+  if (u.host === "uber.test" || u.host === "auth.uber.test") return fakeUber(u, opts);
   if (u.host === "photon.test") return photon(u);
   if (!String(url).startsWith("https://api.resend.com")) {
     pushes.push({ url: String(url), bytes: opts.body?.length || 0 });
@@ -219,6 +246,12 @@ const env = {
   DOORDASH_KEY_ID: "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff",
   DOORDASH_SIGNING_SECRET: "c2FuZGJveC1zaWduaW5nLXNlY3JldC1mb3ItdGVzdHMtb25seQ",
   DOORDASH_API_BASE: "https://doordash.test",
+  // Uber Direct (the owners can choose it in Settings): the fake Uber above
+  UBER_CUSTOMER_ID: "6b8a1f3e-0000-4000-8000-123456789abc",
+  UBER_CLIENT_ID: "uber-test-client",
+  UBER_CLIENT_SECRET: "uber-test-secret",
+  UBER_API_BASE: "https://uber.test",
+  UBER_AUTH_BASE: "https://auth.uber.test",
   PHOTON_BASE: "https://photon.test",
 };
 
@@ -244,7 +277,14 @@ http
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify(doordash.calls));
     }
+    if (req.url === "/__uber") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify(uber.calls));
+    }
     if (req.url === "/__reset") {
+      uber.calls.length = 0;
+      uber.deliveries.clear();
+      uber.quotes = 0;
       sent.length = 0;
       pushes.length = 0;
       doordash.calls.length = 0;

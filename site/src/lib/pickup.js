@@ -506,7 +506,7 @@ export const deliveryCharge = (feeCents) => Math.ceil(Math.max(0, Number(feeCent
  * The discount comes off the food before tax (a restaurant's own discount lowers
  * the taxable amount); a tip by percent is worked out on the food before the discount.
  * Below the minimum there's no discount and promoShort says how much more to add.
- * delivery (optional): { fee } in dollars (deliveryCharge of a DoorDash quote, checked by
+ * delivery (optional): { fee, by? ("Uber": the tip is the driver's, not a Dasher's) } in dollars (deliveryCharge of a DoorDash quote, checked by
  * the server): added after tax (a delivery charge listed on its own isn't taxed), and the
  * tip is then the Dasher's (all of it goes to DoorDash for them).
  * @param {any} data
@@ -514,7 +514,7 @@ export const deliveryCharge = (feeCents) => Math.ceil(Math.max(0, Number(feeCent
  * @param {any} items
  * @param {any} tip
  * @param {{ type: string, value: number, min: number, max?: number } | null} [promo]
- * @param {{ fee: number } | null} [delivery]
+ * @param {{ fee: number, by?: string } | null} [delivery]
  */
 export function pickupTotals(data, live, items, tip, promo = null, delivery = null) {
   const cfg = data.pickup;
@@ -593,7 +593,7 @@ export function pickupTotals(data, live, items, tip, promo = null, delivery = nu
   }
   const tax = Math.round(((sub - off) * Math.round(cfg.taxRate * 10000)) / 10000);
   let tipC = 0, tipLabel = "No tip";
-  const tipWord = delivery ? "Dasher tip" : "Tip";
+  const tipWord = delivery ? (delivery.by === "Uber" ? "Driver tip" : "Dasher tip") : "Tip";
   if (tip?.kind === "percent" && cfg.tipPercents.includes(Number(tip.value))) {
     tipC = Math.round((sub * Number(tip.value)) / 100);
     tipLabel = `${tipWord} (${Number(tip.value)}%)`;

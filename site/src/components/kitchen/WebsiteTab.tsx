@@ -8,7 +8,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { IconAlertTriangle, IconArrowRight, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconLock, IconLogout, IconPlus, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import { addressSuggestions, checkClover, doordashQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type DeliveryWish, type State } from "./api";
+import { addressSuggestions, checkClover, courierQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type DeliveryWish, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, fieldClass, Label, shortDate, Toggle } from "./ui";
 
@@ -36,7 +36,8 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
       <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
       {state.nightly && <Nightly n={state.nightly} run={run} busy={busy} />}
       <DeliverySettings state={state} run={run} busy={busy} />
-      {state.doordash && <DoorDashQuote token={token} onSignedOut={onSignedOut} />}
+      {state.uber && <CourierQuote by="Uber" token={token} onSignedOut={onSignedOut} />}
+      {state.doordash && <CourierQuote by="DoorDash" token={token} onSignedOut={onSignedOut} />}
 
       <Card title="Recent changes" hint="Every change made in this app, newest first.">
         {state.log.length ? (
@@ -155,21 +156,28 @@ function Payments({ token, live, onSignedOut }: { token: string; live: boolean; 
  */
 function DeliverySettings({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
   const on = !!state.deliveryOn;
-  const manual = (state.deliveryMode || "manual") === "manual";
+  const mode = state.deliveryMode || "manual";
+  const manual = mode === "manual";
+  const by = mode === "uber" ? "Uber" : "DoorDash";
   const hook = state.doordashWebhook || null;
+  const modes = [
+    ["manual", "By hand on DoorDash's website", "Works now. Your fees by distance."],
+    ...(state.uber ? [["uber", "Automatically (Uber Direct)", "Uber's price and live tracking. Up to about 10 miles."]] : []),
+    ...(state.doordash ? [["api", "Automatically (DoorDash's API)", "Needs DoorDash's approval. DoorDash's price, live tracking."]] : []),
+  ] as const;
   return (
     <Card
-      title="Delivery by DoorDash"
+      title="Delivery"
       hint={manual
         ? "Customers can choose delivery on the pickup page and pay your delivery fee for how far away they are. Staff book each delivery on DoorDash's website: the order shows everything to copy, and when to book it by. Their tip goes to the driver."
-        : "Customers can choose delivery on the pickup page. They pay DoorDash's price rounded up to the next dollar, and their tip goes to the driver. If DoorDash's price goes up before it's booked, the restaurant covers up to $2; more than that waits here for you."}
+        : `Customers can choose delivery on the pickup page. They pay ${by}'s price rounded up to the next dollar, and their tip goes to the driver. It's booked with ${by} as soon as it's paid. If ${by}'s price goes up before then, the restaurant covers up to $2; more than that waits here for you.`}
     >
       <Toggle on={on} disabled={busy} onChange={(v) => run({ action: "delivery", on: v })} label="Offer delivery on the pickup page" detail={on ? "On: customers can choose delivery." : "Off: pickup only."} />
-      {state.doordash && (
+      {modes.length > 1 && (
         <fieldset className="mt-4 border-t border-ink/10 pt-3">
           <legend className="sr-only">How deliveries are booked</legend>
           <p className="m-0 mb-2 font-semibold text-ink">How deliveries are booked</p>
-          {([["manual", "By hand on DoorDash's website", "Works now. Your fees by distance."], ["api", "Automatically (DoorDash's API)", "Needs DoorDash's approval. DoorDash's price, live tracking."]] as const).map(([v, label, note]) => (
+          {modes.map(([v, label, note]) => (
             <label key={v} className="flex cursor-pointer items-start gap-2.5 py-1.5 text-[0.95rem] text-ink">
               <input type="radio" name="delivery-mode" className="mt-1 size-4 accent-ink" checked={(state.deliveryMode || "manual") === v} disabled={busy} onChange={() => run({ action: "delivery.mode", mode: v })} />
               <span><span className="font-medium">{label}</span><span className="block text-[0.85rem] text-ink-soft">{note}</span></span>
@@ -179,7 +187,20 @@ function DeliverySettings({ state, run, busy }: { state: State; run: Run; busy: 
       )}
       {manual && <DeliveryFees fees={state.deliveryFees || []} link={state.deliveryOwnLink || ""} run={run} busy={busy} />}
       {manual && <DeliveryWishes list={state.deliveryWishes || []} run={run} busy={busy} />}
-      {!manual && hook && (
+      {mode === "uber" && state.uberWebhook && (
+        <div className="mt-4 border-t border-ink/10 pt-3 text-[0.92rem]">
+          <p className="m-0 font-semibold text-ink">Live delivery updates</p>
+          <p className="mt-1 mb-2 text-ink-soft">
+            So orders show where the driver is: in the Uber Direct dashboard → Developer → Webhooks, add a webhook with this address, then save its signing key in Cloudflare
+            (this Worker → Settings → Variables and Secrets) as a secret named <strong>UBER_WEBHOOK_SECRET</strong>. Without it, the app still checks with Uber every couple of minutes.
+          </p>
+          <CopyRow label="Address" value={state.uberWebhook.url} />
+          <p className={cn("mt-2 mb-0 flex items-center gap-1.5", state.uberWebhook.signed ? "text-[#2F7A47]" : "text-ink-soft")}>
+            {state.uberWebhook.signed ? <><IconCheck size={16} aria-hidden="true" /> Signing key saved</> : "Signing key not saved yet"}
+          </p>
+        </div>
+      )}
+      {mode === "api" && hook && (
         <div className="mt-4 border-t border-ink/10 pt-3 text-[0.92rem]">
           <p className="m-0 font-semibold text-ink">Live delivery updates</p>
           <p className="mt-1 mb-2 text-ink-soft">
@@ -291,7 +312,8 @@ const clock = (iso: string | null) =>
   iso ? new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }) : "not given";
 
 /** A test DoorDash delivery quote: can a Dasher deliver there, for how much, and when. Books nothing */
-function DoorDashQuote({ token, onSignedOut }: { token: string; onSignedOut: (why: string) => void }) {
+function CourierQuote({ by, token, onSignedOut }: { by: "DoorDash" | "Uber"; token: string; onSignedOut: (why: string) => void }) {
+  const id = by === "Uber" ? "ub" : "dd";
   const [f, setF] = useState({ address: "", phone: "", orderValue: "40" });
   const [res, setRes] = useState<DeliveryQuote | null>(null);
   const [err, setErr] = useState("");
@@ -316,30 +338,30 @@ function DoorDashQuote({ token, onSignedOut }: { token: string; onSignedOut: (wh
     setRes(null);
     setAsking(true);
     try {
-      setRes(await doordashQuote(token, { address: f.address.trim(), phone: f.phone.trim(), orderValue: Number(f.orderValue) }));
+      setRes(await courierQuote(token, by, { address: f.address.trim(), phone: f.phone.trim(), orderValue: Number(f.orderValue) }));
     } catch (e) {
       if (e instanceof SignedOut) onSignedOut(e.message);
-      else setErr(e instanceof Error && e.message ? e.message : "Couldn't ask DoorDash just now. Try again.");
+      else setErr(e instanceof Error && e.message ? e.message : `Couldn't ask ${by} just now. Try again.`);
     } finally {
       setAsking(false);
     }
   }
   return (
-    <Card title="Test a DoorDash delivery" hint="Asks DoorDash whether a Dasher can bring an order from the restaurant to this address, what it costs and when it gets there. Nothing is booked and nothing is charged.">
+    <Card title={`Test ${by === "Uber" ? "an Uber" : "a DoorDash"} delivery`} hint={`Asks ${by} whether a driver can bring an order from the restaurant to this address, what it costs and when it gets there. Nothing is booked and nothing is charged.`}>
       <form onSubmit={ask} className="grid gap-3" noValidate>
         <div>
-          <Label htmlFor="dd-address">Delivery address</Label>
-          <input id="dd-address" className={fieldClass} list="dd-address-ideas" value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="Start typing: street, city" autoComplete="off" />
-          <datalist id="dd-address-ideas">{ideas.map((a) => <option key={a} value={a} />)}</datalist>
+          <Label htmlFor={`${id}-address`}>Delivery address</Label>
+          <input id={`${id}-address`} className={fieldClass} list={`${id}-address-ideas`} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="Start typing: street, city" autoComplete="off" />
+          <datalist id={`${id}-address-ideas`}>{ideas.map((a) => <option key={a} value={a} />)}</datalist>
         </div>
         <div className="flex flex-wrap gap-3">
           <div className="min-w-[160px] flex-1">
-            <Label htmlFor="dd-phone">Customer's phone (optional)</Label>
-            <input id="dd-phone" className={fieldClass} type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="The restaurant's, if empty" />
+            <Label htmlFor={`${id}-phone`}>Customer's phone (optional)</Label>
+            <input id={`${id}-phone`} className={fieldClass} type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="The restaurant's, if empty" />
           </div>
           <div className="w-[130px]">
-            <Label htmlFor="dd-value">Order value ($)</Label>
-            <input id="dd-value" className={fieldClass} inputMode="decimal" value={f.orderValue} onChange={(e) => setF({ ...f, orderValue: e.target.value.replace(/[^\d.]/g, "") })} />
+            <Label htmlFor={`${id}-value`}>Order value ($)</Label>
+            <input id={`${id}-value`} className={fieldClass} inputMode="decimal" value={f.orderValue} onChange={(e) => setF({ ...f, orderValue: e.target.value.replace(/[^\d.]/g, "") })} />
           </div>
         </div>
         <div><Btn type="submit" kind="dark" disabled={asking || f.address.trim().length < 8}>{asking && <IconLoader2 className="animate-spin" size={18} />} Get a quote</Btn></div>
@@ -347,13 +369,13 @@ function DoorDashQuote({ token, onSignedOut }: { token: string; onSignedOut: (wh
       {err && <p role="alert" className="mt-3 mb-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
       {res && (
         <div role="status" className="mt-3 rounded-lg bg-paper px-4 py-3 text-[0.95rem] text-ink">
-          <p className="m-0 flex items-center gap-2 font-semibold"><IconCircleCheck size={20} stroke={1.75} className="text-[#2F7A47]" aria-hidden="true" /> DoorDash can deliver there</p>
+          <p className="m-0 flex items-center gap-2 font-semibold"><IconCircleCheck size={20} stroke={1.75} className="text-[#2F7A47]" aria-hidden="true" /> {by} can deliver there</p>
           <ul className="mt-2 mb-0 list-none p-0">
             <li>Delivery fee: <strong>{res.fee == null ? "not given" : `$${res.fee.toFixed(2)}`}</strong>{res.currency && res.currency !== "USD" ? ` ${res.currency}` : ""}</li>
-            <li>Dasher picks up about {clock(res.pickupAt)}</li>
+            {res.pickupAt && <li>Driver picks up about {clock(res.pickupAt)}</li>}
             <li>Drops off about {clock(res.dropoffAt)}</li>
           </ul>
-          <p className="mt-2 mb-0 text-[0.84rem] text-ink-soft">A sandbox quote shows how it works; the fee may not be DoorDash's real price for Tehachapi. Quote {res.id}, good for 5 minutes.</p>
+          <p className="mt-2 mb-0 text-[0.84rem] text-ink-soft">A test quote shows how it works; the fee may not be {by}'s real price for Tehachapi. Quote {res.id}, good for {by === "Uber" ? 15 : 5} minutes.</p>
         </div>
       )}
     </Card>

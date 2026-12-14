@@ -49,6 +49,8 @@ Still to do, in perfetto-catering-staging → Settings → Variables and Secrets
 | `CLOVER_MERCHANT_ID` | the same as the real site (for menu prices) |
 | `CLOVER_API_TOKEN` | best: a new token from Clover (Account & Setup → API Tokens) that can only read the inventory |
 | `DOORDASH_DEVELOPER_ID`, `DOORDASH_KEY_ID`, `DOORDASH_SIGNING_SECRET` | the DoorDash **sandbox** access key |
+| `UBER_CUSTOMER_ID`, `UBER_CLIENT_ID`, `UBER_CLIENT_SECRET` | Uber Direct's **test** keys (Uber Direct dashboard → Developer, test mode) |
+| `UBER_WEBHOOK_SECRET` | optional: the signing key of the Uber webhook (Developer → Webhooks) |
 
 Never add `CLOVER_ECOMM_KEY` or `CLOVER_WEBHOOK_SECRET` here: without them the
 sandbox can't take a card. Don't add `CATERING_FROM_EMAIL` either: it's
@@ -75,6 +77,8 @@ tip goes to the Dasher. There are two ways deliveries get booked:
 - **By hand on DoorDash's website** (works now, no API approval needed).
   Customers pay the owners' fee for how far away they are (straight-line
   miles from the restaurant, as DoorDash's booking page shows them).
+- **Automatically (Uber Direct)**. Customers pay Uber's quote rounded up to the
+  dollar; Uber delivers up to about 10 miles. Only offered with the Uber keys saved.
 - **Automatically (DoorDash's API)**, once DoorDash approves it. Customers pay
   DoorDash's quote rounded up to the dollar. Only offered with the DoorDash keys
   saved.
@@ -100,6 +104,24 @@ it, DoorDash's tracking link (the customer gets it by email). If DoorDash
 cancels, tap **DoorDash cancelled it** and the card asks for it to be booked
 again. Cancelling the order in the app doesn't cancel it on DoorDash: do that
 on DoorDash's website too.
+
+### Booking automatically with Uber Direct
+
+1. Uber Direct dashboard (direct.uber.com) → Developer: copy the **test**
+   Customer ID, Client ID and Client Secret into Cloudflare → Workers →
+   perfetto-catering-staging → Settings → Variables and Secrets, as secrets
+   named `UBER_CUSTOMER_ID`, `UBER_CLIENT_ID` and `UBER_CLIENT_SECRET`.
+2. Sandbox kitchen app → Settings → Delivery → How deliveries are booked:
+   **Automatically (Uber Direct)**, and turn delivery on. "Test an Uber
+   delivery" checks the keys without booking anything.
+3. Optional, for updates the moment they happen: Developer → Webhooks → add the
+   address shown under Live delivery updates, then save the webhook's signing
+   key in Cloudflare as `UBER_WEBHOOK_SECRET`. Without it the kitchen app asks
+   Uber every couple of minutes.
+
+The sandbox asks for Uber's pretend courier (`UBER_TEST_COURIER = "auto"` in
+worker/wrangler.toml), so a test delivery moves along by itself: driver
+assigned, picked up, delivered. Uber's test keys never send a real driver.
 
 ### Booking automatically (DoorDash's API)
 

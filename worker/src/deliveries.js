@@ -11,7 +11,9 @@
  * DoorDash charged and, if they like, its tracking link (emailed to the customer). If DoorDash
  * cancels, "DoorDash cancelled" puts it back to book again. The order's delivery has manual: true.
  *
- * AUTOMATICALLY (mode "api"): only where the DoorDash keys are saved (doordash.js; the sandbox for now).
+ * AUTOMATICALLY, with DoorDash (mode "api", doordash.js) or Uber Direct (mode "uber", uber.js): only
+ * where that company's keys are saved (the sandbox for now). Both work the same way here; the order's
+ * delivery has courier: "uber" for Uber (DoorDash's has none), and Uber's quotes are "PF-U-" + Uber's id.
  *   1. The page asks for a quote (POST /pickup/delivery) once it has an address and a
  *      time. The customer pays DoorDash's fee rounded up to the next dollar
  *      (deliveryCharge in lib/pickup.js). The quote is kept here, so the order says
@@ -46,6 +48,7 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { deliveryCharge, pickupSlots, pickupTotals, tehachapiNow, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
 import { doordashReady, quoteDelivery, acceptQuote, getDelivery, cancelDelivery, usPhone, webhookKey } from "./doordash.js";
+import { uberReady, uberQuote, uberBook, uberGet, uberCancel, uberSigned, readUberNotice, UBER_QUOTE_GOOD_MS } from "./uber.js";
 import { addressSuggestions, geocode } from "./address.js";
 import { BOOK_AHEAD_MIN, DRIVE_MIN, RESTAURANT, deliveryFees, deliveryMode, deliveryOn, deliveryReach, feeFor, milesBetween } from "./delivery-settings.js";
 import { getSettings, hasDatabase, recentSends, recordSend, saveQuote, getQuote, setOrderFields, setOrderStatus, dropOldQuotes, orderByDelivery, openDeliveries, setSetting } from "./store.js";
@@ -106,6 +109,45 @@ const quoteBody = (q) => ({ quote: q.id, fee: q.charge, dropoffAt: q.dropoff_at,
 
 /** A price from the owners' fees, booked by hand later ("PF-M..." quotes) */
 const isManualQuote = (q) => String(q?.id || "").startsWith("PF-M");
+/** How a quote's delivery is booked: "manual", "uber" ("PF-U-..." quotes) or "api" (DoorDash) */
+const quoteMode = (q) => (isManualQuote(q) ? "manual" : String(q?.id || "").startsWith("PF-U-") ? "uber" : "api");
+/** The id the courier knows a kept quote by (Uber's own; DoorDash's is ours) */
+const courierQuoteId = (id) => (String(id).startsWith("PF-U-") ? String(id).slice(5) : id);
+
+/**
+ * Who brings a delivery booked automatically: DoorDash (doordash.js) or Uber (uber.js), asked
+ * the same way. quote(q) -> { ok, quote: { id, fee (cents), dropoffAt } }; book(quoteId, order
+ * details) -> { ok, delivery }; get and cancel a booked one. A delivery's status is in DoorDash's
+ * words either way (uber.js puts Uber's into them).
+ */
+const COURIERS = {
+  doordash: {
+    name: "DoorDash",
+    driver: "Dasher",
+    ready: doordashReady,
+    goodMs: QUOTE_GOOD_MS,
+    freshMs: QUOTE_FRESH_MS,
+    quote: (env, q, now) => quoteDelivery(env, { ...q, id: q.id || newId("PF-Q") }, now),
+    book: (env, quoteId, o, now) => acceptQuote(env, quoteId, { tip: o.tip, phone: o.customerPhone }, now),
+    get: getDelivery,
+    cancel: cancelDelivery,
+  },
+  uber: {
+    name: "Uber",
+    driver: "driver",
+    ready: uberReady,
+    goodMs: UBER_QUOTE_GOOD_MS,
+    freshMs: UBER_QUOTE_GOOD_MS - 2 * 60e3,
+    quote: uberQuote,
+    book: (env, quoteId, o, now) => uberBook(env, { ...o, quoteId }, now),
+    get: uberGet,
+    cancel: uberCancel,
+  },
+};
+/** The courier of a delivery (or of a mode: "uber", or DoorDash's "api") */
+const courierOf = (d) => COURIERS[(typeof d === "string" ? d === "uber" : d?.courier === "uber") ? "uber" : "doordash"];
+/** "DoorDash" or "Uber": who brings this delivery (booked by hand, it's DoorDash) */
+export const courierName = (d) => (d?.manual ? "DoorDash" : courierOf(d).name);
 
 /**
  * The delivery price for an address, kept so the order can name it: from the owners' fees by
@@ -113,7 +155,8 @@ const isManualQuote = (q) => String(q?.id || "").startsWith("PF-M");
  * stored row) } or { error, tooFar? }.
  */
 async function makeQuote(env, settings, args, now) {
-  return deliveryMode(env, settings) === "manual" ? feeQuote(env, settings, args, now) : doordashQuote(env, args, now);
+  const mode = deliveryMode(env, settings);
+  return mode === "manual" ? feeQuote(env, settings, args, now) : courierQuote(env, mode, args, now);
 }
 
 /** The owners' fee for how far the address is (straight-line, as DoorDash measures it) */
@@ -139,21 +182,40 @@ async function feeQuote(env, settings, { address, instructions, slotTime, orderV
   return { quote: q };
 }
 
-/** Asks DoorDash for a price and keeps it */
-async function doordashQuote(env, { address, instructions, phone, name, slotTime, orderValue, tip }, now) {
-  const id = newId("PF-Q");
-  const r = await quoteDelivery(env, { id, address, instructions, phone: usPhone(phone) || usPhone(DATA.info.phone), name, orderValue: Math.max(1, orderValue), pickupAt: pickupAtFor(now, slotTime), tip }, now);
+/** Asks DoorDash or Uber for a price and keeps it */
+async function courierQuote(env, mode, { address, instructions, phone, name, slotTime, orderValue, tip }, now) {
+  const uber = mode === "uber";
+  const c = courierOf(mode);
+  const ours = newId("PF-Q");
+  const r = await c.quote(env, { id: ours, address, instructions, phone: usPhone(phone) || usPhone(DATA.info.phone), name, orderValue: Math.max(1, orderValue), pickupAt: pickupAtFor(now, slotTime), tip }, now);
   if (!r.ok) {
-    console.error("DoorDash quote failed:", r.error);
-    return { error: customerWords(r.error), detail: r.error };
+    console.error(`${c.name} quote failed:`, r.error);
+    return uber ? uberSaidNo(env, r, address) : { error: customerWords(r.error), detail: r.error };
   }
   if (typeof r.quote.fee !== "number") return { error: customerWords("") };
   const q = {
-    id, created_at: now.toISOString(), address, instructions: instructions || "", pickup_time: slotTime,
-    order_value: orderValue, fee: r.quote.fee, charge: deliveryCharge(r.quote.fee), dropoff_at: r.quote.dropoffAt,
+    id: uber ? "PF-U-" + r.quote.id : ours, created_at: now.toISOString(), address, instructions: instructions || "", pickup_time: slotTime,
+    order_value: orderValue, fee: r.quote.fee, charge: deliveryCharge(r.quote.fee),
+    dropoff_at: r.quote.dropoffAt || new Date(readyAtFor(now, slotTime).getTime() + DRIVE_MIN * 60e3).toISOString(),
   };
   await saveQuote(env, q);
   return { quote: q };
+}
+
+/** Uber's no, for a customer: too far (and how far, so they can ask to be told), no drivers free, or no such address */
+async function uberSaidNo(env, r, address) {
+  if (r.code === "address_undeliverable") {
+    const at = await geocode(env, address);
+    const miles = at.ok ? Math.round(milesBetween(RESTAURANT, at) * 10) / 10 : null;
+    return { tooFar: true, miles, reach: null, detail: r.error, error: `Sorry, Uber can't deliver to that address${miles != null ? ` (it's about ${milesWords(miles)} from the restaurant)` : ""}. Please choose pickup.` };
+  }
+  if (r.code === "address_undeliverable_limited_couriers" || r.code === "couriers_busy" || r.status === 503) {
+    return { detail: r.error, error: "No Uber drivers are free near us right now. Please try again in a few minutes, or choose pickup." };
+  }
+  if (r.code === "unknown_location" || /geocod|address/i.test(r.error || "")) {
+    return { detail: r.error, error: "We couldn't find that address. Check it, or choose it from the list as you type." };
+  }
+  return { detail: r.error, error: "We couldn't get a delivery price just now. Please try again in a moment, or choose pickup." };
 }
 
 /** Reads the delivery fields an order or a quote request sends */
@@ -240,14 +302,14 @@ async function deliveryWish(request, env, origin, settings, who) {
 export async function deliveryForOrder(env, body, { slot, subtotal, tip, name, phone, free = false }, now) {
   const settings = await getSettings(env);
   if (!deliveryOn(env, settings)) return { status: 400, error: "Delivery isn't available right now. Please choose pickup." };
-  const manual = deliveryMode(env, settings) === "manual";
+  const mode = deliveryMode(env, settings);
   const { address, instructions } = readAddress(body);
   let q = await getQuote(env, body.deliveryQuote);
   if (!q || q.address !== address || (q.instructions || "") !== instructions) {
     return { status: 400, error: "Please get the delivery price again for this address.", field: "address" };
   }
   // An old quote, or one from before the owners changed how deliveries are booked, is asked again
-  const old = now.getTime() - Date.parse(q.created_at) > QUOTE_FRESH_MS || isManualQuote(q) !== manual;
+  const old = quoteMode(q) !== mode || (mode !== "manual" && now.getTime() - Date.parse(q.created_at) > courierOf(mode).freshMs) || (mode === "manual" && now.getTime() - Date.parse(q.created_at) > QUOTE_FRESH_MS);
   if (old || q.pickup_time !== slot.time || Math.abs(q.order_value - subtotal) > 0.004) {
     const r = await makeQuote(env, settings, { address, instructions, phone, name, slotTime: slot.time, orderValue: subtotal, tip: Math.round(tip * 100) }, now);
     if (r.error) return { status: 400, error: r.error, field: "address" };
@@ -260,7 +322,7 @@ export async function deliveryForOrder(env, body, { slot, subtotal, tip, name, p
     quoteId: q.id,
     delivery: {
       address, instructions, quoteId: q.id, quotedAt: q.created_at, fee: q.fee, charge: q.charge, dropoffAt: q.dropoff_at, status: "quoted",
-      ...(isManualQuote(q) ? { manual: true, miles: q.miles ?? null } : {}),
+      ...(isManualQuote(q) ? { manual: true, miles: q.miles ?? null } : quoteMode(q) === "uber" ? { courier: "uber" } : {}),
     },
   };
 }
@@ -285,37 +347,46 @@ export async function bookDelivery(env, order, now = new Date(), { force = false
     order.delivery = next;
     return next;
   }
+  const c = courierOf(d);
   const tip = Math.round((Number(order.tip) || 0) * 100);
   const phone = usPhone(order.phone);
   let next = { ...d, tries: (d.tries || 0) + 1, error: null };
+  // What the courier needs to book it (Uber wants it all again; DoorDash only the tip and phone)
+  const details = (try_) => ({
+    address: d.address, instructions: d.instructions, name: order.name, phone: phone || usPhone(DATA.info.phone), customerPhone: phone,
+    orderValue: Math.max(1, Number(order.subtotal) || 0), tip, pickupAt: pickupAtFor(now, order.pickup_time), number: order.number,
+    items: (order.items || []).map((l) => ({ name: l.name, qty: l.qty })), key: `${order.number}-${next.tries}${try_}`, test: !!order.test,
+  });
+  let stop = false; // the courier said no in a way asking again won't fix
   const booked = (delivery, fee, extra) => ({
     ...next, status: "booked", id: delivery.id, bookedFee: fee, extra: Math.max(0, extra), bookedAt: now.toISOString(), bookedBy: who || null,
     trackingUrl: delivery.trackingUrl, ddStatus: delivery.status || "created", dropoffAt: delivery.dropoffAt || d.dropoffAt, pickupAt: delivery.pickupAt || null,
     dasher: null, pending: null, cancelError: null, cancelledAt: null, checkedAt: null,
   });
-  const fresh = (iso) => now.getTime() - Date.parse(iso) < QUOTE_GOOD_MS;
+  const fresh = (iso) => now.getTime() - Date.parse(iso) < c.goodMs;
 
   // The price the owners said yes to, or the customer's own quote, while DoorDash still holds it
-  const held = force && d.pending && fresh(d.pending.at) ? d.pending : d.status === "quoted" && fresh(d.quotedAt) ? { id: d.quoteId, fee: d.fee } : null;
+  const held = force && d.pending && fresh(d.pending.at) ? d.pending : d.status === "quoted" && fresh(d.quotedAt) ? { id: courierQuoteId(d.quoteId), fee: d.fee } : null;
   if (held) {
-    const r = await acceptQuote(env, held.id, { tip, phone }, now);
+    const r = await c.book(env, held.id, details("a"), now);
     if (r.ok) next = booked(r.delivery, r.delivery.fee ?? held.fee, (r.delivery.fee ?? held.fee) - d.fee);
     else console.error(`Booking ${order.number}'s delivery with its quote failed:`, r.error);
+    if (!r.ok && r.code === "live_keys") { next = { ...next, status: "failed", error: r.error }; stop = true; }
   }
-  if (next.status !== "booked") {
+  if (next.status !== "booked" && !stop) {
     // Asked again: the restaurant covers a little more by itself
-    const r = await quoteDelivery(env, {
+    const r = await c.quote(env, {
       id: newId("PF-" + order.number), address: d.address, instructions: d.instructions, phone: phone || usPhone(DATA.info.phone), name: order.name,
       orderValue: Math.max(1, Number(order.subtotal) || 0), pickupAt: pickupAtFor(now, order.pickup_time), tip,
     }, now);
     if (!r.ok || typeof r.quote.fee !== "number") {
-      next = { ...next, status: "failed", error: (r.error || "DoorDash didn't give a price.").slice(0, 300) };
+      next = { ...next, status: "failed", error: (r.error || `${c.name} didn't give a price.`).slice(0, 300) };
     } else {
       const extra = r.quote.fee - d.fee;
       if (extra > EXTRA_OK_CENTS && !force) {
         next = { ...next, status: "needs_ok", pending: { id: r.quote.id, fee: r.quote.fee, at: now.toISOString() } };
       } else {
-        const a = await acceptQuote(env, r.quote.id, { tip, phone }, now);
+        const a = await c.book(env, r.quote.id, details("b"), now);
         next = a.ok ? booked(a.delivery, a.delivery.fee ?? r.quote.fee, (a.delivery.fee ?? r.quote.fee) - d.fee) : { ...next, status: "failed", error: a.error.slice(0, 300) };
       }
     }
@@ -324,12 +395,12 @@ export async function bookDelivery(env, order, now = new Date(), { force = false
   order.delivery = next;
   if (next.status === "needs_ok") {
     await notify(env, {
-      title: `${order.number}: DoorDash's price went up`,
+      title: `${order.number}: ${c.name}'s price went up`,
       body: `${money(next.pending.fee / 100)} now, ${money(d.fee / 100)} quoted. Open the kitchen app to book it anyway, or call ${order.name}.`,
       tag: order.number + "-delivery",
     });
   } else if (next.status === "failed") {
-    await notify(env, { title: `${order.number}: the DoorDash delivery isn't booked`, body: `Open the kitchen app to try again, or call ${order.name}. ${next.error}`.slice(0, 180), tag: order.number + "-delivery" });
+    await notify(env, { title: `${order.number}: the ${c.name} delivery isn't booked`, body: `Open the kitchen app to try again, or call ${order.name}. ${next.error}`.slice(0, 180), tag: order.number + "-delivery" });
   }
   return next;
 }
@@ -339,10 +410,11 @@ export function deliveryWords(d) {
   if (!d) return "";
   if (d.manual && d.status === "to_book") return `DoorDash delivery to book on DoorDash's website${d.bookBy ? ` by ${clockText(d.bookBy)}` : ""}${d.error ? ` (${d.error})` : ""}`;
   if (d.manual && d.status === "booked") return `Booked on DoorDash${d.bookedFee != null ? ` (${money(d.bookedFee / 100)})` : ""}`;
-  if (d.status === "booked") return `DoorDash booked${d.ddStatus && d.ddStatus !== "created" ? ` (${String(d.ddStatus).replace(/_/g, " ")})` : ""}${d.dropoffAt ? `, drop-off about ${clockText(d.dropoffAt)}` : ""}`;
-  if (d.status === "needs_ok") return `DoorDash's price went up to ${money(d.pending.fee / 100)} (quoted ${money(d.fee / 100)}): book it anyway, or call the customer`;
-  if (d.status === "failed") return `DoorDash delivery not booked: ${d.error || "try again"}`;
-  return "DoorDash delivery waiting to be booked";
+  const who = courierName(d);
+  if (d.status === "booked") return `${who} booked${d.ddStatus && d.ddStatus !== "created" ? ` (${String(d.ddStatus).replace(/_/g, " ")})` : ""}${d.dropoffAt ? `, drop-off about ${clockText(d.dropoffAt)}` : ""}`;
+  if (d.status === "needs_ok") return `${who}'s price went up to ${money(d.pending.fee / 100)} (quoted ${money(d.fee / 100)}): book it anyway, or call the customer`;
+  if (d.status === "failed") return `${who} delivery not booked: ${d.error || "try again"}`;
+  return `${who} delivery waiting to be booked`;
 }
 
 
@@ -420,11 +492,11 @@ export async function deliveryUpdate(env, order, u, now = new Date()) {
     if (u.status === "cancelled" && d.status === "booked") {
       // DoorDash cancelled it (no Dasher came, say): the owners book it again or call the customer
       next.status = "failed";
-      next.error = `DoorDash cancelled the delivery${u.reason ? ` (${reasonWords(u.reason)})` : ""}`;
-      if (order.status !== "cancelled") tell = { title: `${order.number}: DoorDash cancelled the delivery`, body: `Open the kitchen app to book it again, or call ${order.name}.` };
+      next.error = `${courierName(d)} cancelled the delivery${u.reason ? ` (${reasonWords(u.reason)})` : ""}`;
+      if (order.status !== "cancelled") tell = { title: `${order.number}: ${courierName(d)} cancelled the delivery`, body: `Open the kitchen app to book it again, or call ${order.name}.` };
     }
     if (u.status === "enroute_to_return" && order.status !== "cancelled") {
-      tell = { title: `${order.number}: the Dasher is bringing the food back`, body: `DoorDash couldn't deliver it${u.reason ? ` (${reasonWords(u.reason)})` : ""}. Call ${order.name}.` };
+      tell = { title: `${order.number}: the ${courierOf(d).driver} is bringing the food back`, body: `${courierName(d)} couldn't deliver it${u.reason ? ` (${reasonWords(u.reason)})` : ""}. Call ${order.name}.` };
     }
   }
   await setOrderFields(env, order.id, { delivery: next });
@@ -450,20 +522,20 @@ const CHECK_EVERY_MS = 2 * 60e3;
  * app is open (kitchen.js), and on the every-minute schedule (index.js). Never fails.
  */
 export async function refreshDeliveries(env, now = new Date(), { limit = 4 } = {}) {
-  if (!doordashReady(env) || !hasDatabase(env)) return 0;
+  if (!(doordashReady(env) || uberReady(env)) || !hasDatabase(env)) return 0;
   let checked = 0;
   try {
     const due = (await openDeliveries(env, new Date(now.getTime() - OPEN_FOR_MS).toISOString()))
-      .filter((o) => stillGoing(o.delivery) && !(now.getTime() - Date.parse(o.delivery.checkedAt || o.delivery.bookedAt || 0) < CHECK_EVERY_MS))
+      .filter((o) => stillGoing(o.delivery) && courierOf(o.delivery).ready(env) && !(now.getTime() - Date.parse(o.delivery.checkedAt || o.delivery.bookedAt || 0) < CHECK_EVERY_MS))
       .slice(0, limit);
     for (const o of due) {
-      const r = await getDelivery(env, o.delivery.id, now);
+      const r = await courierOf(o.delivery).get(env, o.delivery.id, now);
       if (r.ok) await deliveryUpdate(env, o, { ...r.delivery, reason: r.delivery.cancelReason }, now);
       else await setOrderFields(env, o.id, { delivery: { ...o.delivery, checkedAt: now.toISOString() } }); // try again in a while
       checked++;
     }
   } catch (err) {
-    console.error("Checking on DoorDash deliveries failed:", err.message);
+    console.error("Checking on deliveries failed:", err.message);
   }
   return checked;
 }
@@ -510,7 +582,29 @@ export async function handleDoorDashWebhook(request, env) {
   if (!u.id) return plain(200, "No delivery");
   const now = nowFor(env);
   const order = await orderByDelivery(env, u.id, new Date(now.getTime() - 7 * 24 * 3600e3).toISOString());
-  if (!order) return plain(200, "Not ours");
+  if (!order || order.delivery?.courier === "uber") return plain(200, "Not ours");
+  await deliveryUpdate(env, order, u, now);
+  return plain(200, "OK");
+}
+
+/**
+ * POST /uber/webhook: Uber's notice of how a delivery is going (set in the Uber Direct dashboard →
+ * Developer → Webhooks, whose signing key is saved in Cloudflare as UBER_WEBHOOK_SECRET; Uber signs
+ * each notice with it). Delivery status and courier notices; others are thanked and forgotten.
+ */
+export async function handleUberWebhook(request, env) {
+  if (request.method !== "POST") return plain(405, "Method not allowed");
+  if (!uberReady(env) || !env.UBER_WEBHOOK_SECRET || !hasDatabase(env)) return plain(503, "Not set up");
+  const raw = await request.text();
+  if (raw.length > 100000) return plain(413, "Too large");
+  if (!(await uberSigned(env, request.headers, raw))) return plain(401, "Not allowed");
+  let body;
+  try { body = JSON.parse(raw); } catch { return plain(400, "Not JSON"); }
+  const u = readUberNotice(body);
+  if (!u.id || !/^event\.(delivery_status|courier_update)$/.test(u.event)) return plain(200, "Nothing to do");
+  const now = nowFor(env);
+  const order = await orderByDelivery(env, u.id, new Date(now.getTime() - 7 * 24 * 3600e3).toISOString());
+  if (!order || order.delivery?.courier !== "uber") return plain(200, "Not ours");
   await deliveryUpdate(env, order, u, now);
   return plain(200, "OK");
 }
@@ -537,16 +631,17 @@ export async function cancelOrderDelivery(env, order, now = new Date()) {
     await setOrderFields(env, order.id, { delivery: { ...d, status: "cancelled", cancelledAt: now.toISOString() } });
     return "";
   }
-  const r = await cancelDelivery(env, d.id, now);
+  const c = courierOf(d);
+  const r = await c.cancel(env, d.id, now);
   if (r.ok) {
     await setOrderFields(env, order.id, { delivery: { ...d, status: "cancelled", ddStatus: "cancelled", cancelledAt: now.toISOString(), cancelError: null } });
     return WITH_DASHER.has(d.ddStatus) || ["confirmed", "enroute_to_pickup", "arrived_at_pickup"].includes(d.ddStatus)
-      ? ", cancelled the DoorDash delivery (a Dasher was already on it, so DoorDash may still charge for it)"
-      : ", cancelled the DoorDash delivery";
+      ? `, cancelled the ${c.name} delivery (a ${c.driver} was already on it, so ${c.name} may still charge for it)`
+      : `, cancelled the ${c.name} delivery`;
   }
   console.error(`Cancelling ${order.number}'s delivery failed:`, r.error);
   await setOrderFields(env, order.id, { delivery: { ...d, cancelError: String(r.error).slice(0, 300) } });
-  return `. DoorDash didn't cancel the delivery (${String(r.error).replace(/^DoorDash said: /, "").slice(0, 160)}): call DoorDash support so the Dasher doesn't bring it`;
+  return `. ${c.name} didn't cancel the delivery (${String(r.error).replace(/^(DoorDash|Uber) said: /, "").slice(0, 160)}): call ${c.name} support so the ${c.driver} doesn't bring it`;
 }
 
 /**

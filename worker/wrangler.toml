@@ -103,6 +103,9 @@ TIMESHEET_FROM_EMAIL = "Perfetto SANDBOX Timesheets <timesheets@perfettotehachap
 SITE_URL = "https://perfetto-site-staging.eatperfetto.workers.dev"
 EMAILS_PER_DAY = "20"
 PUSH_SUBJECT = "https://perfetto-site-staging.eatperfetto.workers.dev"
+# Uber Direct's pretend courier for test deliveries (with Uber's TEST keys only): it moves each
+# delivery along by itself. Never set on the live order system.
+UBER_TEST_COURIER = "auto"
 
 [[env.staging.d1_databases]]
 binding = "DB"

@@ -390,18 +390,19 @@ const clock = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString("
 const DD_WORDS: Record<string, string> = {
   created: "Looking for a driver", confirmed: "Driver assigned", enroute_to_pickup: "Driver on the way here", arrived_at_pickup: "Driver is here",
   picked_up: "Picked up by the driver", enroute_to_dropoff: "On the way to the customer", arrived_at_dropoff: "Driver at the customer's",
-  delivered: "Delivered", cancelled: "Cancelled by DoorDash", returned: "Brought back to the restaurant",
+  delivered: "Delivered", cancelled: "Cancelled", returned: "Brought back to the restaurant",
 };
 
 /** Before the driver has the food: when DoorDash expects them at the restaurant */
 const HERE_SOON = new Set(["created", "confirmed", "enroute_to_pickup"]);
 
-/** A delivery order: where it goes, how DoorDash is doing, and the owners' part when it needs them */
+/** A delivery order: where it goes, how DoorDash or Uber is doing, and the owners' part when it needs them */
 function DeliveryBox({ d, o, owner, run, busy }: { d: Delivery; o: Order; owner: boolean; run: Run; busy: boolean }) {
-  const words = d.status === "booked" ? (DD_WORDS[d.ddStatus || "created"] || String(d.ddStatus).replace(/_/g, " ")) : "";
+  const by = d.courier === "uber" ? "Uber" : "DoorDash";
+  const words = d.status === "booked" ? (d.ddStatus === "cancelled" ? `Cancelled by ${by}` : DD_WORDS[d.ddStatus || "created"] || String(d.ddStatus).replace(/_/g, " ")) : "";
   return (
     <div className="mt-3 rounded-lg bg-[#EAF2FB] px-3.5 py-3 text-[0.95rem] text-ink">
-      <p className="m-0 flex items-center gap-2 font-semibold"><IconTruckDelivery size={19} stroke={1.75} aria-hidden="true" /> DoorDash delivery</p>
+      <p className="m-0 flex items-center gap-2 font-semibold"><IconTruckDelivery size={19} stroke={1.75} aria-hidden="true" /> {by} delivery</p>
       <p className="mt-1 mb-0">{d.address}{d.instructions ? <span className="block text-[0.9rem] text-ink-soft">Note: {d.instructions}</span> : null}</p>
       {d.status === "booked" && (
         <p className="mt-1.5 mb-0 text-[0.92rem]">
@@ -415,7 +416,7 @@ function DeliveryBox({ d, o, owner, run, busy }: { d: Delivery; o: Order; owner:
       {d.cancelError && o.status === "cancelled" && d.status === "booked" && (
         <p className="mt-2 mb-0 flex gap-2 rounded-md bg-white px-3 py-2.5 text-[0.92rem] leading-snug">
           <IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-tomato" aria-hidden="true" />
-          <span>DoorDash didn't cancel the delivery: {d.cancelError}. Call DoorDash support so the driver doesn't bring it.</span>
+          <span>{by} didn't cancel the delivery: {d.cancelError}. Call {by} support so the driver doesn't bring it.</span>
         </p>
       )}
       {d.status === "cancelled" && o.status === "cancelled" && <p className="mt-1.5 mb-0 text-[0.92rem] text-ink-soft">Delivery cancelled.</p>}
@@ -425,16 +426,16 @@ function DeliveryBox({ d, o, owner, run, busy }: { d: Delivery; o: Order; owner:
             <IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-tomato" aria-hidden="true" />
             <span>
               {d.status === "needs_ok" && d.pending && d.fee != null
-                ? <>DoorDash's price went up to <strong>{cash(d.pending.fee / 100)}</strong> (the customer paid for {cash(d.fee / 100)}). Book it anyway, or call {o.name} to deliver it yourselves, switch to pickup, or cancel.</>
-                : d.status === "needs_ok" ? <>DoorDash's price went up. Book it anyway, or call {o.name}.</>
-                : d.status === "failed" ? <>The DoorDash delivery isn't booked{d.error ? `: ${d.error}` : ""}. Try again, or call {o.name}.</>
+                ? <>{by}'s price went up to <strong>{cash(d.pending.fee / 100)}</strong> (the customer paid for {cash(d.fee / 100)}). Book it anyway, or call {o.name} to deliver it yourselves, switch to pickup, or cancel.</>
+                : d.status === "needs_ok" ? <>{by}'s price went up. Book it anyway, or call {o.name}.</>
+                : d.status === "failed" ? <>The {by} delivery isn't booked{d.error ? `: ${d.error}` : ""}. Try again, or call {o.name}.</>
                 : d.status === "cancelled" ? <>The delivery was cancelled with the order. Book it again if the order is going out.</>
-                : <>The DoorDash delivery isn't booked yet.</>}
+                : <>The {by} delivery isn't booked yet.</>}
             </span>
           </p>
           {owner ? (
             <Btn kind="dark" disabled={busy} className="mt-2" onClick={() => run({ action: "delivery.book", id: o.id })}>
-              {d.status === "needs_ok" ? "Book anyway" : "Book with DoorDash"}
+              {d.status === "needs_ok" ? "Book anyway" : `Book with ${by}`}
             </Btn>
           ) : <p className="mt-1.5 mb-0 text-[0.86rem] text-ink-soft">The owners can book it from their kitchen app.</p>}
         </div>

@@ -263,8 +263,10 @@ export default function PickupOrder() {
   });
   // Delivery only while the restaurant offers it (the owners can turn it off mid-evening)
   const delivering = delivery && !!live?.delivery;
+  /** Who brings deliveries: DoorDash or Uber */
+  const by = live?.deliveryBy || "DoorDash";
   // Delivering: DoorDash's price once there is one (and a free-delivery code knows it's a delivery before that)
-  const totals = pickupTotals(D, live, items, tip, promo, delivering ? { fee: quote ? quote.fee : 0 } : null);
+  const totals = pickupTotals(D, live, items, tip, promo, delivering ? { fee: quote ? quote.fee : 0, by } : null);
   const itemCount = items.reduce((n, i) => n + i.qty, 0);
   const testMode = !live || live.pickupMode !== "live";
   const chosen = time === ASAP ? slots.asap : slots.slots.find((s) => s.time === time);
@@ -483,12 +485,12 @@ export default function PickupOrder() {
         q = await fetchQuote();
         if (!q) { setSending(false); setMsg({ kind: "err", body: "We couldn't get a delivery price. Please check the address, or choose pickup.", cause: "address" }); return; }
         // A new price stops the order so the customer sees it, unless their code makes delivery free anyway
-        if (was && q.fee !== was.fee && !pickupTotals(D, live, items, tip, promo, { fee: q.fee }).deliveryFree) {
+        if (was && q.fee !== was.fee && !pickupTotals(D, live, items, tip, promo, { fee: q.fee, by }).deliveryFree) {
           setSending(false);
           setMsg({ kind: "err", body: `The delivery price is now ${cash(q.fee)} (it was ${cash(was.fee)}). Check your total, then place your order again.` });
           return;
         }
-        expectTotal = pickupTotals(D, live, items, tip, promo, { fee: q.fee }).total;
+        expectTotal = pickupTotals(D, live, items, tip, promo, { fee: q.fee, by }).total;
       }
     }
     try {
@@ -541,7 +543,7 @@ export default function PickupOrder() {
     }
   }
 
-  if (done) return <Confirmation done={done} onAgain={() => setDone(null)} />;
+  if (done) return <Confirmation done={done} by={by} onAgain={() => setDone(null)} />;
   if (confirming) return <ConfirmingPayment slow={confirmSlow} onAgain={() => { history.replaceState(null, "", location.pathname); setConfirming(null); }} />;
 
   const closedNotice = loaded && !slots.open;
@@ -577,7 +579,7 @@ export default function PickupOrder() {
               <div className="max-w-[440px]">
                 {live?.delivery && (
                   <div role="radiogroup" aria-label="Pickup or delivery" className="mb-4 grid grid-cols-2 gap-2">
-                    {[{ v: false, label: "Pickup", note: "At the restaurant" }, { v: true, label: "Delivery", note: "By DoorDash" }].map((o) => (
+                    {[{ v: false, label: "Pickup", note: "At the restaurant" }, { v: true, label: "Delivery", note: `By ${by}` }].map((o) => (
                       <button
                         key={o.label}
                         type="button"
@@ -636,7 +638,7 @@ export default function PickupOrder() {
                 )}
                 <p className="mt-3 mb-0 text-[0.95rem] text-ink-soft" aria-live="polite">
                   {delivering
-                    ? <>We'll have it ready {time === ASAP ? "around" : "at"} <strong className="font-semibold text-ink">{time === ASAP ? slots.asap.label : chosen?.label}</strong>, and a DoorDash driver brings it to you.</>
+                    ? <>We'll have it ready {time === ASAP ? "around" : "at"} <strong className="font-semibold text-ink">{time === ASAP ? slots.asap.label : chosen?.label}</strong>, and {by === "Uber" ? "an Uber" : "a DoorDash"} driver brings it to you.</>
                     : time === ASAP
                     ? <>It'll be ready around <strong className="font-semibold text-ink">{slots.asap.label}</strong> at {D.info.address}.</>
                     : <>It'll be ready for pickup at <strong className="font-semibold text-ink">{chosen?.label}</strong> at {D.info.address}.</>}
@@ -736,8 +738,8 @@ export default function PickupOrder() {
             {promo && totals.discount > 0 && (<><dt className="text-gold-2">Promo {promo.code}</dt><dd className="m-0 text-right text-gold-2 tabular-nums">−{cash(totals.discount)}</dd></>)}
             <dt>Tax ({(D.pickup.taxRate * 100).toFixed(2).replace(/0$/, "")}%)</dt><dd className="m-0 text-right tabular-nums">{cash(totals.tax)}</dd>
             {delivering && (totals.deliveryFree && quote
-              ? (<><dt className="text-gold-2">Delivery (DoorDash)</dt><dd className="m-0 text-right text-gold-2 tabular-nums"><s className="mr-1.5 text-muted-foreground">{cash(quote.fee)}</s>Free</dd></>)
-              : (<><dt>Delivery (DoorDash)</dt><dd className="m-0 text-right tabular-nums">{quote ? cash(quote.fee) : "–"}</dd></>))}
+              ? (<><dt className="text-gold-2">Delivery ({by})</dt><dd className="m-0 text-right text-gold-2 tabular-nums"><s className="mr-1.5 text-muted-foreground">{cash(quote.fee)}</s>Free</dd></>)
+              : (<><dt>Delivery ({by})</dt><dd className="m-0 text-right tabular-nums">{quote ? cash(quote.fee) : "–"}</dd></>))}
             <dt>{totals.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(totals.tip)}</dd>
           </dl>
           <PromoBox
@@ -758,7 +760,7 @@ export default function PickupOrder() {
                 );
               })}
             </div>
-            {delivering && <p className="mt-2 mb-0 text-[0.8rem] text-faint">All of it goes to your DoorDash driver.</p>}
+            {delivering && <p className="mt-2 mb-0 text-[0.8rem] text-faint">All of it goes to your {by} driver.</p>}
             {tip.kind === "amount" && (
               <label className="mt-3 flex items-center gap-2 text-[0.9rem] text-muted-foreground">
                 Tip amount $
@@ -1399,7 +1401,7 @@ function PromoBox({ open, onOpen, value, onChange, promo, short, needsDelivery =
   );
 }
 
-function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
+function Confirmation({ done, by, onAgain }: { done: Done; by: string; onAgain: () => void }) {
   const top = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   // Start at the top of the confirmation, just under the header, wherever the page was scrolled
@@ -1419,7 +1421,7 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
         <h2 ref={heading} tabIndex={-1} className="mb-3 text-[clamp(2.2rem,4vw,3rem)] outline-none">Order {done.number} is in.</h2>
         <p className="mt-0 mb-6 text-[1.1rem] text-ink-soft">
           {done.delivery
-            ? <>A DoorDash driver brings it to <strong className="font-semibold text-ink">{done.delivery.address}</strong>{done.delivery.dropoffLabel ? <>, arriving about <strong className="font-semibold text-ink">{done.delivery.dropoffLabel}</strong></> : null}.</>
+            ? <>{by === "Uber" ? "An Uber" : "A DoorDash"} driver brings it to <strong className="font-semibold text-ink">{done.delivery.address}</strong>{done.delivery.dropoffLabel ? <>, arriving about <strong className="font-semibold text-ink">{done.delivery.dropoffLabel}</strong></> : null}.</>
             : done.asap
             ? <>It'll be ready around <strong className="font-semibold text-ink">{done.pickupLabel}</strong> today at {D.info.address}.</>
             : <>It'll be ready for pickup at <strong className="font-semibold text-ink">{done.pickupLabel}</strong> today at {D.info.address}.</>}
@@ -1447,7 +1449,7 @@ function Confirmation({ done, onAgain }: { done: Done; onAgain: () => void }) {
           <dt>Subtotal</dt><dd className="m-0 text-right tabular-nums">{cash(done.subtotal)}</dd>
           {!!done.discount && (<><dt>Promo {done.promoCode}</dt><dd className="m-0 text-right tabular-nums">−{cash(done.discount)}</dd></>)}
           <dt>Tax</dt><dd className="m-0 text-right tabular-nums">{cash(done.tax)}</dd>
-          {done.delivery && (<><dt>Delivery (DoorDash)</dt><dd className="m-0 text-right tabular-nums">{done.delivery.free ? "Free" : cash(done.delivery.charge)}</dd></>)}
+          {done.delivery && (<><dt>Delivery ({by})</dt><dd className="m-0 text-right tabular-nums">{done.delivery.free ? "Free" : cash(done.delivery.charge)}</dd></>)}
           <dt>{done.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(done.tip)}</dd>
           <dt className="font-semibold text-ink">Total</dt><dd className="m-0 text-right font-semibold text-ink tabular-nums">{cash(done.total)}</dd>
         </dl>

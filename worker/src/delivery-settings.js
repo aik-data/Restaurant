@@ -7,11 +7,14 @@
  *     measures them. Addresses past the last fee aren't delivered to.
  *   mode "api": booked automatically through DoorDash Drive's API (doordash.js, deliveries.js),
  *     only where its keys are saved (the sandbox for now). Its price is DoorDash's quote.
+ *   mode "uber": booked automatically through Uber Direct's API (uber.js, deliveries.js), only
+ *     where its keys are saved. Its price is Uber's quote.
  * settings.delivery: { on, mode, fees: [{ upTo (miles), fee (dollars) }], link (DoorDash's booking
  *   page), at, who }. A delivery order keeps how it was booked (delivery.manual), so changing
  *   the mode later doesn't change orders already placed.
  */
 import { doordashReady } from "./doordash.js";
+import { uberReady } from "./uber.js";
 
 /** The restaurant, 209 S Green St, Tehachapi: where distances are measured from */
 export const RESTAURANT = { lat: 35.1309, lon: -118.4497 };
@@ -24,20 +27,28 @@ export const BOOK_AHEAD_MIN = 25;
 /** Delivered about this long after the food's ready (the page's "arriving about") */
 export const DRIVE_MIN = 25;
 
+/** The ways deliveries can be booked */
+export const MODES = ["manual", "api", "uber"];
+
+/** This way of booking can be used here: by hand always, DoorDash's or Uber's API with its keys */
+export const modeReady = (env, mode) => mode === "manual" || (mode === "api" && doordashReady(env)) || (mode === "uber" && uberReady(env));
+
 /**
- * "manual" or "api". Before the owners choose: the API where its keys are saved, otherwise by
+ * "manual", "api" (DoorDash) or "uber". Before the owners choose: the API where its keys are saved, otherwise by
  * hand. (Delivery turned on before there was a choice was the API: it stays that, and is off
  * without the keys rather than quietly becoming by hand.)
  */
 export function deliveryMode(env, settings) {
   const m = settings?.delivery?.mode;
-  if (m === "manual" || m === "api") return m;
+  if (MODES.includes(m)) return m;
   return doordashReady(env) || settings?.delivery?.on === true ? "api" : "manual";
 }
 
 /** Delivery is offered on the pickup page: the owners turned it on, and it can be booked the way they chose */
-export const deliveryOn = (env, settings) =>
-  settings?.delivery?.on === true && (deliveryMode(env, settings) === "manual" || doordashReady(env));
+export const deliveryOn = (env, settings) => settings?.delivery?.on === true && modeReady(env, deliveryMode(env, settings));
+
+/** Who brings deliveries booked this way: "Uber", or "DoorDash" (by hand, or its API) */
+export const courierFor = (mode) => (mode === "uber" ? "Uber" : "DoorDash");
 
 /** The owners' fees by distance, nearest first */
 export function deliveryFees(settings) {

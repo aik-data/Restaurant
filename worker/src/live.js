@@ -23,7 +23,7 @@ import { reservationSettings } from "../../site/src/lib/reservations.js";
 import { menuOverlay } from "./menu.js";
 import { specialId, specialPrice, tonightSpecials } from "./specials.js";
 import { cloverItem, getSettings, slotCounts } from "./store.js";
-import { deliveryOn } from "./delivery-settings.js";
+import { courierFor, deliveryMode, deliveryOn } from "./delivery-settings.js";
 
 /** The home page notice: the kitchen app's once it has set one, else menu-data.js's */
 function noticeFrom(settings, today) {
@@ -103,9 +103,10 @@ export async function liveStatus(env, now = new Date()) {
     slotLimit: s.slotLimit || 0,
     counts: await slotCounts(env, today, now),
     pickupMode: env.PICKUP_MODE === "live" ? "live" : "test",
-    // Delivery by DoorDash is offered on the pickup page (deliveries.js, delivery-settings.js): the owners
-    // turned it on (booked by hand, or automatically where the DoorDash keys are saved)
+    // Delivery is offered on the pickup page (deliveries.js, delivery-settings.js): the owners turned it
+    // on (booked by hand, or automatically where DoorDash's or Uber's keys are saved), and who brings it
     delivery: deliveryOn(env, s),
+    deliveryBy: courierFor(deliveryMode(env, s)),
     // Online reservations are on (the owners turn them on in the kitchen app; reservations.js)
     reservations: reservationSettings(s.reservations).on,
     // The welcome code for joining the email list, for the sign-up forms to mention (null: turned off)

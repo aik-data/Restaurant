@@ -59,7 +59,7 @@ import { readAhead } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { handlePayLink } from "./paylinks.js";
 import { handleReservations, remindReservations } from "./reservations.js";
-import { handleDelivery, handleDoorDashWebhook, refreshDeliveries } from "./deliveries.js";
+import { handleDelivery, handleDoorDashWebhook, handleUberWebhook, refreshDeliveries } from "./deliveries.js";
 
 // The schedule that looks for paid online orders whose Clover payment notice didn't come (wrangler.toml)
 const EVERY_MINUTE = "* * * * *";
@@ -511,6 +511,7 @@ async function handleRequest(request, env, origin, ctx) {
  *                    Clover's payment page, and the order waits for Clover's notice:
  *   POST /clover/webhook  Clover's notice that a customer paid (clover.js, pickup-orders.js)
  *   POST /doordash/webhook  DoorDash's notice of how a delivery is going (deliveries.js)
+ *   POST /uber/webhook      Uber's notice of how a delivery is going (deliveries.js)
  *   GET  /pickup/checkout, POST /pickup/checkout/cancel
  *                    the page back from Clover: has the payment come through?
  *   GET  /pay/link, POST /pay/link
@@ -557,6 +558,8 @@ export default {
     if (path === "/clover/webhook") return handleCloverWebhook(request, env, ctx);
     // DoorDash's notices of how a delivery is going: the key it sends is the permission (deliveries.js)
     if (path === "/doordash/webhook") return handleDoorDashWebhook(request, env);
+    // Uber's notices: signed with the webhook's signing key (deliveries.js, uber.js)
+    if (path === "/uber/webhook") return handleUberWebhook(request, env);
     if (!origin) return respond(403, { error: "Not allowed." }, "");
     const promos = await handlePromos(request, env, origin, path);
     if (promos) return promos;

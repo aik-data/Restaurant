@@ -33,6 +33,8 @@ export type Order = {
 /** An order's DoorDash delivery; the money (fee, charge, extra, pending) is for the owners only */
 export type Delivery = {
   address: string; instructions?: string; status: "quoted" | "booked" | "needs_ok" | "failed" | "cancelled" | "to_book"; ddStatus?: string;
+  /** "uber": booked with Uber Direct (otherwise DoorDash) */
+  courier?: "uber" | null;
   /** Booked by hand on DoorDash's website: how far, when to book it by, and (until it's booked) what DoorDash's page asks for */
   manual?: boolean; miles?: number | null; bookBy?: string | null; booked?: boolean; orderValue?: number; dasherTip?: number;
   dropoffAt?: string | null; pickupAt?: string | null; trackingUrl?: string | null; dasher?: string | null; error?: string | null; cancelError?: string | null;
@@ -134,7 +136,10 @@ export type State = {
   doordash?: boolean; // owners only: DoorDash keys saved (the sandbox), so Settings offers a test delivery quote
   deliveryOn?: boolean; // owners only: delivery by DoorDash is on for online orders
   doordashWebhook?: { url: string; key: string } | null; // owners only: where DoorDash sends how deliveries are going, and the key it sends
-  deliveryMode?: "manual" | "api"; // how deliveries are booked: by hand on DoorDash's website, or automatically (worker/src/delivery-settings.js)
+  deliveryMode?: "manual" | "api" | "uber"; // how deliveries are booked: by hand on DoorDash's website, or automatically with DoorDash or Uber (worker/src/delivery-settings.js)
+  deliveryCourier?: "DoorDash" | "Uber"; // who brings deliveries booked that way
+  uber?: boolean; // owners only: Uber Direct keys saved, so deliveries can be booked with Uber
+  uberWebhook?: { url: string; signed: boolean } | null; // owners only: where Uber sends how deliveries are going, and whether its signing key is saved
   deliveryLink?: string; // DoorDash's page for booking a delivery by hand
   deliveryFees?: DeliveryFee[]; // owners only: the customer's delivery fee by distance (booked by hand)
   deliveryOwnLink?: string; // owners only: their own DoorDash booking link ("" for DoorDash's usual page)
@@ -368,13 +373,13 @@ export type CloverCheck = {
 };
 export const checkClover = (token: string) => call<CloverCheck>("GET", "kitchen/clover", undefined, token);
 
-/** A DoorDash delivery quote (worker/src/doordash.js): fee in dollars, times as ISO, or null if DoorDash left them out */
+/** A DoorDash or Uber delivery quote (worker/src/doordash.js, uber.js): fee in dollars, times as ISO, or null if left out */
 export type DeliveryQuote = { ok: true; id: string; fee: number | null; currency: string; pickupAt: string | null; dropoffAt: string | null };
 /** Up to 5 addresses matching what's typed so far (worker/src/address.js) */
 export const addressSuggestions = (token: string, q: string) =>
   call<{ suggestions: string[] }>("GET", "kitchen/address?q=" + encodeURIComponent(q), undefined, token);
-export const doordashQuote = (token: string, q: { address: string; phone: string; orderValue: number }) =>
-  call<DeliveryQuote>("POST", "kitchen/doordash/quote", q, token);
+export const courierQuote = (token: string, by: "DoorDash" | "Uber", q: { address: string; phone: string; orderValue: number }) =>
+  call<DeliveryQuote>("POST", by === "Uber" ? "kitchen/uber/quote" : "kitchen/doordash/quote", q, token);
 
 /* ---------- the timesheet (worker/src/timesheet.js; the rules in lib/timesheet.js) ---------- */
 /** What clocking in or out did: "Clocked in, 4:02 PM" / "Clocked out, 4:02 PM – 9:15 PM" */
