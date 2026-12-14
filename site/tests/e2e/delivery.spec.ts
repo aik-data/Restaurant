@@ -87,7 +87,8 @@ test("delivery: the owners turn it on, the customer sees DoorDash's price for th
   await expect(summary).toContainText("Dasher tip (18%)");
   await expect(page.getByText("Tip your driver")).toBeVisible();
 
-  await page.getByLabel("When should we have it ready?").selectOption("17:15");
+  // They pick when it arrives; the kitchen's time is worked back from the drive (5:15 for 0.1 mi)
+  await page.getByLabel("When would you like it delivered?").selectOption("17:30");
   await page.locator("#p-name").fill("Maria Lopez");
   await page.locator("#p-phone").fill("(661) 555-0100");
   await page.locator("#p-email").fill("maria@example.com");
@@ -96,7 +97,7 @@ test("delivery: the owners turn it on, the customer sees DoorDash's price for th
   const done = page.getByRole("status").first();
   await expect(page.getByRole("heading", { name: "Order P-1001 is in." })).toBeVisible();
   await expect(done).toContainText("Delivery order placed (test)");
-  await expect(done).toContainText(`A DoorDash driver brings it to ${ADDRESS}`);
+  await expect(done).toContainText(`A DoorDash driver brings it to ${ADDRESS}, arriving around 5:30 PM`);
   await expect(page.getByRole("link", { name: /Track your delivery/ })).toHaveAttribute("href", /__doordash\/track\/PF-Q-/);
   await expect(page.getByLabel("Kitchen ticket")).toContainText("DOORDASH DELIVERY");
   await expect(page.getByLabel("Kitchen ticket")).toContainText("Deliver to:");
@@ -104,7 +105,7 @@ test("delivery: the owners turn it on, the customer sees DoorDash's price for th
 
   const mail = await sentEmails();
   expect(mail.find((m) => m.to.includes("owners@example.com"))?.subject).toMatch(/Delivery order P-1001/);
-  expect(mail.find((m) => m.to.includes("maria@example.com"))?.subject).toMatch(/^TEST: Your Perfetto delivery order P-1001: arriving \d+:\d\d–\d+:\d\d [AP]M$/);
+  expect(mail.find((m) => m.to.includes("maria@example.com"))?.subject).toBe("TEST: Your Perfetto delivery order P-1001: arriving around 5:30 PM");
 });
 
 test("delivery with a free-delivery code: it waits for delivery to be chosen, then the delivery is free", async ({ page }) => {

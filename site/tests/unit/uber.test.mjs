@@ -113,9 +113,9 @@ const act = async (action) => call("POST", "/kitchen/action", action, await logi
 const useUber = async () => { await act({ action: "delivery.mode", mode: "uber" }); return act({ action: "delivery", on: true }); };
 const ITEMS = [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }];
 const ADDRESS = "100 W Tehachapi Blvd, Tehachapi, CA 93561";
-const getQuote = (extra = {}) => call("POST", "/pickup/delivery", { address: ADDRESS, instructions: "Gate 12", items: ITEMS, tip: { kind: "percent", value: 15 }, pickupTime: "17:15", ...extra });
+const getQuote = (extra = {}) => call("POST", "/pickup/delivery", { address: ADDRESS, instructions: "Gate 12", items: ITEMS, tip: { kind: "percent", value: 15 }, deliverAt: "17:30", ...extra });
 const order = (quote, extra = {}) => ({
-  items: ITEMS, pickupTime: "17:15", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com", notes: "", tip: { kind: "percent", value: 15 }, website: "",
+  items: ITEMS, deliverAt: "17:30", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com", notes: "", tip: { kind: "percent", value: 15 }, website: "",
   fulfillment: "delivery", address: ADDRESS, instructions: "Gate 12", deliveryQuote: quote, ...extra,
 });
 const later = (minutes) => new Date(Date.parse(NOW) + minutes * 60e3);
@@ -223,7 +223,9 @@ test("a delivery price: Uber is asked from the restaurant to the address, with o
   assert.equal(st, 200, JSON.stringify(q));
   assert.equal(q.fee, 12); // $11.99, rounded up
   assert.match(q.quote, /^PF-U-dqt_1AbC-x$/);
-  assert.equal(q.dropoffLabel, "5:25–5:40 PM", "ours from the distance, not Uber's guess (5:42)");
+  assert.equal(q.dropoffLabel, "around 5:30 PM", "when they asked for it, not Uber's guess (5:42)");
+  assert.equal(q.readyTime, "17:15", "the kitchen's: 5:30 less the handoff and a short drive");
+  assert.equal(q.travel, 12);
   const c = ub.calls.at(-1);
   assert.equal(c.path, `${BASE}/delivery_quotes`);
   assert.deepEqual(JSON.parse(c.body.pickup_address), { street_address: ["209 S Green St"], city: "Tehachapi", state: "CA", zip_code: "93561", country: "US" });
@@ -245,7 +247,7 @@ test("a delivery price: Uber is asked from the restaurant to the address, with o
   assert.equal(ub.tokens.length, 2);
 });
 
-test("too far for Uber: a friendly no with how far, and they can ask to be told; no drivers and bad keys in words too", async () => {
+test("too far for Uber: a friendly no with how far; no drivers and bad keys in words too", async () => {
   await useUber();
   ub.refuse = "address_undeliverable";
   let [st, r] = await getQuote({ address: "27821 Stallion Springs Dr, Tehachapi, CA 93561" });
@@ -253,8 +255,6 @@ test("too far for Uber: a friendly no with how far, and they can ask to be told;
   assert.equal(r.tooFar, true);
   assert.equal(r.miles, 10.2);
   assert.equal(r.error, "Sorry, Uber can't deliver to that address (it's about 10.2 miles from the restaurant). Please choose pickup.");
-  [st, r] = await call("POST", "/pickup/delivery-wish", { email: "far@example.com", address: "27821 Stallion Springs Dr, Tehachapi, CA 93561" });
-  assert.equal(st, 200);
 
   ub.refuse = "couriers_busy";
   [, r] = await getQuote();
@@ -382,9 +382,9 @@ test("Uber's signed notices move the delivery along; a wrong signature, or no si
   [st] = await call("POST", "/uber/webhook", JSON.stringify(status("pickup")), null, {});
   assert.equal(st, 401);
 
-  // When it gets there is ours (ready at 5:15, the handoff, a short drive), not Uber's 5:42, until a driver has it
+  // When it gets there is ours (5:30, as they asked), not Uber's 5:42, until a driver has it
   const ours = (await getOrder(env, o.id)).delivery.dropoffAt;
-  assert.equal(ours, "2026-12-02T01:27:00.000Z");
+  assert.equal(ours, "2026-12-02T01:30:00.000Z", "5:30, when they asked for it");
   [st] = await notice(status("pending", { dropoff_eta: "2026-12-02T02:30:00Z" }));
   assert.equal(st, 200);
   assert.equal((await getOrder(env, o.id)).delivery.dropoffAt, ours);

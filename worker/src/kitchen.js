@@ -257,8 +257,6 @@ async function state(env, { who, role }) {
     // The owners' delivery fees by distance and their DoorDash booking link, as saved ("" for DoorDash's usual page)
     deliveryFees: deliveryFees(settings),
     deliveryOwnLink: settings.delivery?.link || "",
-    // People too far for delivery who asked to be told when we deliver there (deliveries.js)
-    deliveryWishes: Array.isArray(settings.deliveryWishes) ? settings.deliveryWishes : [],
     // Where DoorDash sends how deliveries are going, and the key it sends (Settings: to paste in DoorDash's Developer Portal)
     doordashWebhook: doordashReady(env) ? { url: siteBase(env) + "/api/doordash/webhook", key: await webhookKey(env) } : null,
     // The nightly sales email (nightly.js): on unless turned off, and whether email is set up
@@ -622,10 +620,6 @@ async function apply(env, { who, role }, a, today) {
       const link = readBookingLink(a.link, refuse);
       await setSetting(env, "delivery", { ...(s.delivery || {}), fees, link, at: new Date().toISOString(), who });
       return log(`Set delivery fees: ${fees.map((f) => `${money(f.fee)} up to ${f.upTo} mi`).join(", ")}`);
-    }
-    case "delivery.wishes.clear": {
-      await setSetting(env, "deliveryWishes", []);
-      return log("Cleared the list of people who asked for delivery farther out");
     }
     case "delivery.manual": {
       // Staff booked a delivery on DoorDash's website (what it cost, the tracking link), or DoorDash cancelled it

@@ -396,7 +396,56 @@ export function pickupSlots(data, live, now = new Date()) {
   const asap = { time: toHHMM(asapMin), label: timeLabel(asapMin) };
   const busy = lead > cfg.leadMinutes;
   const readyText = busy ? `about ${lead} minutes (we're busy tonight)` : cfg.readyText;
-  return { ...base, open: true, reason: "", message: "", asap, slots: all.filter((s) => toMinutes(s.time) > asapMin), readyText, busy };
+  return { ...base, open: true, reason: "", message: "", asap, slots: all.filter((s) => toMinutes(s.time) > asapMin), grid: all, readyText, busy };
+}
+
+/** The driver parks, takes the bag, and walks it to the door: about this many minutes in all */
+export const HANDOFF_MIN = 7;
+/** Minutes of driving per mile in a straight line: the roads wind (about 1.35 miles of road), at about 35 mph */
+export const MIN_PER_MILE = 2.3;
+/** From ready to the door when how far isn't known yet (no address) */
+export const TRAVEL_MIN = 20;
+
+/** Minutes from the food being ready to it being at the door, for how far it is (straight-line miles; null: not known) */
+export function travelMinutes(miles) {
+  const m = Number(miles);
+  return miles != null && Number.isFinite(m) && m >= 0 ? HANDOFF_MIN + Math.max(5, Math.round(m * MIN_PER_MILE)) : TRAVEL_MIN;
+}
+
+/**
+ * The delivery times a customer can ask for: when it gets to them, every slotMinutes (as pickup
+ * times are), from the soonest it can get there until the last pickup plus the trip. The kitchen's
+ * ready time is worked back from it (the trip, travelMinutes, rounded down to 5 minutes), and
+ * counts toward the pickup times' limit like any order. s: pickupSlots(...).
+ * Returns { asap: { ready: "17:40", arrive: "18:00", label: "6:00 PM" }, times: [{ time: "18:15"
+ * (arrival), ready: "17:55", label: "6:15 PM", full }] }, or { asap: null, times: [] } when closed.
+ */
+export function deliveryTimes(s, travel, step = 15) {
+  if (!s?.open || !s.asap) return { asap: null, times: [] };
+  const grid = s.grid || [];
+  const soonest = toMinutes(s.asap.time);
+  const last = grid.length ? toMinutes(grid[grid.length - 1].time) : soonest;
+  const gridStep = grid.length > 1 ? toMinutes(grid[1].time) - toMinutes(grid[0].time) : step;
+  // An order counts toward the pickup time it falls before (ready at 5:40 counts for 5:45)
+  const full = (ready) => { const g = grid.find((x) => toMinutes(x.time) === Math.ceil(ready / gridStep) * gridStep); return g ? g.full : false; };
+  const arriveAsap = Math.min(23 * 60 + 55, Math.ceil((soonest + travel) / 5) * 5);
+  const asap = { ready: s.asap.time, arrive: toHHMM(arriveAsap), label: timeLabel(arriveAsap) };
+  const times = [];
+  for (let at = Math.floor(arriveAsap / step) * step + step; at - travel <= last + 4 && at <= 23 * 60 + 55; at += step) {
+    const ready = Math.min(last, Math.floor((at - travel) / 5) * 5);
+    if (ready < soonest) continue;
+    times.push({ time: toHHMM(at), ready: toHHMM(ready), label: timeLabel(at), full: full(ready) });
+  }
+  return { asap, times };
+}
+
+/** The delivery time asked for ("asap" or "18:15", when it gets there) as { ready, arrive, asap }, or null if it can't be had */
+export function deliveryTimeFor(s, travel, deliverAt) {
+  const d = deliveryTimes(s, travel);
+  if (!d.asap) return null;
+  if (deliverAt === "asap") return { ready: d.asap.ready, arrive: d.asap.arrive, asap: true };
+  const t = d.times.find((x) => x.time === deliverAt && !x.full);
+  return t ? { ready: t.ready, arrive: t.time, asap: false } : null;
 }
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

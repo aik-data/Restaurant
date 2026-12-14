@@ -145,6 +145,8 @@ const ADDED_COLUMNS = [
   "CREATE UNIQUE INDEX IF NOT EXISTS promo_codes_one_welcome ON promo_codes (email) WHERE kind = 'welcome'",
   // A delivery price from the owners' fees (booked by hand, delivery-settings.js): how far the address is
   "ALTER TABLE delivery_quotes ADD COLUMN miles REAL",
+  // When the customer asked for it to get there ("asap", or "18:30"; deliveries.js)
+  "ALTER TABLE delivery_quotes ADD COLUMN deliver_at TEXT",
 ];
 
 // Prices that moved to another slot (lib/menu-live.js menuSlots): [from, to]. Each moves
@@ -769,8 +771,8 @@ export async function removePushSub(env, endpoint) {
 
 export async function saveQuote(env, q) {
   const d = await db(env);
-  await d.prepare("INSERT INTO delivery_quotes (id, created_at, address, instructions, pickup_time, order_value, fee, charge, dropoff_at, miles) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")
-    .bind(q.id, q.created_at, q.address, q.instructions || "", q.pickup_time, q.order_value, q.fee, q.charge, q.dropoff_at || null, q.miles ?? null).run();
+  await d.prepare("INSERT INTO delivery_quotes (id, created_at, address, instructions, pickup_time, order_value, fee, charge, dropoff_at, miles, deliver_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)")
+    .bind(q.id, q.created_at, q.address, q.instructions || "", q.pickup_time, q.order_value, q.fee, q.charge, q.dropoff_at || null, q.miles ?? null, q.deliver_at || null).run();
 }
 
 export async function getQuote(env, id) {

@@ -30,7 +30,7 @@ import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyC
 import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder, ordersBetween, findCheckoutPayment } from "./clover.js";
 import { notify, inBackground } from "./push.js";
 import { linkPaymentNotice } from "./paylinks.js";
-import { deliveryForOrder, bookDelivery, clockText, courierName, windowText } from "./deliveries.js";
+import { deliveryForOrder, bookDelivery, clockText, courierName, arriveText } from "./deliveries.js";
 import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
 
 const WIDTH = 32; // characters across a receipt printer
@@ -65,8 +65,9 @@ export function ticketLines(order, { prices = true } = {}) {
     order.name,
     order.phone,
   ];
-  // Where the driver takes it (the kitchen bags and labels it for them)
+  // Where the driver takes it (the kitchen bags and labels it for them), and when the customer wants it
   if (d) out.push(...wrap("Deliver to: " + d.address), ...(d.instructions ? wrap("Note: " + d.instructions) : []));
+  if (d?.deliverAt && d.deliverAt !== "asap") out.push(`Wanted there at ${timeLabel(toMinutes(d.deliverAt))}`);
   out.push(rule);
   if (order.allergy) out.push(stars, "FOOD ALLERGY:", ...wrap(order.allergy), stars);
   for (const l of order.items) {
@@ -116,8 +117,8 @@ const whenText = (order) => (order.asap ? "ASAP, about " : "") + timeLabel(toMin
 /** A delivery order, for the emails: where it goes, when it should arrive, the DoorDash or Uber tracking link */
 function deliveryHtml(order, { forCustomer }) {
   const d = order.delivery;
-  const arrive = d.dropoffAt ? windowText(d.dropoffAt) : "";
-  const parts = [`<p style="margin:0 0 16px;font-size:18px;"><strong>${forCustomer ? (arrive ? `Arriving ${arrive}` : "On its way soon") : `${courierName(d)} delivery: ready ${order.asap ? "by about " : "at "}${timeLabel(toMinutes(order.pickup_time))}`}</strong><br><span style="font-size:15px;">To ${escapeHtml(d.address)}${d.instructions ? ` (${escapeHtml(d.instructions)})` : ""}</span></p>`];
+  const arrive = d.dropoffAt ? arriveText(d.dropoffAt, d.deliverAt) : "";
+  const parts = [`<p style="margin:0 0 16px;font-size:18px;"><strong>${forCustomer ? (arrive ? `Arriving ${arrive}` : "On its way soon") : `${courierName(d)} delivery: ready ${order.asap ? "by about " : "at "}${timeLabel(toMinutes(order.pickup_time))}${d.deliverAt && d.deliverAt !== "asap" ? `, wanted there at ${timeLabel(toMinutes(d.deliverAt))}` : ""}`}</strong><br><span style="font-size:15px;">To ${escapeHtml(d.address)}${d.instructions ? ` (${escapeHtml(d.instructions)})` : ""}</span></p>`];
   if (d.trackingUrl) parts.push(`<p style="margin:0 0 16px;"><a href="${escapeHtml(d.trackingUrl)}" style="display:inline-block;background:#2b211c;color:#fff;text-decoration:none;border-radius:999px;padding:10px 18px;">${forCustomer ? "Track your delivery" : "Track the Dasher"}</a></p>`);
   else if (!forCustomer && d.status === "to_book") parts.push(`<p style="margin:0 0 16px;background:#fde8e3;border-radius:8px;padding:10px 14px;"><strong>Book the DoorDash delivery by ${clockText(d.bookBy)}.</strong> The order in the kitchen app has everything to copy into DoorDash's page.</p>`);
   else if (!forCustomer && d.status !== "booked") parts.push(`<p style="margin:0 0 16px;background:#fde8e3;border-radius:8px;padding:10px 14px;"><strong>${courierName(d)} isn't booked yet.</strong> Open the kitchen app to book it.</p>`);
@@ -169,7 +170,7 @@ function customerPickupEmail(order) {
 
 function customerDeliveryEmail(order) {
   const d = order.delivery;
-  const arrive = d.dropoffAt ? windowText(d.dropoffAt) : "";
+  const arrive = d.dropoffAt ? arriveText(d.dropoffAt, d.deliverAt) : "";
   const first = order.name.split(" ")[0];
   const subject = `${order.test ? "TEST: " : ""}Your Perfetto delivery order ${order.number}${arrive ? `: arriving ${arrive}` : ""}`;
   const html = layout(`Thanks, ${first}! Your delivery order is in.`, `
@@ -203,7 +204,7 @@ export async function sendTrackingEmail(env, order) {
   const from = fromFor(env);
   if (!d?.trackingUrl || !env.RESEND_API_KEY || !from || !isEmail(order.email)) return false;
   const first = order.name.split(" ")[0];
-  const arrive = d.dropoffAt ? windowText(d.dropoffAt) : "";
+  const arrive = d.dropoffAt ? arriveText(d.dropoffAt, d.deliverAt) : "";
   const subject = `${order.test ? "TEST: " : ""}Track your Perfetto delivery ${order.number}`;
   const html = layout(`Your order ${order.number} has a DoorDash driver`, `
     <p style="margin:0 0 16px;">Hi ${escapeHtml(first)}, your delivery is booked with DoorDash${arrive ? ` and should arrive ${escapeHtml(arrive)}` : ""}.</p>
@@ -247,7 +248,7 @@ function doneBody(order) {
     allergy: order.allergy || "",
     delivery: order.delivery ? {
       address: order.delivery.address, charge: order.delivery.charge, free: !!order.delivery.free, booked: order.delivery.status === "booked",
-      dropoffLabel: order.delivery.dropoffAt ? windowText(order.delivery.dropoffAt) : "", trackingUrl: order.delivery.trackingUrl || null,
+      dropoffLabel: order.delivery.dropoffAt ? arriveText(order.delivery.dropoffAt, order.delivery.deliverAt) : "", trackingUrl: order.delivery.trackingUrl || null,
     } : null,
   };
 }
@@ -333,7 +334,7 @@ async function printInClover(env, order) {
     const when = (order.asap ? "ASAP ~" : "") + timeLabel(toMinutes(order.pickup_time));
     const naming = async () => ({
       orderTypeId: await orderTypeId(env),
-      title: `${order.number} ${order.delivery ? "DOORDASH" : "PICKUP"} ${when}${order.allergy ? " ALLERGY" : ""}`,
+      title: `${order.number} ${order.delivery ? courierName(order.delivery).toUpperCase() : "PICKUP"} ${when}${order.allergy ? " ALLERGY" : ""}`,
       note: `${order.allergy ? `FOOD ALLERGY: ${order.allergy}\n` : ""}${order.delivery ? `${courierName(order.delivery)} delivery to ${order.delivery.address}` : "Online pickup"} ${when} · ${order.name} · ${order.phone}${order.payment_id ? "" : " · NOTHING TO PAY"}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
     });
     let named = false;
@@ -372,10 +373,12 @@ export async function handlePickup(request, env, origin, ctx) {
   const live = await liveStatus(env, now);
   const slots = pickupSlots(DATA, live, now);
   if (!slots.open) return respond(400, { error: slots.message }, origin);
-  // "asap" = as soon as possible, worked out now on the server's clock
-  const asap = body.pickupTime === "asap";
-  const slot = asap ? slots.asap : slots.slots.find((s) => s.time === body.pickupTime && !s.full);
-  if (!slot) return respond(400, { error: "That pickup time isn't available anymore. Please choose another one." }, origin);
+  // "asap" = as soon as possible, worked out now on the server's clock. A delivery's ready time is
+  // worked back from when they want it to get there (deliveryForOrder, below)
+  const delivering = body.fulfillment === "delivery";
+  let asap = !delivering && body.pickupTime === "asap";
+  let slot = delivering ? null : asap ? slots.asap : slots.slots.find((s) => s.time === body.pickupTime && !s.full);
+  if (!delivering && !slot) return respond(400, { error: "That pickup time isn't available anymore. Please choose another one." }, origin);
 
   const name = oneLine(clean(body.name, 100));
   const phone = oneLine(clean(body.phone, 40));
@@ -406,9 +409,11 @@ export async function handlePickup(request, env, origin, ctx) {
   if (body.fulfillment === "delivery") {
     // A free-delivery code: a new DoorDash price needn't go back to the customer, it's free to them either way
     const free = promo?.type === "delivery" && totals.subtotal >= promo.min;
-    const r = await deliveryForOrder(env, body, { slot, subtotal: totals.subtotal, tip: totals.tip, name, phone, free }, now);
+    const r = await deliveryForOrder(env, body, { slots, subtotal: totals.subtotal, tip: totals.tip, name, phone, free }, now);
     if (r.error) return respond(r.status, { error: r.error, field: r.field, ...(r.quote ? { deliveryChanged: true, quote: r.quote } : {}) }, origin);
     delivery = r.delivery;
+    slot = r.slot;
+    asap = r.slot.asap;
     totals = pickupTotals(DATA, live, body.items, body.tip, promo, { fee: delivery.charge, by: courierName(delivery) });
     // Free with the code: the customer pays nothing for it, the restaurant pays DoorDash (Sales shows it)
     if (totals.deliveryFree) delivery = { ...delivery, free: true, quoteCharge: delivery.charge, charge: 0 };

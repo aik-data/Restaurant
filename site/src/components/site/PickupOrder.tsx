@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { MotionConfig, motion, useInView, useReducedMotion } from "motion/react";
 import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLeaf, IconLoader2, IconPlus, IconStarFilled, IconX } from "@tabler/icons-react";
 import { D } from "@/lib/data";
-import { isSoupSide, lineKey, needsDressing, optionsText, sidesWords, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { TRAVEL_MIN, deliveryTimes, isSoupSide, lineKey, needsDressing, optionsText, sidesWords, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { loadLive, type Live } from "@/lib/live";
 import { backendUrl } from "@/lib/endpoint";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
@@ -20,9 +20,9 @@ const DRAFT_KEY = "perfetto-pickup-draft";
 // While the customer is on Clover's payment page: which checkout, and what to put back if they return without paying
 const PAYING_KEY = "perfetto-pickup-paying";
 type Paying = { id: string; promo: string; tip: Tip; customTip: string; specials: boolean; delivery?: boolean };
-/** A DoorDash delivery price the server keeps (worker/src/deliveries.js): fee is what the customer pays */
-/** A delivery price, and what it was asked for (key: the address, note and time) */
-type Quote = { quote: string; fee: number; dropoffLabel: string; at: string; got: number; key: string };
+/** A delivery price the server keeps (worker/src/deliveries.js): fee is what the customer pays, travel the
+ * minutes from the kitchen to the door; key what it was asked for (the address, note and arrival time) */
+type Quote = { quote: string; fee: number; dropoffLabel: string; travel: number; at: string; got: number; key: string };
 /** A quote is good for 5 minutes at DoorDash: an older one is asked again before ordering */
 const QUOTE_FRESH_MS = 4 * 60_000;
 /** Enough of an address to ask DoorDash about: a street number and a few words */
@@ -32,6 +32,9 @@ type Tip = { kind: "percent" | "amount" | "none"; value: number };
 type Msg = { kind: "ok" | "err"; body: ReactNode; cause?: string } | null;
 type Slot = { time: string; label: string; full: boolean };
 type Slots = { open: boolean; reason: string; message: string; asap: { time: string; label: string } | null; slots: Slot[]; busy: boolean };
+/** Delivery: when it can arrive (time), with when the kitchen has it ready for the driver (ready) */
+type Arrival = { time: string; ready: string; label: string; full: boolean };
+type Arrivals = { asap: { ready: string; arrive: string; label: string } | null; times: Arrival[] };
 type AddOn = { id: string; name: string; price: number };
 /** dressings: the salad dressings to choose from (only with the side dressingWith, the house salad, when that's set) */
 /** sidePrices: what a side to trade up to costs more ({ "Caesar salad": 4 }); soup: tonight's soup (the soup of the day, or with the soup side) */
@@ -92,6 +95,8 @@ export default function PickupOrder() {
   // The dish whose salad-or-soup and extras are being chosen
   const [picking, setPicking] = useState<MenuItem | null>(null);
   const [time, setTime] = useState(ASAP);
+  // Delivery: when they want it at the door (the kitchen's time is worked back from the drive)
+  const [deliverAt, setDeliverAt] = useState(ASAP);
   // Set when a time the customer chose stops being available and goes back to "as soon as possible"
   const [timeNote, setTimeNote] = useState("");
   const [f, setF] = useState(blank);
@@ -122,11 +127,13 @@ export default function PickupOrder() {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [quoteMsg, setQuoteMsg] = useState("");
-  // Too far for delivery: they can choose pickup, or ask to be told when we deliver there
+  // Too far for delivery: they're offered pickup instead
   const [tooFar, setTooFar] = useState(false);
   // The address once it's finished (picked from the list, or typed and left): the price is asked for then,
   // not while it's being typed
   const [addrDone, setAddrDone] = useState("");
+  // Minutes from the kitchen to their door, from the last price (a typical drive until there is one)
+  const [travel, setTravel] = useState<number>(TRAVEL_MIN);
   // What the newest price was asked for (quoteKey): an answer for anything else is dropped
   const asked = useRef("");
   const promoFromLink = useRef(false);
@@ -262,6 +269,7 @@ export default function PickupOrder() {
 
   const menu = useMemo(() => pickupMenu(D, live) as MenuSection[], [live]);
   const slots = useMemo(() => pickupSlots(D, live, now) as Slots, [live, now]);
+  const arrivals = useMemo(() => deliveryTimes(slots, travel) as Arrivals, [slots, travel]);
   // Why it's closed and when it opens again, in the same words as the box at the top of the page
   const status = useMemo(() => orderingStatus(D, live, now), [live, now]);
   const items = Object.entries(cart).filter(([, q]) => q > 0).map(([key, qty]) => {
@@ -277,13 +285,14 @@ export default function PickupOrder() {
   const itemCount = items.reduce((n, i) => n + i.qty, 0);
   const testMode = !live || live.pickupMode !== "live";
   const chosen = time === ASAP ? slots.asap : slots.slots.find((s) => s.time === time);
+  const arrival = deliverAt === ASAP ? arrivals.asap : arrivals.times.find((t) => t.time === deliverAt);
   // Only once tonight's times have loaded, so the page built ahead of time matches
-  const whenText = !loaded || !slots.open || !chosen ? ""
-    : delivering ? (quote?.dropoffLabel ? `Arriving ${quote.dropoffLabel}` : time === ASAP ? "As soon as possible" : `Ready at ${chosen.label}`)
-    : time === ASAP ? `As soon as possible, about ${chosen.label}` : `Today at ${chosen.label}`;
+  const whenText = !loaded || !slots.open ? ""
+    : delivering ? (!arrival ? "" : quote?.dropoffLabel ? `Arriving ${quote.dropoffLabel}` : deliverAt === ASAP ? "As soon as possible" : `Arriving around ${arrival.label}`)
+    : !chosen ? "" : time === ASAP ? `As soon as possible, about ${chosen.label}` : `Today at ${chosen.label}`;
 
-  /** What a delivery price is for: the address, the note for the driver and the time */
-  const quoteKey = () => JSON.stringify([f.address.trim(), f.instructions.trim(), time]);
+  /** What a delivery price is for: the address, the note for the driver and when it should arrive */
+  const quoteKey = () => JSON.stringify([f.address.trim(), f.instructions.trim(), deliverAt]);
 
   /** A delivery price from DoorDash for the address and time (the server keeps it; the order names it) */
   async function fetchQuote(): Promise<Quote | null> {
@@ -299,13 +308,14 @@ export default function PickupOrder() {
       const res = await fetch(backendUrl("pickup/delivery"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ address: f.address.trim(), instructions: f.instructions.trim(), phone: f.phone.trim(), name: f.name.trim(), items, tip, pickupTime: time }),
+        body: JSON.stringify({ address: f.address.trim(), instructions: f.instructions.trim(), phone: f.phone.trim(), name: f.name.trim(), items, tip, deliverAt }),
       });
       const body = await res.json().catch(() => ({}));
       if (!latest()) return null;
       if (res.ok && body.quote) {
-        const q = { quote: body.quote, fee: body.fee, dropoffLabel: body.dropoffLabel || "", at: body.at, got: Date.now(), key };
+        const q = { quote: body.quote, fee: body.fee, dropoffLabel: body.dropoffLabel || "", travel: typeof body.travel === "number" ? body.travel : TRAVEL_MIN, at: body.at, got: Date.now(), key };
         setQuote(q);
+        setTravel(q.travel);
         return q;
       }
       setQuote(null);
@@ -321,7 +331,7 @@ export default function PickupOrder() {
     return null;
   }
 
-  // A new address or time: the old price no longer applies. A new one is asked for once the address is
+  // A new address or arrival time: the old price no longer applies. A new one is asked for once the address is
   // finished (picked from the list, Enter, or the field left), never halfway through typing it
   const addressDone = addrDone === f.address && addressReady(f.address);
   useEffect(() => {
@@ -335,7 +345,7 @@ export default function PickupOrder() {
     if (!delivering || !hasBackend || !addressDone || !slots.open) return;
     fetchQuote();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [delivering, addressDone, f.address, time, slots.open]);
+  }, [delivering, addressDone, f.address, deliverAt, slots.open]);
   // A changed note for the driver goes with the price too: asked again once the note is finished (the price stays meanwhile)
   const noteDone = () => {
     if (delivering && hasBackend && addressDone && slots.open && quote && quote.key !== quoteKey()) fetchQuote();
@@ -370,11 +380,22 @@ export default function PickupOrder() {
   useEffect(() => {
     if (time === ASAP || slots.slots.some((s) => s.time === time && !s.full)) return;
     setTime(ASAP);
-    if (!slots.open || !slots.asap) return;
+    if (delivering || !slots.open || !slots.asap) return;
     const note = `${timeLabel(toMinutes(time))} isn't available anymore, so your order is set for as soon as possible (about ${slots.asap.label}). You can choose another time.`;
     setTimeNote(note);
     setMsg((m) => (m?.cause === "time" ? { kind: "err", body: note, cause: "time" } : m));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slots, time]);
+  // The same for a delivery time (also when a farther address makes the soonest ones too soon)
+  useEffect(() => {
+    if (deliverAt === ASAP || arrivals.times.some((t) => t.time === deliverAt && !t.full)) return;
+    setDeliverAt(ASAP);
+    if (!delivering || !arrivals.asap) return;
+    const note = `Delivery at ${timeLabel(toMinutes(deliverAt))} isn't available anymore, so it's set for as soon as possible (about ${arrivals.asap.label}). You can choose another time.`;
+    setTimeNote(note);
+    setMsg((m) => (m?.cause === "time" ? { kind: "err", body: note, cause: "time" } : m));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrivals, deliverAt]);
 
   const set = (k: keyof typeof blank) => (v: string) => {
     setF((s) => ({ ...s, [k]: v }));
@@ -519,7 +540,7 @@ export default function PickupOrder() {
         // expectTotal: if a price changed since the page loaded, the server says so instead of charging a different total
         body: JSON.stringify({
           items, pickupTime: time, tip, ...f, allergy: allergyOn ? f.allergy.trim() : "", hasAllergy: allergyOn, specials, promo: promo?.code || "", expectTotal,
-          ...(delivering && q ? { fulfillment: "delivery", address: f.address.trim(), instructions: f.instructions.trim(), deliveryQuote: q.quote } : { fulfillment: "pickup", address: "", instructions: "" }),
+          ...(delivering && q ? { fulfillment: "delivery", address: f.address.trim(), instructions: f.instructions.trim(), deliveryQuote: q.quote, deliverAt } : { fulfillment: "pickup", address: "", instructions: "" }),
         }),
       });
       const body = await res.json().catch(() => ({}));
@@ -542,15 +563,16 @@ export default function PickupOrder() {
         setPromoOpen(false);
         setSpecials(false);
         setTime(ASAP);
+        setDeliverAt(ASAP);
         setTimeNote("");
         clearDraft(DRAFT_KEY);
         loadLive(true).then(setLive);
       } else if ((res.status === 400 || res.status === 409 || res.status === 429) && body.error) {
-        setMsg({ kind: "err", body: body.error, cause: /pickup time/i.test(body.error) ? "time" : undefined });
+        setMsg({ kind: "err", body: body.error, cause: body.field === "time" || /pickup time/i.test(body.error) ? "time" : undefined });
         // The code stopped working (used, expired): take it off so the total is right again
         if (body.promo) { setPromo(null); setPromoMsg(body.error); setPromoOpen(true); }
         // DoorDash's price changed: show the new one, so the total is right when they place it again
-        if (body.deliveryChanged && body.quote) setQuote({ ...body.quote, got: Date.now(), key: quoteKey() });
+        if (body.deliveryChanged && body.quote) setQuote({ ...body.quote, travel: body.quote.travel ?? travel, got: Date.now(), key: quoteKey() });
         if (body.field === "address") setQuoteMsg(body.error);
         // Something changed (a dish sold out, a time filled up or passed): catch up
         loadLive(true).then((l) => { setLive(l); setNow(new Date()); });
@@ -630,35 +652,60 @@ export default function PickupOrder() {
                         : addressReady(f.address) ? "Choose your address from the list, or finish typing it, to see the delivery price."
                         : "Enter your address to see the delivery price."}
                     </p>
-                    {tooFar && quoteMsg && <TooFar address={f.address.trim()} email={f.email.trim()} name={f.name.trim()} onPickup={() => setDelivery(false)} />}
+                    {tooFar && quoteMsg && <button type="button" onClick={() => setDelivery(false)} className="justify-self-start text-[0.92rem] font-semibold text-ink underline underline-offset-2">Choose pickup instead</button>}
                   </div>
                 )}
-                <Field id="pickup-time" label={delivering ? "When should we have it ready?" : "When would you like it?"}>
-                  <div className="relative">
-                    <select
-                      id="pickup-time"
-                      value={time}
-                      onChange={(e) => { setTime(e.target.value); setTimeNote(""); }}
-                      className={cn(inputClass, "w-full cursor-pointer appearance-none border pr-11 font-medium")}
-                    >
-                      <option value={ASAP}>As soon as possible (about {slots.asap.label})</option>
-                      {slots.slots.length > 0 && (
-                        <optgroup label="Later tonight">
-                          {slots.slots.map((s) => (
-                            <option key={s.time} value={s.time} disabled={s.full}>{s.label}{s.full ? " (full)" : ""}</option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
-                    <IconChevronDown size={18} stroke={1.75} className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
-                  </div>
-                </Field>
+                {delivering && arrivals.asap ? (
+                  <Field id="deliver-at" label="When would you like it delivered?">
+                    <div className="relative">
+                      <select
+                        id="deliver-at"
+                        value={deliverAt}
+                        onChange={(e) => { setDeliverAt(e.target.value); setTimeNote(""); }}
+                        className={cn(inputClass, "w-full cursor-pointer appearance-none border pr-11 font-medium")}
+                      >
+                        <option value={ASAP}>As soon as possible (about {arrivals.asap.label})</option>
+                        {arrivals.times.length > 0 && (
+                          <optgroup label="Later tonight">
+                            {arrivals.times.map((t) => (
+                              <option key={t.time} value={t.time} disabled={t.full}>{t.label}{t.full ? " (full)" : ""}</option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                      <IconChevronDown size={18} stroke={1.75} className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
+                    </div>
+                  </Field>
+                ) : (
+                  <Field id="pickup-time" label="When would you like it?">
+                    <div className="relative">
+                      <select
+                        id="pickup-time"
+                        value={time}
+                        onChange={(e) => { setTime(e.target.value); setTimeNote(""); }}
+                        className={cn(inputClass, "w-full cursor-pointer appearance-none border pr-11 font-medium")}
+                      >
+                        <option value={ASAP}>As soon as possible (about {slots.asap.label})</option>
+                        {slots.slots.length > 0 && (
+                          <optgroup label="Later tonight">
+                            {slots.slots.map((s) => (
+                              <option key={s.time} value={s.time} disabled={s.full}>{s.label}{s.full ? " (full)" : ""}</option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                      <IconChevronDown size={18} stroke={1.75} className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
+                    </div>
+                  </Field>
+                )}
                 {timeNote && (
                   <p role="status" className="mt-3 mb-0 rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3 text-[0.95rem] text-ink">{timeNote}</p>
                 )}
                 <p className="mt-3 mb-0 text-[0.95rem] text-ink-soft" aria-live="polite">
                   {delivering
-                    ? <>We'll have it ready {time === ASAP ? "around" : "at"} <strong className="font-semibold text-ink">{time === ASAP ? slots.asap.label : chosen?.label}</strong>, and {by === "Uber" ? "an Uber" : "a DoorDash"} driver brings it to you.</>
+                    ? deliverAt === ASAP || !arrival
+                      ? <>We start on it now, and {by === "Uber" ? "an Uber" : "a DoorDash"} driver brings it as soon as it's ready.</>
+                      : <>We'll time it to arrive around <strong className="font-semibold text-ink">{arrival.label}</strong>: {by === "Uber" ? "an Uber" : "a DoorDash"} driver picks it up as it's ready.</>
                     : time === ASAP
                     ? <>It'll be ready around <strong className="font-semibold text-ink">{slots.asap.label}</strong> at {D.info.address}.</>
                     : <>It'll be ready for pickup at <strong className="font-semibold text-ink">{chosen?.label}</strong> at {D.info.address}.</>}
@@ -1319,56 +1366,6 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
         </div>
       </SheetContent>
     </Sheet>
-  );
-}
-
-/**
- * Too far for delivery: switch to pickup, or leave an email to be told when we deliver there.
- * It joins the email list (a link to confirm, like the footer's) and tells the owners where
- * they are (Settings shows how many asked, worker/src/deliveries.js).
- */
-function TooFar({ address, email: start, name, onPickup }: { address: string; email: string; name: string; onPickup: () => void }) {
-  const [email, setEmail] = useState(start);
-  const [state, setState] = useState<"idle" | "sending" | "done">("idle");
-  const [err, setErr] = useState("");
-  // Inside the order form, so it's a group with its own button (Enter here doesn't place the order)
-  async function send() {
-    setErr("");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setErr("Please enter a valid email address."); return; }
-    setState("sending");
-    try {
-      const post = (path: string, body: object) => fetch(backendUrl(path), { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
-      const [wish] = await Promise.all([
-        post("pickup/delivery-wish", { email: email.trim(), address }),
-        post("list/join", { email: email.trim(), name, website: "" }).catch(() => null),
-      ]);
-      if (wish.ok) { setState("done"); return; }
-      const body = await wish.json().catch(() => ({}));
-      setErr(body.error || "That didn't go through. Please try again.");
-    } catch {
-      setErr("That didn't go through. Please try again.");
-    }
-    setState("idle");
-  }
-  if (state === "done") {
-    return (
-      <p role="status" className="m-0 flex items-start gap-2 rounded-md bg-white px-4 py-3 text-[0.95rem] text-ink">
-        <IconCheck size={18} stroke={2.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" />
-        <span>Thanks! We'll email you when we deliver to you. Check your email to confirm you're on our list. <button type="button" onClick={onPickup} className="font-semibold underline underline-offset-2">Order for pickup</button></span>
-      </p>
-    );
-  }
-  return (
-    <div role="group" className="grid gap-2 rounded-md bg-white px-4 py-3" aria-label="Tell me when you deliver here">
-      <p className="m-0 text-[0.95rem] font-semibold text-ink">Want to know when we deliver to you?</p>
-      <div className="flex flex-wrap gap-2">
-        <label htmlFor="p-far-email" className="sr-only">Your email</label>
-        <Input id="p-far-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); send(); } }} placeholder="you@example.com" className={cn(inputClass, "min-w-[12rem] flex-1")} />
-        <Button type="button" onClick={send} disabled={state === "sending"}>{state === "sending" ? <IconLoader2 className="animate-spin" size={18} /> : null} Let me know</Button>
-      </div>
-      {err && <p role="alert" className="m-0 text-[0.9rem] text-tomato">{err}</p>}
-      <button type="button" onClick={onPickup} className="justify-self-start text-[0.92rem] font-semibold text-ink underline underline-offset-2">Choose pickup instead</button>
-    </div>
   );
 }
 

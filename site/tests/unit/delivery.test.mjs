@@ -97,9 +97,9 @@ const login = async (pin = "975310") => (await call("POST", "/kitchen/login", { 
 const turnOn = async () => call("POST", "/kitchen/action", { action: "delivery", on: true }, await login());
 const ITEMS = [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }];
 const ADDRESS = "100 W Tehachapi Blvd, Tehachapi, CA 93561";
-const getQuote = (extra = {}) => call("POST", "/pickup/delivery", { address: ADDRESS, instructions: "Gate 12", items: ITEMS, tip: { kind: "percent", value: 15 }, pickupTime: "17:15", ...extra });
+const getQuote = (extra = {}) => call("POST", "/pickup/delivery", { address: ADDRESS, instructions: "Gate 12", items: ITEMS, tip: { kind: "percent", value: 15 }, deliverAt: "17:30", ...extra });
 const order = (quote, extra = {}) => ({
-  items: ITEMS, pickupTime: "17:15", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com", notes: "", tip: { kind: "percent", value: 15 }, website: "",
+  items: ITEMS, deliverAt: "17:30", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com", notes: "", tip: { kind: "percent", value: 15 }, website: "",
   fulfillment: "delivery", address: ADDRESS, instructions: "Gate 12", deliveryQuote: quote, ...extra,
 });
 const later = (minutes) => new Date(Date.parse(NOW) + minutes * 60e3);
@@ -169,13 +169,14 @@ test("a delivery price: DoorDash is asked from the restaurant to the address, an
   assert.equal(st, 200);
   assert.equal(q.fee, 10);
   assert.match(q.quote, /^PF-Q-/);
-  assert.equal(q.dropoffLabel, "5:45–6:00 PM", "DoorDash's, where the address can't be placed");
+  assert.equal(q.dropoffLabel, "around 5:30 PM", "when they asked for it");
+  assert.equal(q.readyTime, "17:10", "the kitchen's: 5:30 less 20 minutes (how far isn't known here)");
   const c = dd.calls.at(-1);
   assert.equal(c.body.pickup_address, "209 S Green St, Tehachapi, CA 93561");
   assert.equal(c.body.dropoff_address, ADDRESS);
   assert.equal(c.body.dropoff_instructions, "Gate 12");
   assert.ok(c.body.pickup_time, "a later pickup time goes to DoorDash");
-  assert.equal(new Date(c.body.pickup_time).toISOString(), "2026-12-02T01:15:00.000Z"); // 5:15 PM in Tehachapi
+  assert.equal(new Date(c.body.pickup_time).toISOString(), "2026-12-02T01:10:00.000Z"); // 5:10 PM in Tehachapi
 });
 
 test("an address DoorDash can't deliver to says so, in words for the customer", async () => {
@@ -214,7 +215,7 @@ test("a delivery order: the quote's price, booked with DoorDash right away in te
   const toKitchen = sent.find((m) => m.subject.includes("Delivery order"));
   assert.ok(toKitchen, "the restaurant's email says delivery");
   const toCustomer = sent.find((m) => m.to[0] === "maria@example.com");
-  assert.match(toCustomer.subject, /delivery order .*arriving 5:45–6:00 PM/);
+  assert.match(toCustomer.subject, /delivery order .*arriving around 5:30 PM/);
   assert.ok(toCustomer.html.includes("Track your delivery"));
 
   // The kitchen app: the owners see the money, kitchen staff only where it goes and how it's doing
@@ -475,7 +476,7 @@ test("while the kitchen app is open (and every minute on the schedule), the webs
   assert.equal(ddGets(), 3);
 
   // DoorDash not answering just waits for the next time
-  const o2 = await bookedOrder({ pickupTime: "17:30" });
+  const o2 = await bookedOrder({ deliverAt: "18:00" });
   dd.status.delete(o2.delivery.id);
   env.TEST_NOW = later(20).toISOString();
   assert.equal(await refreshDeliveries(env, later(20)), 1);
@@ -519,7 +520,7 @@ test("once a driver is on it, cancelling says DoorDash may still charge; one Doo
   let [, r] = await call("POST", "/kitchen/action", { action: "order.status", id: o.id, status: "cancelled" }, await login());
   assert.match(r.done, /a Dasher was already on it, so DoorDash may still charge for it/);
 
-  const o2 = await bookedOrder({ pickupTime: "17:30" });
+  const o2 = await bookedOrder({ deliverAt: "18:00" });
   await notice({ event_name: "DASHER_PICKED_UP", external_delivery_id: o2.delivery.id }, key);
   dd.cancelFails = true;
   let st;
@@ -544,9 +545,9 @@ test("a delivered order cancelled later (a refund) doesn't ask DoorDash, and one
   assert.equal(dd.calls.filter((c) => c.method === "PUT").length, 0);
 
   // Waiting for the owners' OK on a higher price: cancelled with the order, never booked
-  const [, q] = await getQuote({ pickupTime: "17:30" });
+  const [, q] = await getQuote({ deliverAt: "18:00" });
   dd.acceptFails = true;
-  const [, done] = await call("POST", "/pickup", order(q.quote, { pickupTime: "17:30" }));
+  const [, done] = await call("POST", "/pickup", order(q.quote, { deliverAt: "18:00" }));
   dd.acceptFails = false;
   const waiting = await getOrder(env, Number(done.number.slice(2)) - 1000);
   waiting.delivery.status = "quoted";
@@ -630,7 +631,7 @@ test("a free-delivery code: only while delivery is on, only on a delivery order 
   assert.equal(checked.discount, 0);
 
   // A pickup order with it: choose delivery first
-  const pickupOrder = { ...order(null), fulfillment: "pickup", address: "", instructions: "", deliveryQuote: undefined, promo: code };
+  const pickupOrder = { ...order(null), fulfillment: "pickup", pickupTime: "17:15", address: "", instructions: "", deliveryQuote: undefined, promo: code };
   let [st, r] = await call("POST", "/pickup", pickupOrder);
   assert.equal(st, 400);
   assert.equal(r.error, "That code is for free delivery. Choose delivery to use it, or remove the code.");

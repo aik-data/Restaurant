@@ -94,9 +94,7 @@ tip goes to the Dasher. There are two ways deliveries get booked:
    DoorDash's website** (without the DoorDash keys it's the only way).
 2. **Delivery fee by distance**: up to 5 rows ("Up to 3 miles: $8"). Set each
    a little above what DoorDash charges for that distance. Farther than the
-   last row, the pickup page says it's too far and offers "Want to know when
-   we deliver to you?" (their email joins the list, and the owners see who
-   asked and where, in Settings).
+   last row, the pickup page says it's too far and offers pickup instead.
 3. **DoorDash's booking page (optional)**: paste your store's Request a
    delivery address from DoorDash so Open DoorDash goes straight there.
 

@@ -1,7 +1,7 @@
 /*
  * Delivery booked by hand on DoorDash's website (worker/src/deliveries.js): the owners choose it
- * and set their fees by distance, the customer pays the fee for their address (or, too far, asks
- * to be told when we deliver there), and the kitchen app has everything to copy into DoorDash's
+ * and set their fees by distance, the customer pays the fee for their address (or, too far, is
+ * offered pickup), and the kitchen app has everything to copy into DoorDash's
  * page: Booked it (with what DoorDash charged and its tracking link, emailed to the customer),
  * and DoorDash cancelled it. The fake Photon (tests/server.mjs) puts any address downtown,
  * except Stallion Springs, about 10 miles out.
@@ -49,7 +49,7 @@ async function addDishes(page: Page) {
   await page.getByRole("button", { name: "18%", exact: true }).click();
 }
 
-test("booking by hand: the owners set fees by distance; the customer pays the fee for their address, or asks to be told when we deliver farther out", async ({ page }) => {
+test("booking by hand: the owners set fees by distance; the customer pays the fee for their address, or is offered pickup farther out", async ({ page }) => {
   await resetEmails();
   await setNow(page);
   await signIn(page);
@@ -90,34 +90,14 @@ test("booking by hand: the owners set fees by distance; the customer pays the fe
   await expect(page.locator("#p-address-price")).toContainText("Delivery $7.99");
   await expect(summary).toContainText("$91.32");
 
-  // Stallion Springs is too far: a friendly no, and they can ask to be told
+  // Stallion Springs is too far: a friendly no
   await page.locator("#p-address").fill(FAR);
   await page.locator("#p-address").press("Enter");
   await expect(page.locator("#p-address-price")).toContainText("Sorry, that's too far for delivery: we deliver up to 8 miles from the restaurant, and that address is about 10.2 miles away.");
-  const ask = page.getByRole("group", { name: "Tell me when you deliver here" });
-  await expect(ask).toContainText("Want to know when we deliver to you?");
-  await ask.getByRole("button", { name: "Let me know" }).click();
-  await expect(ask.getByRole("alert")).toHaveText("Please enter a valid email address.");
-  await ask.getByLabel("Your email").fill("far@example.com");
-  await ask.getByLabel("Your email").press("Enter");
-  await expect(page.getByText("Thanks! We'll email you when we deliver to you.")).toBeVisible();
-  await expect(page.getByRole("heading", { name: /Order P-1001/ })).toHaveCount(0); // Enter didn't place the order
-  expect((await sentEmails()).some((m) => m.to.includes("far@example.com"))).toBe(true); // the email list's confirmation
-  await page.getByRole("button", { name: "Order for pickup" }).click();
+  // No sign-up list for farther out: just pickup instead
+  await expect(page.getByText("Want to know when we deliver to you?")).toHaveCount(0);
+  await page.getByRole("button", { name: "Choose pickup instead" }).click();
   await expect(page.getByRole("radio", { name: /Pickup/ })).toBeChecked();
-
-  // The owners see who asked
-  await page.goto("kitchen");
-  await tab(page, "Settings").click();
-  const wishes = page.locator("details").filter({ hasText: "1 person too far away asked for delivery" });
-  await wishes.locator("summary").click();
-  await expect(wishes).toContainText(FAR);
-  await expect(wishes).toContainText("10.2 mi");
-  await expect(wishes).toContainText("far@example.com");
-  page.once("dialog", (d) => d.accept());
-  await wishes.getByRole("button", { name: "Clear the list" }).click();
-  await saved(page, "Cleared the list of people who asked for delivery farther out");
-  await expect(wishes).toHaveCount(0);
 });
 
 test("booking by hand: the order card has everything to copy into DoorDash, then Booked (the customer gets the tracking link) and DoorDash cancelled it", async ({ page }) => {
@@ -136,13 +116,14 @@ test("booking by hand: the order card has everything to copy into DoorDash, then
   await page.locator("#p-address").fill(ADDRESS);
   await page.locator("#p-instructions").fill("Gate 12");
   await expect(page.locator("#p-address-price")).toContainText("Delivery $7.99");
-  await page.getByLabel("When should we have it ready?").selectOption("17:15");
+  // They pick when it arrives; the kitchen's time is worked back from the drive (5:15 for 0.1 mi)
+  await page.getByLabel("When would you like it delivered?").selectOption("17:30");
   await page.locator("#p-name").fill("Maria Lopez");
   await page.locator("#p-phone").fill("(661) 555-0100");
   await page.locator("#p-email").fill("maria@example.com");
   await page.getByRole("button", { name: /Place test order/ }).click();
   await expect(page.getByRole("heading", { name: "Order P-1001 is in." })).toBeVisible();
-  await expect(page.getByRole("status").first()).toContainText(`A DoorDash driver brings it to ${ADDRESS}, arriving 5:25–5:40 PM`);
+  await expect(page.getByRole("status").first()).toContainText(`A DoorDash driver brings it to ${ADDRESS}, arriving around 5:30 PM`);
   await expect(page.getByRole("link", { name: /Track your delivery/ })).toHaveCount(0);
   const owners = (await sentEmails()).find((m) => m.to.includes("owners@example.com"))!;
   expect(owners.html).toContain("Book the DoorDash delivery by 4:50 PM");
@@ -178,14 +159,14 @@ test("booking by hand: the order card has everything to copy into DoorDash, then
   await form.getByLabel("DoorDash tracking link (optional)").fill(TRACK);
   await form.getByRole("button", { name: "Booked", exact: true }).click();
   await saved(page, "Booked P-1001's delivery on DoorDash ($7.99), and emailed the customer the tracking link");
-  await expect(card).toContainText("Booked on DoorDash · $7.99 · drop-off about 5:27 PM");
+  await expect(card).toContainText("Booked on DoorDash · $7.99 · drop-off about 5:30 PM");
   await expect(card.getByRole("link", { name: "Track" })).toHaveAttribute("href", TRACK);
   await expect(card).not.toContainText("Book it on DoorDash by");
   await expect(card.getByRole("button", { name: "Copy the phone" })).toHaveCount(0);
   const tracking = (await sentEmails()).find((m) => m.to.includes("maria@example.com") && /Track your Perfetto delivery/.test(m.subject))!;
   expect(tracking.subject).toBe("TEST: Track your Perfetto delivery P-1001");
   expect(tracking.text).toContain(TRACK);
-  expect(tracking.text).toContain("should arrive 5:25–5:40 PM");
+  expect(tracking.text).toContain("should arrive around 5:30 PM");
 
   // DoorDash cancelled it (no driver, say): back to book again, now
   page.once("dialog", (d) => d.accept());

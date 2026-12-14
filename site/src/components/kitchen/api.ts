@@ -68,8 +68,6 @@ export type SalesTotals = {
 };
 /** A delivery fee: up to this many miles from the restaurant (straight-line), this many dollars */
 export type DeliveryFee = { upTo: number; fee: number };
-/** Someone too far for delivery who asked to be told when we deliver there */
-export type DeliveryWish = { email: string; address: string; miles: number | null; at: string };
 /** DoorDash delivery over some orders (worker/src/deliveries.js deliveryTally), in dollars */
 export type DeliveryTally = { orders: number; free: number; charged: number; cost: number; covered: number };
 export type Sales = {
@@ -143,7 +141,6 @@ export type State = {
   deliveryLink?: string; // DoorDash's page for booking a delivery by hand
   deliveryFees?: DeliveryFee[]; // owners only: the customer's delivery fee by distance (booked by hand)
   deliveryOwnLink?: string; // owners only: their own DoorDash booking link ("" for DoorDash's usual page)
-  deliveryWishes?: DeliveryWish[]; // owners only: people too far for delivery who asked to be told when we deliver there
   rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
   /**
    * Online reservations on or off, tonight's count, and big-party requests waiting for an answer.

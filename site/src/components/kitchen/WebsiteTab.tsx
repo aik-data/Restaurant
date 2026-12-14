@@ -9,7 +9,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { IconAlertTriangle, IconArrowRight, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconLock, IconLogout, IconPlus, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { AddressInput } from "@/components/ui/address-input";
-import { addressSuggestions, checkClover, courierQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type DeliveryWish, type State } from "./api";
+import { addressSuggestions, checkClover, courierQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, fieldClass, Label, shortDate, Toggle } from "./ui";
 
@@ -187,7 +187,6 @@ function DeliverySettings({ state, run, busy }: { state: State; run: Run; busy: 
         </fieldset>
       )}
       {manual && <DeliveryFees fees={state.deliveryFees || []} link={state.deliveryOwnLink || ""} run={run} busy={busy} />}
-      {manual && <DeliveryWishes list={state.deliveryWishes || []} run={run} busy={busy} />}
       {mode === "uber" && state.uberWebhook && (
         <div className="mt-4 border-t border-ink/10 pt-3 text-[0.92rem]">
           <p className="m-0 font-semibold text-ink">Live delivery updates</p>
@@ -256,7 +255,7 @@ function DeliveryFees({ fees, link, run, busy }: { fees: DeliveryFee[]; link: st
           </li>
         ))}
       </ul>
-      <p className="mt-2 mb-0 text-[0.9rem] text-ink-soft">Farther than {last || "that"} miles: no delivery (the pickup page says it's too far, and they can ask to be told when you deliver there).</p>
+      <p className="mt-2 mb-0 text-[0.9rem] text-ink-soft">Farther than {last || "that"} miles: no delivery (the pickup page says it's too far, and offers pickup instead).</p>
       {rows.length < 5 && (
         <Btn kind="light" className="mt-2" onClick={() => setRows((x) => [...x, { upTo: String((Number(x.at(-1)?.upTo) || 0) + 2), fee: x.at(-1)?.fee || "10" }])}>
           <IconPlus size={18} /> Add a distance
@@ -269,25 +268,6 @@ function DeliveryFees({ fees, link, run, busy }: { fees: DeliveryFee[]; link: st
       </div>
       <Btn kind="dark" type="submit" className="mt-3" disabled={busy || !changed}>Save delivery fees</Btn>
     </form>
-  );
-}
-
-/** People too far for delivery who asked to be told when you deliver there */
-function DeliveryWishes({ list, run, busy }: { list: DeliveryWish[]; run: Run; busy: boolean }) {
-  if (!list.length) return null;
-  return (
-    <details className="mt-4 rounded-lg bg-paper px-4 py-3 text-[0.92rem] text-ink">
-      <summary className="cursor-pointer font-semibold">{list.length} {list.length === 1 ? "person" : "people"} too far away asked for delivery</summary>
-      <ul className="mt-2 mb-3 list-none divide-y divide-ink/10 p-0">
-        {list.map((w) => (
-          <li key={w.email} className="py-2">
-            <p className="m-0">{w.address}{w.miles != null ? <span className="text-ink-soft"> · {w.miles} mi</span> : null}</p>
-            <p className="m-0 text-[0.82rem] text-ink-soft">{w.email} · {shortDate(w.at.slice(0, 10))}</p>
-          </li>
-        ))}
-      </ul>
-      <Btn kind="light" disabled={busy} onClick={() => { if (confirm("Clear this list?")) run({ action: "delivery.wishes.clear" }); }}>Clear the list</Btn>
-    </details>
   );
 }
 

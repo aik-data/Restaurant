@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERFETTO as D } from "../../src/lib/menu-data.js";
 import { PRICED } from "../clover-prices.mjs";
-import { pickupMenu, pickupSlots, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, pickupHours, daysText, needsDressing, dressingText, sideText, sidesWords, isSoupDish } from "../../src/lib/pickup.js";
+import { pickupMenu, pickupSlots, deliveryTimes, deliveryTimeFor, travelMinutes, pickupTotals, liveSchedule, hoursOn, slug, optionsText, lineKey, parseLineKey, pickupFocus, orderingStatus, orderingHours, pickupHours, daysText, needsDressing, dressingText, sideText, sidesWords, isSoupDish } from "../../src/lib/pickup.js";
 import { withMenu } from "../../src/lib/menu-live.js";
 import { CLOVER_PRICES } from "../clover-prices.mjs";
 
@@ -389,4 +389,27 @@ test("tonight's soup: on the soup of the day and with the soup side, and on the 
   // Which dishes are the soup of the day
   assert.ok(["Soup Of The Day", "Soup du jour", "Small Soup", "Cup of soup", "Soup"].every(isSoupDish));
   assert.ok(!["French Onion Soup", "Soup and salad", "Caesar Salad"].some(isSoupDish));
+});
+
+test("delivery times: the customer picks when it arrives; the kitchen's ready time is worked back from the drive", () => {
+  assert.equal(travelMinutes(0.1), 12, "handoff plus at least 5 minutes on the road");
+  assert.equal(travelMinutes(10), 30);
+  assert.equal(travelMinutes(null), 20, "no distance: a typical town drive");
+  const s = pickupSlots(D, {}, at("2026-12-01T15:00"));
+  const d = deliveryTimes(s, 17);
+  assert.deepEqual(d.asap, { ready: "16:30", arrive: "16:50", label: "4:50 PM" });
+  assert.equal(d.times[0].time, "17:00");
+  assert.equal(d.times[0].ready, "16:40");
+  assert.equal(d.times.at(-1).time, "20:15", "the last one still ready by closing");
+  assert.ok(d.times.every((t) => t.time.endsWith(":00") || t.time.endsWith(":15") || t.time.endsWith(":30") || t.time.endsWith(":45")));
+  assert.deepEqual(deliveryTimeFor(s, 17, "18:00"), { ready: "17:40", arrive: "18:00", asap: false });
+  assert.deepEqual(deliveryTimeFor(s, 17, "asap"), { ready: "16:30", arrive: "16:50", asap: true });
+  assert.equal(deliveryTimeFor(s, 17, "18:05"), null, "not one we offer");
+  assert.equal(deliveryTimeFor(s, 17, "16:45"), null, "too soon");
+  // A full kitchen time makes the arrival that needs it full too
+  const busy = pickupSlots(D, { slotLimit: 1, counts: { "17:45": 1 } }, at("2026-12-01T15:00"));
+  assert.deepEqual(deliveryTimes(busy, 17).times.filter((t) => t.full).map((t) => t.time), ["18:00"]);
+  assert.equal(deliveryTimeFor(busy, 17, "18:00"), null);
+  // Closed: nothing to pick
+  assert.deepEqual(deliveryTimes(pickupSlots(D, {}, at("2026-12-01T21:00")), 17), { asap: null, times: [] });
 });

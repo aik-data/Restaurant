@@ -1,8 +1,8 @@
 /*
  * Delivery booked by hand on DoorDash's website (DoorDash Drive On-Demand, no API approval
  * needed; worker/src/delivery-settings.js and deliveries.js), against an in-memory database and
- * a fake address search (Photon): the owners' fees by distance, too far for delivery (and asking
- * to be told when we deliver there), the order waiting in the kitchen app "to book" with
+ * a fake address search (Photon): the owners' fees by distance, too far for delivery (pickup
+ * instead; no sign-up list), the order waiting in the kitchen app "to book" with
  * everything DoorDash's page asks for, staff marking it booked (what DoorDash charged, the
  * tracking link emailed to the customer), DoorDash cancelling, cancelling the order, free-delivery
  * codes, and Sales.
@@ -89,14 +89,14 @@ const turnOn = async () => {
   assert.equal(st, 200, JSON.stringify(r));
 };
 const ITEMS = [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }];
-const getQuote = (address = NEAR, extra = {}) => call("POST", "/pickup/delivery", { address, instructions: "Gate 12", items: ITEMS, tip: { kind: "percent", value: 15 }, pickupTime: "17:15", ...extra });
+const getQuote = (address = NEAR, extra = {}) => call("POST", "/pickup/delivery", { address, instructions: "Gate 12", items: ITEMS, tip: { kind: "percent", value: 15 }, deliverAt: "17:30", ...extra });
 const order = (quote, extra = {}) => ({
-  items: ITEMS, pickupTime: "17:15", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com", notes: "", tip: { kind: "percent", value: 15 }, website: "",
+  items: ITEMS, deliverAt: "17:30", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com", notes: "", tip: { kind: "percent", value: 15 }, website: "",
   fulfillment: "delivery", address: NEAR, instructions: "Gate 12", deliveryQuote: quote, ...extra,
 });
 /** A delivery order placed and in the kitchen app, to be booked by hand */
 async function placed(extra = {}) {
-  const [, q] = await getQuote(extra.address || NEAR);
+  const [, q] = await getQuote(extra.address || NEAR, extra.deliverAt ? { deliverAt: extra.deliverAt } : {});
   const [st, r] = await call("POST", "/pickup", order(q.quote, extra));
   assert.equal(st, 200, JSON.stringify(r));
   return getOrder(env, Number(r.number.slice(2)) - 1000);
@@ -158,7 +158,6 @@ test("without the DoorDash keys, delivery is booked by hand: the owners turn it 
   const [, staff] = await call("GET", "/kitchen/state", null, await login("246810"));
   assert.equal(staff.deliveryLink, "https://www.doordash.com/merchant/orders?store_id=123#request-delivery");
   assert.equal(staff.deliveryFees, undefined);
-  assert.equal(staff.deliveryWishes, undefined);
   for (const a of [{ action: "delivery.fees", fees: [{ upTo: 5, fee: 1 }] }, { action: "delivery.mode", mode: "manual" }, { action: "delivery", on: false }]) {
     assert.equal((await act(a, "246810"))[0], 403);
   }
@@ -188,7 +187,8 @@ test("the price is the owners' fee for how far the address is; too far, or not f
   const fee = async (address) => (await getQuote(address))[1];
   let q = await fee(NEAR);
   assert.equal(q.fee, 8);
-  assert.equal(q.dropoffLabel, "5:25–5:40 PM", "ready at 5:15, then the handoff and a few minutes' drive: a 15-minute window");
+  assert.equal(q.dropoffLabel, "around 5:30 PM", "when they asked for it");
+  assert.equal(q.readyTime, "17:15", "the kitchen's: 5:30 less the handoff and a few minutes' drive");
   assert.equal((await fee("20020 Sears Dr, Tehachapi, CA 93561")).fee, 8);
   assert.equal((await fee("900 Oak St, Tehachapi, CA 93561")).fee, 10);
   assert.equal((await fee("Highline Rd, Tehachapi, CA 93561")).fee, 12, "a street Photon knows without the house still works");
@@ -212,24 +212,12 @@ test("the price is the owners' fee for how far the address is; too far, or not f
   assert.match(r.error, /couldn't check the delivery distance just now/);
 });
 
-test("someone too far can ask to be told when we deliver there: the owners see how many, and where", async () => {
+test("there's no list of people too far away: no sign-up for it", async () => {
   await turnOn();
-  let [st, r] = await call("POST", "/pickup/delivery-wish", { email: "Ann@Example.com ", address: STALLION });
-  assert.equal(st, 200, JSON.stringify(r));
-  await call("POST", "/pickup/delivery-wish", { email: "bob@example.com", address: "Highline Rd, Tehachapi, CA 93561" });
-  await call("POST", "/pickup/delivery-wish", { email: "ann@example.com", address: STALLION }); // again: still one for Ann
-  [st, r] = await call("POST", "/pickup/delivery-wish", { email: "not an email", address: STALLION });
-  assert.equal(st, 400);
-  let [, state] = await call("GET", "/kitchen/state", null, await login());
-  assert.equal(state.deliveryWishes.length, 2);
-  assert.equal(state.deliveryWishes[0].email, "ann@example.com");
-  assert.equal(state.deliveryWishes[0].address, STALLION);
-  assert.ok(state.deliveryWishes[0].miles > 10);
-  // The owners clear the list (they've emailed them, say)
-  [st] = await act({ action: "delivery.wishes.clear" });
-  assert.equal(st, 200);
-  [, state] = await call("GET", "/kitchen/state", null, await login());
-  assert.deepEqual(state.deliveryWishes, []);
+  const [st] = await call("POST", "/pickup/delivery-wish", { email: "ann@example.com", address: STALLION });
+  assert.equal(st, 404);
+  const [, state] = await call("GET", "/kitchen/state", null, await login());
+  assert.equal(state.deliveryWishes, undefined);
 });
 
 /* ---------- the order, and booking it by hand ---------- */
@@ -248,7 +236,7 @@ test("a delivery order waits in the kitchen app to be booked, with when to book 
   const toRestaurant = sent.find((m) => /^TEST Delivery order/.test(m.subject));
   assert.ok(toRestaurant.html.includes("Book the DoorDash delivery by 4:50 PM"), toRestaurant.html);
   const toCustomer = sent.find((m) => m.to[0] === "maria@example.com");
-  assert.match(toCustomer.subject, /arriving 5:25–5:40 PM/);
+  assert.match(toCustomer.subject, /arriving around 5:30 PM/);
 
   // Kitchen staff see everything to copy into DoorDash's page, money only where DoorDash asks for it
   const [, staff] = await call("GET", "/kitchen/state", null, await login("246810"));
@@ -265,8 +253,15 @@ test("a delivery order waits in the kitchen app to be booked, with when to book 
   assert.equal(k.delivery.bookBy, "2026-12-02T00:50:00.000Z");
 
   // "As soon as possible": 25 minutes before the first time it can be ready (4:30 today)
-  const asap = await placed({ pickupTime: "asap" });
+  // A time too soon (or one no longer offered): asked to pick another
+  const [st, gone] = await getQuote(NEAR, { deliverAt: "16:45" });
+  assert.equal(st, 400);
+  assert.equal(gone.field, "time");
+  assert.match(gone.error, /isn't available anymore/);
+
+  const asap = await placed({ deliverAt: "asap" });
   assert.equal(asap.pickup_time, "16:30");
+  assert.equal(asap.delivery.deliverAt, "asap");
   assert.equal(asap.delivery.bookBy, "2026-12-02T00:05:00.000Z");
 });
 
@@ -293,7 +288,7 @@ test("staff mark it booked with what DoorDash charged; the tracking link is emai
   const mail = sent.find((m) => m.to[0] === "maria@example.com");
   assert.equal(mail.subject, `TEST: Track your Perfetto delivery ${o.number}`);
   assert.ok(mail.html.includes("https://www.doordash.com/drive/track/abc123"));
-  assert.match(mail.text, /should arrive 5:25–5:40 PM/);
+  assert.match(mail.text, /should arrive around 5:30 PM/);
 
   // Correcting the price: no second email
   sent = [];

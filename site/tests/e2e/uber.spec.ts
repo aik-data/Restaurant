@@ -54,19 +54,27 @@ test("Uber Direct: the owners choose it, the customer sees Uber's price, the ord
   await expect(summary).toContainText("Delivery (Uber)");
   await expect(summary).toContainText("Driver tip (18%)");
   await expect(page.getByText("All of it goes to your Uber driver.")).toBeVisible();
-  await page.getByLabel("When should we have it ready?").selectOption("17:15");
+  // The times offered are when it arrives, starting with the soonest the drive allows
+  const when = page.getByLabel("When would you like it delivered?");
+  await expect(when.locator("option").first()).toHaveText("As soon as possible (about 4:45 PM)");
+  await expect(when.locator("option").nth(1)).toHaveText("5:00 PM");
+  await expect(page.getByText("We start on it now, and an Uber driver brings it as soon as it's ready.")).toBeVisible();
+  await when.selectOption("17:30");
+  await expect(page.getByText("We'll time it to arrive around 5:30 PM")).toBeVisible();
+  await expect(page.locator("#p-address-price")).toContainText("Delivery $12.00, arriving around 5:30 PM");
   await page.locator("#p-name").fill("Maria Lopez");
   await page.locator("#p-phone").fill("(661) 555-0100");
   await page.locator("#p-email").fill("maria@example.com");
   await page.getByRole("button", { name: /Place test order/ }).click();
   await expect(page.getByRole("heading", { name: "Order P-1001 is in." })).toBeVisible();
-  await expect(page.getByRole("status").first()).toContainText(`An Uber driver brings it to ${ADDRESS}, arriving 5:25–5:40 PM`);
+  await expect(page.getByRole("status").first()).toContainText(`An Uber driver brings it to ${ADDRESS}, arriving around 5:30 PM`);
   await expect(page.getByRole("link", { name: /Track your delivery/ })).toHaveAttribute("href", /__uber\/track\/del_test1/);
   await expect(page.getByLabel("Kitchen ticket")).toContainText("UBER DELIVERY");
   const booked = await (await fetch(WORKER + "/__uber")).json();
   const book = booked.find((c: { method: string; path: string }) => c.method === "POST" && c.path.endsWith("/deliveries"));
   expect(book.body.quote_id).toMatch(/^dqt_test\d+$/); // the quote the page showed (asked again when the time changed)
   expect(book.body.dropoff_name).toBe("Maria Lopez");
+  expect(book.body.pickup_ready_dt).toBe("2026-12-02T01:15:00.000Z"); // the driver comes at 5:15 PM, for 5:30 at the door
 
   // The kitchen app (still signed in) follows it, and cancelling the order cancels Uber's delivery
   await page.goto("kitchen");
