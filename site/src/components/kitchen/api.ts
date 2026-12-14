@@ -32,7 +32,9 @@ export type Order = {
 };
 /** An order's DoorDash delivery; the money (fee, charge, extra, pending) is for the owners only */
 export type Delivery = {
-  address: string; instructions?: string; status: "quoted" | "booked" | "needs_ok" | "failed" | "cancelled"; ddStatus?: string;
+  address: string; instructions?: string; status: "quoted" | "booked" | "needs_ok" | "failed" | "cancelled" | "to_book"; ddStatus?: string;
+  /** Booked by hand on DoorDash's website: how far, when to book it by, and (until it's booked) what DoorDash's page asks for */
+  manual?: boolean; miles?: number | null; bookBy?: string | null; booked?: boolean; orderValue?: number; dasherTip?: number;
   dropoffAt?: string | null; pickupAt?: string | null; trackingUrl?: string | null; dasher?: string | null; error?: string | null; cancelError?: string | null;
   free?: boolean; quoteCharge?: number;
   fee?: number; charge?: number; bookedFee?: number; extra?: number; pending?: { id: string; fee: number; at: string } | null;
@@ -62,6 +64,10 @@ export type SalesTotals = {
   catering: { sales: number; payments: number }; // catering payment links paid through the website
   delivery?: DeliveryTally;
 };
+/** A delivery fee: up to this many miles from the restaurant (straight-line), this many dollars */
+export type DeliveryFee = { upTo: number; fee: number };
+/** Someone too far for delivery who asked to be told when we deliver there */
+export type DeliveryWish = { email: string; address: string; miles: number | null; at: string };
 /** DoorDash delivery over some orders (worker/src/deliveries.js deliveryTally), in dollars */
 export type DeliveryTally = { orders: number; free: number; charged: number; cost: number; covered: number };
 export type Sales = {
@@ -128,6 +134,11 @@ export type State = {
   doordash?: boolean; // owners only: DoorDash keys saved (the sandbox), so Settings offers a test delivery quote
   deliveryOn?: boolean; // owners only: delivery by DoorDash is on for online orders
   doordashWebhook?: { url: string; key: string } | null; // owners only: where DoorDash sends how deliveries are going, and the key it sends
+  deliveryMode?: "manual" | "api"; // how deliveries are booked: by hand on DoorDash's website, or automatically (worker/src/delivery-settings.js)
+  deliveryLink?: string; // DoorDash's page for booking a delivery by hand
+  deliveryFees?: DeliveryFee[]; // owners only: the customer's delivery fee by distance (booked by hand)
+  deliveryOwnLink?: string; // owners only: their own DoorDash booking link ("" for DoorDash's usual page)
+  deliveryWishes?: DeliveryWish[]; // owners only: people too far for delivery who asked to be told when we deliver there
   rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
   /**
    * Online reservations on or off, tonight's count, and big-party requests waiting for an answer.

@@ -165,14 +165,21 @@ function fakeDoorDash(u, opts) {
   if (d) return reply({ external_delivery_id: one[1], delivery_status: d.status, dasher_name: d.dasher || undefined, pickup_time_estimated: eta(90), dropoff_time_estimated: eta(120) });
   return reply({ message: "Not found" }, 404);
 }
-const photon = () => new Response(JSON.stringify({ features: [{ properties: { countrycode: "US", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } }] }), { headers: { "Content-Type": "application/json" } });
+// Downtown Tehachapi for any address, except Stallion Springs (about 10 miles out: too far to deliver by hand)
+const photon = (u) => {
+  const far = /stallion/i.test(u.searchParams.get("q") || "");
+  const f = far
+    ? { geometry: { type: "Point", coordinates: [-118.625, 35.0935] }, properties: { countrycode: "US", type: "house", housenumber: "27821", street: "Stallion Springs Drive", city: "Tehachapi", state: "California", postcode: "93561" } }
+    : { geometry: { type: "Point", coordinates: [-118.4505, 35.1322] }, properties: { countrycode: "US", type: "house", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } };
+  return new Response(JSON.stringify({ features: [f] }), { headers: { "Content-Type": "application/json" } });
+};
 
 // The Worker sends email (Resend) and notifications (push services) with fetch(); keep them instead
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(String(url));
   if (u.host === "clover.test" || u.host === "scl.clover.test") return fakeClover(u, opts);
   if (u.host === "doordash.test") return fakeDoorDash(u, opts);
-  if (u.host === "photon.test") return photon();
+  if (u.host === "photon.test") return photon(u);
   if (!String(url).startsWith("https://api.resend.com")) {
     pushes.push({ url: String(url), bytes: opts.body?.length || 0 });
     return new Response("", { status: 201 });

@@ -58,8 +58,9 @@ import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shar
 import { refundPayment, checkClover, recentOrders, cloverReady } from "./clover.js";
 import { doordashReady, deliveryQuote, usPhone, webhookKey } from "./doordash.js";
 import { addressSuggestions } from "./address.js";
-import { bookDelivery, cancelOrderDelivery, deliveryTally, refreshDeliveries } from "./deliveries.js";
-import { ticketLines } from "./pickup-orders.js";
+import { bookDelivery, cancelOrderDelivery, deliveryTally, manualStep, refreshDeliveries } from "./deliveries.js";
+import { bookingLink, deliveryFees, deliveryMode, deliveryOn, readBookingLink, readFees } from "./delivery-settings.js";
+import { sendTrackingEmail, ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { addOnList, menuScreen, menuChange } from "./menu.js";
 import { keepSpecial, MAX_TONIGHT, savedSpecials, specialId, specialPrice, specialsScreen, tonightSpecials } from "./specials.js";
@@ -144,6 +145,11 @@ function forKitchen(o) {
       address: o.delivery.address, instructions: o.delivery.instructions, status: o.delivery.status, ddStatus: o.delivery.ddStatus || "",
       dropoffAt: o.delivery.dropoffAt || null, pickupAt: o.delivery.pickupAt || null, trackingUrl: o.delivery.trackingUrl || null, dasher: o.delivery.dasher || null,
       error: o.delivery.error || null, cancelError: o.delivery.cancelError || null,
+      // Booked by hand: how far, when to book it by, and what DoorDash's page asks for (the food's value and the Dasher's tip)
+      ...(o.delivery.manual ? {
+        manual: true, miles: o.delivery.miles ?? null, bookBy: o.delivery.bookBy || null, booked: o.delivery.status === "booked",
+        ...(o.delivery.status === "to_book" ? { orderValue: subtotal, dasherTip: tip } : {}),
+      } : {}),
     } : null,
   };
 }
@@ -217,6 +223,10 @@ async function state(env, { who, role }) {
     // Online reservations on or off, tonight's, and big-party requests waiting (the tab's badge);
     // for the owners, the reservations new to them (the reservation log)
     reservations: await reservationSummary(env, settings.reservations, live.date, role),
+    // Delivery by DoorDash (delivery-settings.js): booked by hand ("manual") or automatically ("api"),
+    // and DoorDash's page for booking one by hand
+    deliveryMode: deliveryMode(env, settings),
+    deliveryLink: bookingLink(settings),
   };
   if (role === "kitchen") {
     return { ...common, orders: orders.map(forKitchen), requests: cateringForKitchen(await listRequests(env), live.date), log: [] };
@@ -236,7 +246,12 @@ async function state(env, { who, role }) {
     // DoorDash keys saved (doordash.js): the Settings tab offers a test delivery quote. Only the sandbox has them
     doordash: doordashReady(env),
     // Delivery by DoorDash is on for online orders (the owners' switch in Settings; deliveries.js)
-    deliveryOn: doordashReady(env) && settings.delivery?.on === true,
+    deliveryOn: deliveryOn(env, settings),
+    // The owners' delivery fees by distance and their DoorDash booking link, as saved ("" for DoorDash's usual page)
+    deliveryFees: deliveryFees(settings),
+    deliveryOwnLink: settings.delivery?.link || "",
+    // People too far for delivery who asked to be told when we deliver there (deliveries.js)
+    deliveryWishes: Array.isArray(settings.deliveryWishes) ? settings.deliveryWishes : [],
     // Where DoorDash sends how deliveries are going, and the key it sends (Settings: to paste in DoorDash's Developer Portal)
     doordashWebhook: doordashReady(env) ? { url: siteBase(env) + "/api/doordash/webhook", key: await webhookKey(env) } : null,
     // The nightly sales email (nightly.js): on unless turned off, and whether email is set up
@@ -263,7 +278,7 @@ class Refusal extends Error {}
 const refuse = (msg) => { throw new Refusal(msg); };
 
 // What kitchen staff may change; everything else is for the owners
-const KITCHEN_CAN = new Set(["order.status", "pause", "busy", "soldOut.tonight", "soup", "soup.clear", "soup.remove"]);
+const KITCHEN_CAN = new Set(["order.status", "pause", "busy", "soldOut.tonight", "soup", "soup.clear", "soup.remove", "delivery.manual"]);
 const MAX_SOUPS = 60; // the soups kept to pick from (the oldest drop off)
 const SPECIAL_DESC = 300; // as long as a dish's description
 const MAX_SPECIAL_PRICE = 500;
@@ -578,11 +593,37 @@ async function apply(env, { who, role }, a, today) {
       return log(`Marked ${order.number} ${words[a.status] || a.status}${refunded}`);
     }
     case "delivery": {
-      // Delivery by DoorDash on the pickup page (deliveries.js): only once the DoorDash keys are saved
-      if (!doordashReady(env)) refuse("Save the DoorDash keys in Cloudflare first.");
+      // Delivery by DoorDash on the pickup page (deliveries.js): booked by hand needs nothing more,
+      // automatically needs the DoorDash keys
       const on = a.on === true;
-      await setSetting(env, "delivery", { ...(s.delivery || {}), on, at: new Date().toISOString(), who });
+      if (on && deliveryMode(env, s) === "api" && !doordashReady(env)) refuse("Save the DoorDash keys in Cloudflare first, or choose to book deliveries by hand.");
+      await setSetting(env, "delivery", { ...(s.delivery || {}), on, mode: deliveryMode(env, s), at: new Date().toISOString(), who });
       return log(on ? "Turned on delivery by DoorDash for online orders" : "Turned off delivery by DoorDash for online orders");
+    }
+    case "delivery.mode": {
+      // How deliveries are booked: by hand on DoorDash's website, or automatically (the DoorDash keys)
+      if (a.mode !== "manual" && a.mode !== "api") refuse("Choose how deliveries are booked.");
+      if (a.mode === "api" && !doordashReady(env)) refuse("Booking automatically needs the DoorDash keys in Cloudflare (and DoorDash's approval).");
+      await setSetting(env, "delivery", { ...(s.delivery || {}), mode: a.mode, at: new Date().toISOString(), who });
+      return log(a.mode === "manual" ? "Deliveries are booked by hand on DoorDash's website" : "Deliveries are booked with DoorDash automatically");
+    }
+    case "delivery.fees": {
+      // Booked by hand: the customer's delivery fee by distance, and DoorDash's booking page
+      const fees = readFees(a.fees, refuse);
+      const link = readBookingLink(a.link, refuse);
+      await setSetting(env, "delivery", { ...(s.delivery || {}), fees, link, at: new Date().toISOString(), who });
+      return log(`Set delivery fees: ${fees.map((f) => `${money(f.fee)} up to ${f.upTo} mi`).join(", ")}`);
+    }
+    case "delivery.wishes.clear": {
+      await setSetting(env, "deliveryWishes", []);
+      return log("Cleared the list of people who asked for delivery farther out");
+    }
+    case "delivery.manual": {
+      // Staff booked a delivery on DoorDash's website (what it cost, the tracking link), or DoorDash cancelled it
+      const order = await getOrder(env, Number(a.id));
+      if (!order?.delivery) refuse("That order isn't a delivery.");
+      const { words } = await manualStep(env, order, a.step, { cost: a.cost, trackingUrl: a.trackingUrl, who }, refuse, nowFor(env), (o) => sendTrackingEmail(env, o));
+      return log(words);
     }
     case "delivery.book": {
       // "Book anyway" (DoorDash's price went up more than the restaurant covers by itself) or "Try again"
@@ -590,6 +631,7 @@ async function apply(env, { who, role }, a, today) {
       if (!order?.delivery) refuse("That order isn't a delivery.");
       if (order.delivery.status === "booked") refuse(`${order.number}'s delivery is already booked.`);
       if (order.status === "cancelled") refuse(`${order.number} is cancelled.`);
+      if (order.delivery.manual) refuse(`${order.number}'s delivery is booked by hand on DoorDash's website.`);
       const d = await bookDelivery(env, order, nowFor(env), { force: true, who });
       if (d.status !== "booked") refuse(`DoorDash didn't book it: ${d.error || "try again in a moment"}. You can call the customer at ${order.phone}.`);
       return log(`Booked the DoorDash delivery for ${order.number} (${money(d.bookedFee / 100)}${d.extra ? `, ${money(d.extra / 100)} more than quoted` : ""})`);

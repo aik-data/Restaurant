@@ -120,6 +120,8 @@ export default function PickupOrder() {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [quoteMsg, setQuoteMsg] = useState("");
+  // Too far for delivery: they can choose pickup, or ask to be told when we deliver there
+  const [tooFar, setTooFar] = useState(false);
   const [addrIdeas, setAddrIdeas] = useState<string[]>([]);
   const promoFromLink = useRef(false);
   const draftReady = useRef(false);
@@ -276,6 +278,7 @@ export default function PickupOrder() {
     if (!addressReady(f.address)) return null;
     setQuoting(true);
     setQuoteMsg("");
+    setTooFar(false);
     try {
       const res = await fetch(backendUrl("pickup/delivery"), {
         method: "POST",
@@ -290,6 +293,7 @@ export default function PickupOrder() {
       }
       setQuote(null);
       setQuoteMsg(body.error || "We couldn't get a delivery price just now. Please try again, or choose pickup.");
+      setTooFar(body.tooFar === true);
     } catch {
       setQuote(null);
       setQuoteMsg("We couldn't get a delivery price just now. Please try again, or choose pickup.");
@@ -303,6 +307,7 @@ export default function PickupOrder() {
   useEffect(() => {
     setQuote(null);
     setQuoteMsg("");
+    setTooFar(false);
     if (!delivering || !hasBackend || !addressReady(f.address) || !slots.open) return;
     const id = window.setTimeout(() => { fetchQuote(); }, 900);
     return () => window.clearTimeout(id);
@@ -599,10 +604,11 @@ export default function PickupOrder() {
                     <p id="p-address-price" role="status" className={cn("m-0 rounded-md px-4 py-3 text-[0.95rem]", quoteMsg ? "border border-tomato/35 bg-[#FFF4F1] text-ink" : "bg-white text-ink-soft")}>
                       {quoteMsg
                         ? quoteMsg
-                        : quoting ? <><IconLoader2 className="mr-1.5 inline animate-spin align-[-3px]" size={16} />Getting the delivery price from DoorDash…</>
+                        : quoting ? <><IconLoader2 className="mr-1.5 inline animate-spin align-[-3px]" size={16} />Getting the delivery price…</>
                         : quote ? <>Delivery <strong className="font-semibold text-ink">{cash(quote.fee)}</strong>{quote.dropoffLabel && <>, arriving about <strong className="font-semibold text-ink">{quote.dropoffLabel}</strong></>}.</>
                         : addressReady(f.address) ? "Getting the delivery price…" : "Enter your address to see the delivery price."}
                     </p>
+                    {tooFar && quoteMsg && <TooFar address={f.address.trim()} email={f.email.trim()} name={f.name.trim()} onPickup={() => setDelivery(false)} />}
                   </div>
                 )}
                 <Field id="pickup-time" label={delivering ? "When should we have it ready?" : "When would you like it?"}>
@@ -1291,6 +1297,56 @@ function OptionsSheet({ it, cart, onClose, onAdd }: { it: MenuItem | null; cart:
         </div>
       </SheetContent>
     </Sheet>
+  );
+}
+
+/**
+ * Too far for delivery: switch to pickup, or leave an email to be told when we deliver there.
+ * It joins the email list (a link to confirm, like the footer's) and tells the owners where
+ * they are (Settings shows how many asked, worker/src/deliveries.js).
+ */
+function TooFar({ address, email: start, name, onPickup }: { address: string; email: string; name: string; onPickup: () => void }) {
+  const [email, setEmail] = useState(start);
+  const [state, setState] = useState<"idle" | "sending" | "done">("idle");
+  const [err, setErr] = useState("");
+  // Inside the order form, so it's a group with its own button (Enter here doesn't place the order)
+  async function send() {
+    setErr("");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setErr("Please enter a valid email address."); return; }
+    setState("sending");
+    try {
+      const post = (path: string, body: object) => fetch(backendUrl(path), { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
+      const [wish] = await Promise.all([
+        post("pickup/delivery-wish", { email: email.trim(), address }),
+        post("list/join", { email: email.trim(), name, website: "" }).catch(() => null),
+      ]);
+      if (wish.ok) { setState("done"); return; }
+      const body = await wish.json().catch(() => ({}));
+      setErr(body.error || "That didn't go through. Please try again.");
+    } catch {
+      setErr("That didn't go through. Please try again.");
+    }
+    setState("idle");
+  }
+  if (state === "done") {
+    return (
+      <p role="status" className="m-0 flex items-start gap-2 rounded-md bg-white px-4 py-3 text-[0.95rem] text-ink">
+        <IconCheck size={18} stroke={2.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" />
+        <span>Thanks! We'll email you when we deliver to you. Check your email to confirm you're on our list. <button type="button" onClick={onPickup} className="font-semibold underline underline-offset-2">Order for pickup</button></span>
+      </p>
+    );
+  }
+  return (
+    <div role="group" className="grid gap-2 rounded-md bg-white px-4 py-3" aria-label="Tell me when you deliver here">
+      <p className="m-0 text-[0.95rem] font-semibold text-ink">Want to know when we deliver to you?</p>
+      <div className="flex flex-wrap gap-2">
+        <label htmlFor="p-far-email" className="sr-only">Your email</label>
+        <Input id="p-far-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); send(); } }} placeholder="you@example.com" className={cn(inputClass, "min-w-[12rem] flex-1")} />
+        <Button type="button" onClick={send} disabled={state === "sending"}>{state === "sending" ? <IconLoader2 className="animate-spin" size={18} /> : null} Let me know</Button>
+      </div>
+      {err && <p role="alert" className="m-0 text-[0.9rem] text-tomato">{err}</p>}
+      <button type="button" onClick={onPickup} className="justify-self-start text-[0.92rem] font-semibold text-ink underline underline-offset-2">Choose pickup instead</button>
+    </div>
   );
 }
 

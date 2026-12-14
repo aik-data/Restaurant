@@ -8,7 +8,7 @@
  * also see a note here when reservations come in (the Reservations tab's log).
  */
 import { useState, type FormEvent } from "react";
-import { IconAlertTriangle, IconCalendarUser, IconExternalLink, IconLogout, IconPhone, IconPrinter, IconReceipt, IconSearch, IconTruckDelivery, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCalendarUser, IconCheck, IconCopy, IconExternalLink, IconLogout, IconPhone, IconPrinter, IconReceipt, IconSearch, IconTruckDelivery, IconX } from "@tabler/icons-react";
 import { optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -121,7 +121,7 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, o
         </div>
         {shown.length ? (
           <ol className="m-0 grid list-none items-start gap-3 p-0 @min-[700px]:grid-cols-2">
-            {shown.map((o) => <OrderCard key={o.id} o={o} owner={owner} run={run} busy={busy} onPrint={onPrint} />)}
+            {shown.map((o) => <OrderCard key={o.id} o={o} owner={owner} run={run} busy={busy} onPrint={onPrint} link={state.deliveryLink} />)}
           </ol>
         ) : (
           <p className="rounded-xl border border-dashed border-ink/20 px-5 py-8 text-center text-ink-soft">
@@ -443,7 +443,119 @@ function DeliveryBox({ d, o, owner, run, busy }: { d: Delivery; o: Order; owner:
   );
 }
 
-function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean; run: Run; busy: boolean; onPrint: (lines: string[]) => void }) {
+/** A detail to copy into DoorDash's booking page */
+function CopyLine({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(value); setCopied(true); window.setTimeout(() => setCopied(false), 2000); }
+    catch { window.prompt(`Copy the ${label.toLowerCase()}:`, value); }
+  };
+  return (
+    <div className="flex items-center gap-2 border-b border-ink/8 py-0.5 last:border-0">
+      <dt className="w-[6.5rem] shrink-0 text-[0.84rem] text-ink-soft">{label}</dt>
+      <dd className="m-0 min-w-0 flex-1 truncate font-medium">{value}</dd>
+      <button type="button" onClick={copy} className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full px-2.5 text-[0.85rem] text-ink-soft hover:bg-ink/8 hover:text-ink" aria-label={`Copy the ${label.toLowerCase()}`}>
+        {copied ? <IconCheck size={16} aria-hidden="true" /> : <IconCopy size={16} stroke={1.6} aria-hidden="true" />} {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * A delivery booked by hand on DoorDash's website (worker/src/deliveries.js): when to book it
+ * by, every detail DoorDash's page asks for with a Copy button, Open DoorDash, then Booked with
+ * what DoorDash charged (and its tracking link, emailed to the customer). Once booked: change
+ * those, or "DoorDash cancelled it" to book it again. Kitchen staff can do all of it.
+ */
+function ManualDelivery({ d, o, owner, run, busy, link }: { d: Delivery; o: Order; owner: boolean; run: Run; busy: boolean; link: string }) {
+  const [form, setForm] = useState(false);
+  const [cost, setCost] = useState("");
+  const [track, setTrack] = useState("");
+  const cancelled = o.status === "cancelled";
+  const toBook = d.status === "to_book" && !cancelled;
+  const due = !d.bookBy || Date.parse(d.bookBy) <= Date.now();
+  const [first, ...rest] = o.name.trim().split(/\s+/);
+  // What DoorDash's page asks for: the food's value and the Dasher's tip (owners have them on the order)
+  const value = d.orderValue ?? o.subtotal ?? null;
+  const tip = d.dasherTip ?? o.tip ?? null;
+  const open = () => { setCost(owner && d.bookedFee != null ? String(d.bookedFee / 100) : ""); setTrack(d.trackingUrl || ""); setForm(true); };
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    if (await run({ action: "delivery.manual", id: o.id, step: "booked", cost: cost.trim(), trackingUrl: track.trim() })) setForm(false);
+  };
+  const bookedForm = (
+    <form onSubmit={send} className="mt-2 grid gap-2" aria-label={`Booked ${o.number} on DoorDash`}>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="grid gap-1 text-[0.84rem] text-ink-soft">What DoorDash charged
+          <span className="flex items-center gap-1 text-ink"><span aria-hidden="true">$</span><input inputMode="decimal" required className={cn(fieldClass, "h-11 w-24")} value={cost} onChange={(e) => setCost(e.target.value)} placeholder="7.99" /></span>
+        </label>
+        <label className="grid min-w-[12rem] flex-1 gap-1 text-[0.84rem] text-ink-soft">DoorDash tracking link (optional)
+          <input type="url" className={cn(fieldClass, "h-11")} value={track} onChange={(e) => setTrack(e.target.value)} placeholder="https://..." />
+        </label>
+      </div>
+      <p className="m-0 text-[0.82rem] text-ink-soft">The tracking link is emailed to {first}.</p>
+      <div className="flex flex-wrap gap-2">
+        <Btn kind="dark" type="submit" disabled={busy}>{d.status === "booked" ? "Save" : "Booked"}</Btn>
+        <Btn kind="ghost" onClick={() => setForm(false)}>Not yet</Btn>
+      </div>
+    </form>
+  );
+  return (
+    <div className="mt-3 rounded-lg bg-[#EAF2FB] px-3.5 py-3 text-[0.95rem] text-ink">
+      <p className="m-0 flex items-center gap-2 font-semibold">
+        <IconTruckDelivery size={19} stroke={1.75} aria-hidden="true" /> DoorDash delivery
+        {d.miles != null && <span className="font-normal text-ink-soft">· {d.miles} mi</span>}
+      </p>
+      <p className="mt-1 mb-0">{d.address}{d.instructions ? <span className="block text-[0.9rem] text-ink-soft">Note: {d.instructions}</span> : null}</p>
+      {cancelled && d.status === "cancelled" && <p className="mt-1.5 mb-0 text-[0.92rem] text-ink-soft">Delivery cancelled. If it was already booked, cancel it on DoorDash's website too.</p>}
+
+      {toBook && (
+        <div className="mt-2 rounded-md bg-white px-3 py-2.5">
+          <p className={cn("m-0 flex items-center gap-2 font-semibold", due ? "text-tomato" : "text-ink")}>
+            <IconAlertTriangle size={18} stroke={1.75} className="shrink-0" aria-hidden="true" />
+            {due ? "Book it on DoorDash now" : `Book it on DoorDash by ${clock(d.bookBy)}`}
+          </p>
+          {d.error && <p className="m-0 mt-1 text-[0.9rem]">{d.error}. Book it again, or call {first}.</p>}
+          <dl className="m-0 mt-2">
+            <CopyLine label="First name" value={first || o.name} />
+            {rest.length > 0 && <CopyLine label="Last name" value={rest.join(" ")} />}
+            <CopyLine label="Phone" value={o.phone} />
+            <CopyLine label="Address" value={d.address} />
+            {d.instructions && <CopyLine label="Driver note" value={d.instructions} />}
+            {value != null && <CopyLine label="Order subtotal" value={value.toFixed(2)} />}
+            {tip != null && <CopyLine label="Dasher tip" value={tip.toFixed(2)} />}
+          </dl>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <a href={link} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-tomato px-4 font-medium text-white no-underline hover:brightness-110">
+              Open DoorDash <IconExternalLink size={16} stroke={1.75} aria-hidden="true" />
+            </a>
+            {!form && <Btn kind="dark" onClick={open}>Booked it</Btn>}
+          </div>
+          {form && bookedForm}
+        </div>
+      )}
+
+      {d.status === "booked" && !cancelled && (
+        <div className="mt-1.5">
+          <p className="m-0 text-[0.92rem]">
+            <strong className="font-semibold">Booked on DoorDash</strong>
+            {owner && d.bookedFee != null ? ` · ${cash(d.bookedFee / 100)}` : ""}
+            {d.dropoffAt && o.status !== "picked_up" ? ` · drop-off about ${clock(d.dropoffAt)}` : ""}
+            {d.trackingUrl && <a href={d.trackingUrl} target="_blank" rel="noopener" className="ml-1 inline-flex items-center gap-1 underline underline-offset-2">Track <IconExternalLink size={14} stroke={1.75} aria-hidden="true" /></a>}
+          </p>
+          {form ? bookedForm : o.status !== "picked_up" && (
+            <div className="mt-1 flex flex-wrap gap-x-3">
+              <button type="button" className="min-h-10 text-[0.88rem] text-ink-soft underline underline-offset-2 hover:text-ink" onClick={open}>{d.trackingUrl ? "Change" : "Add the tracking link"}</button>
+              <button type="button" disabled={busy} className="min-h-10 text-[0.88rem] text-ink-soft underline underline-offset-2 hover:text-ink" onClick={() => { if (confirm(`Did DoorDash cancel ${o.number}'s delivery? It goes back to be booked again.`)) run({ action: "delivery.manual", id: o.id, step: "cancelled" }); }}>DoorDash cancelled it</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function OrderCard({ o, owner, run, busy, onPrint, link }: { o: Order; owner: boolean; run: Run; busy: boolean; onPrint: (lines: string[]) => void; link?: string }) {
   const [ticket, setTicket] = useState(false);
   const st = STATUS[o.status];
   const set = (status: Order["status"]) => run({ action: "order.status", id: o.id, status });
@@ -464,7 +576,9 @@ function OrderCard({ o, owner, run, busy, onPrint }: { o: Order; owner: boolean;
         <IconPhone size={16} stroke={1.6} aria-hidden="true" /> {o.phone}
       </a>
       {o.allergy && <AllergyFlag text={o.allergy} />}
-      {o.delivery && <DeliveryBox d={o.delivery} o={o} owner={owner} run={run} busy={busy} />}
+      {o.delivery && (o.delivery.manual
+        ? <ManualDelivery d={o.delivery} o={o} owner={owner} run={run} busy={busy} link={link || "https://www.doordash.com/merchant/orders#request-delivery"} />
+        : <DeliveryBox d={o.delivery} o={o} owner={owner} run={run} busy={busy} />)}
       <ul className="m-0 mt-3 list-none border-t border-ink/10 p-0 pt-2">
         {o.items.map((l, i) => (
           <li key={i} className="flex justify-between gap-3 py-1 text-[1rem]">

@@ -1,9 +1,17 @@
 /*
  * Delivery by DoorDash for online orders (the pickup page's "Delivery" choice).
  * ------------------------------------------------------------
- * Only where the DoorDash keys are saved (doordash.js; just the sandbox for now) and
- * the owners have turned delivery on (the "delivery" setting, kitchen app Settings).
+ * Once the owners turn delivery on (kitchen app Settings; delivery-settings.js), booked one of two ways:
  *
+ * BY HAND (mode "manual", DoorDash Drive On-Demand: no API approval needed). The price is the
+ * owners' fee for how far the address is (straight-line miles from the restaurant; too far and
+ * the page says so, and the customer can ask to be told when we deliver there). Once it's paid
+ * the order waits in the kitchen app as "to_book", with when to book it by (BOOK_AHEAD_MIN before
+ * it's ready): staff copy the details into DoorDash's booking page, then tap Booked with what
+ * DoorDash charged and, if they like, its tracking link (emailed to the customer). If DoorDash
+ * cancels, "DoorDash cancelled" puts it back to book again. The order's delivery has manual: true.
+ *
+ * AUTOMATICALLY (mode "api"): only where the DoorDash keys are saved (doordash.js; the sandbox for now).
  *   1. The page asks for a quote (POST /pickup/delivery) once it has an address and a
  *      time. The customer pays DoorDash's fee rounded up to the next dollar
  *      (deliveryCharge in lib/pickup.js). The quote is kept here, so the order says
@@ -23,6 +31,8 @@
  *     ddStatus, dasher, pending: { id, fee, at } (a new price waiting for the owners), error, tries,
  *     pickupAt (the Dasher at the restaurant, DoorDash's estimate), checkedAt, cancelError }
  *   status "cancelled": the order was cancelled (and the delivery with it, if it was booked).
+ *   Booked by hand: { manual: true, miles, status: "to_book" | "booked", bookBy, bookedFee (what
+ *   staff said DoorDash charged, cents), trackingUrl (if they pasted it), bookedBy }.
  *
  * After it's booked, DoorDash tells the website how the delivery is going (POST /doordash/webhook,
  * set in the Developer Portal: the kitchen app's Settings shows the address and the key to
@@ -36,10 +46,11 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { deliveryCharge, pickupSlots, pickupTotals, tehachapiNow, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
 import { doordashReady, quoteDelivery, acceptQuote, getDelivery, cancelDelivery, usPhone, webhookKey } from "./doordash.js";
-import { addressSuggestions } from "./address.js";
-import { getSettings, hasDatabase, recentSends, recordSend, saveQuote, getQuote, setOrderFields, setOrderStatus, dropOldQuotes, orderByDelivery, openDeliveries } from "./store.js";
+import { addressSuggestions, geocode } from "./address.js";
+import { BOOK_AHEAD_MIN, DRIVE_MIN, RESTAURANT, deliveryFees, deliveryMode, deliveryOn, deliveryReach, feeFor, milesBetween } from "./delivery-settings.js";
+import { getSettings, hasDatabase, recentSends, recordSend, saveQuote, getQuote, setOrderFields, setOrderStatus, dropOldQuotes, orderByDelivery, openDeliveries, setSetting } from "./store.js";
 import { notify } from "./push.js";
-import { clean, oneLine, respond, nowFor, readJson, clientKey, money } from "./shared.js";
+import { clean, oneLine, respond, nowFor, readJson, clientKey, money, isEmail } from "./shared.js";
 
 /** The restaurant covers up to this much more than the quote by itself; more waits for the owners */
 export const EXTRA_OK_CENTS = 200;
@@ -49,8 +60,10 @@ const QUOTE_GOOD_MS = 5 * 60e3 - 15e3; // still accepted until just before DoorD
 const QUOTES_PER_HOUR = 30;
 const LOOKUPS_PER_HOUR = 150;
 
-/** Delivery is offered: the DoorDash keys are saved and the owners turned it on */
-export const deliveryOn = (env, settings) => doordashReady(env) && settings?.delivery?.on === true;
+export { deliveryOn };
+/** Asks to be told when we deliver farther, kept for the owners (the newest first) */
+const WISHES_KEPT = 200;
+const WISHES_PER_HOUR = 5;
 
 /** "PF-K7MQ2X9A": our id for a DoorDash delivery (it has to be new every time) */
 function newId(prefix = "PF") {
@@ -67,6 +80,16 @@ export function pickupAtFor(now, hhmm) {
   return at.toISOString();
 }
 
+/** When the food is ready (today, "17:45"; now if that's already past) */
+export function readyAtFor(now, hhmm) {
+  const at = new Date(now.getTime() + Math.max(0, toMinutes(hhmm) - tehachapiNow(now).minutes) * 60e3);
+  at.setUTCSeconds(0, 0);
+  return at;
+}
+
+/** "10.6 miles" */
+const milesWords = (m) => `${Math.round(m * 10) / 10} miles`;
+
 /** A time from DoorDash as the page shows it: "7:42 PM" */
 export const clockText = (iso) => (iso ? new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }) : "");
 
@@ -81,8 +104,43 @@ function customerWords(error) {
 /** The page's quote, as the page shows it */
 const quoteBody = (q) => ({ quote: q.id, fee: q.charge, dropoffAt: q.dropoff_at, dropoffLabel: clockText(q.dropoff_at), at: q.created_at });
 
-/** Asks DoorDash for a price and keeps it. Returns { quote (the stored row) } or { error } */
-async function makeQuote(env, { address, instructions, phone, name, slotTime, orderValue, tip }, now) {
+/** A price from the owners' fees, booked by hand later ("PF-M..." quotes) */
+const isManualQuote = (q) => String(q?.id || "").startsWith("PF-M");
+
+/**
+ * The delivery price for an address, kept so the order can name it: from the owners' fees by
+ * distance (booked by hand), or from DoorDash (booked automatically). Returns { quote (the
+ * stored row) } or { error, tooFar? }.
+ */
+async function makeQuote(env, settings, args, now) {
+  return deliveryMode(env, settings) === "manual" ? feeQuote(env, settings, args, now) : doordashQuote(env, args, now);
+}
+
+/** The owners' fee for how far the address is (straight-line, as DoorDash measures it) */
+async function feeQuote(env, settings, { address, instructions, slotTime, orderValue }, now) {
+  const at = await geocode(env, address);
+  if (!at.ok) {
+    return { error: at.down
+      ? "We couldn't check the delivery distance just now. Please try again in a moment, or choose pickup."
+      : "We couldn't find that address. Check it, or choose it from the list as you type." };
+  }
+  const miles = Math.round(milesBetween(RESTAURANT, at) * 10) / 10;
+  const fees = deliveryFees(settings);
+  const fee = feeFor(fees, miles);
+  if (fee === null) {
+    return { tooFar: true, miles, reach: deliveryReach(fees), error: `Sorry, that's too far for delivery: we deliver up to ${milesWords(deliveryReach(fees))} from the restaurant, and that address is about ${milesWords(miles)} away. Please choose pickup.` };
+  }
+  const q = {
+    id: newId("PF-M"), created_at: now.toISOString(), address, instructions: instructions || "", pickup_time: slotTime,
+    order_value: orderValue, fee: Math.round(fee * 100), charge: fee, miles,
+    dropoff_at: new Date(readyAtFor(now, slotTime).getTime() + DRIVE_MIN * 60e3).toISOString(),
+  };
+  await saveQuote(env, q);
+  return { quote: q };
+}
+
+/** Asks DoorDash for a price and keeps it */
+async function doordashQuote(env, { address, instructions, phone, name, slotTime, orderValue, tip }, now) {
   const id = newId("PF-Q");
   const r = await quoteDelivery(env, { id, address, instructions, phone: usPhone(phone) || usPhone(DATA.info.phone), name, orderValue: Math.max(1, orderValue), pickupAt: pickupAtFor(now, slotTime), tip }, now);
   if (!r.ok) {
@@ -126,6 +184,7 @@ export async function handleDelivery(request, env, origin, path) {
     if (who) await recordSend(env, "address", who);
     return respond(200, { suggestions: await addressSuggestions(env, new URL(request.url).searchParams.get("q")) }, origin);
   }
+  if (path === "/pickup/delivery-wish" && request.method === "POST") return deliveryWish(request, env, origin, settings, who);
   if (path !== "/pickup/delivery" || request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
 
   const body = await readJson(request, 20000);
@@ -143,11 +202,33 @@ export async function handleDelivery(request, env, origin, path) {
     return respond(429, { error: `That's a lot of delivery prices in an hour. Please call us at ${DATA.info.phone} to order.` }, origin);
   }
   if (who) await recordSend(env, "dquote", who);
-  const r = await makeQuote(env, { address, instructions, phone: body.phone, name: oneLine(clean(body.name, 100)), slotTime: slot.time, orderValue: totals.subtotal, tip: Math.round(totals.tip * 100) }, now);
-  if (r.error) return respond(400, { error: r.error, field: "address" }, origin);
+  const r = await makeQuote(env, settings, { address, instructions, phone: body.phone, name: oneLine(clean(body.name, 100)), slotTime: slot.time, orderValue: totals.subtotal, tip: Math.round(totals.tip * 100) }, now);
+  if (r.error) return respond(400, { error: r.error, field: "address", ...(r.tooFar ? { tooFar: true, miles: r.miles, reach: r.reach } : {}) }, origin);
   // Now and then: quotes from yesterday are of no more use
   if (Math.random() < 0.05) await dropOldQuotes(env, new Date(now.getTime() - 24 * 3600e3).toISOString()).catch(() => {});
   return respond(200, { ok: true, ...quoteBody(r.quote) }, origin);
+}
+
+/**
+ * POST /pickup/delivery-wish { email, address }: someone too far for delivery asks to be told
+ * when we deliver there (the page also signs them up for the email list). Kept for the owners
+ * (Settings shows how many, and where), one per email address, the newest first.
+ */
+async function deliveryWish(request, env, origin, settings, who) {
+  const body = await readJson(request, 2000);
+  const email = oneLine(clean(body?.email, 200)).toLowerCase();
+  const address = oneLine(clean(body?.address, 300));
+  if (clean(body?.website, 200)) return respond(200, { ok: true }, origin); // spam trap
+  if (!isEmail(email)) return respond(400, { error: "Please enter a valid email address." }, origin);
+  if (address.length < 8) return respond(400, { error: "Enter your address first." }, origin);
+  if (who && (await recentSends(env, "dwish", who, 60)) >= WISHES_PER_HOUR) return respond(200, { ok: true }, origin);
+  if (who) await recordSend(env, "dwish", who);
+  const at = await geocode(env, address);
+  const miles = at.ok ? Math.round(milesBetween(RESTAURANT, at) * 10) / 10 : null;
+  const list = (Array.isArray(settings.deliveryWishes) ? settings.deliveryWishes : []).filter((w) => w.email !== email);
+  list.unshift({ email, address, miles, at: nowFor(env).toISOString() });
+  await setSetting(env, "deliveryWishes", list.slice(0, WISHES_KEPT));
+  return respond(200, { ok: true }, origin);
 }
 
 /**
@@ -157,15 +238,18 @@ export async function handleDelivery(request, env, origin, path) {
  *   { status, error, quote? } to tell the customer (409 with quote: a new price to look at first).
  */
 export async function deliveryForOrder(env, body, { slot, subtotal, tip, name, phone, free = false }, now) {
-  if (!deliveryOn(env, await getSettings(env))) return { status: 400, error: "Delivery isn't available right now. Please choose pickup." };
+  const settings = await getSettings(env);
+  if (!deliveryOn(env, settings)) return { status: 400, error: "Delivery isn't available right now. Please choose pickup." };
+  const manual = deliveryMode(env, settings) === "manual";
   const { address, instructions } = readAddress(body);
   let q = await getQuote(env, body.deliveryQuote);
   if (!q || q.address !== address || (q.instructions || "") !== instructions) {
     return { status: 400, error: "Please get the delivery price again for this address.", field: "address" };
   }
-  const old = now.getTime() - Date.parse(q.created_at) > QUOTE_FRESH_MS;
+  // An old quote, or one from before the owners changed how deliveries are booked, is asked again
+  const old = now.getTime() - Date.parse(q.created_at) > QUOTE_FRESH_MS || isManualQuote(q) !== manual;
   if (old || q.pickup_time !== slot.time || Math.abs(q.order_value - subtotal) > 0.004) {
-    const r = await makeQuote(env, { address, instructions, phone, name, slotTime: slot.time, orderValue: subtotal, tip: Math.round(tip * 100) }, now);
+    const r = await makeQuote(env, settings, { address, instructions, phone, name, slotTime: slot.time, orderValue: subtotal, tip: Math.round(tip * 100) }, now);
     if (r.error) return { status: 400, error: r.error, field: "address" };
     if (r.quote.charge !== q.charge && !free) {
       return { status: 409, error: `The delivery price is now ${money(r.quote.charge)} (it was ${money(q.charge)}). Check your total, then place your order again.`, quote: quoteBody(r.quote) };
@@ -176,6 +260,7 @@ export async function deliveryForOrder(env, body, { slot, subtotal, tip, name, p
     quoteId: q.id,
     delivery: {
       address, instructions, quoteId: q.id, quotedAt: q.created_at, fee: q.fee, charge: q.charge, dropoffAt: q.dropoff_at, status: "quoted",
+      ...(isManualQuote(q) ? { manual: true, miles: q.miles ?? null } : {}),
     },
   };
 }
@@ -190,6 +275,16 @@ export async function deliveryForOrder(env, body, { slot, subtotal, tip, name, p
 export async function bookDelivery(env, order, now = new Date(), { force = false, who = "" } = {}) {
   const d = order.delivery;
   if (!d || d.status === "booked") return d;
+  if (d.manual) {
+    // Booked by hand: it waits for staff in the kitchen app, with when to book it by
+    if (d.status !== "quoted") return d;
+    const bookBy = new Date(Math.max(now.getTime(), readyAtFor(now, order.pickup_time).getTime() - BOOK_AHEAD_MIN * 60e3));
+    bookBy.setUTCSeconds(0, 0);
+    const next = { ...d, status: "to_book", bookBy: bookBy.toISOString() };
+    await setOrderFields(env, order.id, { delivery: next });
+    order.delivery = next;
+    return next;
+  }
   const tip = Math.round((Number(order.tip) || 0) * 100);
   const phone = usPhone(order.phone);
   let next = { ...d, tries: (d.tries || 0) + 1, error: null };
@@ -242,6 +337,8 @@ export async function bookDelivery(env, order, now = new Date(), { force = false
 /** How a delivery stands, in a few words (the kitchen app, the receipt) */
 export function deliveryWords(d) {
   if (!d) return "";
+  if (d.manual && d.status === "to_book") return `DoorDash delivery to book on DoorDash's website${d.bookBy ? ` by ${clockText(d.bookBy)}` : ""}${d.error ? ` (${d.error})` : ""}`;
+  if (d.manual && d.status === "booked") return `Booked on DoorDash${d.bookedFee != null ? ` (${money(d.bookedFee / 100)})` : ""}`;
   if (d.status === "booked") return `DoorDash booked${d.ddStatus && d.ddStatus !== "created" ? ` (${String(d.ddStatus).replace(/_/g, " ")})` : ""}${d.dropoffAt ? `, drop-off about ${clockText(d.dropoffAt)}` : ""}`;
   if (d.status === "needs_ok") return `DoorDash's price went up to ${money(d.pending.fee / 100)} (quoted ${money(d.fee / 100)}): book it anyway, or call the customer`;
   if (d.status === "failed") return `DoorDash delivery not booked: ${d.error || "try again"}`;
@@ -258,7 +355,7 @@ const FINISHED = new Set(["delivered", "returned"]);
 /** The Dasher has the food */
 const WITH_DASHER = new Set(["picked_up", "enroute_to_dropoff", "arrived_at_dropoff", "delivered"]);
 /** Still on its way (not finished, not cancelled): the website keeps asking DoorDash how it's going */
-export const stillGoing = (d) => d?.status === "booked" && !FINISHED.has(d.ddStatus) && d.ddStatus !== "cancelled";
+export const stillGoing = (d) => d?.status === "booked" && !d.manual && !FINISHED.has(d.ddStatus) && d.ddStatus !== "cancelled";
 
 /** DoorDash's notices (event_name) as delivery statuses. Older and newer names both */
 const EVENTS = {
@@ -431,6 +528,11 @@ export async function cancelOrderDelivery(env, order, now = new Date()) {
     return "";
   }
   if (d.ddStatus === "delivered") return "";
+  if (d.manual) {
+    // Booked by hand on DoorDash's website: only there can it be cancelled
+    await setOrderFields(env, order.id, { delivery: { ...d, status: "cancelled", cancelledAt: now.toISOString() } });
+    return ". It was booked on DoorDash's website, so cancel the delivery there too";
+  }
   if (FINISHED.has(d.ddStatus) || d.ddStatus === "cancelled") {
     await setOrderFields(env, order.id, { delivery: { ...d, status: "cancelled", cancelledAt: now.toISOString() } });
     return "";
@@ -464,4 +566,57 @@ export function deliveryTally(orders) {
     if (d.status === "booked") cost += Math.round(Number(d.bookedFee) || 0);
   }
   return { orders: n, free, charged: charged / 100, cost: cost / 100, covered: (cost - charged) / 100 };
+}
+
+/* ---------- booked by hand on DoorDash's website (kitchen app) ---------- */
+
+/** A tracking link staff pasted: an https link, or "" */
+function readTrackingLink(text, refuse) {
+  const s = String(text || "").trim();
+  if (!s) return "";
+  let u;
+  try { u = new URL(s); } catch { refuse("Paste the whole tracking link from DoorDash (starting https://), or leave it empty."); }
+  if (u.protocol !== "https:") refuse("Paste the whole tracking link from DoorDash (starting https://), or leave it empty.");
+  return u.toString().slice(0, 500);
+}
+
+/**
+ * A step staff take on a delivery booked by hand (kitchen.js "delivery.manual"):
+ *   "booked": booked on DoorDash's website. cost (what DoorDash charged, dollars) is needed, so
+ *     Sales shows what delivery really cost; trackingUrl is optional and emailed to the customer
+ *     the first time it's given (onTracking). Taken again, it corrects the cost or the link.
+ *   "cancelled": DoorDash cancelled it (no Dasher, say): back to book again, or call the customer.
+ * refuse(message) throws. Returns { delivery, words } (words for the change log).
+ */
+export async function manualStep(env, order, step, { cost, trackingUrl, who = "" }, refuse, now = new Date(), onTracking = null) {
+  const d = order.delivery;
+  if (!d?.manual) refuse("That order's delivery isn't booked by hand.");
+  if (order.status === "cancelled" || d.status === "cancelled") refuse(`${order.number} is cancelled.`);
+  let next, words;
+  if (step === "booked") {
+    const c = Math.round(Number(cost) * 100);
+    if (cost === "" || cost == null || !(c >= 0 && c <= 10000)) refuse("Enter what DoorDash charged for it, from DoorDash's page (for example 7.99).");
+    const link = readTrackingLink(trackingUrl, refuse);
+    const again = d.status === "booked";
+    next = {
+      ...d, status: "booked", bookedFee: c, trackingUrl: link || d.trackingUrl || null, error: null,
+      ...(again ? {} : { bookedAt: now.toISOString(), bookedBy: who || null, ddStatus: "created" }),
+    };
+    words = again ? `Changed ${order.number}'s DoorDash delivery (${money(c / 100)}${link ? ", tracking link" : ""})` : `Booked ${order.number}'s delivery on DoorDash (${money(c / 100)})`;
+    await setOrderFields(env, order.id, { delivery: next });
+    order.delivery = next;
+    if (link && link !== d.trackingUrl && onTracking) {
+      const sent = await onTracking(order).catch(() => false);
+      words += sent ? ", and emailed the customer the tracking link" : ". The tracking link email didn't go out";
+    }
+    return { delivery: next, words };
+  }
+  if (step === "cancelled") {
+    if (d.status !== "booked") refuse(`${order.number}'s delivery isn't booked yet.`);
+    next = { ...d, status: "to_book", bookBy: now.toISOString(), bookedFee: null, trackingUrl: null, ddStatus: null, error: "DoorDash cancelled it", tries: (d.tries || 0) + 1 };
+    await setOrderFields(env, order.id, { delivery: next });
+    order.delivery = next;
+    return { delivery: next, words: `Marked ${order.number}'s DoorDash delivery cancelled by DoorDash: to book again` };
+  }
+  refuse("Unknown delivery step.");
 }

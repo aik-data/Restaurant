@@ -22,6 +22,33 @@ export function addressLabel(p) {
   return `${street}, ${city}, ${[state, p.postcode].filter(Boolean).join(" ")}`.replace(/,\s*$/, "");
 }
 
+/**
+ * Where an address is (delivery fees by distance, delivery-settings.js): { ok, lat, lon, exact }
+ * (exact: Photon knows the house, not just the street), { ok: false } when Photon finds nothing
+ * there, { ok: false, down: true } when it doesn't answer.
+ */
+export async function geocode(env, text) {
+  const q = String(text || "").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (q.length < 6) return { ok: false };
+  const url = new URL("/api/", photon(env));
+  url.search = new URLSearchParams({ q, lat: String(NEAR.lat), lon: String(NEAR.lon), limit: "5", lang: "en" }).toString();
+  try {
+    const res = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "perfetto-kitchen-app" } });
+    if (!res.ok) return { ok: false, down: true };
+    const data = await res.json();
+    const found = (data?.features || []).filter((f) => f?.properties?.countrycode === "US" && Array.isArray(f?.geometry?.coordinates));
+    // The house if Photon knows it, otherwise the street (many rural houses aren't mapped)
+    const best = found.find((f) => f.properties.housenumber) || found.find((f) => f.properties.street || f.properties.type === "street") || null;
+    if (!best) return { ok: false };
+    const [lon, lat] = best.geometry.coordinates.map(Number);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return { ok: false };
+    return { ok: true, lat, lon, exact: !!best.properties.housenumber };
+  } catch (err) {
+    console.error("Finding an address failed:", err?.message || err);
+    return { ok: false, down: true };
+  }
+}
+
 /** Up to 5 addresses matching what's typed so far ([] when there's too little or Photon doesn't answer) */
 export async function addressSuggestions(env, text) {
   const q = String(text || "").replace(/\s+/g, " ").trim().slice(0, 120);

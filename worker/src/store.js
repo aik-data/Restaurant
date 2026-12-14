@@ -143,6 +143,8 @@ const ADDED_COLUMNS = [
   "ALTER TABLE reservations ADD COLUMN seen_by TEXT NOT NULL DEFAULT ''",
   // One welcome code per email address, ever (promos.js), even if the link to confirm is tapped twice at once
   "CREATE UNIQUE INDEX IF NOT EXISTS promo_codes_one_welcome ON promo_codes (email) WHERE kind = 'welcome'",
+  // A delivery price from the owners' fees (booked by hand, delivery-settings.js): how far the address is
+  "ALTER TABLE delivery_quotes ADD COLUMN miles REAL",
 ];
 
 // Prices that moved to another slot (lib/menu-live.js menuSlots): [from, to]. Each moves
@@ -575,7 +577,7 @@ export async function orderByDelivery(env, deliveryId, since) {
 export async function openDeliveries(env, since) {
   const d = await db(env);
   const { results } = await d.prepare(
-    "SELECT * FROM orders WHERE created_at >= ?1 AND delivery IS NOT NULL AND status != 'cancelled' AND json_extract(delivery, '$.status') = 'booked' AND COALESCE(json_extract(delivery, '$.ddStatus'), '') NOT IN ('delivered', 'returned', 'cancelled') ORDER BY id"
+    "SELECT * FROM orders WHERE created_at >= ?1 AND delivery IS NOT NULL AND status != 'cancelled' AND json_extract(delivery, '$.status') = 'booked' AND COALESCE(json_extract(delivery, '$.manual'), 0) = 0 AND COALESCE(json_extract(delivery, '$.ddStatus'), '') NOT IN ('delivered', 'returned', 'cancelled') ORDER BY id"
   ).bind(since).all();
   return results.map(readOrderRow);
 }
@@ -767,8 +769,8 @@ export async function removePushSub(env, endpoint) {
 
 export async function saveQuote(env, q) {
   const d = await db(env);
-  await d.prepare("INSERT INTO delivery_quotes (id, created_at, address, instructions, pickup_time, order_value, fee, charge, dropoff_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
-    .bind(q.id, q.created_at, q.address, q.instructions || "", q.pickup_time, q.order_value, q.fee, q.charge, q.dropoff_at || null).run();
+  await d.prepare("INSERT INTO delivery_quotes (id, created_at, address, instructions, pickup_time, order_value, fee, charge, dropoff_at, miles) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")
+    .bind(q.id, q.created_at, q.address, q.instructions || "", q.pickup_time, q.order_value, q.fee, q.charge, q.dropoff_at || null, q.miles ?? null).run();
 }
 
 export async function getQuote(env, id) {

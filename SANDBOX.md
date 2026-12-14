@@ -68,10 +68,40 @@ for up to 50 people), then perfetto-site-staging → Settings → Domains & Rout
 
 ## Delivery by DoorDash
 
-With the DoorDash keys saved, the owners turn delivery on in the sandbox
-kitchen app: Settings → Delivery by DoorDash. Customers then choose Pickup or
-Delivery on the pickup page. The price is DoorDash's quote rounded up to the
-dollar; the tip goes to the Dasher.
+The owners turn delivery on in the sandbox kitchen app: Settings → Delivery
+by DoorDash. Customers then choose Pickup or Delivery on the pickup page; the
+tip goes to the Dasher. There are two ways deliveries get booked:
+
+- **By hand on DoorDash's website** (works now, no API approval needed).
+  Customers pay the owners' fee for how far away they are (straight-line
+  miles from the restaurant, as DoorDash's booking page shows them).
+- **Automatically (DoorDash's API)**, once DoorDash approves it. Customers pay
+  DoorDash's quote rounded up to the dollar. Only offered with the DoorDash keys
+  saved.
+
+### Booking by hand
+
+1. Settings → Delivery by DoorDash → How deliveries are booked: **By hand on
+   DoorDash's website** (without the DoorDash keys it's the only way).
+2. **Delivery fee by distance**: up to 5 rows ("Up to 3 miles: $8"). Set each
+   a little above what DoorDash charges for that distance. Farther than the
+   last row, the pickup page says it's too far and offers "Want to know when
+   we deliver to you?" (their email joins the list, and the owners see who
+   asked and where, in Settings).
+3. **DoorDash's booking page (optional)**: paste your store's Request a
+   delivery address from DoorDash so Open DoorDash goes straight there.
+
+When a delivery order comes in, its card in the kitchen app says **Book it on
+DoorDash by** (25 minutes before it's ready; the new-order notification and
+email say so too). Tap **Open DoorDash**, copy each detail across with its
+Copy button (name, phone, address, driver note, order subtotal, Dasher tip),
+book it, then tap **Booked it**: enter what DoorDash charged and, if you have
+it, DoorDash's tracking link (the customer gets it by email). If DoorDash
+cancels, tap **DoorDash cancelled it** and the card asks for it to be booked
+again. Cancelling the order in the app doesn't cancel it on DoorDash: do that
+on DoorDash's website too.
+
+### Booking automatically (DoorDash's API)
 
 **Live delivery updates (optional).** The kitchen app checks DoorDash every
 couple of minutes on its own. For updates the moment they happen:

@@ -119,6 +119,7 @@ function deliveryHtml(order, { forCustomer }) {
   const arrive = d.dropoffAt ? clockText(d.dropoffAt) : "";
   const parts = [`<p style="margin:0 0 16px;font-size:18px;"><strong>${forCustomer ? (arrive ? `Arriving about ${arrive}` : "On its way soon") : `DoorDash delivery: ready ${order.asap ? "by about " : "at "}${timeLabel(toMinutes(order.pickup_time))}`}</strong><br><span style="font-size:15px;">To ${escapeHtml(d.address)}${d.instructions ? ` (${escapeHtml(d.instructions)})` : ""}</span></p>`];
   if (d.trackingUrl) parts.push(`<p style="margin:0 0 16px;"><a href="${escapeHtml(d.trackingUrl)}" style="display:inline-block;background:#2b211c;color:#fff;text-decoration:none;border-radius:999px;padding:10px 18px;">${forCustomer ? "Track your delivery" : "Track the Dasher"}</a></p>`);
+  else if (!forCustomer && d.status === "to_book") parts.push(`<p style="margin:0 0 16px;background:#fde8e3;border-radius:8px;padding:10px 14px;"><strong>Book the DoorDash delivery by ${clockText(d.bookBy)}.</strong> The order in the kitchen app has everything to copy into DoorDash's page.</p>`);
   else if (!forCustomer && d.status !== "booked") parts.push(`<p style="margin:0 0 16px;background:#fde8e3;border-radius:8px;padding:10px 14px;"><strong>DoorDash isn't booked yet.</strong> Open the kitchen app to book it.</p>`);
   return parts.join("");
 }
@@ -193,6 +194,34 @@ function customerDeliveryEmail(order) {
 /** Pickup emails come from their own sender, so they stand out from catering in the inbox */
 const fromFor = (env) => senderFor(env, "pickup");
 
+/**
+ * The DoorDash tracking link staff pasted once they booked a delivery by hand (deliveries.js
+ * manualStep), emailed to the customer. Returns whether it went out.
+ */
+export async function sendTrackingEmail(env, order) {
+  const d = order.delivery;
+  const from = fromFor(env);
+  if (!d?.trackingUrl || !env.RESEND_API_KEY || !from || !isEmail(order.email)) return false;
+  const first = order.name.split(" ")[0];
+  const arrive = d.dropoffAt ? clockText(d.dropoffAt) : "";
+  const subject = `${order.test ? "TEST: " : ""}Track your Perfetto delivery ${order.number}`;
+  const html = layout(`Your order ${order.number} has a DoorDash driver`, `
+    <p style="margin:0 0 16px;">Hi ${escapeHtml(first)}, your delivery is booked with DoorDash${arrive ? ` and should arrive about ${escapeHtml(arrive)}` : ""}.</p>
+    <p style="margin:0 0 16px;"><a href="${escapeHtml(d.trackingUrl)}" style="display:inline-block;background:#2b211c;color:#fff;text-decoration:none;border-radius:999px;padding:10px 18px;">Track your delivery</a></p>
+    <p style="margin:0 0 16px;">To ${escapeHtml(d.address)}${d.instructions ? ` (${escapeHtml(d.instructions)})` : ""}.</p>
+    <p style="margin:24px 0 0;">Questions? Call us at <a href="${DATA.info.phoneHref}" style="color:#b8402f;">${escapeHtml(DATA.info.phone)}</a>.</p>
+    <p style="margin:16px 0 0;">Thank you,<br>The Perfetto family</p>
+  `);
+  const text = `Hi ${first}, your Perfetto delivery ${order.number} is booked with DoorDash${arrive ? ` and should arrive about ${arrive}` : ""}.\nTrack it: ${d.trackingUrl}\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
+  try {
+    await sendEmail(env.RESEND_API_KEY, { from, to: [order.email], reply_to: inbox(env), subject, html, text });
+    return true;
+  } catch (err) {
+    console.error("Tracking email failed:", err.message);
+    return false;
+  }
+}
+
 const inbox = (env) => String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "").split(",").map((s) => s.trim()).filter(Boolean);
 
 /** How long a food allergy can be (it prints at the top of the ticket, and on the dishes in Clover) */
@@ -238,7 +267,7 @@ async function afterOrder(env, ctx, order, specials, now) {
   }
   const pushed = notify(env, {
     title: `New ${order.delivery ? "delivery" : "pickup"} order ${order.number}${order.test ? " (test)" : ""}${order.allergy ? " · FOOD ALLERGY" : ""}`,
-    body: `${whenText(order)} · ${order.name} · ${itemCount(order)}${order.allergy ? ` · Allergy: ${order.allergy}` : ""}`,
+    body: `${whenText(order)} · ${order.name} · ${itemCount(order)}${order.allergy ? ` · Allergy: ${order.allergy}` : ""}${order.delivery?.status === "to_book" ? ` · Book it on DoorDash by ${clockText(order.delivery.bookBy)}` : ""}`,
     tag: order.number,
   });
   // Emails: the order is already saved (and in the kitchen app) if these fail

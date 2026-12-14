@@ -43,7 +43,7 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, hoursOn, pickupTotals, promoLabel, promoText, tehachapiNow, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, THANKS_DEFAULT, thanksOffer, welcomeFor, welcomeOffer } from "./live.js";
-import { doordashReady } from "./doordash.js";
+import { deliveryOn } from "./delivery-settings.js";
 import { database, getSettings, hasDatabase, phoneKey, recentSends, recordSend, setSetting, vaultPutOnce } from "./store.js";
 import { clean, clientKey, escapeHtml, isDate, isEmail, money, nowFor, oneLine, readJson, respond, sendEmail, senderFor } from "./shared.js";
 
@@ -945,8 +945,8 @@ export function readOffer(o, today, refuse, deliveryOk = false) {
   return { type, value, min, max, validDays, until, days: days.length === open.length ? [] : days };
 }
 
-/** Delivery by DoorDash is on (deliveries.js deliveryOn), so a free-delivery code can be used */
-const deliveryOk = async (env) => doordashReady(env) && (await getSettings(env)).delivery?.on === true;
+/** Delivery by DoorDash is on (delivery-settings.js), so a free-delivery code can be used */
+const deliveryOk = async (env) => deliveryOn(env, await getSettings(env));
 
 function readEmailText(a, refuse) {
   const subject = oneLine(clean(a.subject, 120));

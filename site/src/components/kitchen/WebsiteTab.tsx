@@ -1,13 +1,14 @@
 /*
  * Settings (owners only): the notice above the home page headline, the staff
  * PIN, card payments (Clover), the nightly sales email, who changed what
- * (activity log), and this phone's sign-in. Where DoorDash keys are saved (only the
- * sandbox), a test DoorDash delivery quote.
+ * (activity log), and this phone's sign-in. Delivery by DoorDash: on or off, the fees by
+ * distance (booked by hand on DoorDash's website), and where DoorDash keys are saved (only the
+ * sandbox) the choice to book automatically and a test DoorDash delivery quote.
  */
 import { useEffect, useState, type FormEvent } from "react";
-import { IconAlertTriangle, IconArrowRight, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconLock, IconLogout } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowRight, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconLock, IconLogout, IconPlus, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import { addressSuggestions, checkClover, doordashQuote, SignedOut, type CloverCheck, type DeliveryQuote, type State } from "./api";
+import { addressSuggestions, checkClover, doordashQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type DeliveryWish, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, fieldClass, Label, shortDate, Toggle } from "./ui";
 
@@ -34,7 +35,7 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
       <StaffAccess state={state} run={run} busy={busy} />
       <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
       {state.nightly && <Nightly n={state.nightly} run={run} busy={busy} />}
-      {state.doordash && <DeliverySwitch on={!!state.deliveryOn} hook={state.doordashWebhook || null} run={run} busy={busy} />}
+      <DeliverySettings state={state} run={run} busy={busy} />
       {state.doordash && <DoorDashQuote token={token} onSignedOut={onSignedOut} />}
 
       <Card title="Recent changes" hint="Every change made in this app, newest first.">
@@ -147,12 +148,38 @@ function Payments({ token, live, onSignedOut }: { token: string; live: boolean; 
   );
 }
 
-/** Delivery by DoorDash on the pickup page: on or off */
-function DeliverySwitch({ on, hook, run, busy }: { on: boolean; hook: { url: string; key: string } | null; run: Run; busy: boolean }) {
+/**
+ * Delivery by DoorDash on the pickup page: on or off, and how it's booked. By hand (DoorDash
+ * Drive On-Demand): the customer's fee by distance, DoorDash's booking page, and who asked for
+ * delivery farther out. Automatically (only with the DoorDash keys): where DoorDash sends updates.
+ */
+function DeliverySettings({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
+  const on = !!state.deliveryOn;
+  const manual = (state.deliveryMode || "manual") === "manual";
+  const hook = state.doordashWebhook || null;
   return (
-    <Card title="Delivery by DoorDash" hint="Customers can choose delivery on the pickup page. They pay DoorDash's price rounded up to the next dollar, and their tip goes to the driver. If DoorDash's price goes up before it's booked, the restaurant covers up to $2; more than that waits here for you.">
+    <Card
+      title="Delivery by DoorDash"
+      hint={manual
+        ? "Customers can choose delivery on the pickup page and pay your delivery fee for how far away they are. Staff book each delivery on DoorDash's website: the order shows everything to copy, and when to book it by. Their tip goes to the driver."
+        : "Customers can choose delivery on the pickup page. They pay DoorDash's price rounded up to the next dollar, and their tip goes to the driver. If DoorDash's price goes up before it's booked, the restaurant covers up to $2; more than that waits here for you."}
+    >
       <Toggle on={on} disabled={busy} onChange={(v) => run({ action: "delivery", on: v })} label="Offer delivery on the pickup page" detail={on ? "On: customers can choose delivery." : "Off: pickup only."} />
-      {hook && (
+      {state.doordash && (
+        <fieldset className="mt-4 border-t border-ink/10 pt-3">
+          <legend className="sr-only">How deliveries are booked</legend>
+          <p className="m-0 mb-2 font-semibold text-ink">How deliveries are booked</p>
+          {([["manual", "By hand on DoorDash's website", "Works now. Your fees by distance."], ["api", "Automatically (DoorDash's API)", "Needs DoorDash's approval. DoorDash's price, live tracking."]] as const).map(([v, label, note]) => (
+            <label key={v} className="flex cursor-pointer items-start gap-2.5 py-1.5 text-[0.95rem] text-ink">
+              <input type="radio" name="delivery-mode" className="mt-1 size-4 accent-ink" checked={(state.deliveryMode || "manual") === v} disabled={busy} onChange={() => run({ action: "delivery.mode", mode: v })} />
+              <span><span className="font-medium">{label}</span><span className="block text-[0.85rem] text-ink-soft">{note}</span></span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {manual && <DeliveryFees fees={state.deliveryFees || []} link={state.deliveryOwnLink || ""} run={run} busy={busy} />}
+      {manual && <DeliveryWishes list={state.deliveryWishes || []} run={run} busy={busy} />}
+      {!manual && hook && (
         <div className="mt-4 border-t border-ink/10 pt-3 text-[0.92rem]">
           <p className="m-0 font-semibold text-ink">Live delivery updates</p>
           <p className="mt-1 mb-2 text-ink-soft">
@@ -163,6 +190,82 @@ function DeliverySwitch({ on, hook, run, busy }: { on: boolean; hook: { url: str
         </div>
       )}
     </Card>
+  );
+}
+
+/** "7.5" for a distance, "7.99" or "8" for dollars */
+const num = (n: number) => String(Math.round(n * 100) / 100);
+
+/**
+ * The customer's delivery fee by distance (straight-line miles from the restaurant, as
+ * DoorDash's booking page shows them): up to 5 rows, each farther than the last. Past the last
+ * one the pickup page says it's too far. And DoorDash's booking page, if the store has its own link.
+ */
+function DeliveryFees({ fees, link, run, busy }: { fees: DeliveryFee[]; link: string; run: Run; busy: boolean }) {
+  const saved = JSON.stringify({ fees, link });
+  const [rows, setRows] = useState(() => fees.map((f) => ({ upTo: num(f.upTo), fee: num(f.fee) })));
+  const [ownLink, setOwnLink] = useState(link);
+  // The saved fees changed (another phone, or this one saved): start from them again
+  useEffect(() => { setRows(fees.map((f) => ({ upTo: num(f.upTo), fee: num(f.fee) }))); setOwnLink(link); }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (i: number, k: "upTo" | "fee", v: string) => setRows((r) => r.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  const changed = JSON.stringify({ fees: rows.map((r) => ({ upTo: Number(r.upTo), fee: Number(r.fee) })), link: ownLink.trim() }) !== saved;
+  const last = rows.length ? rows[rows.length - 1].upTo : "";
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    run({ action: "delivery.fees", fees: rows.map((r) => ({ upTo: Number(r.upTo), fee: Number(r.fee) })), link: ownLink.trim() });
+  };
+  return (
+    <form onSubmit={save} className="mt-4 border-t border-ink/10 pt-3" aria-label="Delivery fees">
+      <p className="m-0 font-semibold text-ink">Delivery fee by distance</p>
+      <p className="mt-1 mb-2 text-[0.9rem] text-ink-soft">Miles from the restaurant in a straight line, the way DoorDash's booking page shows them. Set each fee a little above what DoorDash charges you for that distance.</p>
+      <ul className="m-0 grid list-none gap-2 p-0">
+        {rows.map((r, i) => (
+          <li key={i} className="flex flex-wrap items-center gap-2 text-[0.95rem] text-ink">
+            <label htmlFor={`dfee-mi-${i}`}>Up to</label>
+            <input id={`dfee-mi-${i}`} inputMode="decimal" className={cn(fieldClass, "w-20")} value={r.upTo} onChange={(e) => set(i, "upTo", e.target.value)} aria-label={`Distance ${i + 1}, miles`} />
+            <span>miles:</span>
+            <span aria-hidden="true">$</span>
+            <input id={`dfee-fee-${i}`} inputMode="decimal" className={cn(fieldClass, "w-20")} value={r.fee} onChange={(e) => set(i, "fee", e.target.value)} aria-label={`Fee up to ${r.upTo || "?"} miles, dollars`} />
+            {rows.length > 1 && (
+              <button type="button" className="inline-flex size-10 items-center justify-center rounded-full text-ink-soft hover:bg-ink/8 hover:text-ink" onClick={() => setRows((x) => x.filter((_, j) => j !== i))} aria-label={`Remove up to ${r.upTo} miles`}>
+                <IconX size={18} />
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 mb-0 text-[0.9rem] text-ink-soft">Farther than {last || "that"} miles: no delivery (the pickup page says it's too far, and they can ask to be told when you deliver there).</p>
+      {rows.length < 5 && (
+        <Btn kind="light" className="mt-2" onClick={() => setRows((x) => [...x, { upTo: String((Number(x.at(-1)?.upTo) || 0) + 2), fee: x.at(-1)?.fee || "10" }])}>
+          <IconPlus size={18} /> Add a distance
+        </Btn>
+      )}
+      <div className="mt-3">
+        <Label htmlFor="dfee-link">DoorDash's booking page (optional)</Label>
+        <input id="dfee-link" type="url" className={cn(fieldClass, "w-full")} placeholder="https://www.doordash.com/merchant/orders#request-delivery" value={ownLink} onChange={(e) => setOwnLink(e.target.value)} />
+        <p className="mt-1 mb-0 text-[0.85rem] text-ink-soft">The Open DoorDash button goes here. Paste the address from DoorDash's Request a delivery page if your store has its own.</p>
+      </div>
+      <Btn kind="dark" type="submit" className="mt-3" disabled={busy || !changed}>Save delivery fees</Btn>
+    </form>
+  );
+}
+
+/** People too far for delivery who asked to be told when you deliver there */
+function DeliveryWishes({ list, run, busy }: { list: DeliveryWish[]; run: Run; busy: boolean }) {
+  if (!list.length) return null;
+  return (
+    <details className="mt-4 rounded-lg bg-paper px-4 py-3 text-[0.92rem] text-ink">
+      <summary className="cursor-pointer font-semibold">{list.length} {list.length === 1 ? "person" : "people"} too far away asked for delivery</summary>
+      <ul className="mt-2 mb-3 list-none divide-y divide-ink/10 p-0">
+        {list.map((w) => (
+          <li key={w.email} className="py-2">
+            <p className="m-0">{w.address}{w.miles != null ? <span className="text-ink-soft"> · {w.miles} mi</span> : null}</p>
+            <p className="m-0 text-[0.82rem] text-ink-soft">{w.email} · {shortDate(w.at.slice(0, 10))}</p>
+          </li>
+        ))}
+      </ul>
+      <Btn kind="light" disabled={busy} onClick={() => { if (confirm("Clear this list?")) run({ action: "delivery.wishes.clear" }); }}>Clear the list</Btn>
+    </details>
   );
 }
 
