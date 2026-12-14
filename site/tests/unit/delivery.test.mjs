@@ -169,7 +169,7 @@ test("a delivery price: DoorDash is asked from the restaurant to the address, an
   assert.equal(st, 200);
   assert.equal(q.fee, 10);
   assert.match(q.quote, /^PF-Q-/);
-  assert.equal(q.dropoffLabel, "5:45 PM");
+  assert.equal(q.dropoffLabel, "5:45–6:00 PM", "DoorDash's, where the address can't be placed");
   const c = dd.calls.at(-1);
   assert.equal(c.body.pickup_address, "209 S Green St, Tehachapi, CA 93561");
   assert.equal(c.body.dropoff_address, ADDRESS);
@@ -214,7 +214,7 @@ test("a delivery order: the quote's price, booked with DoorDash right away in te
   const toKitchen = sent.find((m) => m.subject.includes("Delivery order"));
   assert.ok(toKitchen, "the restaurant's email says delivery");
   const toCustomer = sent.find((m) => m.to[0] === "maria@example.com");
-  assert.match(toCustomer.subject, /delivery order .*arriving about 5:45 PM/);
+  assert.match(toCustomer.subject, /delivery order .*arriving 5:45–6:00 PM/);
   assert.ok(toCustomer.html.includes("Track your delivery"));
 
   // The kitchen app: the owners see the money, kitchen staff only where it goes and how it's doing

@@ -44,8 +44,12 @@ test("Uber Direct: the owners choose it, the customer sees Uber's price, the ord
   await page.getByRole("button", { name: "18%", exact: true }).click();
   await expect(page.getByRole("radio", { name: /Delivery/ })).toContainText("By Uber");
   await page.getByRole("radio", { name: /Delivery/ }).click();
-  await page.locator("#p-address").fill(ADDRESS);
-  await expect(page.locator("#p-address-price")).toContainText("Delivery $12.00");
+  // Addresses are suggested while typing; tapping one fills the field
+  await page.locator("#p-address").fill("100 W Teh");
+  await page.getByRole("option", { name: ADDRESS }).click();
+  await expect(page.locator("#p-address")).toHaveValue(ADDRESS);
+  await expect(page.getByRole("listbox", { name: "Suggested addresses" })).toHaveCount(0);
+  await expect(page.locator("#p-address-price")).toContainText("Delivery $12.00, arriving 4:40–4:55 PM"); // as soon as possible: ready at 4:30
   const summary = page.locator("aside").filter({ hasText: "Your order" });
   await expect(summary).toContainText("Delivery (Uber)");
   await expect(summary).toContainText("Driver tip (18%)");
@@ -56,7 +60,7 @@ test("Uber Direct: the owners choose it, the customer sees Uber's price, the ord
   await page.locator("#p-email").fill("maria@example.com");
   await page.getByRole("button", { name: /Place test order/ }).click();
   await expect(page.getByRole("heading", { name: "Order P-1001 is in." })).toBeVisible();
-  await expect(page.getByRole("status").first()).toContainText(`An Uber driver brings it to ${ADDRESS}`);
+  await expect(page.getByRole("status").first()).toContainText(`An Uber driver brings it to ${ADDRESS}, arriving 5:25–5:40 PM`);
   await expect(page.getByRole("link", { name: /Track your delivery/ })).toHaveAttribute("href", /__uber\/track\/del_test1/);
   await expect(page.getByLabel("Kitchen ticket")).toContainText("UBER DELIVERY");
   const booked = await (await fetch(WORKER + "/__uber")).json();

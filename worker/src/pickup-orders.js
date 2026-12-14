@@ -30,7 +30,7 @@ import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyC
 import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder, ordersBetween, findCheckoutPayment } from "./clover.js";
 import { notify, inBackground } from "./push.js";
 import { linkPaymentNotice } from "./paylinks.js";
-import { deliveryForOrder, bookDelivery, clockText, courierName } from "./deliveries.js";
+import { deliveryForOrder, bookDelivery, clockText, courierName, windowText } from "./deliveries.js";
 import { clean, oneLine, escapeHtml, money, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, readJson, clientKey } from "./shared.js";
 
 const WIDTH = 32; // characters across a receipt printer
@@ -116,8 +116,8 @@ const whenText = (order) => (order.asap ? "ASAP, about " : "") + timeLabel(toMin
 /** A delivery order, for the emails: where it goes, when it should arrive, the DoorDash or Uber tracking link */
 function deliveryHtml(order, { forCustomer }) {
   const d = order.delivery;
-  const arrive = d.dropoffAt ? clockText(d.dropoffAt) : "";
-  const parts = [`<p style="margin:0 0 16px;font-size:18px;"><strong>${forCustomer ? (arrive ? `Arriving about ${arrive}` : "On its way soon") : `${courierName(d)} delivery: ready ${order.asap ? "by about " : "at "}${timeLabel(toMinutes(order.pickup_time))}`}</strong><br><span style="font-size:15px;">To ${escapeHtml(d.address)}${d.instructions ? ` (${escapeHtml(d.instructions)})` : ""}</span></p>`];
+  const arrive = d.dropoffAt ? windowText(d.dropoffAt) : "";
+  const parts = [`<p style="margin:0 0 16px;font-size:18px;"><strong>${forCustomer ? (arrive ? `Arriving ${arrive}` : "On its way soon") : `${courierName(d)} delivery: ready ${order.asap ? "by about " : "at "}${timeLabel(toMinutes(order.pickup_time))}`}</strong><br><span style="font-size:15px;">To ${escapeHtml(d.address)}${d.instructions ? ` (${escapeHtml(d.instructions)})` : ""}</span></p>`];
   if (d.trackingUrl) parts.push(`<p style="margin:0 0 16px;"><a href="${escapeHtml(d.trackingUrl)}" style="display:inline-block;background:#2b211c;color:#fff;text-decoration:none;border-radius:999px;padding:10px 18px;">${forCustomer ? "Track your delivery" : "Track the Dasher"}</a></p>`);
   else if (!forCustomer && d.status === "to_book") parts.push(`<p style="margin:0 0 16px;background:#fde8e3;border-radius:8px;padding:10px 14px;"><strong>Book the DoorDash delivery by ${clockText(d.bookBy)}.</strong> The order in the kitchen app has everything to copy into DoorDash's page.</p>`);
   else if (!forCustomer && d.status !== "booked") parts.push(`<p style="margin:0 0 16px;background:#fde8e3;border-radius:8px;padding:10px 14px;"><strong>${courierName(d)} isn't booked yet.</strong> Open the kitchen app to book it.</p>`);
@@ -169,9 +169,9 @@ function customerPickupEmail(order) {
 
 function customerDeliveryEmail(order) {
   const d = order.delivery;
-  const arrive = d.dropoffAt ? clockText(d.dropoffAt) : "";
+  const arrive = d.dropoffAt ? windowText(d.dropoffAt) : "";
   const first = order.name.split(" ")[0];
-  const subject = `${order.test ? "TEST: " : ""}Your Perfetto delivery order ${order.number}${arrive ? `: arriving about ${arrive}` : ""}`;
+  const subject = `${order.test ? "TEST: " : ""}Your Perfetto delivery order ${order.number}${arrive ? `: arriving ${arrive}` : ""}`;
   const html = layout(`Thanks, ${first}! Your delivery order is in.`, `
     ${order.test ? testBanner("This was a test of our online ordering.") : ""}
     ${deliveryHtml(order, { forCustomer: true })}
@@ -203,16 +203,16 @@ export async function sendTrackingEmail(env, order) {
   const from = fromFor(env);
   if (!d?.trackingUrl || !env.RESEND_API_KEY || !from || !isEmail(order.email)) return false;
   const first = order.name.split(" ")[0];
-  const arrive = d.dropoffAt ? clockText(d.dropoffAt) : "";
+  const arrive = d.dropoffAt ? windowText(d.dropoffAt) : "";
   const subject = `${order.test ? "TEST: " : ""}Track your Perfetto delivery ${order.number}`;
   const html = layout(`Your order ${order.number} has a DoorDash driver`, `
-    <p style="margin:0 0 16px;">Hi ${escapeHtml(first)}, your delivery is booked with DoorDash${arrive ? ` and should arrive about ${escapeHtml(arrive)}` : ""}.</p>
+    <p style="margin:0 0 16px;">Hi ${escapeHtml(first)}, your delivery is booked with DoorDash${arrive ? ` and should arrive ${escapeHtml(arrive)}` : ""}.</p>
     <p style="margin:0 0 16px;"><a href="${escapeHtml(d.trackingUrl)}" style="display:inline-block;background:#2b211c;color:#fff;text-decoration:none;border-radius:999px;padding:10px 18px;">Track your delivery</a></p>
     <p style="margin:0 0 16px;">To ${escapeHtml(d.address)}${d.instructions ? ` (${escapeHtml(d.instructions)})` : ""}.</p>
     <p style="margin:24px 0 0;">Questions? Call us at <a href="${DATA.info.phoneHref}" style="color:#b8402f;">${escapeHtml(DATA.info.phone)}</a>.</p>
     <p style="margin:16px 0 0;">Thank you,<br>The Perfetto family</p>
   `);
-  const text = `Hi ${first}, your Perfetto delivery ${order.number} is booked with DoorDash${arrive ? ` and should arrive about ${arrive}` : ""}.\nTrack it: ${d.trackingUrl}\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
+  const text = `Hi ${first}, your Perfetto delivery ${order.number} is booked with DoorDash${arrive ? ` and should arrive ${arrive}` : ""}.\nTrack it: ${d.trackingUrl}\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
   try {
     await sendEmail(env.RESEND_API_KEY, { from, to: [order.email], reply_to: inbox(env), subject, html, text });
     return true;
@@ -247,7 +247,7 @@ function doneBody(order) {
     allergy: order.allergy || "",
     delivery: order.delivery ? {
       address: order.delivery.address, charge: order.delivery.charge, free: !!order.delivery.free, booked: order.delivery.status === "booked",
-      dropoffLabel: order.delivery.dropoffAt ? clockText(order.delivery.dropoffAt) : "", trackingUrl: order.delivery.trackingUrl || null,
+      dropoffLabel: order.delivery.dropoffAt ? windowText(order.delivery.dropoffAt) : "", trackingUrl: order.delivery.trackingUrl || null,
     } : null,
   };
 }

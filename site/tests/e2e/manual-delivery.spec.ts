@@ -138,7 +138,7 @@ test("booking by hand: the order card has everything to copy into DoorDash, then
   await page.locator("#p-email").fill("maria@example.com");
   await page.getByRole("button", { name: /Place test order/ }).click();
   await expect(page.getByRole("heading", { name: "Order P-1001 is in." })).toBeVisible();
-  await expect(page.getByRole("status").first()).toContainText(`A DoorDash driver brings it to ${ADDRESS}, arriving about 5:40 PM`);
+  await expect(page.getByRole("status").first()).toContainText(`A DoorDash driver brings it to ${ADDRESS}, arriving 5:25–5:40 PM`);
   await expect(page.getByRole("link", { name: /Track your delivery/ })).toHaveCount(0);
   const owners = (await sentEmails()).find((m) => m.to.includes("owners@example.com"))!;
   expect(owners.html).toContain("Book the DoorDash delivery by 4:50 PM");
@@ -174,14 +174,14 @@ test("booking by hand: the order card has everything to copy into DoorDash, then
   await form.getByLabel("DoorDash tracking link (optional)").fill(TRACK);
   await form.getByRole("button", { name: "Booked", exact: true }).click();
   await saved(page, "Booked P-1001's delivery on DoorDash ($7.99), and emailed the customer the tracking link");
-  await expect(card).toContainText("Booked on DoorDash · $7.99 · drop-off about 5:40 PM");
+  await expect(card).toContainText("Booked on DoorDash · $7.99 · drop-off about 5:27 PM");
   await expect(card.getByRole("link", { name: "Track" })).toHaveAttribute("href", TRACK);
   await expect(card).not.toContainText("Book it on DoorDash by");
   await expect(card.getByRole("button", { name: "Copy the phone" })).toHaveCount(0);
   const tracking = (await sentEmails()).find((m) => m.to.includes("maria@example.com") && /Track your Perfetto delivery/.test(m.subject))!;
   expect(tracking.subject).toBe("TEST: Track your Perfetto delivery P-1001");
   expect(tracking.text).toContain(TRACK);
-  expect(tracking.text).toContain("should arrive about 5:40 PM");
+  expect(tracking.text).toContain("should arrive 5:25–5:40 PM");
 
   // DoorDash cancelled it (no driver, say): back to book again, now
   page.once("dialog", (d) => d.accept());

@@ -7,6 +7,7 @@ import { loadLive, type Live } from "@/lib/live";
 import { backendUrl } from "@/lib/endpoint";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
 import { Input } from "@/components/ui/input";
+import { AddressInput } from "@/components/ui/address-input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -122,7 +123,6 @@ export default function PickupOrder() {
   const [quoteMsg, setQuoteMsg] = useState("");
   // Too far for delivery: they can choose pickup, or ask to be told when we deliver there
   const [tooFar, setTooFar] = useState(false);
-  const [addrIdeas, setAddrIdeas] = useState<string[]>([]);
   const promoFromLink = useRef(false);
   const draftReady = useRef(false);
   const summaryRef = useRef<HTMLElement>(null);
@@ -272,7 +272,7 @@ export default function PickupOrder() {
   const chosen = time === ASAP ? slots.asap : slots.slots.find((s) => s.time === time);
   // Only once tonight's times have loaded, so the page built ahead of time matches
   const whenText = !loaded || !slots.open || !chosen ? ""
-    : delivering ? (quote?.dropoffLabel ? `Arriving about ${quote.dropoffLabel}` : time === ASAP ? "As soon as possible" : `Ready at ${chosen.label}`)
+    : delivering ? (quote?.dropoffLabel ? `Arriving ${quote.dropoffLabel}` : time === ASAP ? "As soon as possible" : `Ready at ${chosen.label}`)
     : time === ASAP ? `As soon as possible, about ${chosen.label}` : `Today at ${chosen.label}`;
 
   /** A delivery price from DoorDash for the address and time (the server keeps it; the order names it) */
@@ -316,21 +316,13 @@ export default function PickupOrder() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [delivering, f.address, f.instructions, time, slots.open]);
 
-  // Addresses while typing (not for one just picked from the list)
-  useEffect(() => {
-    const q = f.address.trim();
-    if (!delivering || !hasBackend || q.length < 4 || addrIdeas.includes(f.address)) return;
-    let gone = false;
-    const id = window.setTimeout(async () => {
-      try {
-        const res = await fetch(backendUrl("pickup/address?q=" + encodeURIComponent(q)), { headers: { Accept: "application/json" } });
-        const body = await res.json().catch(() => ({}));
-        if (!gone && Array.isArray(body.suggestions)) setAddrIdeas(body.suggestions);
-      } catch { /* no suggestions: typing still works */ }
-    }, 300);
-    return () => { gone = true; window.clearTimeout(id); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [delivering, f.address]);
+  // Addresses while typing (AddressInput shows them under the field)
+  async function findAddresses(q: string): Promise<string[]> {
+    if (!hasBackend) return [];
+    const res = await fetch(backendUrl("pickup/address?q=" + encodeURIComponent(q)), { headers: { Accept: "application/json" } });
+    const body = await res.json().catch(() => ({}));
+    return Array.isArray(body.suggestions) ? body.suggestions : [];
+  }
 
   // A dish the kitchen just marked sold out comes out of the cart, with a note
   useEffect(() => {
@@ -597,8 +589,7 @@ export default function PickupOrder() {
                 {delivering && (
                   <div className="mb-4 grid gap-3">
                     <Field id="p-address" label="Delivery address" invalid={invalid.has("address")}>
-                      <Input id="p-address" type="text" list="p-address-ideas" autoComplete="street-address" value={f.address} onChange={(e) => set("address")(e.target.value)} placeholder="Street, city and ZIP" aria-invalid={invalid.has("address") || undefined} aria-describedby="p-address-price" className={inputClass} />
-                      <datalist id="p-address-ideas">{addrIdeas.map((a) => <option key={a} value={a} />)}</datalist>
+                      <AddressInput as={Input} id="p-address" type="text" autoComplete="street-address" value={f.address} onValueChange={set("address")} find={findAddresses} placeholder="Start typing: street, city" aria-invalid={invalid.has("address") || undefined} aria-describedby="p-address-price" className={inputClass} />
                     </Field>
                     <Field id="p-instructions" label="Apartment, gate code or a note for the driver" optional>
                       <Input id="p-instructions" type="text" maxLength={250} value={f.instructions} onChange={(e) => set("instructions")(e.target.value)} placeholder="e.g. Apt 4, leave at the door" className={inputClass} />
@@ -607,7 +598,7 @@ export default function PickupOrder() {
                       {quoteMsg
                         ? quoteMsg
                         : quoting ? <><IconLoader2 className="mr-1.5 inline animate-spin align-[-3px]" size={16} />Getting the delivery price…</>
-                        : quote ? <>Delivery <strong className="font-semibold text-ink">{cash(quote.fee)}</strong>{quote.dropoffLabel && <>, arriving about <strong className="font-semibold text-ink">{quote.dropoffLabel}</strong></>}.</>
+                        : quote ? <>Delivery <strong className="font-semibold text-ink">{cash(quote.fee)}</strong>{quote.dropoffLabel && <>, arriving <strong className="font-semibold text-ink">{quote.dropoffLabel}</strong></>}.</>
                         : addressReady(f.address) ? "Getting the delivery price…" : "Enter your address to see the delivery price."}
                     </p>
                     {tooFar && quoteMsg && <TooFar address={f.address.trim()} email={f.email.trim()} name={f.name.trim()} onPickup={() => setDelivery(false)} />}
@@ -1421,7 +1412,7 @@ function Confirmation({ done, by, onAgain }: { done: Done; by: string; onAgain: 
         <h2 ref={heading} tabIndex={-1} className="mb-3 text-[clamp(2.2rem,4vw,3rem)] outline-none">Order {done.number} is in.</h2>
         <p className="mt-0 mb-6 text-[1.1rem] text-ink-soft">
           {done.delivery
-            ? <>{by === "Uber" ? "An Uber" : "A DoorDash"} driver brings it to <strong className="font-semibold text-ink">{done.delivery.address}</strong>{done.delivery.dropoffLabel ? <>, arriving about <strong className="font-semibold text-ink">{done.delivery.dropoffLabel}</strong></> : null}.</>
+            ? <>{by === "Uber" ? "An Uber" : "A DoorDash"} driver brings it to <strong className="font-semibold text-ink">{done.delivery.address}</strong>{done.delivery.dropoffLabel ? <>, arriving <strong className="font-semibold text-ink">{done.delivery.dropoffLabel}</strong></> : null}.</>
             : done.asap
             ? <>It'll be ready around <strong className="font-semibold text-ink">{done.pickupLabel}</strong> today at {D.info.address}.</>
             : <>It'll be ready for pickup at <strong className="font-semibold text-ink">{done.pickupLabel}</strong> today at {D.info.address}.</>}

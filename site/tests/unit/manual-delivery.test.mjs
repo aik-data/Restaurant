@@ -188,7 +188,7 @@ test("the price is the owners' fee for how far the address is; too far, or not f
   const fee = async (address) => (await getQuote(address))[1];
   let q = await fee(NEAR);
   assert.equal(q.fee, 8);
-  assert.equal(q.dropoffLabel, "5:40 PM", "ready at 5:15, about 25 minutes' drive");
+  assert.equal(q.dropoffLabel, "5:25–5:40 PM", "ready at 5:15, then the handoff and a few minutes' drive: a 15-minute window");
   assert.equal((await fee("20020 Sears Dr, Tehachapi, CA 93561")).fee, 8);
   assert.equal((await fee("900 Oak St, Tehachapi, CA 93561")).fee, 10);
   assert.equal((await fee("Highline Rd, Tehachapi, CA 93561")).fee, 12, "a street Photon knows without the house still works");
@@ -248,7 +248,7 @@ test("a delivery order waits in the kitchen app to be booked, with when to book 
   const toRestaurant = sent.find((m) => /^TEST Delivery order/.test(m.subject));
   assert.ok(toRestaurant.html.includes("Book the DoorDash delivery by 4:50 PM"), toRestaurant.html);
   const toCustomer = sent.find((m) => m.to[0] === "maria@example.com");
-  assert.match(toCustomer.subject, /arriving about 5:40 PM/);
+  assert.match(toCustomer.subject, /arriving 5:25–5:40 PM/);
 
   // Kitchen staff see everything to copy into DoorDash's page, money only where DoorDash asks for it
   const [, staff] = await call("GET", "/kitchen/state", null, await login("246810"));
@@ -293,7 +293,7 @@ test("staff mark it booked with what DoorDash charged; the tracking link is emai
   const mail = sent.find((m) => m.to[0] === "maria@example.com");
   assert.equal(mail.subject, `TEST: Track your Perfetto delivery ${o.number}`);
   assert.ok(mail.html.includes("https://www.doordash.com/drive/track/abc123"));
-  assert.match(mail.text, /should arrive about 5:40 PM/);
+  assert.match(mail.text, /should arrive 5:25–5:40 PM/);
 
   // Correcting the price: no second email
   sent = [];

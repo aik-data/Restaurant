@@ -24,8 +24,28 @@ export const DEFAULT_FEES = [{ upTo: 3, fee: 8 }, { upTo: 5, fee: 10 }, { upTo: 
 export const DOORDASH_BOOKING = "https://www.doordash.com/merchant/orders#request-delivery";
 /** A Dasher gets to the restaurant about this long after it's booked, so staff book this far ahead */
 export const BOOK_AHEAD_MIN = 25;
-/** Delivered about this long after the food's ready (the page's "arriving about") */
-export const DRIVE_MIN = 25;
+/** Delivered about this long after the food's ready, when how far isn't known */
+export const DRIVE_MIN = 20;
+/** The driver parks, takes the bag, and walks it to the door: about this many minutes in all */
+export const HANDOFF_MIN = 7;
+/** Minutes of driving per mile in a straight line: the roads wind (about 1.35 miles of road), at about 35 mph */
+export const MIN_PER_MILE = 2.3;
+/** The customer is told a window this long, from the estimate rounded down to 5 minutes */
+export const WINDOW_MIN = 15;
+
+/**
+ * When a delivery should get there (ISO): the food's ready (readyAt, a Date), then the handoff and
+ * the drive for the distance in a straight line (miles; unknown: DRIVE_MIN in all). The couriers'
+ * own guesses before a driver takes it run long (Uber said 11:52 for one its tracking page put
+ * at 11:27), so this is ours; once a driver has it, theirs replaces it (deliveries.js).
+ */
+export function dropoffEstimate(readyAt, miles) {
+  const m = Number(miles);
+  const minutes = miles != null && Number.isFinite(m) && m >= 0 ? HANDOFF_MIN + Math.max(5, Math.round(m * MIN_PER_MILE)) : DRIVE_MIN;
+  const at = new Date(readyAt.getTime() + minutes * 60e3);
+  at.setUTCSeconds(0, 0);
+  return at.toISOString();
+}
 
 /** The ways deliveries can be booked */
 export const MODES = ["manual", "api", "uber"];

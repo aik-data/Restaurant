@@ -12,7 +12,8 @@ import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import worker from "../../../worker/src/index.js";
-import { refreshDeliveries } from "../../../worker/src/deliveries.js";
+import { refreshDeliveries, windowText } from "../../../worker/src/deliveries.js";
+import { dropoffEstimate } from "../../../worker/src/delivery-settings.js";
 import { forgetUberToken, uberAddress, uberStatus } from "../../../worker/src/uber.js";
 import { checkoutLines } from "../../../worker/src/clover.js";
 import { getOrder } from "../../../worker/src/store.js";
@@ -158,6 +159,17 @@ nodeTest("Uber's delivery statuses in DoorDash's words (what the kitchen app fol
   assert.equal(uberStatus({ status: "returned" }), "returned");
 });
 
+nodeTest("when a delivery gets there: ready, the handoff, the drive for the distance; told as a 15-minute window", () => {
+  const ready = new Date("2026-12-02T07:05:00Z"); // 11:05 PM in Tehachapi
+  assert.equal(dropoffEstimate(ready, 4.5), "2026-12-02T07:22:00.000Z", "7 minutes' handoff, 10 minutes' drive");
+  assert.equal(dropoffEstimate(ready, 0.3), "2026-12-02T07:17:00.000Z", "at least 5 minutes' drive");
+  assert.equal(dropoffEstimate(ready, 10.6), "2026-12-02T07:36:00.000Z", "Stallion Springs: about 24 minutes' drive");
+  assert.equal(dropoffEstimate(ready, null), "2026-12-02T07:25:00.000Z", "how far isn't known: 20 minutes");
+  assert.equal(windowText("2026-12-02T07:22:00Z"), "11:20–11:35 PM");
+  assert.equal(windowText("2026-12-01T19:50:00Z"), "11:50 AM–12:05 PM");
+  assert.equal(windowText(""), "");
+});
+
 nodeTest("Clover's payment page names Uber, and the tip is the driver's", () => {
   const tax = { id: "T", name: "Sales tax", rate: 825000 };
   const lines = checkoutLines({ items: [{ name: "Lasagna", qty: 1, amount: 26 }], subtotal: 26, discount: 0, tip: 3.9, delivery: { charge: 12, courier: "uber" } }, tax);
@@ -211,7 +223,7 @@ test("a delivery price: Uber is asked from the restaurant to the address, with o
   assert.equal(st, 200, JSON.stringify(q));
   assert.equal(q.fee, 12); // $11.99, rounded up
   assert.match(q.quote, /^PF-U-dqt_1AbC-x$/);
-  assert.equal(q.dropoffLabel, "5:42 PM");
+  assert.equal(q.dropoffLabel, "5:25–5:40 PM", "ours from the distance, not Uber's guess (5:42)");
   const c = ub.calls.at(-1);
   assert.equal(c.path, `${BASE}/delivery_quotes`);
   assert.deepEqual(JSON.parse(c.body.pickup_address), { street_address: ["209 S Green St"], city: "Tehachapi", state: "CA", zip_code: "93561", country: "US" });
@@ -370,10 +382,18 @@ test("Uber's signed notices move the delivery along; a wrong signature, or no si
   [st] = await call("POST", "/uber/webhook", JSON.stringify(status("pickup")), null, {});
   assert.equal(st, 401);
 
-  // A driver on the way
-  [st] = await notice(status("pickup", { courier: { name: "Sam K.", phone_number: "+15555550100", vehicle_type: "car" }, pickup_eta: "2026-12-02T01:10:00Z" }));
+  // When it gets there is ours (ready at 5:15, the handoff, a short drive), not Uber's 5:42, until a driver has it
+  const ours = (await getOrder(env, o.id)).delivery.dropoffAt;
+  assert.equal(ours, "2026-12-02T01:27:00.000Z");
+  [st] = await notice(status("pending", { dropoff_eta: "2026-12-02T02:30:00Z" }));
+  assert.equal(st, 200);
+  assert.equal((await getOrder(env, o.id)).delivery.dropoffAt, ours);
+
+  // A driver on the way: the driver's estimate from now on
+  [st] = await notice(status("pickup", { courier: { name: "Sam K.", phone_number: "+15555550100", vehicle_type: "car" }, pickup_eta: "2026-12-02T01:10:00Z", dropoff_eta: "2026-12-02T01:31:00Z" }));
   assert.equal(st, 200);
   let d = (await getOrder(env, o.id)).delivery;
+  assert.equal(d.dropoffAt, "2026-12-02T01:31:00Z");
   assert.equal(d.ddStatus, "enroute_to_pickup");
   assert.equal(d.dasher, "Sam K.");
   assert.equal(d.pickupAt, "2026-12-02T01:10:00Z");

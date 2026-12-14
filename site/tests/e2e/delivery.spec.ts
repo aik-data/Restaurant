@@ -104,7 +104,7 @@ test("delivery: the owners turn it on, the customer sees DoorDash's price for th
 
   const mail = await sentEmails();
   expect(mail.find((m) => m.to.includes("owners@example.com"))?.subject).toMatch(/Delivery order P-1001/);
-  expect(mail.find((m) => m.to.includes("maria@example.com"))?.subject).toMatch(/^TEST: Your Perfetto delivery order P-1001: arriving about/);
+  expect(mail.find((m) => m.to.includes("maria@example.com"))?.subject).toMatch(/^TEST: Your Perfetto delivery order P-1001: arriving \d+:\d\d–\d+:\d\d [AP]M$/);
 });
 
 test("delivery with a free-delivery code: it waits for delivery to be chosen, then the delivery is free", async ({ page }) => {

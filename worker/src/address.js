@@ -1,6 +1,6 @@
 /*
- * Address suggestions while typing (the owners' "Test a DoorDash delivery" for now;
- * a customer's delivery address later). From Photon (photon.komoot.io), a free
+ * Address suggestions while typing (a customer's delivery address on the pickup page, and
+ * the owners' "Test a delivery"). From Photon (photon.komoot.io), a free
  * address search built on OpenStreetMap that needs no key and is meant for
  * search-as-you-type. Results lean toward Tehachapi and only US street addresses
  * are kept. Photon is shared and free, so it's for light use: if the restaurant
@@ -49,19 +49,31 @@ export async function geocode(env, text) {
   }
 }
 
-/** Up to 5 addresses matching what's typed so far ([] when there's too little or Photon doesn't answer) */
+// Suggestions come from around Tehachapi only (about 35 miles each way), not every Main St in the country
+const AREA = [NEAR.lon - 0.6, NEAR.lat - 0.5, NEAR.lon + 0.6, NEAR.lat + 0.5].map((n) => n.toFixed(3)).join(",");
+
+/**
+ * Up to 5 addresses matching what's typed so far ([] when there's too little or Photon doesn't
+ * answer). Many houses out here aren't mapped, only their street: then the house number typed
+ * goes in front of the street ("20020 Sears Dr" -> "20020 Sears Drive, Tehachapi, CA 93561"),
+ * and mapped houses whose number doesn't start with the one typed are left out.
+ */
 export async function addressSuggestions(env, text) {
   const q = String(text || "").replace(/\s+/g, " ").trim().slice(0, 120);
   if (q.length < 4) return [];
+  const typed = /^(\d+[a-z]?)\s+\S/i.exec(q)?.[1] || "";
   const url = new URL("/api/", photon(env));
-  url.search = new URLSearchParams({ q, lat: String(NEAR.lat), lon: String(NEAR.lon), limit: "10", lang: "en" }).toString();
+  url.search = new URLSearchParams({ q, lat: String(NEAR.lat), lon: String(NEAR.lon), bbox: AREA, limit: "10", lang: "en" }).toString();
   try {
     const res = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "perfetto-kitchen-app" } });
     if (!res.ok) return [];
     const data = await res.json();
     const out = [];
     for (const f of data?.features || []) {
-      const label = addressLabel(f?.properties);
+      const p = f?.properties || {};
+      if (typed && p.housenumber && !String(p.housenumber).toLowerCase().startsWith(typed.toLowerCase())) continue;
+      const street = !p.housenumber && (p.street || p.type === "street");
+      const label = addressLabel(typed && street ? { ...p, housenumber: typed, street: p.street || p.name } : p);
       if (label && !out.includes(label)) out.push(label);
       if (out.length === 5) break;
     }

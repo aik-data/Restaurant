@@ -50,7 +50,7 @@ import { liveStatus } from "./live.js";
 import { doordashReady, quoteDelivery, acceptQuote, getDelivery, cancelDelivery, usPhone, webhookKey } from "./doordash.js";
 import { uberReady, uberQuote, uberBook, uberGet, uberCancel, uberSigned, readUberNotice, UBER_QUOTE_GOOD_MS } from "./uber.js";
 import { addressSuggestions, geocode } from "./address.js";
-import { BOOK_AHEAD_MIN, DRIVE_MIN, RESTAURANT, deliveryFees, deliveryMode, deliveryOn, deliveryReach, feeFor, milesBetween } from "./delivery-settings.js";
+import { BOOK_AHEAD_MIN, RESTAURANT, WINDOW_MIN, dropoffEstimate, deliveryFees, deliveryMode, deliveryOn, deliveryReach, feeFor, milesBetween } from "./delivery-settings.js";
 import { getSettings, hasDatabase, recentSends, recordSend, saveQuote, getQuote, setOrderFields, setOrderStatus, dropOldQuotes, orderByDelivery, openDeliveries, setSetting } from "./store.js";
 import { notify } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, clientKey, money, isEmail } from "./shared.js";
@@ -96,6 +96,15 @@ const milesWords = (m) => `${Math.round(m * 10) / 10} miles`;
 /** A time from DoorDash as the page shows it: "7:42 PM" */
 export const clockText = (iso) => (iso ? new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }) : "");
 
+/** "5:40–5:55 PM": when a delivery should get there, for the customer, a window from the estimate rounded down to 5 minutes */
+export function windowText(iso) {
+  const t = Date.parse(iso || "");
+  if (!Number.isFinite(t)) return "";
+  const from = clockText(new Date(Math.floor(t / 300e3) * 300e3).toISOString());
+  const to = clockText(new Date(Math.floor(t / 300e3) * 300e3 + WINDOW_MIN * 60e3).toISOString());
+  return from.slice(-2) === to.slice(-2) ? `${from.slice(0, -3)}–${to}` : `${from}–${to}`;
+}
+
 /** What DoorDash said, for a customer */
 function customerWords(error) {
   if (/not serviceable|outside|too far|distance|unsupported|address/i.test(error || "")) {
@@ -105,7 +114,7 @@ function customerWords(error) {
 }
 
 /** The page's quote, as the page shows it */
-const quoteBody = (q) => ({ quote: q.id, fee: q.charge, dropoffAt: q.dropoff_at, dropoffLabel: clockText(q.dropoff_at), at: q.created_at });
+const quoteBody = (q) => ({ quote: q.id, fee: q.charge, dropoffAt: q.dropoff_at, dropoffLabel: windowText(q.dropoff_at), at: q.created_at });
 
 /** A price from the owners' fees, booked by hand later ("PF-M..." quotes) */
 const isManualQuote = (q) => String(q?.id || "").startsWith("PF-M");
@@ -176,7 +185,7 @@ async function feeQuote(env, settings, { address, instructions, slotTime, orderV
   const q = {
     id: newId("PF-M"), created_at: now.toISOString(), address, instructions: instructions || "", pickup_time: slotTime,
     order_value: orderValue, fee: Math.round(fee * 100), charge: fee, miles,
-    dropoff_at: new Date(readyAtFor(now, slotTime).getTime() + DRIVE_MIN * 60e3).toISOString(),
+    dropoff_at: dropoffEstimate(readyAtFor(now, slotTime), miles),
   };
   await saveQuote(env, q);
   return { quote: q };
@@ -187,25 +196,30 @@ async function courierQuote(env, mode, { address, instructions, phone, name, slo
   const uber = mode === "uber";
   const c = courierOf(mode);
   const ours = newId("PF-Q");
-  const r = await c.quote(env, { id: ours, address, instructions, phone: usPhone(phone) || usPhone(DATA.info.phone), name, orderValue: Math.max(1, orderValue), pickupAt: pickupAtFor(now, slotTime), tip }, now);
+  // How far it is (for when it'll get there), asked at the same time as the price
+  const [r, at] = await Promise.all([
+    c.quote(env, { id: ours, address, instructions, phone: usPhone(phone) || usPhone(DATA.info.phone), name, orderValue: Math.max(1, orderValue), pickupAt: pickupAtFor(now, slotTime), tip }, now),
+    geocode(env, address),
+  ]);
   if (!r.ok) {
     console.error(`${c.name} quote failed:`, r.error);
-    return uber ? uberSaidNo(env, r, address) : { error: customerWords(r.error), detail: r.error };
+    return uber ? uberSaidNo(r, at) : { error: customerWords(r.error), detail: r.error };
   }
   if (typeof r.quote.fee !== "number") return { error: customerWords("") };
+  const miles = at.ok ? Math.round(milesBetween(RESTAURANT, at) * 10) / 10 : null;
   const q = {
     id: uber ? "PF-U-" + r.quote.id : ours, created_at: now.toISOString(), address, instructions: instructions || "", pickup_time: slotTime,
-    order_value: orderValue, fee: r.quote.fee, charge: deliveryCharge(r.quote.fee),
-    dropoff_at: r.quote.dropoffAt || new Date(readyAtFor(now, slotTime).getTime() + DRIVE_MIN * 60e3).toISOString(),
+    order_value: orderValue, fee: r.quote.fee, charge: deliveryCharge(r.quote.fee), miles,
+    // Ours from the distance; the courier's only when the address couldn't be placed
+    dropoff_at: miles != null || !r.quote.dropoffAt ? dropoffEstimate(readyAtFor(now, slotTime), miles) : r.quote.dropoffAt,
   };
   await saveQuote(env, q);
   return { quote: q };
 }
 
 /** Uber's no, for a customer: too far (and how far, so they can ask to be told), no drivers free, or no such address */
-async function uberSaidNo(env, r, address) {
+function uberSaidNo(r, at) {
   if (r.code === "address_undeliverable") {
-    const at = await geocode(env, address);
     const miles = at.ok ? Math.round(milesBetween(RESTAURANT, at) * 10) / 10 : null;
     return { tooFar: true, miles, reach: null, detail: r.error, error: `Sorry, Uber can't deliver to that address${miles != null ? ` (it's about ${milesWords(miles)} from the restaurant)` : ""}. Please choose pickup.` };
   }
@@ -321,8 +335,8 @@ export async function deliveryForOrder(env, body, { slot, subtotal, tip, name, p
   return {
     quoteId: q.id,
     delivery: {
-      address, instructions, quoteId: q.id, quotedAt: q.created_at, fee: q.fee, charge: q.charge, dropoffAt: q.dropoff_at, status: "quoted",
-      ...(isManualQuote(q) ? { manual: true, miles: q.miles ?? null } : quoteMode(q) === "uber" ? { courier: "uber" } : {}),
+      address, instructions, quoteId: q.id, quotedAt: q.created_at, fee: q.fee, charge: q.charge, dropoffAt: q.dropoff_at, status: "quoted", miles: q.miles ?? null,
+      ...(isManualQuote(q) ? { manual: true } : quoteMode(q) === "uber" ? { courier: "uber" } : {}),
     },
   };
 }
@@ -360,9 +374,11 @@ export async function bookDelivery(env, order, now = new Date(), { force = false
   let stop = false; // the courier said no in a way asking again won't fix
   const booked = (delivery, fee, extra) => ({
     ...next, status: "booked", id: delivery.id, bookedFee: fee, extra: Math.max(0, extra), bookedAt: now.toISOString(), bookedBy: who || null,
-    trackingUrl: delivery.trackingUrl, ddStatus: delivery.status || "created", dropoffAt: delivery.dropoffAt || d.dropoffAt, pickupAt: delivery.pickupAt || null,
+    trackingUrl: delivery.trackingUrl, ddStatus: delivery.status || "created", dropoffAt: bookedDropoff(d, delivery), pickupAt: delivery.pickupAt || null,
     dasher: null, pending: null, cancelError: null, cancelledAt: null, checkedAt: null,
   });
+  // Ours again, from when the food's ready (later than planned if it's booked late); the courier's if the distance isn't known
+  const bookedDropoff = (d, delivery) => (d.miles != null || !delivery.dropoffAt ? dropoffEstimate(readyAtFor(now, order.pickup_time), d.miles) : delivery.dropoffAt);
   const fresh = (iso) => now.getTime() - Date.parse(iso) < c.goodMs;
 
   // The price the owners said yes to, or the customer's own quote, while DoorDash still holds it
@@ -424,6 +440,8 @@ export function deliveryWords(d) {
 const FORWARD = ["created", "confirmed", "enroute_to_pickup", "arrived_at_pickup", "picked_up", "enroute_to_dropoff", "arrived_at_dropoff", "delivered", "cancelled", "enroute_to_return", "arrived_at_return", "returned"];
 /** Nothing more happens after these */
 const FINISHED = new Set(["delivered", "returned"]);
+/** A driver has the delivery */
+const DRIVER_ON = new Set(["confirmed", "enroute_to_pickup", "arrived_at_pickup", "picked_up", "enroute_to_dropoff", "arrived_at_dropoff"]);
 /** The Dasher has the food */
 const WITH_DASHER = new Set(["picked_up", "enroute_to_dropoff", "arrived_at_dropoff", "delivered"]);
 /** Still on its way (not finished, not cancelled): the website keeps asking DoorDash how it's going */
@@ -482,9 +500,12 @@ export async function deliveryUpdate(env, order, u, now = new Date()) {
   const d = order.delivery;
   if (!d) return d;
   const next = { ...d, checkedAt: now.toISOString() };
-  for (const k of ["dasher", "dasherPhone", "trackingUrl", "pickupAt", "dropoffAt"]) if (u[k]) next[k] = u[k];
+  for (const k of ["dasher", "dasherPhone", "trackingUrl", "pickupAt"]) if (u[k]) next[k] = u[k];
   const was = d.ddStatus || "created";
   const moved = u.status && u.status !== was && !FINISHED.has(was) && FORWARD.indexOf(u.status) > FORWARD.indexOf(was);
+  // When it'll get there: the courier's estimate once a driver has it (it follows the driver), ours until then
+  const status = moved ? u.status : was;
+  if (u.dropoffAt && Number.isFinite(Date.parse(u.dropoffAt)) && (u.dasher || DRIVER_ON.has(status))) next.dropoffAt = u.dropoffAt;
   let tell = null;
   if (moved) {
     next.ddStatus = u.status;
