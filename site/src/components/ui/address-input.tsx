@@ -8,15 +8,18 @@ type Props = Omit<ComponentProps<"input">, "value" | "onChange" | "list" | "role
   find: (typed: string) => Promise<string[]>;
   /** The field itself: a plain <input>, or the site's Input */
   as?: ElementType;
+  /** The address is finished: picked from the list, Enter pressed, or the field left */
+  onDone?: (value: string) => void;
 };
 
 /**
  * An address field that suggests addresses while typing, in a list right under it (a
  * <datalist> hardly shows on iPhones). Tapping one fills the field; arrow keys, Enter and
- * Escape work as in any search box. The suggestions are OpenStreetMap's (worker/src/address.js),
+ * Escape work as in any search box. onDone says when the address is finished (picked, Enter,
+ * or the field left), so a delivery price is asked for then, not halfway through typing. The suggestions are OpenStreetMap's (worker/src/address.js),
  * so the list credits it.
  */
-export function AddressInput({ value, onValueChange, find, as: Field = "input", className, onFocus, onBlur, onKeyDown, ...props }: Props) {
+export function AddressInput({ value, onValueChange, find, onDone, as: Field = "input", className, onFocus, onBlur, onKeyDown, ...props }: Props) {
   const listId = useId();
   const [ideas, setIdeas] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
@@ -25,6 +28,14 @@ export function AddressInput({ value, onValueChange, find, as: Field = "input", 
   const picked = useRef("");
   const findRef = useRef(find);
   findRef.current = find;
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const input = useRef<HTMLInputElement>(null);
+  // Leaving the field closes the list a moment later, so a tap on an address still counts
+  const leaving = useRef(0);
+  useEffect(() => () => window.clearTimeout(leaving.current), []);
 
   useEffect(() => {
     const q = value.trim();
@@ -44,13 +55,17 @@ export function AddressInput({ value, onValueChange, find, as: Field = "input", 
 
   const shown = open && ideas.length > 0;
   const pick = (a: string) => {
+    window.clearTimeout(leaving.current);
     picked.current = a;
     onValueChange(a);
     setIdeas([]);
     setOpen(false);
     setActive(-1);
+    doneRef.current?.(a);
   };
   function keys(e: KeyboardEvent<HTMLInputElement>) {
+    // Enter with no address chosen in the list: what's typed is the address (and it doesn't send the form)
+    if (e.key === "Enter" && (!shown || active < 0) && doneRef.current) { e.preventDefault(); setOpen(false); doneRef.current(value); return; }
     if (!shown) {
       if (e.key === "ArrowDown" && ideas.length) { e.preventDefault(); setOpen(true); setActive(0); }
       return;
@@ -65,6 +80,7 @@ export function AddressInput({ value, onValueChange, find, as: Field = "input", 
     <div className="relative">
       <Field
         {...props}
+        ref={input}
         value={value}
         role="combobox"
         aria-autocomplete="list"
@@ -72,8 +88,12 @@ export function AddressInput({ value, onValueChange, find, as: Field = "input", 
         aria-controls={listId}
         aria-activedescendant={shown && active >= 0 ? `${listId}-${active}` : undefined}
         onChange={(e: ChangeEvent<HTMLInputElement>) => { picked.current = ""; onValueChange(e.target.value); setOpen(true); }}
-        onFocus={(e: FocusEvent<HTMLInputElement>) => { setOpen(true); onFocus?.(e); }}
-        onBlur={(e: FocusEvent<HTMLInputElement>) => { setOpen(false); onBlur?.(e); }}
+        onFocus={(e: FocusEvent<HTMLInputElement>) => { window.clearTimeout(leaving.current); setOpen(true); onFocus?.(e); }}
+        onBlur={(e: FocusEvent<HTMLInputElement>) => {
+          window.clearTimeout(leaving.current);
+          leaving.current = window.setTimeout(() => { setOpen(false); doneRef.current?.(valueRef.current); }, 200);
+          onBlur?.(e);
+        }}
         onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => { keys(e); onKeyDown?.(e); }}
         className={className}
       />
@@ -87,7 +107,8 @@ export function AddressInput({ value, onValueChange, find, as: Field = "input", 
                 id={`${listId}-${i}`}
                 role="option"
                 aria-selected={i === active}
-                onClick={() => pick(a)}
+                // A tap: the address is chosen and the keyboard goes away, so the price shows
+                onClick={() => { pick(a); input.current?.blur(); }}
                 onMouseEnter={() => setActive(i)}
                 className={cn("m-0 cursor-pointer px-4 py-2.5 text-left text-[0.95rem] leading-snug text-ink", i === active && "bg-paper")}
               >

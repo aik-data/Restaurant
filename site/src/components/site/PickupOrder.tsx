@@ -21,7 +21,8 @@ const DRAFT_KEY = "perfetto-pickup-draft";
 const PAYING_KEY = "perfetto-pickup-paying";
 type Paying = { id: string; promo: string; tip: Tip; customTip: string; specials: boolean; delivery?: boolean };
 /** A DoorDash delivery price the server keeps (worker/src/deliveries.js): fee is what the customer pays */
-type Quote = { quote: string; fee: number; dropoffLabel: string; at: string; got: number };
+/** A delivery price, and what it was asked for (key: the address, note and time) */
+type Quote = { quote: string; fee: number; dropoffLabel: string; at: string; got: number; key: string };
 /** A quote is good for 5 minutes at DoorDash: an older one is asked again before ordering */
 const QUOTE_FRESH_MS = 4 * 60_000;
 /** Enough of an address to ask DoorDash about: a street number and a few words */
@@ -123,6 +124,11 @@ export default function PickupOrder() {
   const [quoteMsg, setQuoteMsg] = useState("");
   // Too far for delivery: they can choose pickup, or ask to be told when we deliver there
   const [tooFar, setTooFar] = useState(false);
+  // The address once it's finished (picked from the list, or typed and left): the price is asked for then,
+  // not while it's being typed
+  const [addrDone, setAddrDone] = useState("");
+  // What the newest price was asked for (quoteKey): an answer for anything else is dropped
+  const asked = useRef("");
   const promoFromLink = useRef(false);
   const draftReady = useRef(false);
   const summaryRef = useRef<HTMLElement>(null);
@@ -241,6 +247,7 @@ export default function PickupOrder() {
       setF({ ...blank, ...me, ...typed, website: "" });
       setAllergyOn(!!d.allergyOn || !!typed.allergy);
       if (d.delivery) setDelivery(true);
+      if (typeof typed.address === "string") setAddrDone(typed.address);
     }
     draftReady.current = true;
   }, []);
@@ -275,9 +282,16 @@ export default function PickupOrder() {
     : delivering ? (quote?.dropoffLabel ? `Arriving ${quote.dropoffLabel}` : time === ASAP ? "As soon as possible" : `Ready at ${chosen.label}`)
     : time === ASAP ? `As soon as possible, about ${chosen.label}` : `Today at ${chosen.label}`;
 
+  /** What a delivery price is for: the address, the note for the driver and the time */
+  const quoteKey = () => JSON.stringify([f.address.trim(), f.instructions.trim(), time]);
+
   /** A delivery price from DoorDash for the address and time (the server keeps it; the order names it) */
   async function fetchQuote(): Promise<Quote | null> {
     if (!addressReady(f.address)) return null;
+    const key = quoteKey();
+    asked.current = key;
+    // Only the newest answer counts (an address picked while an older one was being priced)
+    const latest = () => asked.current === key;
     setQuoting(true);
     setQuoteMsg("");
     setTooFar(false);
@@ -288,8 +302,9 @@ export default function PickupOrder() {
         body: JSON.stringify({ address: f.address.trim(), instructions: f.instructions.trim(), phone: f.phone.trim(), name: f.name.trim(), items, tip, pickupTime: time }),
       });
       const body = await res.json().catch(() => ({}));
+      if (!latest()) return null;
       if (res.ok && body.quote) {
-        const q = { quote: body.quote, fee: body.fee, dropoffLabel: body.dropoffLabel || "", at: body.at, got: Date.now() };
+        const q = { quote: body.quote, fee: body.fee, dropoffLabel: body.dropoffLabel || "", at: body.at, got: Date.now(), key };
         setQuote(q);
         return q;
       }
@@ -297,24 +312,34 @@ export default function PickupOrder() {
       setQuoteMsg(body.error || "We couldn't get a delivery price just now. Please try again, or choose pickup.");
       setTooFar(body.tooFar === true);
     } catch {
+      if (!latest()) return null;
       setQuote(null);
       setQuoteMsg("We couldn't get a delivery price just now. Please try again, or choose pickup.");
     } finally {
-      setQuoting(false);
+      if (latest()) setQuoting(false);
     }
     return null;
   }
 
-  // A new address, note or time: the old price no longer applies; a new one comes a moment after typing stops
+  // A new address or time: the old price no longer applies. A new one is asked for once the address is
+  // finished (picked from the list, Enter, or the field left), never halfway through typing it
+  const addressDone = addrDone === f.address && addressReady(f.address);
   useEffect(() => {
+    // Already being asked (the order button asks first when the address was typed and not left)
+    if (delivering && hasBackend && addressDone && slots.open && asked.current === quoteKey()) return;
+    asked.current = "";
     setQuote(null);
     setQuoteMsg("");
     setTooFar(false);
-    if (!delivering || !hasBackend || !addressReady(f.address) || !slots.open) return;
-    const id = window.setTimeout(() => { fetchQuote(); }, 900);
-    return () => window.clearTimeout(id);
+    setQuoting(false);
+    if (!delivering || !hasBackend || !addressDone || !slots.open) return;
+    fetchQuote();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [delivering, f.address, f.instructions, time, slots.open]);
+  }, [delivering, addressDone, f.address, time, slots.open]);
+  // A changed note for the driver goes with the price too: asked again once the note is finished (the price stays meanwhile)
+  const noteDone = () => {
+    if (delivering && hasBackend && addressDone && slots.open && quote && quote.key !== quoteKey()) fetchQuote();
+  };
 
   // Addresses while typing (AddressInput shows them under the field)
   async function findAddresses(q: string): Promise<string[]> {
@@ -472,7 +497,9 @@ export default function PickupOrder() {
     let q = quote;
     let expectTotal = totals.total;
     if (delivering) {
-      if (!q || Date.now() - q.got > QUOTE_FRESH_MS) {
+      // Asked again if it's old, or for another address, note or time (typed and not left yet)
+      if (!q || Date.now() - q.got > QUOTE_FRESH_MS || q.key !== quoteKey()) {
+        setAddrDone(f.address);
         const was = q;
         q = await fetchQuote();
         if (!q) { setSending(false); setMsg({ kind: "err", body: "We couldn't get a delivery price. Please check the address, or choose pickup.", cause: "address" }); return; }
@@ -523,7 +550,7 @@ export default function PickupOrder() {
         // The code stopped working (used, expired): take it off so the total is right again
         if (body.promo) { setPromo(null); setPromoMsg(body.error); setPromoOpen(true); }
         // DoorDash's price changed: show the new one, so the total is right when they place it again
-        if (body.deliveryChanged && body.quote) setQuote({ ...body.quote, got: Date.now() });
+        if (body.deliveryChanged && body.quote) setQuote({ ...body.quote, got: Date.now(), key: quoteKey() });
         if (body.field === "address") setQuoteMsg(body.error);
         // Something changed (a dish sold out, a time filled up or passed): catch up
         loadLive(true).then((l) => { setLive(l); setNow(new Date()); });
@@ -589,17 +616,19 @@ export default function PickupOrder() {
                 {delivering && (
                   <div className="mb-4 grid gap-3">
                     <Field id="p-address" label="Delivery address" invalid={invalid.has("address")}>
-                      <AddressInput as={Input} id="p-address" type="text" autoComplete="street-address" value={f.address} onValueChange={set("address")} find={findAddresses} placeholder="Start typing: street, city" aria-invalid={invalid.has("address") || undefined} aria-describedby="p-address-price" className={inputClass} />
+                      <AddressInput as={Input} id="p-address" type="text" autoComplete="street-address" value={f.address} onValueChange={set("address")} onDone={setAddrDone} find={findAddresses} placeholder="Start typing: street, city" aria-invalid={invalid.has("address") || undefined} aria-describedby="p-address-price" className={inputClass} />
                     </Field>
                     <Field id="p-instructions" label="Apartment, gate code or a note for the driver" optional>
-                      <Input id="p-instructions" type="text" maxLength={250} value={f.instructions} onChange={(e) => set("instructions")(e.target.value)} placeholder="e.g. Apt 4, leave at the door" className={inputClass} />
+                      <Input id="p-instructions" type="text" maxLength={250} value={f.instructions} onChange={(e) => set("instructions")(e.target.value)} onBlur={noteDone} placeholder="e.g. Apt 4, leave at the door" className={inputClass} />
                     </Field>
                     <p id="p-address-price" role="status" className={cn("m-0 rounded-md px-4 py-3 text-[0.95rem]", quoteMsg ? "border border-tomato/35 bg-[#FFF4F1] text-ink" : "bg-white text-ink-soft")}>
                       {quoteMsg
                         ? quoteMsg
                         : quoting ? <><IconLoader2 className="mr-1.5 inline animate-spin align-[-3px]" size={16} />Getting the delivery price…</>
                         : quote ? <>Delivery <strong className="font-semibold text-ink">{cash(quote.fee)}</strong>{quote.dropoffLabel && <>, arriving <strong className="font-semibold text-ink">{quote.dropoffLabel}</strong></>}.</>
-                        : addressReady(f.address) ? "Getting the delivery price…" : "Enter your address to see the delivery price."}
+                        : addressDone ? "Getting the delivery price…"
+                        : addressReady(f.address) ? "Choose your address from the list, or finish typing it, to see the delivery price."
+                        : "Enter your address to see the delivery price."}
                     </p>
                     {tooFar && quoteMsg && <TooFar address={f.address.trim()} email={f.email.trim()} name={f.name.trim()} onPickup={() => setDelivery(false)} />}
                   </div>

@@ -83,12 +83,16 @@ test("booking by hand: the owners set fees by distance; the customer pays the fe
   await addDishes(page);
   const summary = page.locator("aside").filter({ hasText: "Your order" });
   await page.getByRole("radio", { name: /Delivery/ }).click();
+  // No price while the address is being typed: only once it's finished (Enter, a pick from the list, or leaving the field)
   await page.locator("#p-address").fill(ADDRESS);
+  await expect(page.locator("#p-address-price")).toHaveText("Choose your address from the list, or finish typing it, to see the delivery price.");
+  await page.locator("#p-address").press("Enter");
   await expect(page.locator("#p-address-price")).toContainText("Delivery $7.99");
   await expect(summary).toContainText("$91.32");
 
   // Stallion Springs is too far: a friendly no, and they can ask to be told
   await page.locator("#p-address").fill(FAR);
+  await page.locator("#p-address").press("Enter");
   await expect(page.locator("#p-address-price")).toContainText("Sorry, that's too far for delivery: we deliver up to 8 miles from the restaurant, and that address is about 10.2 miles away.");
   const ask = page.getByRole("group", { name: "Tell me when you deliver here" });
   await expect(ask).toContainText("Want to know when we deliver to you?");

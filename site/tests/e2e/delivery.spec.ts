@@ -131,6 +131,7 @@ test("delivery with a free-delivery code: it waits for delivery to be chosen, th
 
   await page.getByRole("radio", { name: /Delivery/ }).click();
   await page.locator("#p-address").fill(ADDRESS);
+  await page.locator("#p-address").press("Enter");
   await expect(page.locator("#p-address-price")).toContainText("Delivery $10.00");
   await expect(summary.locator("s")).toHaveText("$10.00");
   await expect(summary).toContainText("Free");
