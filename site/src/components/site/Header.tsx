@@ -26,6 +26,7 @@ export default function Header({ page, schedule, phone, phoneHref, pickup, cater
     ...(pickup ? [{ label: "Order pickup", href: pickup, current: page === "pickup", focus: swap ? "catering" : undefined }] : []),
     { label: page === "order" ? "Catering info" : "Catering", href: onHome("#catering") },
     { label: "Private events", href: asset("events"), current: page === "events" },
+    { label: "Gift cards", href: asset("gift-cards"), current: page === "giftcards" },
     { label: "Visit", href: onHome("#visit") },
   ];
   const cta = page === "order" ? { label: `Call ${phone}`, href: phoneHref } : { label: catering, href: asset("order") };
@@ -89,7 +90,7 @@ export default function Header({ page, schedule, phone, phoneHref, pickup, cater
           <span className="hidden text-[0.7rem] font-medium tracking-[0.26em] text-faint uppercase xl:inline">Italian Restaurant</span>
         </a>
 
-        <ul className="m-0 hidden list-none items-center gap-9 p-0 lg:flex">
+        <ul className="m-0 hidden list-none items-center gap-7 p-0 lg:flex xl:gap-9">
           {links.map((l) => (
             <li key={l.label} data-focus-show={l.focus} data-reserve-show={l.reserve ? "" : undefined}>
               <a

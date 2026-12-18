@@ -44,10 +44,11 @@
  *   GET  /kitchen/menu                      -> the website menu and its links to Clover (owner, menu.js)
  *   POST /kitchen/menu    { action, ... }   -> refresh from Clover, link, edit, add, hide... (owner)
  *   GET  /kitchen/push/key                  -> the key a phone needs to turn notifications on
- *   GET  /kitchen/giftcards?q               -> the Gift cards tab: tonight's uses and totals, and for the
- *                                              owners every card (search q) and what's outstanding (giftcards.js)
- *   POST /kitchen/giftcards { action, ... } -> look up, use (dining in), undo, sell at the counter (both views);
- *                                              give, cash out, void, email again (owner)
+ *   GET  /kitchen/giftcards?q&date&all&kind&limit -> the Gift cards tab: a day's uses and totals, and for the
+ *                                              owners every card (search q; all: used-up ones too), what's
+ *                                              outstanding and all the cards' activity (giftcards.js)
+ *   POST /kitchen/giftcards { action, ... } -> look up, use (dining in), undo (both views);
+ *                                              sell at the counter, give, cash out, void, email again (owner)
  *   POST /kitchen/push/subscribe   { subscription }   this phone gets notifications
  *   POST /kitchen/push/unsubscribe { endpoint }       ...and stops
  *   POST /kitchen/push/test        { endpoint }       sends this phone a test notification
@@ -997,7 +998,8 @@ export async function handleKitchen(request, env, origin, path, ctx) {
   if (path === "/kitchen/giftcards") {
     const now = nowFor(env);
     const url = new URL(request.url);
-    if (request.method === "GET") return respond(200, await giftCardsScreen(env, user.role, url.searchParams.get("q") || "", now), origin);
+    const view = (o) => ({ date: String(o.date || ""), all: o.all === true || o.all === "1", kind: String(o.kind || ""), limit: Number(o.limit) || 0 });
+    if (request.method === "GET") return respond(200, await giftCardsScreen(env, user.role, url.searchParams.get("q") || "", now, view(Object.fromEntries(url.searchParams))), origin);
     if (request.method === "POST") {
       const body = await readJson(request, 4000);
       if (!body || typeof body.action !== "string") return respond(400, { error: "Invalid request." }, origin);
@@ -1008,7 +1010,7 @@ export async function handleKitchen(request, env, origin, path, ctx) {
         if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
         throw err;
       }
-      return respond(200, { ...(await giftCardsScreen(env, user.role, String(body.q || ""), now)), ...r }, origin);
+      return respond(200, { ...(await giftCardsScreen(env, user.role, String(body.q || ""), now, view(body.view || {}))), ...r }, origin);
     }
   }
 

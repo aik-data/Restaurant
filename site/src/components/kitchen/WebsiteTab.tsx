@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { AddressInput } from "@/components/ui/address-input";
 import { addressSuggestions, checkClover, courierQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type State } from "./api";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, fieldClass, Label, shortDate, Toggle } from "./ui";
+import { Btn, Card, fieldClass, Label, shortDate, Toggle, ShowMore } from "./ui";
 
 const LINKS = [
   { value: "", label: "No link" },
@@ -42,14 +42,18 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
 
       <Card title="Recent changes" hint="Every change made in this app, newest first.">
         {state.log.length ? (
-          <ol className="m-0 list-none divide-y divide-ink/10 p-0">
-            {state.log.map((l, i) => (
-              <li key={i} className="py-2.5">
-                <p className="m-0 text-[0.95rem] text-ink">{l.action}</p>
-                <p className="m-0 text-[0.8rem] text-ink-soft">{l.who} · {when(l.at)}</p>
-              </li>
-            ))}
-          </ol>
+          <ShowMore items={state.log} first={8}>
+            {(shown) => (
+              <ol className="m-0 list-none divide-y divide-ink/10 p-0">
+                {shown.map((l, i) => (
+                  <li key={i} className="py-2.5">
+                    <p className="m-0 text-[0.95rem] text-ink">{l.action}</p>
+                    <p className="m-0 text-[0.8rem] text-ink-soft">{l.who} · {when(l.at)}</p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </ShowMore>
         ) : (
           <p className="m-0 text-ink-soft">Nothing yet.</p>
         )}

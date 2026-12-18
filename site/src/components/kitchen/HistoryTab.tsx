@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import DeliveryCosts from "./DeliveryCosts";
 import { fetchHistory, SignedOut, type History, type FullOrder as Order } from "./api";
 import SalesOverview from "./SalesOverview";
-import { Btn, Card, fieldClass, Label, shortDate } from "./ui";
+import { Btn, Card, fieldClass, Label, shortDate, ShowMore } from "./ui";
 import { AllergyFlag, EmailFlags, PayFlags } from "./Tonight";
 
 type Range = { id: string; label: string; from: string; to: string };
@@ -142,9 +142,13 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
             <Btn kind="light" disabled={!data.orders.length} onClick={() => downloadCsv(data)}><IconDownload size={18} stroke={1.6} /> Spreadsheet</Btn>
           </div>
           {dayList.length ? (
-            <ol className="m-0 grid list-none gap-3 p-0">
-              {dayList.map((d) => <Day key={d} date={d} orders={byDay.get(d)!} totals={data.days.find((x) => x.date === d)} />)}
-            </ol>
+            <ShowMore items={dayList} first={10}>
+              {(list) => (
+                <ol className="m-0 grid list-none gap-3 p-0">
+                  {list.map((d) => <Day key={d} date={d} orders={byDay.get(d)!} totals={data.days.find((x) => x.date === d)} />)}
+                </ol>
+              )}
+            </ShowMore>
           ) : (
             <p className="rounded-xl border border-dashed border-ink/20 px-5 py-8 text-center text-ink-soft">
               {data.q ? "No orders match that search on these dates." : "No online orders on these dates."}

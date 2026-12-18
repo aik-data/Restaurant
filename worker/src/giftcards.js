@@ -634,14 +634,26 @@ function cardForTab(card, uses, role, today) {
   };
 }
 
-/** The Gift cards tab: tonight's uses and totals; for the owners, the cards (search: q) and what's outstanding */
-export async function giftCardsScreen(env, role, q, now) {
+/** The owners' activity list: what each filter shows (gift_card_uses kinds) */
+const ACTIVITY = {
+  all: null, sold: ["bought"], given: ["comp"], used: ["dine-in", "online"], back: ["refund", "undo"], cashout: ["cash-out"], void: ["void"],
+};
+
+/**
+ * The Gift cards tab: a day's uses and totals (today, or an earlier day for the owners);
+ * for the owners, the cards (search: q; used-up and voided ones only with all), what's
+ * outstanding, and every card's activity (filter kind, the latest limit of it).
+ * opts: { date, all, kind, limit }
+ */
+export async function giftCardsScreen(env, role, q, now, opts = {}) {
   const db = await database(env);
   const today = dayOf(now);
+  const owner = role === "owner";
+  const shown = owner && isDate(String(opts.date || "")) && opts.date <= today ? opts.date : today;
   await sendDueCards(env, now).catch((err) => console.error("Sending scheduled gift cards failed:", err.message));
   // The owners opening this screen sets up the Gift card item in Clover, before the first sale
   if (role === "owner") await giftItemId(env).catch((err) => console.error("Gift card item:", err.message));
-  const { results: tonight } = await db.prepare("SELECT u.*, g.to_name, g.buyer_name FROM gift_card_uses u JOIN gift_cards g ON g.code = u.code WHERE u.date = ?1 ORDER BY u.id DESC LIMIT 200").bind(today).all();
+  const { results: tonight } = await db.prepare("SELECT u.*, g.to_name, g.buyer_name FROM gift_card_uses u JOIN gift_cards g ON g.code = u.code WHERE u.date = ?1 ORDER BY u.id DESC LIMIT 300").bind(shown).all();
   const sum = (kind) => tonight.filter((u) => u.kind === kind && !u.undone_at).reduce((n, u) => n + Math.abs(u.amount), 0);
   const totals = {
     sold: d(tonight.filter((u) => u.kind === "bought").reduce((n, u) => n + u.amount, 0)),
@@ -652,12 +664,13 @@ export async function giftCardsScreen(env, role, q, now) {
     comps: d(sum("comp")),
     cashOut: d(sum("cash-out")),
   };
+  const useForList = (u) => ({
+    id: u.id, code: u.code, end: codeEnd(u.code), at: u.at, date: u.date, kind: u.kind, label: KINDS[u.kind] || u.kind, amount: d(u.amount), tip: d(u.tip), who: u.who, note: u.note,
+    order_id: u.order_id, undone: !!u.undone_at, canUndo: u.kind === "dine-in" && !u.undone_at && u.date === today,
+  });
   const out = {
-    today, totals,
-    tonight: tonight.map((u) => ({
-      id: u.id, code: u.code, end: codeEnd(u.code), at: u.at, kind: u.kind, label: KINDS[u.kind] || u.kind, amount: d(u.amount), tip: d(u.tip), who: u.who, note: u.note,
-      order_id: u.order_id, undone: !!u.undone_at, canUndo: u.kind === "dine-in" && !u.undone_at,
-    })),
+    today, day: shown, totals,
+    tonight: tonight.map(useForList),
     amounts: GIFT_AMOUNTS, min: GIFT_MIN, max: GIFT_MAX, cashOutUnder: CASH_OUT_UNDER,
     bonus: await bonusOffer(env, today),
   };
@@ -670,7 +683,7 @@ export async function giftCardsScreen(env, role, q, now) {
   const { results } = term
     ? await db.prepare("SELECT * FROM gift_cards WHERE code = ?1 OR code LIKE ?2 OR lower(buyer_name) LIKE ?3 OR lower(buyer_email) LIKE ?3 OR lower(to_name) LIKE ?3 OR lower(to_email) LIKE ?3 ORDER BY created_at DESC LIMIT 50")
       .bind(code, `%${term.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(-4)}`, like).all()
-    : await db.prepare("SELECT * FROM gift_cards ORDER BY created_at DESC LIMIT 30").all();
+    : await db.prepare("SELECT * FROM gift_cards WHERE ?1 = 1 OR (status = 'active' AND balance > 0) ORDER BY created_at DESC LIMIT 300").bind(opts.all ? 1 : 0).all();
   out.cards = results.map((r) => {
     const card = cardRow(r);
     return {
@@ -679,6 +692,19 @@ export async function giftCardsScreen(env, role, q, now) {
     };
   });
   out.q = term;
+  const spent = await db.prepare("SELECT COUNT(*) AS n FROM gift_cards WHERE status != 'active' OR balance <= 0").first();
+  out.spentCount = Number(spent?.n || 0);
+  out.all = !!opts.all;
+  // Every card's activity, newest first: sold, given, used, put back, cashed out, voided
+  const kind = Object.hasOwn(ACTIVITY, opts.kind) ? opts.kind : "all";
+  const kinds = ACTIVITY[kind];
+  const limit = Math.min(Math.max(Math.round(Number(opts.limit)) || 25, 25), 500);
+  const { results: act } = await db.prepare(`SELECT u.* FROM gift_card_uses u${kinds ? ` WHERE u.kind IN (${kinds.map((_, i) => `?${i + 2}`).join(", ")})` : ""} ORDER BY u.id DESC LIMIT ?1`)
+    .bind(limit + 1, ...(kinds || [])).all();
+  out.activity = act.slice(0, limit).map(useForList);
+  out.activityMore = act.length > limit;
+  out.activityKind = kind;
+  out.activityLimit = limit;
   out.needsVoid = await needsVoid(env);
   out.bonusSetting = (await getSettings(env)).giftBonus || null;
   return out;
@@ -733,14 +759,14 @@ export async function needsVoid(env) {
   });
 }
 
-const OWNER_ONLY = new Set(["comp", "cashOut", "void", "send", "cloverVoided", "bonus"]);
+const OWNER_ONLY = new Set(["sell", "comp", "cashOut", "void", "send", "cloverVoided", "bonus"]);
 
 /**
  * A change from the Gift cards tab. user: { who, role }. Returns { done, card? }.
  *   lookup { code }                 the card, its balance and uses
  *   use    { code, amount, tip, note }   dining in: takes amount + tip off the card
  *   undo   { id }                   puts a dining-in use back (the same night)
- *   sell   { amount, name, email, toName, toEmail, message }   sold at the counter (rung up in Clover first)
+ *   sell   { amount, name, email, toName, toEmail, message }   sold at the counter (rung up in Clover first; owners)
  *   comp   { amount, ..., note }    given by the owners
  *   cashOut { code }                pays out a balance under $10 (owners)
  *   void   { code, note }           a lost or misused card: its balance goes (owners)

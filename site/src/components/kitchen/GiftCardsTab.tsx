@@ -2,17 +2,20 @@
  * The Gift cards tab (both views; worker/src/giftcards.js checks every change):
  *   - Look up a code: its balance. Dining in: take an amount (and the tip) off it, then close
  *     the check on Clover with the "Gift card" tender. Undo works the same night.
- *   - Sold at the counter: ring up the "Gift card" item on Clover first, then make the card here
- *     (shown on screen, emailed if they want).
- *   - Tonight: every use and sale, and the totals to match Clover's.
+ *   - Owners: sold at the counter (ring up the "Gift card" item on Clover first, then make the
+ *     card here: shown on screen, emailed if they want).
+ *   - Today: every use and sale, and the totals to match Clover's (it starts fresh at midnight;
+ *     the owners can step back to earlier days).
+ *   - A code tapped in any list opens its card over the page.
  *   - Owners: give a card (with why), cash out a card under $10, void one, email it again,
- *     and every card with what's outstanding.
+ *     every card's activity, and the cards with money on them (5 at first; used-up ones on request).
  */
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
-import { IconArrowBackUp, IconGift, IconSearch } from "@tabler/icons-react";
-import { fetchGiftCards, giftAct, SignedOut, type GiftCard, type GiftScreen } from "./api";
-import { Btn, Card, fieldClass, Label } from "./ui";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { IconArrowBackUp, IconChevronLeft, IconChevronRight, IconGift, IconSearch } from "@tabler/icons-react";
+import { fetchGiftCards, giftAct, SignedOut, type GiftActivityKind, type GiftCard, type GiftScreen, type GiftUse, type GiftView } from "./api";
+import { Btn, Card, Dialog, fieldClass, Label, ShowMore } from "./ui";
 import { normalizeCode } from "@/lib/giftcards.js";
+import { addDays } from "@/lib/pickup.js";
 import { cn } from "@/lib/utils";
 
 type Props = { token: string; owner: boolean; say: (kind: "ok" | "err", text: string) => void; onSignedOut: (why?: string) => void };
@@ -29,33 +32,40 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const [card, setCard] = useState<GiftCard | null>(null);
+  const [popCard, setPopCard] = useState<GiftCard | null>(null);
+  const [popup, setPopup] = useState(false); // a card opened from a list shows over the page, not in Look up
+  const inPopup = useRef(false);
+  const closePopup = useCallback(() => { inPopup.current = false; setPopup(false); setPopCard(null); }, []);
   const [q, setQ] = useState("");
   const [made, setMade] = useState<GiftCard | null>(null);
   const [madeBonus, setMadeBonus] = useState<{ code: string; amount: number } | null>(null);
+  const [view, setView] = useState<GiftView>({});
 
   const failed = useCallback((e: unknown) => {
     if (e instanceof SignedOut) onSignedOut(e.message);
     else say("err", e instanceof Error ? e.message : "That didn't work. Try again.");
   }, [onSignedOut, say]);
 
-  const load = useCallback(async (search = "") => {
+  const load = useCallback(async (search: string, v: GiftView) => {
     try {
-      setS(await fetchGiftCards(token, search));
+      setS(await fetchGiftCards(token, search, v));
       setErr("");
     } catch (e) {
       if (e instanceof SignedOut) onSignedOut(e.message);
       else setErr(e instanceof Error ? e.message : "Couldn't load the gift cards.");
     }
   }, [token, onSignedOut]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load("", {}); }, [load]);
+  /** Shows another day, used-up cards, or more of the activity */
+  const show = (change: GiftView) => { const v = { ...view, ...change }; setView(v); load(q, v); };
 
   /** An action; returns the screen (with done and card) or null */
   async function run(action: Record<string, unknown>): Promise<GiftScreen | null> {
     setBusy(true);
     try {
-      const r = await giftAct(token, { ...action, q });
+      const r = await giftAct(token, { ...action, q }, view);
       setS(r);
-      if (r.card) setCard(r.card);
+      if (r.card) (inPopup.current ? setPopCard : setCard)(r.card);
       if (r.done) say("ok", r.done);
       return r;
     } catch (e) {
@@ -73,7 +83,17 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
     setCode(k);
     setMade(null);
     setMadeBonus(null);
+    closePopup();
     await run({ action: "lookup", code: k });
+  }
+
+  /** A code tapped in a list: the card opens over the page, right where you are */
+  async function open(k: string) {
+    inPopup.current = true;
+    setPopCard(null);
+    setPopup(true);
+    const r = await run({ action: "lookup", code: k });
+    if (!r?.card) closePopup();
   }
 
   if (!s) return <p className="mt-16 text-center text-ink-soft">{err || "Loading gift cards…"}</p>;
@@ -87,9 +107,9 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
             <input id="gc-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="PF-XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false} className={cn(fieldClass, "font-mono tracking-[0.06em]")} />
             <Btn type="submit" disabled={busy}><IconSearch size={18} aria-hidden="true" /> Look up</Btn>
           </form>
-          {card && <CardView card={card} owner={owner} busy={busy} run={run} />}
+          {card && !popup && <CardView card={card} owner={owner} busy={busy} run={run} />}
         </Card>
-        <SellCard s={s} owner={owner} busy={busy} run={run} onMade={(c, b) => { setMade(c); setMadeBonus(b ?? null); setCard(c); setCode(c.code); }} />
+        {owner && <SellCard s={s} owner={owner} busy={busy} run={run} onMade={(c, b) => { setMade(c); setMadeBonus(b ?? null); setCard(c); setCode(c.code); }} />}
         {made && (
           <Card title="The new gift card">
             <p className="m-0 text-[0.9rem] text-ink-soft">Give the customer this code (it's also in their email if you entered one):</p>
@@ -101,6 +121,7 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
             </>)}
           </Card>
         )}
+        {owner && <Activity s={s} busy={busy} onOpen={open} onShow={show} />}
       </div>
       <div className="grid gap-4">
         {owner && !!s.needsVoid?.length && (
@@ -115,39 +136,19 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
             </ul>
           </Card>
         )}
-        <Tonight s={s} busy={busy} run={run} onOpen={(c) => lookup(undefined, c)} />
+        <DayCard s={s} owner={owner} busy={busy} run={run} onOpen={open} onShow={show} />
         {owner && <BonusOffer s={s} busy={busy} run={run} />}
-        {owner && (
-          <Card title="All gift cards" hint={s.outstanding ? `${s.outstanding.cards} card${s.outstanding.cards === 1 ? "" : "s"} with ${cash(s.outstanding.balance)} still on them (what the restaurant owes in meals).` : undefined}>
-            <form onSubmit={(e) => { e.preventDefault(); load(q); }} className="mb-3 flex gap-2">
-              <label htmlFor="gc-search" className="sr-only">Search gift cards</label>
-              <input id="gc-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, email or the code's last 4" className={fieldClass} />
-              <Btn type="submit" kind="light">Search</Btn>
-            </form>
-            {!s.cards?.length ? <p className="m-0 text-ink-soft">{s.q ? "No gift cards match." : "No gift cards yet."}</p> : (
-              <ul className="m-0 list-none p-0">
-                {s.cards.map((c) => (
-                  <li key={c.code} className="border-t border-ink/10 first:border-t-0">
-                    <button type="button" onClick={() => lookup(undefined, c.code)} className="flex w-full cursor-pointer items-center justify-between gap-3 bg-transparent py-2.5 text-left">
-                      <span className="min-w-0">
-                        <span className="block font-mono text-[0.92rem]">{end(c.code)}{c.test && <span className="ml-2 rounded bg-gold/25 px-1.5 font-sans text-[0.72rem] font-semibold">TEST</span>}{c.status === "void" && <span className="ml-2 rounded bg-tomato/15 px-1.5 font-sans text-[0.72rem] font-semibold text-tomato">VOID</span>}</span>
-                        <span className="block truncate text-[0.84rem] text-ink-soft">
-                          {day(c.created_at)} · {c.to_name ? `for ${c.to_name}` : c.buyer_name || SOURCE[c.source]}
-                          {c.send_on && !c.sent_at ? ` · sends ${c.send_on}` : ""}{c.send_error ? " · email failed" : ""}
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-right tabular-nums"><strong>{cash(c.balance)}</strong><span className="block text-[0.8rem] text-ink-soft">of {cash(c.amount)}</span></span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        )}
+        {owner && <AllCards s={s} q={q} setQ={setQ} onSearch={() => load(q, view)} onOpen={open} onShow={show} />}
       </div>
+      {popup && (
+        <Dialog title={popCard ? `Gift card ${end(popCard.code)}` : "Gift card"} onClose={closePopup}>
+          {popCard ? <CardView card={popCard} owner={owner} busy={busy} run={run} /> : <p className="m-0 text-ink-soft">Loading…</p>}
+        </Dialog>
+      )}
     </div>
   );
 }
+
 
 /** A card looked up: its balance; use it (dining in); the owners' cash out, void, email again */
 function CardView({ card, owner, busy, run }: { card: GiftCard; owner: boolean; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null> }) {
@@ -228,7 +229,7 @@ function CardView({ card, owner, busy, run }: { card: GiftCard; owner: boolean; 
   );
 }
 
-/** Sold at the counter (both views), or given by the owners */
+/** Sold at the counter, or given: the owners only */
 function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boolean; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null>; onMade: (c: GiftCard, bonus?: { code: string; amount: number }) => void }) {
   const [comp, setComp] = useState(false);
   const [pick, setPick] = useState<number | "other">(s.amounts[1] ?? 50);
@@ -270,30 +271,117 @@ function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boole
 }
 
 /** Tonight's gift card activity and totals, to match Clover's Gift card tender and item */
-function Tonight({ s, busy, run, onOpen }: { s: GiftScreen; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null>; onOpen: (code: string) => void }) {
-  const t = s.totals;
-  const rows: [string, number][] = [["Dining in (Gift card tender on Clover)", t.dineIn + t.dineInTips], ["  of which tips", t.dineInTips], ["Sold at the counter", t.soldCounter], ["Sold online", t.sold - t.soldCounter], ["Spent on online orders", t.online], ["Given by the owners", t.comps], ["Cashed out", t.cashOut]];
+const LONG = (ymd: string) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+const USE_AMOUNT = (u: GiftUse) => `${u.amount < 0 ? "−" : "+"}${cash(Math.abs(u.amount) + (u.amount < 0 ? u.tip : 0))}`;
+
+/** One use or sale in a list: the code opens the card */
+function UseRow({ u, busy, run, onOpen, withDay }: { u: GiftUse; busy?: boolean; run?: (a: Record<string, unknown>) => Promise<GiftScreen | null>; onOpen: (code: string) => void; withDay?: boolean }) {
   return (
-    <Card title="Tonight" hint="Dining in should match the Gift card tender on Clover's closeout; sold at the counter, the Gift card item.">
+    <li className={cn("flex items-center justify-between gap-3 py-1.5", u.undone && "text-ink-soft line-through")}>
+      <span className="min-w-0">
+        {withDay ? `${day(u.at)} ` : ""}{clock(u.at)} · {u.code ? <button type="button" onClick={() => onOpen(u.code!)} className="cursor-pointer bg-transparent p-0 font-mono text-gold-ink underline decoration-gold/50 underline-offset-2" aria-label={`Open gift card ${u.end}`}>{u.end}</button> : null} · {u.label}{u.note ? ` · ${u.note}` : ""}{u.who ? ` · ${u.who}` : ""}
+      </span>
+      <span className="flex shrink-0 items-center gap-2 tabular-nums">
+        {USE_AMOUNT(u)}
+        {u.canUndo && run && <Btn kind="ghost" className="min-h-8 px-2" disabled={busy} onClick={() => run({ action: "undo", id: u.id })}><IconArrowBackUp size={16} aria-hidden="true" /> Undo</Btn>}
+      </span>
+    </li>
+  );
+}
+
+/** A day's uses and sales, and the totals to match Clover's closeout. Today by default; the owners can go back a day at a time. */
+function DayCard({ s, owner, busy, run, onOpen, onShow }: { s: GiftScreen; owner: boolean; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null>; onOpen: (code: string) => void; onShow: (v: GiftView) => void }) {
+  const t = s.totals;
+  const isToday = s.day === s.today;
+  const rows: [string, number][] = [["Dining in (Gift card tender on Clover)", t.dineIn + t.dineInTips], ["  of which tips", t.dineInTips], ["Sold at the counter", t.soldCounter], ["Sold online", t.sold - t.soldCounter], ["Spent on online orders", t.online], ["Given by the owners", t.comps], ["Cashed out", t.cashOut]];
+  const go = (n: number) => onShow({ date: addDays(s.day, n) });
+  return (
+    <Card
+      title={isToday ? "Today" : LONG(s.day)}
+      hint={isToday ? "Starts fresh each day at midnight. Dining in should match the Gift card tender on Clover's closeout; sold at the counter, the Gift card item." : "An earlier day. Every card's full history is under All activity."}
+      action={owner ? (
+        <span className="flex items-center gap-1">
+          <Btn kind="ghost" className="min-h-9 px-2" aria-label="The day before" onClick={() => go(-1)}><IconChevronLeft size={18} aria-hidden="true" /></Btn>
+          {!isToday && <Btn kind="ghost" className="min-h-9 px-2 text-[0.85rem]" onClick={() => onShow({ date: "" })}>Today</Btn>}
+          <Btn kind="ghost" className="min-h-9 px-2" aria-label="The day after" disabled={isToday} onClick={() => go(1)}><IconChevronRight size={18} aria-hidden="true" /></Btn>
+        </span>
+      ) : undefined}
+    >
       <dl className="m-0 grid grid-cols-[1fr_auto] gap-y-1 text-[0.92rem]">
         {rows.filter(([, v], i) => i === 0 || v).map(([k, v]) => (<Fragment key={k}><dt className={cn(k.startsWith("  ") ? "pl-4 text-ink-soft" : "")}>{k.trim()}</dt><dd className="m-0 text-right tabular-nums">{cash(v)}</dd></Fragment>))}
       </dl>
-      {s.tonight.length > 0 && (
-        <ul className="m-0 mt-4 list-none border-t border-ink/10 p-0 pt-2 text-[0.88rem]">
-          {s.tonight.map((u) => (
-            <li key={u.id} className={cn("flex items-center justify-between gap-3 py-1.5", u.undone && "text-ink-soft line-through")}>
-              <button type="button" onClick={() => u.code && onOpen(u.code)} className="min-w-0 cursor-pointer bg-transparent p-0 text-left">{clock(u.at)} · <span className="font-mono">{u.end}</span> · {u.label}{u.note ? ` · ${u.note}` : ""}{u.who ? ` · ${u.who}` : ""}</button>
-              <span className="flex shrink-0 items-center gap-2 tabular-nums">
-                {u.amount < 0 ? "−" : "+"}{cash(Math.abs(u.amount) + (u.amount < 0 ? u.tip : 0))}
-                {u.canUndo && <Btn kind="ghost" className="min-h-8 px-2" disabled={busy} onClick={() => run({ action: "undo", id: u.id })}><IconArrowBackUp size={16} aria-hidden="true" /> Undo</Btn>}
-              </span>
+      {s.tonight.length > 0
+        ? <ShowMore key={s.day} items={s.tonight} first={10}>{(list) => <ul className="m-0 mt-4 list-none border-t border-ink/10 p-0 pt-2 text-[0.88rem]">{list.map((u) => <UseRow key={u.id} u={u} busy={busy} run={run} onOpen={onOpen} />)}</ul>}</ShowMore>
+        : <p className="m-0 mt-4 border-t border-ink/10 pt-3 text-[0.9rem] text-ink-soft">Nothing on gift cards {isToday ? "yet today" : "that day"}.</p>}
+    </Card>
+  );
+}
+
+const KIND_FILTERS: { value: GiftActivityKind; label: string }[] = [
+  { value: "all", label: "All" }, { value: "sold", label: "Sold" }, { value: "given", label: "Given" }, { value: "used", label: "Used" },
+  { value: "back", label: "Put back / undone" }, { value: "cashout", label: "Cashed out" }, { value: "void", label: "Voided" },
+];
+
+/** The owners: everything that ever happened on any gift card, newest first */
+function Activity({ s, busy, onOpen, onShow }: { s: GiftScreen; busy: boolean; onOpen: (code: string) => void; onShow: (v: GiftView) => void }) {
+  const kind = s.activityKind || "all";
+  const list = s.activity || [];
+  return (
+    <Card title="All activity" hint="Every gift card: sold, given, used, put back, cashed out and voided. Tap a code to open its card.">
+      <div role="radiogroup" aria-label="Show" className="mb-3 flex flex-wrap gap-1.5">
+        {KIND_FILTERS.map((f) => (
+          <button key={f.value} type="button" role="radio" aria-checked={kind === f.value} onClick={() => onShow({ kind: f.value, limit: 0 })}
+            className={cn("min-h-9 cursor-pointer rounded-full border px-3 text-[0.85rem] font-semibold", kind === f.value ? "border-ink bg-ink text-cream" : "border-ink/20 bg-white text-ink")}>{f.label}</button>
+        ))}
+      </div>
+      {list.length
+        ? <ul className="m-0 list-none p-0 text-[0.88rem]">{list.map((u) => <UseRow key={u.id} u={u} onOpen={onOpen} withDay />)}</ul>
+        : <p className="m-0 text-ink-soft">Nothing here yet.</p>}
+      {s.activityMore && <Btn kind="light" className="mt-3" disabled={busy} onClick={() => onShow({ limit: (s.activityLimit || 25) + 25 })}>Show more</Btn>}
+    </Card>
+  );
+}
+
+const FIRST_CARDS = 5;
+
+/** The owners: cards with money on them (5 at first), search, and the used-up and voided ones on request */
+function AllCards({ s, q, setQ, onSearch, onOpen, onShow }: { s: GiftScreen; q: string; setQ: (v: string) => void; onSearch: () => void; onOpen: (code: string) => void; onShow: (v: GiftView) => void }) {
+  const [more, setMore] = useState(false);
+  const cards = s.cards || [];
+  const shown = more || s.q ? cards : cards.slice(0, FIRST_CARDS);
+  return (
+    <Card title="All gift cards" hint={s.outstanding ? `${s.outstanding.cards} card${s.outstanding.cards === 1 ? "" : "s"} with ${cash(s.outstanding.balance)} still on them (what the restaurant owes in meals).` : undefined}>
+      <form onSubmit={(e) => { e.preventDefault(); onSearch(); }} className="mb-3 flex gap-2">
+        <label htmlFor="gc-search" className="sr-only">Search gift cards</label>
+        <input id="gc-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, email or the code's last 4" className={fieldClass} />
+        <Btn type="submit" kind="light">Search</Btn>
+      </form>
+      {!cards.length ? <p className="m-0 text-ink-soft">{s.q ? "No gift cards match." : s.all ? "No gift cards yet." : "No cards with money on them."}</p> : (
+        <ul className="m-0 list-none p-0">
+          {shown.map((c) => (
+            <li key={c.code} className="border-t border-ink/10 first:border-t-0">
+              <button type="button" onClick={() => onOpen(c.code)} className="flex w-full cursor-pointer items-center justify-between gap-3 bg-transparent py-2.5 text-left">
+                <span className="min-w-0">
+                  <span className="block font-mono text-[0.92rem]">{end(c.code)}{c.test && <span className="ml-2 rounded bg-gold/25 px-1.5 font-sans text-[0.72rem] font-semibold">TEST</span>}{c.status === "void" && <span className="ml-2 rounded bg-tomato/15 px-1.5 font-sans text-[0.72rem] font-semibold text-tomato">VOID</span>}</span>
+                  <span className="block truncate text-[0.84rem] text-ink-soft">
+                    {day(c.created_at)} · {c.to_name ? `for ${c.to_name}` : c.buyer_name || SOURCE[c.source]}
+                    {c.send_on && !c.sent_at ? ` · sends ${c.send_on}` : ""}{c.send_error ? " · email failed" : ""}
+                  </span>
+                </span>
+                <span className="shrink-0 text-right tabular-nums"><strong>{cash(c.balance)}</strong><span className="block text-[0.8rem] text-ink-soft">of {cash(c.amount)}</span></span>
+              </button>
             </li>
           ))}
         </ul>
       )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {!s.q && cards.length > FIRST_CARDS && <Btn kind="light" onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${cards.length}`}</Btn>}
+        {!s.q && !!s.spentCount && <Btn kind="ghost" onClick={() => onShow({ all: !s.all })}>{s.all ? "Hide used-up and voided" : `Show used-up and voided (${s.spentCount})`}</Btn>}
+      </div>
     </Card>
   );
 }
+
 
 /** The owners' bonus offer: buy $X or more, get a $Y bonus card (on the gift card page and at the counter) */
 function BonusOffer({ s, busy, run }: { s: GiftScreen; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null> }) {

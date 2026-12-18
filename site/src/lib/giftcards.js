@@ -65,8 +65,8 @@ export function giftSplit(totals, balance, rate) {
   return { gift: g / 100, food: x / 100, tax: (g - x) / 100, pay: (T - g) / 100, covers: "part" };
 }
 
-/** The fine print, on the gift card page and in its email (California: no expiry or fees; under $10 paid out on request) */
-export const GIFT_TERMS = "No expiration date and no fees. Not redeemable for cash, except a balance under $10, which we'll pay out on request. Keep the code safe: anyone who has it can use it. Lost the email? We can find your card by your name or email.";
+/** The fine print, on the gift card page and in its email (California: no expiry or fees; cash only where the law requires) */
+export const GIFT_TERMS = "No expiration date and no fees. Not redeemable for cash except as required by law. Keep the code safe: anyone who has it can use it. Lost the email? We can find your card by your name or email.";
 
 /** The owners' bonus offer (a "buy $100, get a $20 bonus card" promo): its limits */
 export const BONUS_SPEND_MIN = 25;

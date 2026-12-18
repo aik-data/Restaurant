@@ -15,7 +15,7 @@ import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { PayLink, Request, State } from "./api";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, Choice, fieldClass, shortDate } from "./ui";
+import { Btn, Card, Choice, fieldClass, shortDate, ShowMore } from "./ui";
 
 const STATUS: Record<Request["status"], { label: string; cls: string }> = {
   new: { label: "New", cls: "bg-tomato text-white" },
@@ -55,9 +55,13 @@ export default function CateringTab({ state, run, busy }: { state: State; run: R
           <Choice label="Show" value={view} onChange={setView} options={[{ value: "open", label: `Open (${open.length})` }, { value: "done", label: `Done (${done.length})` }]} />
         </div>
         {shown.length ? (
-          <ol className="m-0 grid list-none gap-3 p-0">
-            {shown.map((r) => <RequestCard key={r.id} r={r} today={state.today} run={run} busy={busy} cloverPay={!!state.cloverPay} />)}
-          </ol>
+          <ShowMore key={view} items={shown} first={view === "done" ? 5 : 20}>
+            {(list) => (
+              <ol className="m-0 grid list-none gap-3 p-0">
+                {list.map((r) => <RequestCard key={r.id} r={r} today={state.today} run={run} busy={busy} cloverPay={!!state.cloverPay} />)}
+              </ol>
+            )}
+          </ShowMore>
         ) : (
           <p className="rounded-xl border border-dashed border-ink/20 px-5 py-8 text-center text-ink-soft">
             {view === "open"

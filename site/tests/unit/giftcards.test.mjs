@@ -420,15 +420,16 @@ test("kitchen: look up a card, take a check and tip off it, undo it the same nig
   assert.equal(next.card.uses.length, 0, "staff see tonight's uses only");
 });
 
-test("kitchen: staff sell cards; only the owners give one, cash one out under $10, void one", async () => {
+test("kitchen: only the owners sell, give, cash out (under $10) and void cards", async () => {
   const staff = await login("246810");
-  const [sold, s] = await gifts(staff, { action: "sell", amount: 25, email: "guest@example.com" });
+  assert.equal((await gifts(staff, { action: "sell", amount: 25 }))[0], 400, "staff can't make cards");
+  const owner = await login();
+  const [sold, s] = await gifts(owner, { action: "sell", amount: 25, email: "guest@example.com" });
   assert.equal(sold, 200, JSON.stringify(s));
   assert.equal(s.card.source, "counter");
   assert.equal(sent.at(-1).to[0], "guest@example.com");
   assert.equal((await gifts(staff, { action: "comp", amount: 25, note: "Sorry" }))[0], 400);
   assert.equal((await gifts(staff, { action: "cashOut", code: s.card.code }))[0], 400);
-  const owner = await login();
   assert.equal((await gifts(owner, { action: "comp", amount: 25 }))[0], 400, "a comp says why");
   const [, comp] = await gifts(owner, { action: "comp", amount: 20, note: "Long wait Friday", toName: "Jo" });
   assert.equal(comp.card.source, "comp");
@@ -440,9 +441,21 @@ test("kitchen: staff sell cards; only the owners give one, cash one out under $1
   const [, voided] = await gifts(owner, { action: "void", code: s.card.code, note: "Refunded on Clover" });
   assert.equal(voided.card.status, "void");
   assert.equal((await call("POST", "/giftcards/balance", { code: s.card.code }))[0], 404);
+  // The cards list leaves out used-up and voided cards unless asked
   const [, screen] = await call("GET", "/kitchen/giftcards?q=", null, owner);
-  assert.equal(screen.cards.length, 2);
+  assert.equal(screen.cards.length, 0);
+  assert.equal(screen.spentCount, 2);
   assert.deepEqual(screen.outstanding, { cards: 1, balance: 0 });
+  assert.equal((await call("GET", "/kitchen/giftcards?all=1", null, owner))[1].cards.length, 2);
+  // All activity: every card's history, newest first, by kind
+  assert.deepEqual(screen.activity.map((u) => u.kind), ["void", "cash-out", "dine-in", "comp", "bought"]);
+  const [, voids] = await call("GET", "/kitchen/giftcards?kind=void", null, owner);
+  assert.deepEqual(voids.activity.map((u) => u.note), ["Refunded on Clover"]);
+  // An earlier day (owners): nothing then, and nothing to undo
+  const [, before] = await call("GET", "/kitchen/giftcards?date=2026-11-30", null, owner);
+  assert.equal(before.day, "2026-11-30");
+  assert.deepEqual(before.tonight, []);
+  assert.equal((await call("GET", "/kitchen/giftcards?date=2026-11-30", null, staff))[1].day, before.today, "staff see today");
   const [, staffScreen] = await call("GET", "/kitchen/giftcards", null, staff);
   assert.equal(staffScreen.cards, undefined);
 });
@@ -496,7 +509,7 @@ test("the owners' bonus offer: buy $100, get a $20 bonus card (on the page, onli
   const bonusCode = /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(bonusMail.text)[0];
   assert.equal(await balance(bonusCode), 20);
   // At the counter too: the bonus card's code comes back for staff to hand over
-  const [, sold] = await gifts(staff, { action: "sell", amount: 100 });
+  const [, sold] = await gifts(owner, { action: "sell", amount: 100 });
   assert.equal(sold.bonusCard.amount, 20);
   assert.match(sold.done, /with a \$20 bonus card/);
   assert.deepEqual(sold.bonus, { on: true, spend: 100, bonus: 20, until: "2026-12-31", by: "Mom", at: sold.bonus.at }, "the offer still shows");

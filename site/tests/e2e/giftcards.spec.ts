@@ -19,6 +19,21 @@ async function signIn(page: Page) {
   await expect(page.getByText("Taking online orders")).toBeVisible();
 }
 
+test("the header and the home page lead to the gift cards", async ({ page }) => {
+  await page.goto("");
+  const home = page.locator("#gift-cards");
+  await home.scrollIntoViewIfNeeded();
+  await expect(home.getByRole("heading", { name: "Give dinner at Perfetto." })).toBeVisible();
+  await expect(home.getByRole("link", { name: "Check a balance" })).toHaveAttribute("href", /gift-cards#balance$/);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  // Phones: in the menu that opens from the header
+  const phone = await page.getByRole("button", { name: "Open menu" }).isVisible();
+  if (phone) await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("navigation", { name: phone ? "Mobile" : "Main" }).getByRole("link", { name: "Gift cards" }).click();
+  await expect(page).toHaveURL(/gift-cards$/);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Gift cards");
+});
+
 test("buying a gift card for someone (test mode), then checking its balance", async ({ page }) => {
   await resetEmails();
   await page.goto("gift-cards");
@@ -111,6 +126,31 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   await page.getByRole("button", { name: "Take $34.84 off the card" }).click();
   await expect(page.getByText(/Close the check on Clover with the "Gift card" tender/)).toBeVisible();
   await expect(page.getByText("$0.00").first()).toBeVisible();
+
+  // A code tapped in Today's list opens its card over the page
+  const last4 = code.slice(-4);
+  const today = page.locator("section").filter({ has: page.getByRole("heading", { name: "Today" }) });
+  await expect(today).toContainText("Starts fresh each day at midnight");
+  await today.getByRole("button", { name: `Open gift card PF-…-${last4}` }).first().click();
+  const popup = page.getByRole("dialog", { name: `Gift card PF-…-${last4}` });
+  await expect(popup).toBeVisible();
+  await expect(popup).toContainText("Dining in");
+  await popup.getByRole("button", { name: "Close" }).click();
+  await expect(popup).toBeHidden();
+  // All activity: everything on every card, by kind
+  const activity = page.locator("section").filter({ has: page.getByRole("heading", { name: "All activity" }) });
+  await activity.getByRole("radio", { name: "Sold" }).click();
+  await expect(activity.getByRole("radio", { name: "Sold" })).toHaveAttribute("aria-checked", "true");
+  await expect(activity.getByRole("button", { name: `Open gift card PF-…-${last4}` })).toBeVisible();
+  await expect(activity).not.toContainText("Dining in");
+  // All gift cards: the used-up card is hidden until asked for
+  const all = page.locator("section").filter({ has: page.getByRole("heading", { name: "All gift cards" }) });
+  await expect(all.getByText(`PF-…-${last4}`)).toHaveCount(0);
+  await all.getByRole("button", { name: /Show used-up and voided/ }).click();
+  await expect(all.getByText(`PF-…-${last4}`)).toBeVisible();
+  // Yesterday
+  await today.getByRole("button", { name: "The day before" }).click();
+  await expect(page.getByText("Nothing on gift cards that day.")).toBeVisible();
 });
 
 test("the owners' bonus offer: turned on in the kitchen app, shown on the gift card page, a bonus card with a $100 card", async ({ page }) => {

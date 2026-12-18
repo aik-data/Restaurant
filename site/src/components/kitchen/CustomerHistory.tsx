@@ -10,7 +10,7 @@ import { cash } from "@/lib/format";
 import { timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cn } from "@/lib/utils";
 import type { CustomerDetail, GuestBadge, GuestEvent, GuestTag } from "./api";
-import { shortDate } from "./ui";
+import { shortDate, ShowMore } from "./ui";
 
 /** 1st, 2nd, 3rd, 4th, 11th, 22nd */
 export function ordinal(n: number) {
@@ -101,8 +101,10 @@ export function CustomerHistory({ d }: { d: CustomerDetail }) {
       {d.timeline.length > 0 && (
         <div>
           <h3 className="m-0 mb-1 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">History</h3>
+          <ShowMore items={d.timeline} first={8}>
+          {(timeline) => (
           <ul className="m-0 list-none p-0 text-[0.9rem]" aria-label="History">
-            {d.timeline.map((e, i) => {
+            {timeline.map((e, i) => {
               const Icon = ICON[e.kind];
               return (
                 <li key={`${e.kind}-${e.number}-${i}`} className={cn("grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2 py-1.5", BAD.has(e.status) && "text-ink-soft")}>
@@ -117,6 +119,8 @@ export function CustomerHistory({ d }: { d: CustomerDetail }) {
               );
             })}
           </ul>
+          )}
+          </ShowMore>
         </div>
       )}
     </div>

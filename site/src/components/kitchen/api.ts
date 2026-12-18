@@ -464,16 +464,22 @@ export type GiftCard = {
   uses?: GiftUse[];
 };
 export type GiftScreen = {
-  today: string;
+  today: string; day: string; // the day shown (today, or an earlier one for the owners)
   totals: { sold: number; soldCounter: number; dineIn: number; dineInTips: number; online: number; comps: number; cashOut: number };
   tonight: GiftUse[];
   amounts: number[]; min: number; max: number; cashOutUnder: number;
   outstanding?: { cards: number; balance: number }; // owners
   cards?: GiftCard[]; q?: string; // owners: the latest cards, or the ones found
+  spentCount?: number; all?: boolean; // owners: used-up and voided cards (shown only with all)
+  activity?: GiftUse[]; activityMore?: boolean; activityKind?: GiftActivityKind; activityLimit?: number; // owners: every card's history
   needsVoid?: { id: number; number: string; name: string; amount: number; end: string; cloverOrder: string | null; at: string }[]; // owners: cancelled orders' Gift card payments to void on Clover
   done?: string; card?: GiftCard; bonusCard?: { code: string; amount: number }; // after an action
   bonus?: { spend: number; bonus: number; until: string } | null; // the bonus offer, while it's on
   bonusSetting?: { on: boolean; spend: number; bonus: number; until: string } | null; // owners: the offer as set
 };
-export const fetchGiftCards = (token: string, q = "") => call<GiftScreen>("GET", `kitchen/giftcards?${new URLSearchParams({ q })}`, undefined, token);
-export const giftAct = (token: string, action: Record<string, unknown>) => call<GiftScreen>("POST", "kitchen/giftcards", action, token);
+export type GiftActivityKind = "all" | "sold" | "given" | "used" | "back" | "cashout" | "void";
+/** What the Gift cards tab is showing: the day, used-up cards too, the activity filter and how much of it */
+export type GiftView = { date?: string; all?: boolean; kind?: GiftActivityKind; limit?: number };
+export const fetchGiftCards = (token: string, q = "", view: GiftView = {}) =>
+  call<GiftScreen>("GET", `kitchen/giftcards?${new URLSearchParams({ q, date: view.date || "", all: view.all ? "1" : "", kind: view.kind || "", limit: String(view.limit || "") })}`, undefined, token);
+export const giftAct = (token: string, action: Record<string, unknown>, view: GiftView = {}) => call<GiftScreen>("POST", "kitchen/giftcards", { ...action, view }, token);

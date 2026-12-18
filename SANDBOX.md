@@ -153,6 +153,9 @@ paid for them, and what the restaurant covered.
 Our own gift cards (no Clover gift card plan): codes like `PF-7KQ9-M2XD-W4HT`,
 the balance kept in the order system's database.
 
+- **Finding it:** "Gift cards" in the header (and the phone menu), a
+  "Give dinner at Perfetto" section on the home page between the reviews and
+  catering, and the footer.
 - **Buying one:** /gift-cards ($25, $50, $100 or any amount from $10 to $500),
   for someone else (their name, email, a message, now or on a date) or for
   yourself. Paid on Clover's payment page; the code is only made once Clover
@@ -166,10 +169,14 @@ the balance kept in the order system's database.
 - **Dining in:** kitchen app → Gift cards. Look up the code, enter the check
   (and tip), tap **Take $X off the card**, then close the check in Clover with
   the **Gift card** tender for the same amount. Undo works the same night.
-  Selling one at the counter: ring it up in Clover, then **Sold: make a $X
-  card** gives the code. Owners can also give one away (with a reason), cash
-  out a card under $10, void one, email it again, and search every card.
-  "Tonight" shows what to match against Clover.
+  Tap any code in a list to open that card over the page.
+  Owners only: selling one at the counter (ring it up in Clover, then **Sold:
+  make a $X card** gives the code), giving one away (with a reason), cashing
+  out a card under $10, voiding one, emailing it again, every card with money
+  on it (5 at first; used-up ones on request), and **All activity**: everything
+  that ever happened on any card, by kind.
+  **Today** shows what to match against Clover; it starts fresh at midnight, and
+  owners can step back to earlier days.
 
 **Clover set-up is automatic (live site):** the first time an owner opens the
 kitchen app's Gift cards tab, the order system adds a `Gift card` item to
@@ -204,8 +211,8 @@ or its code on the kitchen screen).
 
 Order confirmations (page and email) show what's still on the gift card. When a
 card scheduled for a later day goes out, the buyer gets a "your gift card was
-delivered" note. The fine print (no expiry, no fees, under $10 paid out on
-request) is on the page and in the email.
+delivered" note. The fine print (no expiry, no fees, no cash except as the
+law requires) is on the page and in the email.
 
 The email's animation is `site/public/email/gift-card.gif`, made from
 `site/scripts/gift-card-gif/envelope.html` by

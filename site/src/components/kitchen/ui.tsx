@@ -2,8 +2,8 @@
  * Building blocks for the Perfetto Kitchen app: big, plain controls that are
  * easy to hit on a phone in a busy kitchen.
  */
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { IconX } from "@tabler/icons-react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { IconChevronDown, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 
 /** A white card; media: a picture across its top, edge to edge, above the title */
@@ -141,5 +141,26 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
         {children}
       </div>
     </div>
+  );
+}
+
+/**
+ * A list that grows over time, cut to its first few: children draws the items shown, and
+ * "Show all N" / "Show fewer" sits under them. Short lists show whole, with no button.
+ */
+export function ShowMore<T>({ items, first, children, className }: { items: T[]; first: number; children: (shown: T[]) => ReactNode; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const long = items.length > first;
+  return (
+    <>
+      {children(long && !open ? items.slice(0, first) : items)}
+      {long && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+          className={cn("mt-2 inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full bg-transparent px-1 text-[0.9rem] font-semibold text-gold-ink hover:text-ink", className)}>
+          {open ? "Show fewer" : `Show all ${items.length}`}
+          <IconChevronDown size={16} stroke={2} aria-hidden="true" className={cn("transition-transform", open && "rotate-180")} />
+        </button>
+      )}
+    </>
   );
 }

@@ -16,7 +16,7 @@ import {
 } from "./api";
 import { CustomerHistory } from "./CustomerHistory";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, Choice, fieldClass, Label, shortDate, Toggle } from "./ui";
+import { Btn, Card, Choice, fieldClass, Label, shortDate, Toggle, ShowMore } from "./ui";
 
 type View = "emails" | "offer" | "codes" | "people";
 const VIEWS: { value: View; label: string }[] = [
@@ -327,9 +327,13 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
           {data.campaigns.length === 0 ? (
             <p className="m-0 text-ink-soft">No promo emails yet.</p>
           ) : (
-            <ul className="m-0 grid list-none gap-0 p-0">
-              {data.campaigns.map((c) => <CampaignRow key={c.id} c={c} run={run} busy={busy} onReuse={() => reuse(c)} onCodes={() => seeCodes(`c${c.id}`)} />)}
-            </ul>
+            <ShowMore items={data.campaigns} first={5}>
+              {(shown) => (
+                <ul className="m-0 grid list-none gap-0 p-0">
+                  {shown.map((c) => <CampaignRow key={c.id} c={c} run={run} busy={busy} onReuse={() => reuse(c)} onCodes={() => seeCodes(`c${c.id}`)} />)}
+                </ul>
+              )}
+            </ShowMore>
           )}
         </Card>
       </div>
@@ -575,9 +579,13 @@ function CodesView({ data, today, q, setQ, status, setStatus, from, setFrom, run
       <p className="m-0 mb-1 text-[0.86rem] text-ink-soft">
         {shown ? `${shown} shown${shown < n[status] ? ` of ${n[status]}` : ""}, newest first` : q || from !== "all" || status !== "all" ? "No codes match." : "No codes yet."}
       </p>
-      <ul className="m-0 list-none p-0" aria-label="Codes">
-        {data.codes.map((c) => <CodeRow key={c.code} c={c} today={today} run={run} busy={busy} />)}
-      </ul>
+      <ShowMore items={data.codes} first={10}>
+        {(list) => (
+          <ul className="m-0 list-none p-0" aria-label="Codes">
+            {list.map((c) => <CodeRow key={c.code} c={c} today={today} run={run} busy={busy} />)}
+          </ul>
+        )}
+      </ShowMore>
     </Card>
   );
 }
@@ -672,12 +680,16 @@ function CustomersView({ token, today, openDays, run, busy, onSignedOut }: { tok
         {!data ? <p className="m-0 text-ink-soft">Loading…</p> : data.customers.length === 0 ? (
           <p className="m-0 text-ink-soft">{q || filter !== "all" ? "Nobody matches." : "No customers yet. Everyone who orders online or joins the email list shows up here."}</p>
         ) : (
-          <ul className="m-0 list-none p-0">
-            {data.customers.map((c) => (
-              <CustomerRow key={c.id} c={c} open={openId === c.id} onToggle={() => setOpenId(openId === c.id ? null : c.id)} token={token} today={today} openDays={openDays}
-                run={async (a) => { const ok = await run(a); if (ok) await reload(); return ok; }} busy={busy} onSignedOut={onSignedOut} />
-            ))}
-          </ul>
+          <ShowMore items={data.customers} first={15}>
+            {(list) => (
+              <ul className="m-0 list-none p-0">
+                {list.map((c) => (
+                  <CustomerRow key={c.id} c={c} open={openId === c.id} onToggle={() => setOpenId(openId === c.id ? null : c.id)} token={token} today={today} openDays={openDays}
+                    run={async (a) => { const ok = await run(a); if (ok) await reload(); return ok; }} busy={busy} onSignedOut={onSignedOut} />
+                ))}
+              </ul>
+            )}
+          </ShowMore>
         )}
         {data && data.customers.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
