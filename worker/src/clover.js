@@ -399,14 +399,26 @@ export async function recordGiftPayment(env, cloverOrderId, { tenderId, amount, 
 }
 
 /**
- * The restaurant's own "Gift card" item in Clover's inventory (set up as non-revenue, so a
- * gift card sold isn't counted as a sale twice: once sold, once spent), if there is one.
- * Its id goes on the gift card line of Clover's payment page. null if there's none.
+ * The restaurant's own "Gift card" item in Clover's inventory: non-revenue (so a gift card
+ * sold isn't counted as a sale twice: once sold, once spent), price entered at the register,
+ * no tax. Found by name, or made; one that counts as revenue is switched to non-revenue.
+ * Its id goes on the gift card line of Clover's payment page. { id, name, made, fixed, isRevenue }
  */
 export async function giftCardItem(env) {
-  const list = (await rest(env, "GET", `/items?filter=${encodeURIComponent("name=Gift card")}&limit=20`)).elements || [];
+  const list = (await rest(env, "GET", `/items?filter=${encodeURIComponent("name=Gift card")}&limit=100`)).elements || [];
   const found = list.find((i) => /^\s*(perfetto\s+)?gift\s*cards?\s*$/i.test(String(i.name || "")) && !i.deleted);
-  return found ? { id: found.id, name: found.name, isRevenue: found.isRevenue !== false } : null;
+  if (!found) {
+    const made = await rest(env, "POST", "/items", { name: GIFT_TENDER, price: 0, priceType: "VARIABLE", isRevenue: false, defaultTaxRates: false, hidden: false });
+    return { id: made.id, name: made.name || GIFT_TENDER, made: true, fixed: false, isRevenue: false };
+  }
+  if (found.isRevenue === false) return { id: found.id, name: found.name, made: false, fixed: false, isRevenue: false };
+  try {
+    await rest(env, "POST", `/items/${encodeURIComponent(found.id)}`, { isRevenue: false });
+    return { id: found.id, name: found.name, made: false, fixed: true, isRevenue: false };
+  } catch (err) {
+    console.error("Couldn't make Clover's Gift card item non-revenue:", err.message);
+    return { id: found.id, name: found.name, made: false, fixed: false, isRevenue: true };
+  }
 }
 
 /** Prints the order on the restaurant's order printer (set in Clover under Setup, Printers) */

@@ -171,10 +171,12 @@ the balance kept in the order system's database.
   out a card under $10, void one, email it again, and search every card.
   "Tonight" shows what to match against Clover.
 
-**Set up in Clover once (live site):** Inventory → add an item named exactly
-`Gift card`, price varies, and turn off "Revenue" for it (so gift cards sold
-online aren't counted as sales until they're spent). The **Gift card** tender
-is added to Clover by the order system the first time it needs it.
+**Clover set-up is automatic (live site):** the first time an owner opens the
+kitchen app's Gift cards tab, the order system adds a `Gift card` item to
+Clover: non-revenue (gift cards aren't counted as sales until they're spent),
+price entered at the register, no tax. If there's already an item named Gift
+card, it's switched to non-revenue instead. The **Gift card** tender is added
+the first time a gift card pays for something. Both show in the kitchen app's log.
 
 **In the sandbox** everything is test mode: buying a card makes it straight
 away (no payment, marked TEST), and pickup orders paid with it go nowhere near

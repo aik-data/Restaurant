@@ -44,7 +44,9 @@ globalThis.fetch = async (url, opts = {}) => {
       const p = clover.payments[decodeURIComponent(rest.slice(10))];
       return p ? json(p) : json({ message: "Not found" }, 404);
     }
+    if (rest === "/items" && opts.method === "POST") { const it = { id: "ITEM-GIFT", ...body }; clover.items.push(it); return json(it); }
     if (rest === "/items") return json({ elements: clover.items });
+    if (rest.startsWith("/items/") && opts.method === "POST") { const it = clover.items.find((i) => i.id === decodeURIComponent(rest.slice(7))); Object.assign(it, body); return json(it); }
     if (rest === "/tenders") {
       if (opts.method === "POST") { clover.tenders.push({ id: "TENDER-GIFT", ...body }); return json({ id: "TENDER-GIFT", ...body }); }
       return json({ elements: clover.tenders });
@@ -410,4 +412,28 @@ test("kitchen: staff sell cards; only the owners give one, cash one out under $1
   assert.deepEqual(screen.outstanding, { cards: 1, balance: 0 });
   const [, staffScreen] = await call("GET", "/kitchen/giftcards", null, staff);
   assert.equal(staffScreen.cards, undefined);
+});
+
+test("live: the owners opening Gift cards sets up Clover's Gift card item: made non-revenue, or an existing one switched to non-revenue", async () => {
+  const owner = await login();
+  const staff = await login("246810");
+  assert.equal((await call("GET", "/kitchen/giftcards", undefined, staff))[0], 200);
+  assert.equal(clover.items.length, 0, "staff opening it changes nothing in Clover");
+  assert.equal((await call("GET", "/kitchen/giftcards", undefined, owner))[0], 200);
+  assert.equal(clover.items.length, 1);
+  assert.deepEqual({ ...clover.items[0], id: undefined }, { id: undefined, name: "Gift card", price: 0, priceType: "VARIABLE", isRevenue: false, defaultTaxRates: false, hidden: false });
+  await call("GET", "/kitchen/giftcards", undefined, owner);
+  assert.equal(clover.items.length, 1, "made once, then kept");
+  // A card bought online goes on Clover's page as that item
+  const [code, b] = await call("POST", "/giftcards/buy", { amount: 25, name: "Ana Ruiz", email: "ana@example.com" });
+  assert.equal(code, 200, JSON.stringify(b));
+  assert.equal(clover.checkouts.at(-1).body.shoppingCart.lineItems[0].itemRefUuid, "ITEM-GIFT");
+});
+
+test("live: a Gift card item the owners made that counts as revenue is switched to non-revenue", async () => {
+  clover.items = [{ id: "MINE", name: "Gift Card", price: 0, priceType: "VARIABLE", isRevenue: true }];
+  const owner = await login();
+  await call("GET", "/kitchen/giftcards", undefined, owner);
+  assert.equal(clover.items.length, 1);
+  assert.equal(clover.items[0].isRevenue, false);
 });

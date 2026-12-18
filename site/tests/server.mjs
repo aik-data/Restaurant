@@ -117,6 +117,7 @@ function fakeClover(u, opts) {
   if (u.pathname === m + "/refunds") return json({ elements: [] });
   if (u.pathname === m + "/orders" && opts.method === "POST") return json({ id: `FREE-${++clover.n}`, ...body }); // an order with nothing to pay
   if (u.pathname === m + "/orders") return json({ elements: created(u, clover.store.orders) });
+  if (u.pathname === m + "/items" && opts.method === "POST") return json({ id: "ITEM-GIFT", ...body }); // the Gift card item (giftcards.js)
   if (u.pathname === m + "/items") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.items });
   if (u.pathname === m + "/modifier_groups") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.groups });
   if (u.pathname.startsWith(m + "/orders/")) return json({ id: u.pathname.slice(m.length + 8), ...body });
