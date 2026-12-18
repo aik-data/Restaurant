@@ -149,7 +149,7 @@ const MOVED_LINKS = [
 /** "(661) 555-0100" and "+1 661 555 0100" -> "6615550100" */
 export const phoneKey = (phone) => String(phone || "").replace(/\D/g, "").slice(-10);
 
-const ready = new WeakMap(); // one schema check per database per Worker instance
+const ready = new WeakSet(); // databases this Worker instance has checked the schema of
 
 async function setUp(DB) {
   await DB.batch(SCHEMA.map((q) => DB.prepare(q)));
@@ -163,10 +163,13 @@ async function setUp(DB) {
 
 async function db(env) {
   if (!env.DB) return null;
+  // Checked in the request that needs it, never by waiting on another request's check: if that
+  // request ended first, its check can't finish, and every request after it would fail. Two
+  // requests at once both check, which is harmless (every step can run twice).
   if (!ready.has(env.DB)) {
-    ready.set(env.DB, setUp(env.DB).catch((err) => { ready.delete(env.DB); throw err; }));
+    await setUp(env.DB);
+    ready.add(env.DB);
   }
-  await ready.get(env.DB);
   return env.DB;
 }
 
