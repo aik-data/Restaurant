@@ -157,6 +157,8 @@ test("the kitchen adds phone bookings, asks before going over the limit, and fla
   };
   await add("18:00", "Rossi");
   await saved(page, /Added reservation R-1001: Rossi, 8 guests, Wed, Dec 2 at 6:00 PM/);
+  // Who's coming: Rossi hasn't been seated with us before
+  await expect(page.locator("li").filter({ hasText: "Rossi · 8 guests" }).getByRole("list", { name: "Guest history" })).toHaveText("First visit");
   await add("18:30", "Bianchi");
   await saved(page, /Added reservation R-1002/);
   // 2 + 2 tables fill the 4: a third 8-top asks first

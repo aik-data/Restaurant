@@ -111,13 +111,26 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await special.getByLabel(/Description/).fill("Braised veal shank, saffron risotto");
   await special.getByRole("button", { name: /^Osso Buco · Specials \$32/ }).click();
   await expect(special).toContainText("$32 from Clover (Osso Buco)");
-  await expect(special.getByRole("switch", { name: "Comes with house salad or soup" })).toHaveAttribute("aria-checked", "true");
+  await expect(special.getByRole("switch", { name: "Comes with garlic bread and a house salad or soup" })).toHaveAttribute("aria-checked", "true");
   await expect(special.getByRole("switch", { name: /^Add chicken/ })).toHaveAttribute("aria-checked", "true");
   await special.getByRole("switch", { name: /^Add shrimp/ }).click();
+  // It runs tonight only unless it's given a later last day
+  await expect(special.getByLabel("Last day")).toHaveValue("2026-12-01");
+  await expect(special).toContainText("Tonight only, once you run it.");
   await special.getByRole("button", { name: "Run it tonight" }).click();
   await saved(page, "Running Osso Buco tonight: $32 from Clover");
   const tonight = page.locator("section").filter({ has: page.getByRole("heading", { name: "Tonight's specials", exact: true }) });
-  await expect(tonight).toContainText("Comes with house salad or soup · add chicken");
+  await expect(tonight).toContainText("Comes with garlic bread and a house salad or soup · add chicken");
+  await expect(tonight).toContainText("Tonight only. Set a later day to keep it running.");
+  await expect(tonight.getByRole("button", { name: "Take Osso Buco off tonight" })).toBeVisible();
+  // Running through Friday: set on its card
+  await expect(tonight.getByRole("button", { name: "Save Osso Buco's last day" })).toHaveCount(0);
+  await tonight.getByLabel("Last day").fill("2026-12-04");
+  await tonight.getByRole("button", { name: "Save Osso Buco's last day" }).click();
+  await saved(page, "Running Osso Buco through Fri, Dec 4");
+  await expect(tonight).toContainText("Tonight through Fri, Dec 4. It comes off by itself after that.");
+  await expect(tonight.getByRole("button", { name: "Save Osso Buco's last day" })).toHaveCount(0);
+  await expect(tonight.getByRole("button", { name: "Take Osso Buco off", exact: true })).toHaveText("Take it off");
   // ...and it's kept on the specials list for next time
   await expect(tonight.getByRole("list", { name: "Your specials" }).getByRole("button", { name: /^Osso Buco/ })).toHaveAttribute("aria-pressed", "true");
 
@@ -143,6 +156,9 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await expect(notice.locator("a")).toHaveAttribute("href", "#visit");
   await expect(page.locator("[data-live-special]")).toContainText("Osso Buco");
   await expect(page.locator("[data-live-special]")).toContainText("$32");
+  // ...as tonight's special: customers aren't told its last day
+  await expect(page.locator("[data-live-special]")).toContainText("Tonight's special");
+  await expect(page.locator("[data-live-special]")).not.toContainText(/Dec 4|through/i);
   await expect(page.locator("[data-live-hours]")).toContainText("Fri, Dec 25 · Christmas");
   await expect(page.locator("[data-live-hours]")).toContainText("Closed");
   // The menu: sold out tonight is still there as usual (come in for something else), out of stock is gone

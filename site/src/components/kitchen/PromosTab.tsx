@@ -14,6 +14,7 @@ import {
   fetchCustomer, fetchCustomers, fetchPromos, SignedOut,
   type Campaign, type Code, type CodeStatus, type Customer, type CustomerDetail, type Customers, type Offer, type Promos, type ThanksOffer, type WelcomeOffer,
 } from "./api";
+import { CustomerHistory } from "./CustomerHistory";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, Label, shortDate, Toggle } from "./ui";
 
@@ -518,7 +519,6 @@ function CodeRow({ c, today, run, busy, showWho = true }: { c: Code; today: stri
       {c.note && <p className="m-0 text-[0.86rem] text-ink-soft italic">"{c.note}"</p>}
       {state === "unused" && (
         <div className="mt-2 flex flex-wrap gap-2">
-          <Btn kind="light" disabled={busy} onClick={() => run({ action: "code.extend", code: c.code, days: 7 })}>Extend 7 days</Btn>
           <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Cancel ${c.code}? It stops working right away.`)) run({ action: "code.void", code: c.code }); }}>Cancel code</Btn>
         </div>
       )}
@@ -708,6 +708,7 @@ function CustomerRow({ c, open, onToggle, token, today, openDays, run, busy, onS
           <span className="block truncate text-[0.86rem] text-ink-soft">{c.email}{c.phone ? ` · ${c.phone}` : ""}</span>
           <span className="block text-[0.86rem] text-ink-soft">
             {c.orders ? `${c.orders} order${c.orders === 1 ? "" : "s"} · ${cash(c.spent)} · last ${shortDate(c.last_order!)}` : "No online orders yet"}
+            {c.reservations > 0 && ` · ${c.reservations} reservation${c.reservations === 1 ? "" : "s"}${c.visits ? ` (${c.visits} seated)` : ""}`}
           </span>
         </span>
         <span className={cn("mt-0.5 shrink-0 rounded-full px-2.5 py-1 text-[0.76rem] font-semibold", c.list === "subscribed" ? "bg-gold/25 text-ink" : c.list === "unsubscribed" ? "bg-tomato/12 text-tomato" : "bg-ink/8 text-ink-soft")}>
@@ -722,19 +723,7 @@ function CustomerRow({ c, open, onToggle, token, today, openDays, run, busy, onS
           </p>
           {!detail ? <p className="m-0 text-ink-soft">Loading…</p> : (
             <>
-              {detail.orders.length > 0 && (
-                <div>
-                  <h3 className="m-0 mb-1 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">Orders</h3>
-                  <ul className="m-0 list-none p-0 text-[0.9rem]">
-                    {detail.orders.map((o) => (
-                      <li key={o.id} className="flex justify-between gap-3 py-1">
-                        <span>{o.number} · {shortDate(o.pickup_date)}{o.status === "cancelled" ? " · cancelled" : ""}{o.promo_code ? ` · code −${cash(o.discount)}` : ""}</span>
-                        <span className="tabular-nums">{cash(o.total)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              <CustomerHistory d={detail} />
               {detail.codes.length > 0 && (
                 <div>
                   <h3 className="m-0 mb-1 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">Codes</h3>

@@ -10,20 +10,24 @@
  * (the customer picks one when they order it online), and it can have add-ons.
  * Every special is kept on the owners' specials list with all of that, like
  * the soups: one tap runs it tonight, another takes it off (worker/src/specials.js).
+ * A special runs tonight only unless it's given a later last day (in its editor,
+ * or on its card once it's running); Take off ends the whole run. The website
+ * only ever sees tonight's specials, never the last day.
  */
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { IconAlertTriangle, IconPencil, IconPlus } from "@tabler/icons-react";
 import { D } from "@/lib/data";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { nameScore } from "@/lib/menu-live.js";
+import { addDays, comesWithText } from "@/lib/pickup.js";
 import type { Special as Tonight } from "@/lib/live";
 import type { SavedSpecial, State } from "./api";
 import type { Run } from "./KitchenApp";
 import { CloverSearch } from "./MenuClover";
 import MenuManager, { type Say, type SpecialMenu } from "./MenuManager";
 import { usable } from "./menu-model";
-import { Btn, Card, fieldClass, Label, Toggle } from "./ui";
+import { Btn, Card, fieldClass, Label, shortDate, Toggle } from "./ui";
 
 /** onMenuChanged: a menu change (a dish added, moved to another page...) reloads the kitchen state, so stock follows */
 export default function MenuTab({ state, run, busy, token, onSignedOut, onMenuChanged, say }: {
@@ -32,29 +36,35 @@ export default function MenuTab({ state, run, busy, token, onSignedOut, onMenuCh
   return <MenuManager state={state} run={run} busy={busy} token={token} onSignedOut={onSignedOut} onChanged={onMenuChanged} say={say} special={(menu) => <Special state={state} run={run} busy={busy} menu={menu} />} />;
 }
 
-/** "house salad or soup" */
-const SIDES = (() => {
-  const s = D.pickup.servedWith.sides.map((x) => x.toLowerCase());
-  return s.length > 1 ? s.slice(0, -1).join(", ") + " or " + s[s.length - 1] : s[0] || "";
-})();
+/** "garlic bread and a house salad or soup": what a special served like an entrée comes with */
+const SIDES = comesWithText(D);
 const orList = (xs: string[]) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1] : xs[0] || "");
 const DESC_MAX = 300;
 /** The specials shown before "All N specials" */
 const FEW = 12;
 /** The specials that can run in one night (as worker/src/specials.js MAX_TONIGHT) */
 const MAX_TONIGHT = 6;
+/** How far ahead a special's last day can be (as worker/src/specials.js MAX_RUN_DAYS) */
+const MAX_RUN_DAYS = 60;
+/** "Tonight only" or "Tonight through Sun, Dec 21" */
+const runText = (until: string, today: string) => (until > today ? `Tonight through ${shortDate(until)}` : "Tonight only");
 
-/** The editor: id is the saved special it's for ("" for a new one); price is typed (for a Clover item with no set price) */
-type Form = { id: string; name: string; desc: string; ref: string; price: string; sides: boolean; addOns: string[] };
+/**
+ * The editor: id is the saved special it's for ("" for a new one); price is typed (for a Clover item with no set price);
+ * until: the last day it runs (YYYY-MM-DD; today: tonight only)
+ */
+type Form = { id: string; name: string; desc: string; ref: string; price: string; sides: boolean; addOns: string[]; until: string };
 /** new: a new special; saved: one on the list; tonight: one of tonight's specials (Change) */
 type Mode = "new" | "saved" | "tonight";
-const BLANK: Form = { id: "", name: "", desc: "", ref: "", price: "", sides: true, addOns: ["chicken", "shrimp"] };
+const BLANK: Form = { id: "", name: "", desc: "", ref: "", price: "", sides: true, addOns: ["chicken", "shrimp"], until: "" };
 const priceField = (n: number | null | undefined) => (n == null ? "" : String(n));
 
 /** menu: Clover's items and the add-ons (null while the menu loads) */
 function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boolean; menu: SpecialMenu | null }) {
   const tonight = state.live.specials ?? [];
   const running = new Set(tonight.map((x) => x.saved).filter(Boolean));
+  const today = state.today;
+  const lastDay = addDays(today, MAX_RUN_DAYS);
   const list = state.specials ?? [];
   const [mode, setMode] = useState<Mode | null>(null);
   const [f, setF] = useState<Form>(BLANK);
@@ -71,13 +81,14 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
   const shown = all || editingList ? list : list.slice(0, FEW);
 
   const open = (m: Mode, form: Form, why = "") => {
-    setF(form);
+    setF({ ...form, until: form.until || today });
     setPicking(!form.ref);
     setErr(why);
     setMode(m);
   };
-  const openSaved = (x: SavedSpecial, why = "") => open("saved", { id: x.id, name: x.name, desc: x.desc, ref: x.ref, price: priceField(x.price), sides: x.sides, addOns: x.addOns }, why);
-  const openTonight = (sp: Tonight) => open("tonight", { id: sp.saved || "", name: sp.name, desc: sp.desc, ref: sp.ref || "", price: priceField(sp.typed), sides: sp.sides, addOns: sp.addOns });
+  const openSaved = (x: SavedSpecial, why = "") =>
+    open("saved", { id: x.id, name: x.name, desc: x.desc, ref: x.ref, price: priceField(x.price), sides: x.sides, addOns: x.addOns, until: tonight.find((y) => y.saved === x.id)?.until || "" }, why);
+  const openTonight = (sp: Tonight) => open("tonight", { id: sp.saved || "", name: sp.name, desc: sp.desc, ref: sp.ref || "", price: priceField(sp.typed), sides: sp.sides, addOns: sp.addOns, until: sp.until || "" });
   // One tap: it runs tonight too, as saved (one that can't run as is opens to be finished); again: it's off tonight
   const pick = (x: SavedSpecial) => {
     if (running.has(x.id)) return run({ action: "special.off", id: x.id });
@@ -94,7 +105,10 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
     if (!f.ref || !item || item.gone) return setErr("Choose the special's item in Clover: its price comes from there.");
     const price = Number(f.price);
     if (typed && !(f.price.trim() && price >= 1 && price <= 500)) return setErr(`${item.name} has no set price in Clover, so type the special's price ($1 to $500).`);
-    const ok = await run({ action, saved: f.id, name: f.name, desc: f.desc, ref: f.ref, price: typed ? price : null, sides: f.sides, addOns: f.addOns });
+    // The last day counts when it runs (Run it tonight, or saving one that's running); empty: tonight only
+    const until = f.until || today;
+    if (action === "special" && (until < today || until > lastDay)) return setErr(`Pick a last day from tonight to ${shortDate(lastDay)}.`);
+    const ok = await run({ action, saved: f.id, name: f.name, desc: f.desc, ref: f.ref, price: typed ? price : null, sides: f.sides, addOns: f.addOns, ...(action === "special" ? { until } : {}) });
     if (ok) setMode(null);
   }
 
@@ -164,7 +178,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
           </div>
 
           <div className="divide-y divide-ink/10">
-            <Toggle label={`Comes with ${SIDES}`} detail={f.sides ? "Customers choose one when they order it online, like an entrée (and a dressing with the salad)." : "Served on its own."} on={f.sides} onChange={(v) => setF({ ...f, sides: v })} />
+            <Toggle label={`Comes with ${SIDES}`} detail={f.sides ? "Customers choose the salad or soup when they order it online, like an entrée (and a dressing with the salad)." : "Served on its own."} on={f.sides} onChange={(v) => setF({ ...f, sides: v })} />
             {(menu?.addOns ?? []).map((a) => (
               <Toggle
                 key={a.id}
@@ -174,6 +188,12 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
                 onChange={(v) => setF({ ...f, addOns: v ? [...f.addOns, a.id] : f.addOns.filter((x) => x !== a.id) })}
               />
             ))}
+          </div>
+
+          <div className="max-w-64">
+            <Label htmlFor="sp-until">Last day</Label>
+            <input id="sp-until" type="date" className={fieldClass} min={today} max={lastDay} value={f.until} onChange={(e) => setF({ ...f, until: e.target.value })} aria-describedby="sp-until-text" />
+            <p id="sp-until-text" className="m-0 mt-1.5 text-[0.86rem] text-ink-soft">{runText(f.until || today, today)}{!isTonight && ", once you run it"}. It comes off by itself after the last day.</p>
           </div>
 
           {err && <p role="alert" className="m-0 text-[0.92rem] text-tomato">{err}</p>}
@@ -200,7 +220,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
   }
 
   return (
-    <Card title="Tonight's specials" hint={`Shown at the top of the pickup menu and on the home page, tonight only. Tap your specials to run them tonight (up to ${MAX_TONIGHT}); tap one again to take it off.`}>
+    <Card title="Tonight's specials" hint={`Shown at the top of the pickup menu and on the home page. Tap your specials to run them tonight (up to ${MAX_TONIGHT}); tap one again to take it off. To keep one running for several days, give it a later last day.`}>
       {tonight.length > 0 ? (
         <ul className="m-0 mb-4 grid list-none gap-3 p-0" aria-label="Tonight's specials">
           {tonight.map((sp) => {
@@ -224,11 +244,16 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
                   </p>
                 )}
                 {item && (
-                  <Toggle label={`${sp.name} sold out`} detail={item.soldOut ? "Customers can't order it anymore tonight." : "Turn on when it runs out."} on={item.soldOut} tone="tomato" disabled={busy} onChange={(v) => run({ action: "soldOut.tonight", id: sp.id, value: v })} />
+                  <Toggle label={`${sp.name} sold out`} detail={item.soldOut ? `Customers can't order it anymore tonight.${(sp.until ?? today) > today ? " It's back tomorrow." : ""}` : "Turn on when it runs out."} on={item.soldOut} tone="tomato" disabled={busy} onChange={(v) => run({ action: "soldOut.tonight", id: sp.id, value: v })} />
                 )}
-                <div className="mt-2 flex flex-wrap gap-2">
+                {sp.saved && <LastDay sp={sp} today={today} lastDay={lastDay} run={run} busy={busy} />}
+                <div className="mt-3 flex flex-wrap gap-2">
                   <Btn kind="light" onClick={() => openTonight(sp)} aria-label={`Change ${sp.name}`}>Change</Btn>
-                  <Btn kind="danger" disabled={busy} onClick={() => run({ action: "special.off", id: sp.saved })} aria-label={`Take ${sp.name} off tonight`}>Take off tonight</Btn>
+                  {(sp.until ?? today) > today ? (
+                    <Btn kind="danger" disabled={busy} onClick={() => run({ action: "special.off", id: sp.saved })} aria-label={`Take ${sp.name} off`}>Take it off</Btn>
+                  ) : (
+                    <Btn kind="danger" disabled={busy} onClick={() => run({ action: "special.off", id: sp.saved })} aria-label={`Take ${sp.name} off tonight`}>Take off tonight</Btn>
+                  )}
                 </div>
               </li>
             );
@@ -273,5 +298,36 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
         <IconPlus size={17} stroke={2} aria-hidden="true" /> New special
       </Btn>
     </Card>
+  );
+}
+
+/**
+ * A running special's last day, on its card: tonight only, or through a later day.
+ * Saved with its button (a date typed digit by digit passes through other days).
+ */
+function LastDay({ sp, today, lastDay, run, busy }: { sp: Tonight; today: string; lastDay: string; run: Run; busy: boolean }) {
+  const saved = sp.until && sp.until > today ? sp.until : today;
+  const [v, setV] = useState(saved);
+  const [err, setErr] = useState("");
+  useEffect(() => setV(saved), [saved]);
+  const id = `until-${sp.id}`;
+  const changed = !!v && v !== saved;
+  async function save() {
+    setErr("");
+    if (v < today || v > lastDay) return setErr(`Pick a last day from tonight to ${shortDate(lastDay)}.`);
+    await run({ action: "special.until", id: sp.saved, until: v });
+  }
+  return (
+    <div className="mt-3">
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="w-full max-w-56">
+          <Label htmlFor={id}>Last day</Label>
+          <input id={id} type="date" className={fieldClass} min={today} max={lastDay} value={v} onChange={(e) => { setV(e.target.value); setErr(""); }} aria-describedby={`${id}-text`} />
+        </div>
+        {changed && <Btn kind="dark" disabled={busy} onClick={save} aria-label={`Save ${sp.name}'s last day`}>Save</Btn>}
+      </div>
+      <p id={`${id}-text`} className="m-0 mt-1.5 text-[0.86rem] text-ink-soft">{runText(saved, today)}{saved > today ? ". It comes off by itself after that." : ". Set a later day to keep it running."}</p>
+      {err && <p role="alert" className="m-0 mt-1 text-[0.9rem] text-tomato">{err}</p>}
+    </div>
   );
 }

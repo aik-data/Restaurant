@@ -3,7 +3,7 @@
  * ------------------------------------------------------------
  * Customers: every pickup order adds (or updates) a contact, one per email
  * address. A contact is on the email list only if they asked: the "Email me
- * Perfetto specials" box at checkout, or the sign-up form (which emails a link
+ * Perfetto coupons and important updates" box at checkout, or the sign-up form (which emails a link
  * to confirm, so nobody can sign up someone else). Every promo email has an
  * unsubscribe link, and the one-click unsubscribe header Gmail and Yahoo show.
  *
@@ -45,6 +45,7 @@ import { addDays, hoursOn, pickupTotals, promoLabel, promoText, tehachapiNow, to
 import { liveStatus, THANKS_DEFAULT, thanksOffer, welcomeFor, welcomeOffer } from "./live.js";
 import { deliveryOn } from "./delivery-settings.js";
 import { database, getSettings, hasDatabase, phoneKey, recentSends, recordSend, setSetting, vaultPutOnce } from "./store.js";
+import { guestHistory } from "./guests.js";
 import { clean, clientKey, escapeHtml, isDate, isEmail, money, nowFor, oneLine, readJson, respond, sendEmail, senderFor } from "./shared.js";
 
 export { THANKS_DEFAULT, thanksOffer };
@@ -154,7 +155,7 @@ const confirmLink = async (env, contactId) => `${siteUrl(env)}/email?a=confirm&c
 
 /**
  * Adds or updates the customer behind an order (or a reservation: source 'reservation');
- * optIn = they ticked "Email me Perfetto specials"
+ * optIn = they ticked "Email me Perfetto coupons and important updates"
  */
 export async function saveCustomer(env, { name, email, phone }, optIn, now, source = "order") {
   const d = await database(env);
@@ -325,7 +326,7 @@ export function welcomeEmail({ name, email, code, promo, expires, links, site })
   const why = "You're getting this because you joined the Perfetto email list.";
   const html = letter(`
     <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
-    <p style="margin:0 0 14px;">Thanks for joining our email list! Here's your welcome code for your first online pickup order. We'll also send you our specials and seasonal dishes now and then.</p>
+    <p style="margin:0 0 14px;">Thanks for joining our email list! Here's your welcome code for your first online pickup order. We'll also send you coupons and important updates now and then.</p>
     ${codeBox(code, promo, expires)}
     ${button(orderUrl, "Order pickup")}
     ${codeTerms(email, true)}
@@ -342,7 +343,7 @@ export function thanksEmail({ name, email, code, promo, expires, test, onList, l
   const orderUrl = `${site}/pickup?code=${prettyCode(code)}`;
   const subject = `${test ? "TEST: " : ""}Thanks${first ? `, ${first}` : ""}! Here's ${promoLabel(promo)} your next pickup order`;
   const why = "You're getting this one-time thank-you because you ordered pickup online from Perfetto." +
-    (onList ? "" : ` Want our specials too? <a href="${escapeHtml(site)}/join" style="color:#6b5e57;">Join our email list</a>.`);
+    (onList ? "" : ` Want more coupons and updates? <a href="${escapeHtml(site)}/join" style="color:#6b5e57;">Join our email list</a>.`);
   const html = letter(`
     <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
     <p style="margin:0 0 14px;">Thank you for ordering pickup from Perfetto. We hope you loved it! Here's ${escapeHtml(promoText(promo))}, from our family to yours.</p>
@@ -398,19 +399,19 @@ export function giftEmail({ name, email, code, promo, expires, note, links, site
 /** "Tap to confirm" after the sign-up form */
 export function confirmEmail({ name, url }) {
   const first = firstName(name);
-  const subject = "Confirm your email for Perfetto specials";
+  const subject = "Confirm your email for Perfetto coupons and updates";
   const html = `<!doctype html><html><body style="margin:0;padding:0;">
 <div style="max-width:600px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;font-size:15px;color:#2b211c;line-height:1.55;">
   <p style="margin:0 0 18px;font-family:Georgia,serif;font-style:italic;font-size:20px;color:#7a1f1f;">Perfetto</p>
   <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
-  <p style="margin:0 0 14px;">Tap the button to join the Perfetto email list. We send specials and seasonal dishes, and every email has a link to stop them.</p>
+  <p style="margin:0 0 14px;">Tap the button to join the Perfetto email list. We send coupons and important updates, and every email has a link to stop them.</p>
   ${button(url, "Yes, add me to the list")}
   <p style="margin:0 0 14px;font-size:13px;color:#6b5e57;">Didn't sign up? Just ignore this email and you won't hear from us.</p>
   <p style="margin:28px 0 0;padding-top:12px;border-top:1px solid #eee3d1;font-size:12px;color:#6b5e57;">
     ${escapeHtml(DATA.info.name)} · ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)} · ${escapeHtml(DATA.info.phone)}
   </p>
 </div></body></html>`;
-  const text = `Hi${first ? ` ${first}` : ""},\n\nTo join the Perfetto email list, open this link:\n${url}\n\nWe send specials and seasonal dishes. Didn't sign up? Just ignore this email.\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city}`;
+  const text = `Hi${first ? ` ${first}` : ""},\n\nTo join the Perfetto email list, open this link:\n${url}\n\nWe send coupons and important updates. Didn't sign up? Just ignore this email.\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city}`;
   return { subject, html, text };
 }
 
@@ -743,16 +744,23 @@ export async function handlePromos(request, env, origin, path) {
 
 /* ---------- the owners' Customers tab (kitchen.js checks it's the owners) ---------- */
 
-/** Every contact with their order count, spend and last order, newest activity first */
+/**
+ * Every contact with their order count, spend and last order, and their reservations (made, not
+ * declined) and visits (seated), newest activity first. Matched by email address here; a
+ * customer's own page (guests.js) also finds what they did under their phone number.
+ */
 async function contactsWithOrders(env) {
   const d = await database(env);
   const { results } = await d.prepare(
-    `SELECT c.*, COALESCE(s.n, 0) AS orders, COALESCE(s.spent, 0) AS spent, s.first AS first_order, s.last AS last_order
+    `SELECT c.*, COALESCE(s.n, 0) AS orders, COALESCE(s.spent, 0) AS spent, s.first AS first_order, s.last AS last_order,
+       COALESCE(v.n, 0) AS reservations, COALESCE(v.seated, 0) AS visits, v.last AS last_visit
      FROM contacts c LEFT JOIN (SELECT lower(email) AS e, COUNT(*) AS n, SUM(total) AS spent, MIN(pickup_date) AS first, MAX(pickup_date) AS last
        FROM orders WHERE status != 'cancelled' ${orderFilter(env)} GROUP BY lower(email)) s ON s.e = c.email
-     ORDER BY COALESCE(s.last, substr(c.created_at, 1, 10)) DESC, c.id DESC LIMIT 5000`
+     LEFT JOIN (SELECT lower(email) AS e, COUNT(*) AS n, SUM(CASE WHEN status = 'seated' THEN 1 ELSE 0 END) AS seated, MAX(CASE WHEN status = 'seated' THEN date END) AS last
+       FROM reservations WHERE status != 'declined' AND email != '' GROUP BY lower(email)) v ON v.e = c.email
+     ORDER BY MAX(COALESCE(s.last, ''), COALESCE(v.last, ''), substr(c.created_at, 1, 10)) DESC, c.id DESC LIMIT 5000`
   ).all();
-  return results.map((r) => ({ ...r, orders: Number(r.orders), spent: Math.round(Number(r.spent) * 100) / 100 }));
+  return results.map((r) => ({ ...r, orders: Number(r.orders), spent: Math.round(Number(r.spent) * 100) / 100, reservations: Number(r.reservations), visits: Number(r.visits), last_visit: r.last_visit || null }));
 }
 
 /** Who each promo email can go to: people on the list, narrowed down */
@@ -776,7 +784,7 @@ export async function customersData(env, url, today) {
   const filters = {
     all: () => true,
     list: (c) => c.list === "subscribed",
-    regulars: (c) => c.orders >= 3,
+    regulars: (c) => c.orders >= 3 || c.visits >= 3,
     lapsed: (c) => c.orders > 0 && c.last_order < addDays(today, -60),
     unsubscribed: (c) => c.list === "unsubscribed",
     notordered: notOrdered,
@@ -797,8 +805,11 @@ export async function customersData(env, url, today) {
   };
 }
 
-/** One customer: their orders, codes and the promo emails they got */
-export async function customerData(env, id) {
+/**
+ * One customer: their orders, codes and the promo emails they got, and their history and KPIs
+ * across online orders, reservations and catering (guests.js: stats, tags, timeline)
+ */
+export async function customerData(env, id, today) {
   const d = await database(env);
   const c = await d.prepare("SELECT * FROM contacts WHERE id = ?1").bind(id).first();
   if (!c) return null;
@@ -807,11 +818,14 @@ export async function customerData(env, id) {
     d.prepare(`SELECT p.*, camp.subject, ${ORDER_COLUMNS} FROM promo_codes p LEFT JOIN campaigns camp ON camp.id = p.campaign_id LEFT JOIN orders r ON r.id = p.order_id WHERE p.contact_id = ?1 ORDER BY p.created_at DESC LIMIT 30`).bind(id).all(),
     d.prepare("SELECT o.kind, o.status, o.sent_at, o.send_after, o.note, camp.subject FROM outbox o LEFT JOIN campaigns camp ON camp.id = o.campaign_id WHERE o.contact_id = ?1 ORDER BY o.id DESC LIMIT 30").bind(id).all(),
   ]);
+  const history = await guestHistory(env, c, today);
   return {
     contact: c,
     orders: orders.results.map((o) => ({ ...o, number: "P-" + (1000 + o.id) })),
     codes: codes.results.map(codeForApp),
     emails: emails.results,
+    ...history,
+    stats: { ...history.stats, codes: { ...history.stats.codes, received: codes.results.length } },
   };
 }
 
@@ -959,7 +973,7 @@ function readEmailText(a, refuse) {
 /**
  * The owners' promo changes. Returns the words for the change log.
  * Actions: offer.set, welcome.set, campaign.test, campaign.send, campaign.stop, code.void,
- * code.extend, code.gift, contact.unsubscribe, contact.invite
+ * code.gift, contact.unsubscribe, contact.invite (a code isn't extended: it ends on its date)
  */
 export async function promoAction(env, who, a, today, refuse) {
   const d = await database(env);
@@ -1046,16 +1060,6 @@ export async function promoAction(env, who, a, today, refuse) {
       const r = await d.prepare("UPDATE promo_codes SET void_at = ?2 WHERE code = ?1 AND used_at IS NULL AND void_at IS NULL").bind(code, now.toISOString()).run();
       if (Number(r.meta?.changes) !== 1) refuse("That code is already used or cancelled.");
       return `Cancelled promo code ${prettyCode(code)}`;
-    }
-    case "code.extend": {
-      const code = normalizeCode(a.code);
-      const row = await d.prepare("SELECT * FROM promo_codes WHERE code = ?1").bind(code).first();
-      if (!row || row.used_at || row.void_at) refuse("That code is already used or cancelled.");
-      const days = whole(a.days ?? 7);
-      if (!(days >= 1 && days <= 60)) refuse("Extend a code by 1 to 60 days.");
-      const expires = addDays(row.expires > today ? row.expires : today, days);
-      await d.prepare("UPDATE promo_codes SET expires = ?2 WHERE code = ?1").bind(code, expires).run();
-      return `Extended promo code ${prettyCode(code)} to ${longDate(expires)}`;
     }
     case "code.gift": {
       // For a customer in the app (contactId), or anyone by the email address the owners type in:

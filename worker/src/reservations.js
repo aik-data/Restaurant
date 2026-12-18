@@ -33,6 +33,7 @@ import {
 } from "../../site/src/lib/reservations.js";
 import { addLog, database, getSettings, hasDatabase, recentSends, recordSend, setSetting } from "./store.js";
 import { saveCustomer } from "./promos.js";
+import { reservationBadges } from "./guests.js";
 import { notify, inBackground } from "./push.js";
 import { clean, oneLine, escapeHtml, layout, detailsTableHtml, sendEmail, senderFor, respond, nowFor, isEmail, isPhone, isDate, readJson, clientKey } from "./shared.js";
 
@@ -486,6 +487,9 @@ export async function reservationsScreen(env, role, date, now) {
   }
   const { results: asks } = await d.prepare("SELECT * FROM reservations WHERE date >= ?1 AND status = 'requested' ORDER BY date, time").bind(today).all();
   const kept = list.filter(holding);
+  // Each guest's badge: which visit this is, a regular, their no-shows and online orders
+  const badges = await reservationBadges(env, [...list, ...asks]);
+  const withBadge = (r) => ({ ...forApp(r, role), guest: badges.get(r.id) || null });
   return {
     date, today,
     settings: { ...settings, nights: undefined },
@@ -494,7 +498,7 @@ export async function reservationsScreen(env, role, date, now) {
     night: date in settings.nights ? settings.nights[date] : null,
     hours: hours ? { open: hours.open, close: hours.close, note: hours.note || "" } : null,
     times: times.map((m) => ({ time: toHHMM(m), label: timeLabel(m) })),
-    list: list.map((r) => forApp(r, role)),
+    list: list.map(withBadge),
     timeline: first < last ? timeline(list, first, last) : [],
     counts: {
       parties: kept.length, guests: kept.reduce((t, r) => t + r.party, 0),
@@ -502,7 +506,7 @@ export async function reservationsScreen(env, role, date, now) {
       cancelled: list.filter((r) => r.status === "cancelled").length, over: kept.filter((r) => r.over).length,
     },
     week,
-    requests: asks.map((r) => forApp(row(r), role)),
+    requests: asks.map((r) => withBadge(row(r))),
     rules: [1, 2, 3, 4, 5, 6, 7, 8].map((p) => ({ party: p, ...seating(p), text: minutesText(seating(p).minutes) })),
     canOnline: !!(env.RESEND_API_KEY && fromFor(env)),
     // The owners' reservation log

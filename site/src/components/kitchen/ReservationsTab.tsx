@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { IconAlertTriangle, IconChevronLeft, IconChevronRight, IconLoader2, IconMail, IconPhone, IconPlus } from "@tabler/icons-react";
 import { fetchReservations, reservationsAct, Refused, SignedOut, type LogEntry, type OverInfo, type Reservation, type ReservationsScreen, type State } from "./api";
 import { Btn, Card, Dialog, Label, Toggle, fieldClass, longDate, shortDate } from "./ui";
+import { GuestBadges } from "./CustomerHistory";
 import { addDays, timeLabel, toHHMM, toMinutes } from "@/lib/pickup.js";
 import { fits, minutesText, seating } from "@/lib/reservations.js";
 import { hoursOn } from "@/lib/pickup.js";
@@ -346,6 +347,7 @@ function Requests({ list, busy, act, today }: { list: Reservation[]; busy: boole
               <p className="m-0 font-semibold text-ink">{r.name} · party of {r.party}</p>
               <p className="m-0 text-[0.9rem] text-ink-soft">{dayName(r.date, today)}{r.date !== today && r.date !== addDays(today, 1) ? "" : `, ${shortDate(r.date)}`} at {r.label} · {r.number}</p>
             </div>
+            <GuestBadges g={r.guest} className="mt-1.5" />
             <p className="m-0 mt-1 text-[0.9rem] text-ink-soft">Holds {tablesWord(r.tables)} for {minutesText(r.minutes)} once confirmed{r.phone && <> · <a href={`tel:${r.phone}`} className="text-ink underline underline-offset-2">{r.phone}</a></>}</p>
             {r.notes && <p className="m-0 mt-1 text-[0.92rem]">“{r.notes}”</p>}
             {declining === r.id ? (
@@ -492,6 +494,7 @@ function Book({ list, night, busy, act, onEdit }: { list: Reservation[]; night: 
                   <span className={cn("rounded-full px-2.5 py-0.5 text-[0.74rem] font-semibold",
                     r.status === "seated" ? "bg-[#E6F0E1] text-[#2F5A26]" : r.status === "booked" ? "bg-paper-2 text-ink" : "bg-tomato/10 text-tomato")}>{STATUS_LABEL[r.status]}</span>
                 </div>
+                <GuestBadges g={r.guest} className="mt-1" />
                 <p className="m-0 mt-0.5 text-[0.86rem] text-ink-soft">
                   {tablesWord(r.tables)} · {r.number} · {r.source === "online" ? "online" : `added by ${r.created_by || "the app"}`}
                   {r.phone && <> · <a href={`tel:${r.phone}`} className="inline-flex items-center gap-0.5 text-ink underline underline-offset-2"><IconPhone size={13} />{r.phone}</a></>}

@@ -64,7 +64,7 @@ import { uberReady, uberTestQuote } from "./uber.js";
 import { sendTrackingEmail, ticketLines } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { addOnList, menuScreen, menuChange } from "./menu.js";
-import { keepSpecial, MAX_TONIGHT, savedSpecials, specialId, specialPrice, specialsScreen, tonightSpecials } from "./specials.js";
+import { keepSpecial, MAX_RUN_DAYS, MAX_TONIGHT, savedSpecials, specialId, specialPrice, specialsScreen, tonightSpecials } from "./specials.js";
 import { salesReport } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
@@ -207,9 +207,9 @@ async function state(env, { who, role }) {
     who,
     role,
     today: live.date,
-    // Which Clover item each of tonight's specials is, the price typed for it (null: Clover's) and
-    // which saved special it is (its editor shows them)
-    live: { ...live, specials: tonightSpecials(settings, live.date).map((x, i) => ({ ...live.specials[i], ref: x.ref, typed: x.price, saved: x.saved })) },
+    // Which Clover item each of tonight's specials is, the price typed for it (null: Clover's),
+    // which saved special it is and its last day (its editor shows them)
+    live: { ...live, specials: tonightSpecials(settings, live.date).map((x, i) => ({ ...live.specials[i], ref: x.ref, typed: x.price, saved: x.saved, until: x.until })) },
     menu: pickupMenu(DATA, live),
     // Every dish on the menu or pickup page, with whether it's in stock (the Menu tab's stock picker)
     stock: stockList(DATA, live),
@@ -342,14 +342,26 @@ async function apply(env, { who, role }, a, today) {
   const roomFor = (id) => {
     if (tonight.length >= MAX_TONIGHT && !tonight.some((y) => y.saved === id)) refuse(`${MAX_TONIGHT} specials are running tonight already. Take one off first.`);
   };
-  // Runs a saved special tonight, or brings tonight's up to date with it. Returns whether it's new tonight.
-  const runTonight = async (x) => {
-    const entry = { name: x.name, desc: x.desc, ref: x.ref, price: x.price, sides: x.sides, addOns: x.addOns, saved: x.id };
+  // A special's last day from the app: tonight through MAX_RUN_DAYS ahead ("" or none: keep, null)
+  const readUntil = () => {
+    if (a.until == null || a.until === "") return null;
+    const until = String(a.until);
+    const last = addDays(today, MAX_RUN_DAYS);
+    if (!isDate(until) || until < today || until > last) refuse(`Pick a last day from tonight to ${shortDate(last)}.`);
+    return until;
+  };
+  // "tonight" or "through Sun, Dec 21"
+  const runWords = (until) => (until > today ? `through ${shortDate(until)}` : "tonight");
+  // Runs a saved special from tonight through its last day (until; null: the one it has, or tonight
+  // only for a new one), or brings a running one up to date with it. Returns { fresh: new tonight, until }.
+  const runTonight = async (x, wanted = null) => {
     const i = tonight.findIndex((y) => y.saved === x.id);
+    const until = wanted || (i >= 0 ? tonight[i].until : today);
+    const entry = { name: x.name, desc: x.desc, ref: x.ref, price: x.price, sides: x.sides, addOns: x.addOns, saved: x.id, until };
     await setSetting(env, "special", { date: today, list: i >= 0 ? tonight.map((y, k) => (k === i ? entry : y)) : [...tonight, entry] });
     // A special starts out available tonight (it may have sold out before it was taken off)
     if (i < 0) await clearSpecialSoldOut(env, s, today, [specialId(entry)]);
-    return i < 0;
+    return { fresh: i < 0, until };
   };
   const priceWords = (cost, fixed) => `${money(cost)}${fixed ? " from Clover" : ""}`;
   const setStock = async (dish, stock) => {
@@ -416,19 +428,30 @@ async function apply(env, { who, role }, a, today) {
       }
       // One of tonight's specials, kept on the specials list (saved: the one on the list it was opened
       // from). It comes with a house salad or soup (as entrées do), or not, and has the add-ons chosen.
+      // It runs from tonight through the last day chosen (none: the one it has, or tonight only).
       const { sp, cost, fixed } = await readSpecial();
+      const wanted = readUntil();
       roomFor(String(a.saved || ""));
-      const fresh = await runTonight(await keepOnList(await savedSpecials(env, s), sp, { id: String(a.saved || ""), front: true }));
-      return log(`${fresh ? "Running" : "Saved"} ${sp.name} tonight: ${priceWords(cost, fixed)}`);
+      const { fresh, until } = await runTonight(await keepOnList(await savedSpecials(env, s), sp, { id: String(a.saved || ""), front: true }), wanted);
+      return log(`${fresh ? "Running" : "Saved"} ${sp.name} ${runWords(until)}: ${priceWords(cost, fixed)}`);
     }
     case "special.off": {
-      // One special off tonight (id: the saved special's); the others keep running
+      // One special off (id: the saved special's), tonight and any days left in its run; the others keep running
       const x = tonight.find((y) => y.saved === String(a.id || ""));
       if (!x) refuse("That special isn't running tonight.");
       const rest = tonight.filter((y) => y !== x);
       await setSetting(env, "special", rest.length ? { date: today, list: rest } : null);
       await clearSpecialSoldOut(env, s, today, [specialId(x)]);
-      return log(`Took ${x.name} off tonight's specials`);
+      return log(x.until > today ? `Took ${x.name} off the specials (it was running through ${shortDate(x.until)})` : `Took ${x.name} off tonight's specials`);
+    }
+    case "special.until": {
+      // A running special's last day (id: the saved special's): tonight only, or through a later day
+      const x = tonight.find((y) => y.saved === String(a.id || ""));
+      if (!x) refuse("That special isn't running tonight.");
+      if (a.until == null || a.until === "") refuse("Pick the last day.");
+      const until = readUntil();
+      await setSetting(env, "special", { date: today, list: tonight.map((y) => (y === x ? { ...y, until } : y)) });
+      return log(`Running ${x.name} ${until > today ? `through ${shortDate(until)}` : "tonight only"}`);
     }
     case "special.pick": {
       // One tap on the specials list: that one runs tonight too, just as it was saved
@@ -442,8 +465,8 @@ async function apply(env, { who, role }, a, today) {
         refuse(!c || c.gone || c.kind !== "item" ? `${x.name} doesn't have its item in Clover yet. Tap Edit and choose it.` : `${c.name} has no set price in Clover. Tap Edit and type ${x.name}'s price.`);
       }
       const fixed = c.priceType === "FIXED" && c.price > 0;
-      const fresh = await runTonight(await keepOnList(list, { ...x, price: fixed ? null : x.price, addOns: await knownAddOns(x.addOns) }, { id: x.id, front: true }));
-      return log(`${fresh ? "Running" : "Still running"} ${x.name} tonight: ${priceWords(cost, fixed)}`);
+      const { fresh, until } = await runTonight(await keepOnList(list, { ...x, price: fixed ? null : x.price, addOns: await knownAddOns(x.addOns) }, { id: x.id, front: true }));
+      return log(`${fresh ? "Running" : "Still running"} ${x.name} ${runWords(until)}: ${priceWords(cost, fixed)}`);
     }
     case "special.keep": {
       // A special saved or changed on the list without making it tonight's (unless it already is)
@@ -954,7 +977,7 @@ export async function handleKitchen(request, env, origin, path, ctx) {
   // Customers, the email list and promo codes: the owners only
   const ownerReads = {
     "/kitchen/customers": (url, today) => customersData(env, url, today),
-    "/kitchen/customer": async (url) => (await customerData(env, Number(url.searchParams.get("id")))) || refuse("That customer wasn't found."),
+    "/kitchen/customer": async (url, today) => (await customerData(env, Number(url.searchParams.get("id")), today)) || refuse("That customer wasn't found."),
     "/kitchen/promos": (url, today) => promosData(env, url, today),
   };
   if (ownerReads[path] && request.method === "GET") {

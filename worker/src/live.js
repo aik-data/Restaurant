@@ -1,7 +1,9 @@
 /*
  * What the kitchen app controls, as the website sees it (GET /status).
- * Day-only settings (pause, busy mode, tonight's specials, tonight's soup) count
- * only on the day they were set, so they reset themselves the next morning.
+ * Day-only settings (pause, busy mode, tonight's soup) count only on the day they
+ * were set, so they reset themselves the next morning. Tonight's specials run through
+ * the last day the owners gave each (tonight only, unless they chose a later day);
+ * the website isn't told that day.
  * Tonight's soup is the pickup page's (on the soup of the day and the soup side),
  * picked in the kitchen app from the soups saved there (soupsFrom()).
  * Each of tonight's specials is priced by its Clover item, like a dish (or by the price

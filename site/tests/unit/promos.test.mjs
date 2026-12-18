@@ -504,7 +504,7 @@ test("'right now' sends at once; a stopped email sends no more", async () => {
   assert.ok(!sent.slice(before).some((m) => m.subject === "Sunday"), "nothing from the stopped email");
 });
 
-test("the owners can make a code for one customer, cancel and extend codes, and change the offer", async () => {
+test("the owners can make a code for one customer, cancel codes (not extend them), and change the offer", async () => {
   await call("POST", "/pickup", order());
   const owner = await login();
   const [, people] = await call("GET", "/kitchen/customers", null, owner);
@@ -518,8 +518,10 @@ test("the owners can make a code for one customer, cancel and extend codes, and 
   assert.match(sent[0].text, /Sorry about the wait on Friday\./);
   const code = codeIn(sent[0]);
 
-  const [, ex] = await act(owner, { action: "code.extend", code, days: 7 });
-  assert.match(ex.done, /to Thursday, January 7/);
+  // A code ends on its date: there's no way to give it more time
+  const [xc, ex] = await act(owner, { action: "code.extend", code, days: 7 });
+  assert.equal(xc, 400);
+  assert.match(ex.error, /Unknown change/);
   const [, v] = await act(owner, { action: "code.void", code });
   assert.match(v.done, /Cancelled promo code/);
   const [vc, vb] = await call("POST", "/pickup/promo", { code, email: "maria@example.com", items: order().items });

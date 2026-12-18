@@ -72,7 +72,7 @@ export default function ListSignup({ variant = "footer", onJoined }: { variant?:
     ? "h-12 w-full rounded-full border border-border bg-white px-5 text-[1rem] text-ink placeholder:text-ink-soft/60 focus:border-ink focus:outline-none"
     : "h-11 w-full min-w-0 rounded-full border border-cream/25 bg-cream/5 px-4 text-[0.95rem] text-cream placeholder:text-cream/45 focus:border-gold focus:outline-none";
   return (
-    <form onSubmit={submit} noValidate className={cn(page ? "grid gap-3" : "")} aria-label={page ? "Sign up for specials by email" : variant === "popup" ? "Get coupons by email" : "Join our email list"}>
+    <form onSubmit={submit} noValidate className={cn(page ? "grid gap-3" : "")} aria-label={page ? "Sign up for coupons by email" : variant === "popup" ? "Get coupons by email" : "Join our email list"}>
       {page && welcome && (
         <p className="m-0 mb-2 flex items-start gap-3 rounded-md border border-gold-ink/30 bg-gold/12 px-4 py-3 text-[1rem] leading-snug text-ink">
           <IconTicket size={22} stroke={1.6} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" />

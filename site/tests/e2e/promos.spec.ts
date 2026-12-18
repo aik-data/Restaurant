@@ -146,7 +146,7 @@ test("owners: a promo email with a personal code for each person, scheduled for 
   await setNow(page);
   await placePickupOrder({ specials: true });
   await placePickupOrder({ specials: true, name: "Sam Reyes", email: "sam@example.com", phone: "(661) 555-0101", pickupTime: "17:30" });
-  await placePickupOrder({ name: "Ann Lee", email: "ann@example.com", phone: "(661) 555-0102", pickupTime: "17:45" }); // didn't tick "Email me specials"
+  await placePickupOrder({ name: "Ann Lee", email: "ann@example.com", phone: "(661) 555-0102", pickupTime: "17:45" }); // didn't tick "Email me Perfetto coupons"
   await ownerPromos(page);
 
   const everyone = page.getByRole("radio", { name: /Everyone on the list/ });
@@ -250,7 +250,7 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await welcomeToggle.click();
   await saved(page, /Set the welcome code/);
 
-  // Every code: find one, give it more time, cancel it
+  // Every code: find one, cancel it (a code ends on its date: there's no extending it)
   await thanksCard.getByRole("button", { name: "See thank-you codes" }).click();
   await expect(page.getByLabel("From")).toHaveValue("thanks");
   await expect(page.getByRole("list", { name: "Codes" }).getByRole("listitem")).toHaveCount(2);
@@ -259,9 +259,7 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await expect(code).toContainText("Not used yet");
   await expect(code).toContainText("$5 off a pickup order of $30 or more · Thank-you · test");
   await expect(code).toContainText("Good through Wed, Dec 16");
-  await code.getByRole("button", { name: "Extend 7 days" }).click();
-  await saved(page, `Extended promo code ${mariaCode} to Wednesday, December 23`);
-  await expect(code).toContainText("Good through Wed, Dec 23");
+  await expect(code.getByRole("button", { name: /Extend/ })).toHaveCount(0);
   page.once("dialog", (d) => d.accept());
   await code.getByRole("button", { name: "Cancel code" }).click();
   await saved(page, `Cancelled promo code ${mariaCode}`);
@@ -281,7 +279,7 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await expect(used).toContainText(annCode);
   await expect(used).toContainText("Used");
   await expect(used).toContainText(`Used on ${annOrder.number} (pickup Wed, Dec 2): $5.00 off a $${annOrder.total.toFixed(2)} order`);
-  await expect(used.getByRole("button", { name: "Extend 7 days" })).toHaveCount(0);
+  await expect(used.getByRole("button", { name: "Cancel code" })).toHaveCount(0);
   await which.getByRole("radio", { name: /^Expired or cancelled/ }).click();
   await expect(page.getByRole("list", { name: "Codes" }).getByRole("listitem")).toHaveText([new RegExp(mariaCode)]);
   await which.getByRole("radio", { name: /^Not used yet/ }).click();
@@ -295,6 +293,13 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await expect(ann).toContainText("Not on list");
   await ann.click();
   await expect(page.getByText("Gets the thank-you code after a first order, not your promo emails.")).toBeVisible();
+  // Her numbers, then everything she's done, newest first
+  await expect(page.locator("dl").filter({ hasText: "Spent online" })).toContainText(/Online orders\s*2/);
+  await expect(page.locator("dl").filter({ hasText: "Spent online" })).toContainText(/Visits\s*0/);
+  await expect(page.locator("dl").filter({ hasText: "Last order" })).toContainText(/Codes\s*Used 1 of \d · saved \$5\.00/);
+  const history = page.getByRole("list", { name: "History" });
+  await expect(history.getByRole("listitem")).toHaveCount(2);
+  await expect(history.getByRole("listitem").first()).toContainText(`Online pickup order · ${annOrder.number} · code −$5.00`);
   await page.getByRole("button", { name: "Make a code for Ann" }).click();
   // 25% off, but never more than $10 off one order
   await page.getByRole("radio", { name: "% off" }).click();

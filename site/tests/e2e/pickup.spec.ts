@@ -310,9 +310,14 @@ test("entrées and pasta: salad or soup is chosen, chicken or shrimp adds to the
   await setNow(page);
   await page.goto("pickup");
   await page.getByRole("tab", { name: "Entrées" }).click();
+  // Garlic bread comes with every entrée and pasta: said under the heading...
+  await expect(page.locator("#pm-entrees [data-section-note]")).toHaveText("Comes with garlic bread and a house salad or soup");
   await page.getByRole("button", { name: "Add Chicken Marsala" }).click();
   const sheet = page.getByRole("dialog", { name: "Chicken Marsala" });
   await expect(sheet).toContainText("Comes with");
+  // ...and in the box of what it comes with, before the salad or soup to choose
+  await expect(sheet.locator("[data-included]")).toHaveText(/^Garlic bread\s*Included$/);
+  await expect(sheet).toContainText("Plus your choice of one:");
   // Escape closes it without adding anything
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
@@ -340,8 +345,8 @@ test("entrées and pasta: salad or soup is chosen, chicken or shrimp adds to the
   await sheet.getByRole("button", { name: "Add to order · $27.00" }).click();
   await expect(page.getByRole("tab", { name: /^Entrées/ })).toContainText("3");
   const summary = page.locator("aside").filter({ hasText: "Your order" });
-  await expect(summary).toContainText("Soup · add shrimp");
-  await expect(summary).toContainText("House salad · Balsamic vinegar dressing");
+  await expect(summary).toContainText("Garlic bread · Soup · add shrimp");
+  await expect(summary).toContainText("Garlic bread · House salad · Balsamic vinegar dressing");
   await expect(summary).toContainText("$97");
 
   // Each way has its own quantity under the dish; down to zero takes it out
@@ -357,8 +362,12 @@ test("entrées and pasta: salad or soup is chosen, chicken or shrimp adds to the
   await expect(page.getByRole("heading", { name: "Order P-1001 is in." })).toBeVisible();
   await expect(page.getByLabel("Kitchen ticket")).toContainText("Side: Soup");
   await expect(page.getByLabel("Kitchen ticket")).toContainText("+ Shrimp");
+  // The customer sees the garlic bread with their order; the kitchen ticket leaves it off (the line always adds it)
+  await expect(page.locator("main")).toContainText("Garlic bread · Soup · add shrimp");
+  await expect(page.getByLabel("Kitchen ticket")).not.toContainText(/garlic/i);
   const mail = await sentEmails();
   expect(mail[0].subject).toBe("TEST Pickup order P-1001: ASAP, about 4:30 PM today, $75.78");
   expect(mail[0].html).toContain("Soup · add shrimp");
-  expect(mail[1].text).toContain("2 x Chicken Marsala (Soup · add shrimp): $70");
+  expect(mail[0].html).not.toMatch(/garlic/i);
+  expect(mail[1].text).toContain("2 x Chicken Marsala (Garlic bread · Soup · add shrimp): $70");
 });

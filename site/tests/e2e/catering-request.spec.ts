@@ -73,6 +73,8 @@ test("a catering request: the event, the dishes they'd like and contact info, wi
 
 test("catering prices off: the header and hero say Request catering", async ({ page }, info) => {
   await page.goto("events");
-  if (info.project.name === "desktop") await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Request catering" })).toHaveAttribute("href", /\/order$/);
+  // The header's button, whether it shows now or not: while online ordering is open (other tests move
+  // the test Worker's clock) "Order pickup" stands in its place
+  if (info.project.name === "desktop") await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Request catering", includeHidden: true })).toHaveAttribute("href", /\/order$/);
   await expect(page.getByRole("contentinfo").getByRole("link", { name: "Request catering" })).toHaveAttribute("href", /\/order$/);
 });

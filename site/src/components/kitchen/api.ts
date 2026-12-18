@@ -172,7 +172,10 @@ export type Reservation = {
   created_at: string; created_by: string; status_at: string | null; status_by: string; reminded_at: string | null;
   emailed: boolean | null; confirmation_sent: boolean | null;
   seen_at?: string | null; seen_by?: string; // the owners' reservation log: when an owner saw it (null: new to them)
+  guest?: GuestBadge | null; // who's coming (worker/src/guests.js): on the night's list and the requests
 };
+/** The badge on a reservation: which visit this is (seated before, plus this one), a regular, their other no-shows, their online orders */
+export type GuestBadge = { visit: number; regular: boolean; noshows: number; orders: number };
 /** How a reservation came in: booked online (or a request), added in the app (by whom), or cancelled online by the guest */
 export type CameIn = { kind: "online" | "added" | "cancelled"; at: string; by: string };
 /** A reservation new to the owners, with the words for the note on the screen */
@@ -243,6 +246,8 @@ export type ListStatus = "none" | "pending" | "subscribed" | "unsubscribed";
 export type Customer = {
   id: number; email: string; name: string; phone: string; created_at: string; source: "order" | "signup" | "owners" | "reservation";
   list: ListStatus; list_at: string | null; orders: number; spent: number; first_order: string | null; last_order: string | null;
+  /** Reservations they made (not declined) and visits (seated), by their email address */
+  reservations: number; visits: number; last_visit: string | null;
 };
 export type Customers = {
   counts: { people: number; customers: number; subscribed: number; pending: number; unsubscribed: number; notOrdered?: number };
@@ -254,7 +259,25 @@ export type CustomerDetail = {
   orders: { id: number; number: string; pickup_date: string; pickup_time: string; total: number; discount: number; promo_code: string | null; status: string; test: number }[];
   codes: Code[];
   emails: { kind: string; status: string; sent_at: string | null; send_after: string; note: string; subject: string | null }[];
+  /** Their history and what it adds up to (worker/src/guests.js) */
+  stats: GuestStats;
+  tags: GuestTag[];
+  timeline: GuestEvent[];
 };
+export type GuestStats = {
+  orders: { count: number; cancelled: number; spent: number; average: number; first: string | null; last: string | null; daysSince: number | null; every: string | null };
+  favorites: { name: string; qty: number; orders: number }[];
+  usual: { day: string | null; time: string | null };
+  reservations: {
+    count: number; seated: number; upcoming: number; noshows: number; cancelled: number; party: number | null; lastVisit: string | null;
+    next: { date: string; time: string; party: number; number: string } | null;
+  };
+  codes: { used: number; saved: number; received: number };
+  catering: { count: number; paid: number };
+  rank: { place: number; of: number } | null;
+};
+export type GuestTag = { key: string; label: string; tone: "good" | "plain" | "warn" | "bad" };
+export type GuestEvent = { kind: "order" | "reservation" | "catering"; date: string; time: string; number: string; status: string; text: string; detail: string; amount: number | null };
 
 export class SignedOut extends Error {}
 export class Offline extends Error {}

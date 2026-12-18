@@ -89,6 +89,11 @@ export const PERFETTO = {
     servedWith: {
       sections: ["entrees", "pasta"],
       sides: ["House salad", "Soup"],
+      // What they also come with, one per dish, at no charge: said on the pickup page
+      // (under the section heading and in the "Comes with" box), in the customer's order
+      // and emails, and on the menu. Not on the kitchen ticket: the line always adds it.
+      // An extra order of it (its own dish, paid) is marked "Extra order" on the ticket.
+      included: ["Garlic bread"],
       // A side to trade up to, for more: the Caesar in place of the house salad. Its
       // price comes from its Clover item ("Caesar Upgrade", linked in the kitchen
       // app's Menu tab, under Add-ons); it isn't offered until it has one.
@@ -167,7 +172,7 @@ export const PERFETTO = {
     {
       id: "entrees",
       title: "Entrées",
-      subtitle: "Served with a house salad or soup",
+      subtitle: "Served with garlic bread and a house salad or soup",
       items: [
         { name: "Eggplant Parmesan", desc: "Hand-battered, pan-fried eggplant layered with rich marinara sauce, baked with Parmesan and mozzarella.", favorite: true, veg: true },
         { name: "Melanzane a Barchetta", desc: "Two layers of lightly breaded eggplant with your choice of sautéed vegetables or meat, topped with marinara sauce, mozzarella and Parmesan." },
@@ -187,7 +192,7 @@ export const PERFETTO = {
     {
       id: "pasta",
       title: "Pasta",
-      subtitle: "House-made pasta · Served with a house salad or soup",
+      subtitle: "House-made pasta · Served with garlic bread and a house salad or soup",
       items: [
         { name: "Pasta Bolognese", desc: "Our meat sauce over fresh homemade pasta, with Parmesan." },
         { name: "Spaghetti Meatball", desc: "Homemade spaghetti with a freshly made Angus beef meatball." },
@@ -305,7 +310,7 @@ export const PERFETTO = {
     events: { src: "img/events-table.jpg", pexels: 4992827 },
   },
 
-  menuNote: "Entrées and pastas come with a house salad or soup. Substitutions are extra, and prices are subject to change. An 18% gratuity is added for parties of 8 or more. All major credit cards accepted; sorry, no personal checks.",
+  menuNote: "Entrées and pastas come with garlic bread and a house salad or soup. Substitutions are extra, and prices are subject to change. An 18% gratuity is added for parties of 8 or more. All major credit cards accepted; sorry, no personal checks.",
 
   /* ---------------- GUEST REVIEWS ----------------
    * Short excerpts from public reviews. Before launch, check each one

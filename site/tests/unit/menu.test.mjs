@@ -112,11 +112,11 @@ const ENTREES_AND_PASTA = DATA.menu.filter((s) => s.id === "entrees" || s.id ===
 test("every price comes from Clover: with no overlay nothing has one; the wording that carries prices follows them, once", () => {
   const bare = withMenu(DATA, null);
   assert.ok(bare.menu.every((s) => s.items.every((it) => it.price === null && !it.prices?.length)), "no price without Clover");
-  assert.equal(bare.menu.find((s) => s.id === "entrees").subtitle, "Served with a house salad or soup");
+  assert.equal(bare.menu.find((s) => s.id === "entrees").subtitle, "Served with garlic bread and a house salad or soup");
   assert.doesNotMatch(dish(bare, "eggplant-parmesan").desc, /Add pasta/);
   const d = withMenu(DATA, CLOVER_PRICES);
   const entrees = d.menu.find((s) => s.id === "entrees");
-  assert.equal(entrees.subtitle, "Served with a house salad or soup · Upgrade to a Caesar salad +$4 · Add chicken $6 or shrimp $8");
+  assert.equal(entrees.subtitle, "Served with garlic bread and a house salad or soup · Upgrade to a Caesar salad +$4 · Add chicken $6 or shrimp $8");
   assert.match(dish(d, "eggplant-parmesan").desc, /mozzarella\. Add pasta \+\$5\.$/);
   assert.equal(dish(d, "bolognese-lasagna").price, 26);
   assert.deepEqual(dish(d, "da-vinci-chianti").prices, [{ label: "Glass", price: 9 }, { label: "Bottle", price: 34 }]);
@@ -151,7 +151,7 @@ test("the overlay changes prices, words and sections, hides dishes and adds new 
   assert.ok(d.menu.find((s) => s.id === "entrees").items.some((it) => it.id === "pesto-pasta" && it.veg === false));
   assert.deepEqual(dish(d, "da-vinci-chianti").prices, [{ label: "Glass", price: 10 }], "the bottle has no Clover price, so none");
   assert.match(dish(d, "eggplant-parmesan").desc, /Add pasta \+\$6\.$/);
-  assert.equal(d.menu.find((s) => s.id === "pasta").subtitle, "House-made pasta · Served with a house salad or soup · Add chicken $7", "shrimp isn't in the overlay (no Clover price), so it isn't offered");
+  assert.equal(d.menu.find((s) => s.id === "pasta").subtitle, "House-made pasta · Served with garlic bread and a house salad or soup · Add chicken $7", "shrimp isn't in the overlay (no Clover price), so it isn't offered");
   // An add-on only some of a section's dishes have goes with each of those dishes
   assert.match(dish(d, "carbonara").desc, /\. Add white sauce \+\$4\.$/);
   assert.deepEqual(dish(d, "carbonara").addOns, [{ id: "chicken", name: "Chicken", price: 7 }, { id: "x-wsauce", name: "White Sauce", price: 4 }], "one without a price is left out");
@@ -445,7 +445,7 @@ dbTest("add-ons: switched on and off for each dish, made from Clover items, rena
   assert.match(placed.error, /isn't available/);
   // Not every entrée has chicken now, so it moves from the section's line to each dish that has it
   const page = withMenu(DATA, live.menu, "menu");
-  assert.equal(page.menu.find((x) => x.id === "entrees").subtitle, "Served with a house salad or soup · Add shrimp $8");
+  assert.equal(page.menu.find((x) => x.id === "entrees").subtitle, "Served with garlic bread and a house salad or soup · Add shrimp $8");
   assert.match(dish(page, "chicken-parmesan").desc, /Add chicken \+\$7\.$/);
   assert.match(dish(page, "chicken-marsala").desc, /Add white sauce \+\$4\.$/);
 
@@ -576,7 +576,7 @@ dbTest("the Caesar salad upgrade: priced by Clover's Caesar Upgrade item, offere
   assert.deepEqual(live.menu.upgrades, [{ id: "caesar-salad", price: 4 }]);
   const marsala = () => pickupMenu(DATA, live).flatMap((x) => x.items).find((i) => i.id === "chicken-marsala");
   assert.deepEqual([marsala().sides, marsala().sidePrices], [["House salad", "Caesar salad", "Soup"], { "Caesar salad": 4 }]);
-  assert.equal(withMenu(DATA, live.menu).menu.find((x) => x.id === "entrees").subtitle, "Served with a house salad or soup · Upgrade to a Caesar salad +$4 · Add chicken $7 or shrimp $8");
+  assert.equal(withMenu(DATA, live.menu).menu.find((x) => x.id === "entrees").subtitle, "Served with garlic bread and a house salad or soup · Upgrade to a Caesar salad +$4 · Add chicken $7 or shrimp $8");
 
   // Ordered: $4 more, no dressing to choose (it comes with Caesar dressing), and the kitchen sees it's the upgrade
   let [oc, ob] = await call("POST", "/pickup", order({ items: [{ id: "chicken-marsala", qty: 2, side: "Caesar salad" }] }));
