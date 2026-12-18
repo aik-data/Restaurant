@@ -559,11 +559,17 @@ test("live: the owners opening Gift cards sets up Clover's Gift card item: made 
   const staff = await login("246810");
   assert.equal((await call("GET", "/kitchen/giftcards", undefined, staff))[0], 200);
   assert.equal(clover.items.length, 0, "staff opening it changes nothing in Clover");
+  assert.equal(clover.tenders.length, 1);
   assert.equal((await call("GET", "/kitchen/giftcards", undefined, owner))[0], 200);
   assert.equal(clover.items.length, 1);
+  // ...and the Gift card tender, for staff to close a check paid with a card from day one
+  assert.deepEqual(clover.tenders.map((t) => t.label), ["Cash", "Gift card"]);
+  const logged = await env.DB.prepare("SELECT action FROM log WHERE action LIKE '%tender%'").first();
+  assert.equal(logged.action, 'Added a "Gift card" tender to Clover, for closing checks paid with a Perfetto gift card');
   assert.deepEqual({ ...clover.items[0], id: undefined }, { id: undefined, name: "Gift card", price: 0, priceType: "VARIABLE", isRevenue: false, defaultTaxRates: false, hidden: false });
   await call("GET", "/kitchen/giftcards", undefined, owner);
   assert.equal(clover.items.length, 1, "made once, then kept");
+  assert.equal(clover.tenders.length, 2);
   // A card bought online goes on Clover's page as that item
   const [code, b] = await call("POST", "/giftcards/buy", { amount: 25, name: "Ana Ruiz", email: "ana@example.com" });
   assert.equal(code, 200, JSON.stringify(b));

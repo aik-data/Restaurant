@@ -38,7 +38,7 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, tehachapiNow } from "../../site/src/lib/pickup.js";
 import { BONUS_MAX, BONUS_SPEND_MIN, CASH_OUT_UNDER, CODE_ALPHABET, GIFT_AMOUNTS, GIFT_TERMS, bonusFor, GIFT_MAX, GIFT_MIN, SEND_DAYS_MAX, codeEnd, giftAmount, giftSplit, normalizeCode } from "../../site/src/lib/giftcards.js";
 import { database, hasDatabase, addLog, recentSends, recordSend, getSettings, setSetting, getOrder, setOrderFields, orderNumber } from "./store.js";
-import { cloverReady, createCheckout, getPayment, paymentWentThrough, giftCardItem, ordersBetween, paidCents, refundPayment } from "./clover.js";
+import { cloverReady, createCheckout, getPayment, paymentWentThrough, giftCardItem, giftTender, ordersBetween, paidCents, refundPayment } from "./clover.js";
 import { notify, inBackground } from "./push.js";
 import { saveCustomer } from "./promos.js";
 import { clean, oneLine, escapeHtml, money, respond, nowFor, isEmail, isPhone, isDate, readJson, clientKey, sendEmail, senderFor, layout } from "./shared.js";
@@ -339,6 +339,28 @@ export async function giftItemId(env) {
   } catch (err) {
     console.error("Couldn't find or make the Gift card item in Clover:", err.message);
     await setSetting(env, "cloverGiftItem", { failed: today, error: String(err.message).slice(0, 160) });
+    return null;
+  }
+}
+
+/**
+ * The "Gift card" tender's id in Clover (clover.js giftTender), looked up (or made) once and
+ * kept in the settings; tried again the next day if Clover won't.
+ */
+export async function giftTenderId(env) {
+  const s = await getSettings(env);
+  const kept = s.cloverGiftTender;
+  if (kept?.id) return kept.id;
+  const today = new Date().toISOString().slice(0, 10);
+  if (kept?.failed === today) return null;
+  try {
+    const t = await giftTender(env);
+    await setSetting(env, "cloverGiftTender", { id: t.id, label: t.label, made: t.made });
+    if (t.made) await addLog(env, "Website", `Added a "${t.label}" tender to Clover, for closing checks paid with a Perfetto gift card`);
+    return t.id;
+  } catch (err) {
+    console.error("Couldn't find or make the Gift card tender in Clover:", err.message);
+    await setSetting(env, "cloverGiftTender", { failed: today, error: err.message.slice(0, 160) });
     return null;
   }
 }
@@ -657,7 +679,13 @@ export async function giftCardsScreen(env, role, q, now, opts = {}) {
   const shown = owner && isDate(String(opts.date || "")) && opts.date <= today ? opts.date : today;
   await sendDueCards(env, now).catch((err) => console.error("Sending scheduled gift cards failed:", err.message));
   // The owners opening this screen sets up the Gift card item in Clover, before the first sale
-  if (role === "owner") await giftItemId(env).catch((err) => console.error("Gift card item:", err.message));
+  // Clover's Gift card item (counter sales) and Gift card tender (closing a check paid with a card), set up once
+  if (role === "owner" && env.PICKUP_MODE === "live" && cloverReady(env)) {
+    await Promise.all([
+      giftItemId(env).catch((err) => console.error("Gift card item:", err.message)),
+      giftTenderId(env).catch((err) => console.error("Gift card tender:", err.message)),
+    ]);
+  }
   const { results: tonight } = await db.prepare("SELECT u.*, g.to_name, g.buyer_name FROM gift_card_uses u JOIN gift_cards g ON g.code = u.code WHERE u.date = ?1 ORDER BY u.id DESC LIMIT 300").bind(shown).all();
   const sum = (kind) => tonight.filter((u) => u.kind === kind && !u.undone_at).reduce((n, u) => n + Math.abs(u.amount), 0);
   const totals = {

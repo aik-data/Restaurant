@@ -27,8 +27,8 @@ import {
   checkoutsToFind, claimCheck, usedPayments, getSettings, setSetting,
 } from "./store.js";
 import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyCode, saveCustomer, queueThanks } from "./promos.js";
-import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder, ordersBetween, findCheckoutPayment, giftTender, recordGiftPayment, deleteOrder } from "./clover.js";
-import { giftForOrder, holdGift, releaseGift, checkoutsWithGift, useForOrder, codeEnd, giftPaymentNotice, takeFromCard, normalizeCode } from "./giftcards.js";
+import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder, ordersBetween, findCheckoutPayment, recordGiftPayment, deleteOrder } from "./clover.js";
+import { giftForOrder, holdGift, releaseGift, checkoutsWithGift, useForOrder, codeEnd, giftPaymentNotice, takeFromCard, normalizeCode, giftTenderId } from "./giftcards.js";
 import { notify, inBackground } from "./push.js";
 import { linkPaymentNotice } from "./paylinks.js";
 import { deliveryForOrder, bookDelivery, clockText, courierName, arriveText } from "./deliveries.js";
@@ -335,27 +335,6 @@ export const FREE = "Nothing to pay";
 export const GIFT_PAID = "Paid by gift card";
 const isFree = (order) => !order.test && !order.payment_id && (order.pay_note === FREE || order.pay_note === GIFT_PAID);
 
-/**
- * The "Gift card" tender's id in Clover (clover.js giftTender), looked up (or made) once and
- * kept in the settings; tried again the next day if Clover won't.
- */
-async function giftTenderId(env) {
-  const s = await getSettings(env);
-  const kept = s.cloverGiftTender;
-  if (kept?.id) return kept.id;
-  const today = new Date().toISOString().slice(0, 10);
-  if (kept?.failed === today) return null;
-  try {
-    const t = await giftTender(env);
-    await setSetting(env, "cloverGiftTender", { id: t.id, label: t.label, made: t.made });
-    if (t.made) console.log(`Made the "${t.label}" tender in Clover`);
-    return t.id;
-  } catch (err) {
-    console.error("Couldn't find or make the Gift card tender in Clover:", err.message);
-    await setSetting(env, "cloverGiftTender", { failed: today, error: err.message.slice(0, 160) });
-    return null;
-  }
-}
 
 /**
  * Records what a gift card paid for an order in Clover, with the "Gift card" tender, so
