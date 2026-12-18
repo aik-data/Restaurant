@@ -873,7 +873,7 @@ export default function PickupOrder() {
           />
           <GiftBox
             open={giftOpen} onOpen={() => setGiftOpen(true)} value={giftInput} onChange={(v) => { setGiftInput(v); setGiftMsg(""); }}
-            gift={gift} split={split} msg={giftMsg} checking={giftChecking} onApply={applyGift} onRemove={removeGift}
+            gift={gift} split={split} delivering={delivering} msg={giftMsg} checking={giftChecking} onApply={applyGift} onRemove={removeGift}
           />
           <fieldset className="m-0 mt-4 border-0 p-0">
             <legend className="mb-2 p-0 text-[0.78rem] font-semibold tracking-[0.12em] text-muted-foreground uppercase">{delivering ? "Tip your driver" : "Add a tip"}</legend>
@@ -1490,9 +1490,9 @@ function PromoBox({ open, onOpen, value, onChange, promo, short, needsDelivery =
 }
 
 /** "Have a gift card?" in the order summary: the code, checked for its balance */
-function GiftBox({ open, onOpen, value, onChange, gift, split, msg, checking, onApply, onRemove }: {
+function GiftBox({ open, onOpen, value, onChange, gift, split, delivering, msg, checking, onApply, onRemove }: {
   open: boolean; onOpen: () => void; value: string; onChange: (v: string) => void; gift: Gift | null;
-  split: { gift: number; pay: number; covers: string } | null; msg: string; checking: boolean; onApply: () => void; onRemove: () => void;
+  split: { gift: number; pay: number; covers: string } | null; delivering: boolean; msg: string; checking: boolean; onApply: () => void; onRemove: () => void;
 }) {
   if (!open && !gift) {
     return (
@@ -1508,7 +1508,7 @@ function GiftBox({ open, onOpen, value, onChange, gift, split, msg, checking, on
         <div className="flex items-start justify-between gap-3">
           <p className="m-0">
             <strong className="font-semibold text-gold-2">Gift card {codeEnd(gift.code)}</strong>: {cash(gift.balance)} on it.
-            {split ? <> It pays {cash(split.gift)}{split.covers === "food" ? " (the food and tax; the tip and delivery go on your card)" : ""}{left > 0 ? `, and ${cash(left)} stays on it` : ""}.</> : null}
+            {split ? <> It pays {cash(split.gift)}{split.covers === "food" ? ` (the food and tax; the tip${delivering ? " and delivery" : ""} go${delivering ? "" : "es"} on your card)` : ""}{left > 0 ? `, and ${cash(left)} stays on it` : ""}.</> : null}
           </p>
           <button type="button" onClick={onRemove} className="shrink-0 border-0 bg-transparent p-0 text-[0.84rem] text-cream underline underline-offset-2 hover:text-gold-2">Remove</button>
         </div>

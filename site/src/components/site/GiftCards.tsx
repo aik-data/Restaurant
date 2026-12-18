@@ -264,7 +264,7 @@ export default function GiftCards() {
             </motion.div>
             <ul className="mt-7 grid list-none gap-3 p-0 text-[0.95rem] text-ink-soft">
               <li className="flex gap-3"><IconMail size={20} stroke={1.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" /> Emailed right away, or on the day you choose.</li>
-              <li className="flex gap-3"><IconGift size={20} stroke={1.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" /> Use it dining in, or for pickup and delivery on our website.</li>
+              <li className="flex gap-3"><IconGift size={20} stroke={1.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" /> Use it dining in, or for pickup orders on our website.</li>
               <li className="flex gap-3"><IconCircleCheck size={20} stroke={1.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" /> Never expires. What's not spent stays on the card.</li>
             </ul>
           </div>

@@ -531,7 +531,7 @@ export function cardEmail(env, card, { copy = false } = {}) {
       <tr><td style="padding:22px 32px 26px;border-top:1px solid #eee3d1;font-size:14px;line-height:1.6;color:#62564C;">
         <strong style="color:#1C1612;">How to use it</strong><br>
         Dining in: show this email (or the code) when you pay.<br>
-        Pickup or delivery: enter the code at checkout on our website.<br>
+        Pickup orders: enter the code at checkout on our website.<br>
         What you don't spend stays on the card.
         <span style="display:block;margin-top:10px;font-size:12px;line-height:1.5;color:#8a7d72;">${escapeHtml(GIFT_TERMS)}</span>
       </td></tr>
@@ -543,7 +543,7 @@ export function cardEmail(env, card, { copy = false } = {}) {
 </table></body></html>`;
   const text = `${copy ? `Your copy of the gift card for ${card.to_name}.` : forSomeone ? `${card.buyer_name} sent you a Perfetto gift card.` : "Your Perfetto gift card."}\n\n` +
     `Amount: ${money(card.amount)}\nCode: ${card.code}\n${card.message ? `\n"${card.message}"\n` : ""}\n` +
-    `Dining in: show the code when you pay. Pickup or delivery: enter it at checkout on ${site(env)}/pickup\nCheck your balance: ${balanceUrl(env)}\n\n${GIFT_TERMS}\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city} · ${DATA.info.phone}`;
+    `Dining in: show the code when you pay. Pickup orders: enter it at checkout on ${site(env)}/pickup\nCheck your balance: ${balanceUrl(env)}\n\n${GIFT_TERMS}\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city} · ${DATA.info.phone}`;
   return { subject, html, text };
 }
 

@@ -38,6 +38,7 @@ test("buying a gift card for someone (test mode), then checking its balance", as
   await resetEmails();
   await page.goto("gift-cards");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Gift cards");
+  await expect(page.getByText("Use it dining in, or for pickup orders on our website.")).toBeVisible();
   await page.getByRole("radio", { name: "$100" }).click();
   await page.getByLabel("Their name").fill("Luis Ruiz");
   await page.getByLabel("Their email").fill("luis@example.com");
@@ -52,6 +53,8 @@ test("buying a gift card for someone (test mode), then checking its balance", as
   const card = emails.find((m) => m.to[0] === "luis@example.com")!;
   expect(card.subject).toMatch(/Ana sent you a Perfetto gift card/);
   expect(card.html).toContain("/email/gift-card.gif");
+  expect(card.text).toContain("Pickup orders: enter it at checkout");
+  expect(card.text).not.toMatch(/deliver/i); // delivery isn't on the live site yet
   const code = codeIn(card.text);
   expect(code).not.toBe("");
   expect(emails.find((m) => m.to[0] === "ana@example.com")?.subject).toMatch(/gift card for Luis Ruiz/);
