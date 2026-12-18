@@ -18,6 +18,7 @@ const LINKS = [
   { value: "pickup", label: "Online pickup ordering" },
   { value: "order", label: "Catering order form" },
   { value: "events", label: "Private events page" },
+  { value: "gift-cards", label: "Gift cards" },
   { value: "#menu", label: "The menu" },
   { value: "#catering", label: "Catering info" },
   { value: "#visit", label: "Hours & directions" },

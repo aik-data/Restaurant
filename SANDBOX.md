@@ -169,9 +169,11 @@ the balance kept in the order system's database.
 - **Dining in:** kitchen app → Gift cards. Look up the code, enter the check
   (and tip), tap **Take $X off the card**, then close the check in Clover with
   the **Gift card** tender for the same amount. Undo works the same night.
-  Tap any code in a list to open that card over the page.
-  Owners only: selling one at the counter (ring it up in Clover, then **Sold:
-  make a $X card** gives the code), giving one away (with a reason), cashing
+  A code looked up, or tapped in a list, opens that card over the page (a wrong
+  code just says so).
+  Owners only: selling one at the counter (ring it up in Clover, type the
+  customer's name, then **Sold: make a $X card** and **Yes, make it** gives the
+  code), giving one away (their name and a reason, confirmed the same way), cashing
   out a card under $10, voiding one, emailing it again, every card with money
   on it (5 at first; used-up ones on request), and **All activity**: everything
   that ever happened on any card, by kind.

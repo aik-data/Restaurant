@@ -281,7 +281,7 @@ async function withPayLinks(env, requests) {
 /* ---------- changes ---------- */
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
-const NOTICE_LINKS = ["", "order", "events", "pickup", "#menu", "#catering", "#visit"];
+const NOTICE_LINKS = ["", "order", "events", "pickup", "gift-cards", "#menu", "#catering", "#visit"];
 const shortDate = (ymd) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 const hoursText = (open, close) => `${timeLabel(toMinutes(open))} to ${timeLabel(toMinutes(close))}`;
 

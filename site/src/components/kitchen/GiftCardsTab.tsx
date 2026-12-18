@@ -1,12 +1,11 @@
 /*
  * The Gift cards tab (both views; worker/src/giftcards.js checks every change):
- *   - Look up a code: its balance. Dining in: take an amount (and the tip) off it, then close
+ *   - Look up a code: the card opens over the page (as does a code tapped in any list). Dining in: take an amount (and the tip) off it, then close
  *     the check on Clover with the "Gift card" tender. Undo works the same night.
  *   - Owners: sold at the counter (ring up the "Gift card" item on Clover first, then make the
- *     card here: shown on screen, emailed if they want).
+ *     card here, with the customer's name, after a "Yes, make it": shown on screen, emailed if they want).
  *   - Today: every use and sale, and the totals to match Clover's (it starts fresh at midnight;
  *     the owners can step back to earlier days).
- *   - A code tapped in any list opens its card over the page.
  *   - Owners: give a card (with why), cash out a card under $10, void one, email it again,
  *     every card's activity, and the cards with money on them (5 at first; used-up ones on request).
  */
@@ -31,9 +30,8 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
-  const [card, setCard] = useState<GiftCard | null>(null);
   const [popCard, setPopCard] = useState<GiftCard | null>(null);
-  const [popup, setPopup] = useState(false); // a card opened from a list shows over the page, not in Look up
+  const [popup, setPopup] = useState(false); // a card looked up, or tapped in a list, shows over the page
   const inPopup = useRef(false);
   const closePopup = useCallback(() => { inPopup.current = false; setPopup(false); setPopCard(null); }, []);
   const [q, setQ] = useState("");
@@ -65,7 +63,7 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
     try {
       const r = await giftAct(token, { ...action, q }, view);
       setS(r);
-      if (r.card) (inPopup.current ? setPopCard : setCard)(r.card);
+      if (r.card && inPopup.current) setPopCard(r.card);
       if (r.done) say("ok", r.done);
       return r;
     } catch (e) {
@@ -81,19 +79,20 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
     const k = normalizeCode(raw);
     if (!k) { say("err", "That code isn't right. It looks like PF-XXXX-XXXX-XXXX."); return; }
     setCode(k);
-    setMade(null);
-    setMadeBonus(null);
-    closePopup();
-    await run({ action: "lookup", code: k });
+    await open(k, true);
   }
 
-  /** A code tapped in a list: the card opens over the page, right where you are */
-  async function open(k: string) {
+  /**
+   * A code looked up or tapped in a list: the card opens over the page, right where you are.
+   * Looked up, the pop-up waits until the card is found (a wrong code just says so).
+   */
+  async function open(k: string, wait = false) {
     inPopup.current = true;
     setPopCard(null);
-    setPopup(true);
+    if (!wait) setPopup(true);
     const r = await run({ action: "lookup", code: k });
-    if (!r?.card) closePopup();
+    if (r?.card) setPopup(true);
+    else closePopup();
   }
 
   if (!s) return <p className="mt-16 text-center text-ink-soft">{err || "Loading gift cards…"}</p>;
@@ -101,15 +100,14 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:items-start">
       <div className="grid gap-4">
-        <Card title="Look up a gift card" hint="Type the code from the customer's email.">
+        <Card title="Look up a gift card" hint="Type the code from the customer's email. The card opens over the page.">
           <form onSubmit={lookup} className="flex gap-2">
             <label htmlFor="gc-code" className="sr-only">Gift card code</label>
             <input id="gc-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="PF-XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false} className={cn(fieldClass, "font-mono tracking-[0.06em]")} />
             <Btn type="submit" disabled={busy}><IconSearch size={18} aria-hidden="true" /> Look up</Btn>
           </form>
-          {card && !popup && <CardView card={card} owner={owner} busy={busy} run={run} />}
         </Card>
-        {owner && <SellCard s={s} owner={owner} busy={busy} run={run} onMade={(c, b) => { setMade(c); setMadeBonus(b ?? null); setCard(c); setCode(c.code); }} />}
+        {owner && <SellCard s={s} owner={owner} busy={busy} run={run} onMade={(c, b) => { setMade(c); setMadeBonus(b ?? null); }} />}
         {made && (
           <Card title="The new gift card">
             <p className="m-0 text-[0.9rem] text-ink-soft">Give the customer this code (it's also in their email if you entered one):</p>
@@ -240,8 +238,11 @@ function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boole
   const [toEmail, setToEmail] = useState("");
   const [message, setMessage] = useState("");
   const [note, setNote] = useState("");
+  const [sure, setSure] = useState(false);
   const amount = pick === "other" ? Number(other) : pick;
+  const who = (comp ? toName : name).trim();
   const go = async () => {
+    setSure(false);
     const r = await run({ action: comp ? "comp" : "sell", amount, name, email, toName, toEmail, message, note });
     if (r?.card) { onMade(r.card, r.bonusCard); setName(""); setEmail(""); setToName(""); setToEmail(""); setMessage(""); setNote(""); }
   };
@@ -255,7 +256,7 @@ function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boole
       </div>
       {pick === "other" && <div className="mt-3 max-w-[12rem]"><Label htmlFor="gc-other">Amount (${s.min}–${s.max})</Label><input id="gc-other" inputMode="numeric" value={other} onChange={(e) => setOther(e.target.value.replace(/\D/g, "").slice(0, 3))} className={fieldClass} /></div>}
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <div><Label htmlFor="gc-buyer" extra="optional">{comp ? "Their name" : "Customer's name"}</Label><input id="gc-buyer" value={comp ? toName : name} onChange={(e) => (comp ? setToName : setName)(e.target.value)} className={fieldClass} /></div>
+        <div><Label htmlFor="gc-buyer">{comp ? "Their name" : "Customer's name"}</Label><input id="gc-buyer" value={comp ? toName : name} onChange={(e) => (comp ? setToName : setName)(e.target.value)} className={fieldClass} /></div>
         <div><Label htmlFor="gc-buyer-email" extra="optional">Email it to</Label><input id="gc-buyer-email" type="email" value={comp ? toEmail : email} onChange={(e) => (comp ? setToEmail : setEmail)(e.target.value)} className={fieldClass} /></div>
         {!comp && <div><Label htmlFor="gc-to" extra="optional">It's for</Label><input id="gc-to" value={toName} onChange={(e) => setToName(e.target.value)} className={fieldClass} /></div>}
         {!comp && <div><Label htmlFor="gc-to-email" extra="optional">Their email</Label><input id="gc-to-email" type="email" value={toEmail} onChange={(e) => setToEmail(e.target.value)} className={fieldClass} /></div>}
@@ -263,9 +264,24 @@ function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boole
       <div className="mt-3"><Label htmlFor="gc-message" extra="optional">Message on the email</Label><input id="gc-message" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={300} className={fieldClass} /></div>
       {comp && <div className="mt-3"><Label htmlFor="gc-why-comp">Why</Label><input id="gc-why-comp" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Sorry about the wait on Friday" className={fieldClass} /></div>}
       {!comp && s.bonus && amount >= s.bonus.spend && <p className="m-0 mt-3 rounded-lg bg-gold/15 px-3 py-2 text-[0.9rem]">Comes with a {cash(s.bonus.bonus)} bonus card for the customer (the owners' offer).</p>}
-      <Btn kind="gold" className="mt-4" disabled={busy || !(amount >= s.min && amount <= s.max) || (comp && !note.trim())} onClick={go}>
+      <Btn kind="gold" className="mt-4" disabled={busy || !(amount >= s.min && amount <= s.max) || !who || (comp && !note.trim())} onClick={() => setSure(true)}>
         <IconGift size={18} aria-hidden="true" /> {comp ? `Give a $${amount || 0} card` : `Sold: make a $${amount || 0} card`}
       </Btn>
+      {!who && <p className="m-0 mt-2 text-[0.85rem] text-ink-soft">Type {comp ? "their" : "the customer's"} name first.</p>}
+      {sure && (
+        <Dialog title={comp ? `Give a ${cash(amount)} gift card?` : `Make a ${cash(amount)} gift card?`} onClose={() => setSure(false)}>
+          <p className="m-0">
+            {comp
+              ? <>A {cash(amount)} card for <strong>{who}</strong>, from the owners, with no payment. Why: {note.trim()}</>
+              : <>A {cash(amount)} card for <strong>{who}</strong>. Only if Clover already took the {cash(amount)} payment for the "Gift card" item.</>}
+          </p>
+          {(comp ? toEmail : email || toEmail) && <p className="m-0 mt-2 text-[0.9rem] text-ink-soft">It's emailed to {comp ? toEmail : [email, toEmail].filter(Boolean).join(" and ")}.</p>}
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Btn kind="light" onClick={() => setSure(false)}>Go back</Btn>
+            <Btn kind="gold" disabled={busy} onClick={go}><IconGift size={18} aria-hidden="true" /> {comp ? "Yes, give it" : "Yes, make it"}</Btn>
+          </div>
+        </Dialog>
+      )}
     </Card>
   );
 }

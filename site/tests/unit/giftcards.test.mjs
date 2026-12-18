@@ -140,7 +140,7 @@ const order = (extra = {}) => ({
 });
 /** A card sold at the counter by the owners, with this much on it; returns its code */
 async function counterCard(amount) {
-  const [code, body] = await gifts(await login(), { action: "sell", amount });
+  const [code, body] = await gifts(await login(), { action: "sell", amount, name: "Ana Ruiz" });
   assert.equal(code, 200, JSON.stringify(body));
   return body.card.code;
 }
@@ -424,13 +424,15 @@ test("kitchen: only the owners sell, give, cash out (under $10) and void cards",
   const staff = await login("246810");
   assert.equal((await gifts(staff, { action: "sell", amount: 25 }))[0], 400, "staff can't make cards");
   const owner = await login();
-  const [sold, s] = await gifts(owner, { action: "sell", amount: 25, email: "guest@example.com" });
+  assert.match((await gifts(owner, { action: "sell", amount: 25 }))[1].error, /customer's name/, "a sale needs the customer's name");
+  const [sold, s] = await gifts(owner, { action: "sell", amount: 25, name: "Guest", email: "guest@example.com" });
   assert.equal(sold, 200, JSON.stringify(s));
   assert.equal(s.card.source, "counter");
   assert.equal(sent.at(-1).to[0], "guest@example.com");
   assert.equal((await gifts(staff, { action: "comp", amount: 25, note: "Sorry" }))[0], 400);
   assert.equal((await gifts(staff, { action: "cashOut", code: s.card.code }))[0], 400);
-  assert.equal((await gifts(owner, { action: "comp", amount: 25 }))[0], 400, "a comp says why");
+  assert.equal((await gifts(owner, { action: "comp", amount: 25, toName: "Jo" }))[0], 400, "a comp says why");
+  assert.match((await gifts(owner, { action: "comp", amount: 25, note: "Sorry" }))[1].error, /their name/, "and who it's for");
   const [, comp] = await gifts(owner, { action: "comp", amount: 20, note: "Long wait Friday", toName: "Jo" });
   assert.equal(comp.card.source, "comp");
   assert.equal((await gifts(owner, { action: "cashOut", code: comp.card.code }))[0], 400, "not $10 or more");
@@ -509,12 +511,12 @@ test("the owners' bonus offer: buy $100, get a $20 bonus card (on the page, onli
   const bonusCode = /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(bonusMail.text)[0];
   assert.equal(await balance(bonusCode), 20);
   // At the counter too: the bonus card's code comes back for staff to hand over
-  const [, sold] = await gifts(owner, { action: "sell", amount: 100 });
+  const [, sold] = await gifts(owner, { action: "sell", amount: 100, name: "Sam" });
   assert.equal(sold.bonusCard.amount, 20);
   assert.match(sold.done, /with a \$20 bonus card/);
   assert.deepEqual(sold.bonus, { on: true, spend: 100, bonus: 20, until: "2026-12-31", by: "Mom", at: sold.bonus.at }, "the offer still shows");
   // ...not on cards the owners give
-  const [, comp] = await gifts(owner, { action: "comp", amount: 100, note: "Raffle prize" });
+  const [, comp] = await gifts(owner, { action: "comp", amount: 100, note: "Raffle prize", toName: "Lee" });
   assert.equal(comp.bonusCard, undefined);
   // Past its last day it's over
   env.TEST_NOW = "2027-01-01T20:00:00Z";

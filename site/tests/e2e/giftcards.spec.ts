@@ -95,7 +95,18 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   await signIn(page);
   await tab(page, "Gift").click();
   await page.getByRole("button", { name: "$50", exact: true }).click();
-  await page.getByRole("button", { name: /Sold: make a \$50 card/ }).click();
+  const sold = page.getByRole("button", { name: /Sold: make a \$50 card/ });
+  await expect(sold).toBeDisabled(); // the customer's name first
+  await page.getByLabel("Customer's name").fill("Maria Lopez");
+  await sold.click();
+  // Asked first; Go back changes nothing
+  const sure = page.getByRole("dialog", { name: "Make a $50.00 gift card?" });
+  await expect(sure).toContainText("A $50.00 card for Maria Lopez. Only if Clover already took the $50.00 payment");
+  await sure.getByRole("button", { name: "Go back" }).click();
+  await expect(sure).toBeHidden();
+  await sold.click();
+  await sure.getByRole("button", { name: "Yes, make it" }).click();
+  await expect(sure).toBeHidden();
   const shown = page.locator(".select-all");
   await expect(shown).toHaveText(/PF-/);
   const code = (await shown.textContent())!.trim();
@@ -118,14 +129,21 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
 
   // Dining in: $30 and a $4.84 tip use the rest
   await page.goto("kitchen#gifts");
+  // A wrong code just says so; the right one opens the card over the page
+  await page.locator("#gc-code").fill("PF-2222-3333-4444");
+  await page.getByRole("button", { name: "Look up" }).click();
+  await expect(page.getByText("No gift card has that code. Check it and try again.")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.locator("#gc-code").fill(code);
   await page.getByRole("button", { name: "Look up" }).click();
-  await expect(page.getByText("$34.84").first()).toBeVisible();
-  await page.locator("#gc-amount").fill("30");
-  await page.locator("#gc-tip").fill("4.84");
-  await page.getByRole("button", { name: "Take $34.84 off the card" }).click();
+  const looked = page.getByRole("dialog", { name: `Gift card PF-…-${code.slice(-4)}` });
+  await expect(looked.getByText("$34.84").first()).toBeVisible();
+  await looked.locator("#gc-amount").fill("30");
+  await looked.locator("#gc-tip").fill("4.84");
+  await looked.getByRole("button", { name: "Take $34.84 off the card" }).click();
   await expect(page.getByText(/Close the check on Clover with the "Gift card" tender/)).toBeVisible();
-  await expect(page.getByText("$0.00").first()).toBeVisible();
+  await expect(looked.getByText("$0.00").first()).toBeVisible();
+  await looked.getByRole("button", { name: "Close" }).click();
 
   // A code tapped in Today's list opens its card over the page
   const last4 = code.slice(-4);

@@ -830,14 +830,17 @@ export async function giftCardAction(env, user, a, refuse, now) {
       const toEmail = oneLine(clean(a.toEmail, 200));
       if (email && !isEmail(email)) refuse("That email address isn't right.");
       if (toEmail && !isEmail(toEmail)) refuse("Their email address isn't right.");
+      const name = oneLine(clean(a.name, 100));
+      if (a.action === "sell" && !name) refuse("Type the customer's name.");
+      if (a.action === "comp" && !toName) refuse("Type their name.");
       const note = oneLine(clean(a.note, 160));
       if (a.action === "comp" && !note) refuse("Say why it's given (it goes in the log).");
       const card = await insertCard(env, {
-        amount, source: a.action === "comp" ? "comp" : "counter", buyer_name: oneLine(clean(a.name, 100)), buyer_email: email,
+        amount, source: a.action === "comp" ? "comp" : "counter", buyer_name: name, buyer_email: email,
         to_name: toName, to_email: toEmail, message: clean(a.message, MESSAGE_MAX), created_by: who, note, test,
       }, now);
       const bonus = a.action === "sell" ? await bonusCard(env, card, who, now, test) : null;
-      const words = (a.action === "comp" ? `Gave a ${money(amount)} gift card ${codeEnd(card.code)}${toName ? ` to ${toName}` : ""}: ${note}` : `Sold a ${money(amount)} gift card at the counter ${codeEnd(card.code)}`) +
+      const words = (a.action === "comp" ? `Gave a ${money(amount)} gift card ${codeEnd(card.code)}${toName ? ` to ${toName}` : ""}: ${note}` : `Sold a ${money(amount)} gift card at the counter ${codeEnd(card.code)} to ${name}`) +
         (bonus ? `, with a ${money(bonus.amount)} bonus card ${codeEnd(bonus.code)}` : "");
       await log(words);
       if (card.to_email || card.buyer_email) await sendCardEmails(env, card, now);
