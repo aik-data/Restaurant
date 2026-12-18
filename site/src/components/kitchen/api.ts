@@ -458,7 +458,7 @@ export type GiftUse = {
 };
 /** A card as the Gift cards tab shows it. Who bought it and the emails are the owners' only. */
 export type GiftCard = {
-  code: string; amount: number; balance: number; status: "active" | "void"; source: "online" | "counter" | "comp"; test: boolean; created_at: string; cashOut?: boolean;
+  code: string; amount: number; balance: number; status: "active" | "void"; source: "online" | "counter" | "comp" | "bonus"; test: boolean; created_at: string; cashOut?: boolean;
   buyer_name?: string; buyer_email?: string; buyer_phone?: string; to_name?: string; to_email?: string; message?: string;
   send_on?: string; sent_at?: string | null; send_error?: string | null; created_by?: string; note?: string; payment_id?: string | null;
   uses?: GiftUse[];
@@ -470,7 +470,10 @@ export type GiftScreen = {
   amounts: number[]; min: number; max: number; cashOutUnder: number;
   outstanding?: { cards: number; balance: number }; // owners
   cards?: GiftCard[]; q?: string; // owners: the latest cards, or the ones found
-  done?: string; card?: GiftCard; // after an action
+  needsVoid?: { id: number; number: string; name: string; amount: number; end: string; cloverOrder: string | null; at: string }[]; // owners: cancelled orders' Gift card payments to void on Clover
+  done?: string; card?: GiftCard; bonusCard?: { code: string; amount: number }; // after an action
+  bonus?: { spend: number; bonus: number; until: string } | null; // the bonus offer, while it's on
+  bonusSetting?: { on: boolean; spend: number; bonus: number; until: string } | null; // owners: the offer as set
 };
 export const fetchGiftCards = (token: string, q = "") => call<GiftScreen>("GET", `kitchen/giftcards?${new URLSearchParams({ q })}`, undefined, token);
 export const giftAct = (token: string, action: Record<string, unknown>) => call<GiftScreen>("POST", "kitchen/giftcards", action, token);

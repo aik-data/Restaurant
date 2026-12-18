@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { IconCircleCheck, IconGift, IconLoader2, IconLock, IconMail, IconSearch } from "@tabler/icons-react";
+import { IconCircleCheck, IconGift, IconLoader2, IconLock, IconMail, IconSearch, IconSparkles } from "@tabler/icons-react";
 import { D } from "@/lib/data";
 import { backendUrl } from "@/lib/endpoint";
-import { GIFT_AMOUNTS, GIFT_MAX, GIFT_MIN, giftAmount, normalizeCode } from "@/lib/giftcards.js";
+import { GIFT_AMOUNTS, GIFT_MAX, GIFT_MIN, GIFT_TERMS, giftAmount, normalizeCode } from "@/lib/giftcards.js";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { asset, cn } from "@/lib/utils";
 import { Field, Section, inputClass } from "./form-kit";
 
 /** What the Worker says once a card is made (worker/src/giftcards.js doneBody): never the code */
-type Done = { amount: number; toName: string; toEmail: string; email: string; sendOn: string; sent: boolean; test: boolean };
+type Done = { amount: number; toName: string; toEmail: string; email: string; sendOn: string; sent: boolean; test: boolean; bonus?: number };
+/** The owners' bonus offer (GET giftcards/offer) */
+type Offer = { spend: number; bonus: number; until: string } | null;
 type Problem = { text: string; field?: string } | null;
 
 const money = (n: number) => "$" + (Number.isInteger(n) ? String(n) : n.toFixed(2));
@@ -59,6 +61,18 @@ export default function GiftCards() {
   const top = useRef<HTMLDivElement>(null);
 
   const amount = choice === "other" ? giftAmount(other) : choice;
+  const [offer, setOffer] = useState<Offer>(null);
+  const bonus = offer && amount && amount >= offer.spend ? offer.bonus : 0;
+
+  // The owners' bonus offer, if one is on
+  useEffect(() => {
+    const url = backendUrl("giftcards/offer");
+    if (!url) return;
+    fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => { if (b?.bonus) setOffer(b.bonus); })
+      .catch(() => {});
+  }, []);
 
   // Back from Clover's payment page
   useEffect(() => {
@@ -146,6 +160,7 @@ export default function GiftCards() {
         ) : (
           <p>Your {money(d.amount)} gift card is on its way to {d.email}. The code is in the email.</p>
         )}
+        {!!d.bonus && <p className="flex items-start gap-2 rounded-lg bg-gold/15 px-4 py-3"><IconSparkles size={20} stroke={1.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" /> <span>Plus a {money(d.bonus)} bonus card, just for you. It's in its own email to {d.email}.</span></p>}
         <p className="text-ink-soft">Don't see it in a few minutes? Check your spam folder, or call us at {call}.</p>
         <p><a href={asset("gift-cards")} className="underline underline-offset-2">Buy another gift card</a></p>
       </div>
@@ -155,6 +170,12 @@ export default function GiftCards() {
       <form onSubmit={buy} noValidate className="min-w-0">
         <input type="text" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="absolute -left-[9999px] h-0 w-0 opacity-0" />
         <Section n={1} title="Choose an amount">
+          {offer && (
+            <p className="mb-5 flex items-start gap-2.5 rounded-xl border border-gold/50 bg-gold/12 px-4 py-3 text-[0.98rem]">
+              <IconSparkles size={20} stroke={1.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" />
+              <span><strong>Bonus:</strong> buy a {money(offer.spend)} gift card or more, and get a {money(offer.bonus)} bonus card for yourself{offer.until ? `, through ${longDate(offer.until)}` : ""}.</span>
+            </p>
+          )}
           <div role="radiogroup" aria-label="Amount" className="flex flex-wrap gap-2.5">
             {GIFT_AMOUNTS.map((a) => (
               <button key={a} type="button" role="radio" aria-checked={choice === a} className={chip(choice === a)} onClick={() => { setChoice(a); setProblem(null); }}>{money(a)}</button>
@@ -226,6 +247,7 @@ export default function GiftCards() {
           {busy ? <IconLoader2 size={18} className="animate-spin" aria-hidden="true" /> : <IconLock size={18} aria-hidden="true" />}
           {amount ? `Pay ${money(amount)}` : "Pay"}
         </button>
+        {!!bonus && <p className="mt-3 mb-0 flex items-center gap-2 font-semibold text-gold-ink"><IconSparkles size={18} stroke={1.5} aria-hidden="true" /> Plus a {money(bonus)} bonus card for you</p>}
         <p className="mt-4 text-[0.92rem] text-ink-soft">You'll pay on Clover's secure payment page, the same system we use at the restaurant. The gift card is emailed once your payment goes through.</p>
       </form>
     );
@@ -249,6 +271,7 @@ export default function GiftCards() {
         </aside>
       </div>
       <BalanceCheck />
+      <p className="mx-auto mt-8 max-w-[44rem] text-center text-[0.82rem] leading-relaxed text-ink-soft">{GIFT_TERMS}</p>
     </div>
   );
 }

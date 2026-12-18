@@ -312,7 +312,7 @@ export async function recentLog(env, limit = 30) {
   return results;
 }
 
-const orderNumber = (id) => "P-" + (1000 + id);
+export const orderNumber = (id) => "P-" + (1000 + id);
 
 function readOrderRow(r) {
   let items = [];
@@ -369,11 +369,13 @@ export async function setOrderFields(env, id, fields) {
 export async function websiteCloverIds(env, from, to) {
   const d = await db(env);
   const [a, b] = await Promise.all([
-    d.prepare("SELECT payment_id, clover_order_id FROM orders WHERE (payment_id IS NOT NULL OR clover_order_id IS NOT NULL) AND pickup_date >= ?1 AND pickup_date <= ?2").bind(from, to).all(),
+    d.prepare("SELECT payment_id, clover_order_id, gift FROM orders WHERE (payment_id IS NOT NULL OR clover_order_id IS NOT NULL OR gift IS NOT NULL) AND pickup_date >= ?1 AND pickup_date <= ?2").bind(from, to).all(),
     d.prepare("SELECT payment_id, clover_order_id FROM pay_links WHERE status = 'paid' AND paid_date >= ?1 AND paid_date <= ?2").bind(from, to).all(),
   ]);
   const rows = [...a.results, ...b.results];
-  return { payments: new Set(rows.map((r) => r.payment_id).filter(Boolean)), orders: new Set(rows.map((r) => r.clover_order_id).filter(Boolean)) };
+  // A gift card's part of an online order is recorded on its own Clover order (pickup-orders.js recordGiftInClover)
+  const giftOrders = a.results.map((r) => { try { return JSON.parse(r.gift || "null")?.clover_order_id; } catch { return null; } });
+  return { payments: new Set(rows.map((r) => r.payment_id).filter(Boolean)), orders: new Set([...rows.map((r) => r.clover_order_id), ...giftOrders].filter(Boolean)) };
 }
 
 /** What the Sales tab needs of each online order that counts (not cancelled, not a test order) */

@@ -30,16 +30,17 @@
  *   POST /giftcards/buy { amount, name, email, phone, toName, toEmail, message, sendOn }
  *                                             -> { pay, id } (live) or { ok, done } (test)
  *   GET  /giftcards/buy?id=                   -> { status: waiting | paid | unpaid, ... }
+ *   GET  /giftcards/offer                     -> { bonus: { spend, bonus, until } | null } (the owners' bonus offer)
  *   GET  /kitchen/giftcards?q=                -> the Gift cards tab (kitchen.js)
  *   POST /kitchen/giftcards { action, ... }   -> lookup, use, undo, sell, comp, cashOut, void, send
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, tehachapiNow } from "../../site/src/lib/pickup.js";
-import { CASH_OUT_UNDER, CODE_ALPHABET, GIFT_AMOUNTS, GIFT_MAX, GIFT_MIN, SEND_DAYS_MAX, codeEnd, giftAmount, giftSplit, normalizeCode } from "../../site/src/lib/giftcards.js";
-import { database, hasDatabase, addLog, recentSends, recordSend, getSettings, setSetting } from "./store.js";
+import { BONUS_MAX, BONUS_SPEND_MIN, CASH_OUT_UNDER, CODE_ALPHABET, GIFT_AMOUNTS, GIFT_TERMS, bonusFor, GIFT_MAX, GIFT_MIN, SEND_DAYS_MAX, codeEnd, giftAmount, giftSplit, normalizeCode } from "../../site/src/lib/giftcards.js";
+import { database, hasDatabase, addLog, recentSends, recordSend, getSettings, setSetting, getOrder, setOrderFields, orderNumber } from "./store.js";
 import { cloverReady, createCheckout, getPayment, paymentWentThrough, giftCardItem, ordersBetween, paidCents } from "./clover.js";
 import { notify, inBackground } from "./push.js";
-import { clean, oneLine, escapeHtml, money, respond, nowFor, isEmail, isPhone, isDate, readJson, clientKey, sendEmail, senderFor } from "./shared.js";
+import { clean, oneLine, escapeHtml, money, respond, nowFor, isEmail, isPhone, isDate, readJson, clientKey, sendEmail, senderFor, layout } from "./shared.js";
 
 export { giftSplit, normalizeCode, codeEnd };
 
@@ -110,7 +111,7 @@ async function insertCard(env, card, now) {
       if (/UNIQUE|PRIMARY/i.test(err.message)) continue;
       throw err;
     }
-    await addUse(env, { code, kind: card.source === "comp" ? "comp" : "bought", amount: c(card.amount), who: card.created_by || "Website", ref: card.payment_id || "", note: card.note || "" }, now);
+    await addUse(env, { code, kind: card.source === "comp" || card.source === "bonus" ? "comp" : "bought", amount: c(card.amount), who: card.created_by || "Website", ref: card.payment_id || "", note: card.note || "" }, now);
     return getCard(env, code);
   }
   throw new Error("Couldn't make a new gift card code");
@@ -205,6 +206,11 @@ export async function handleGiftCards(request, env, origin, path, ctx) {
     if (!card || card.status !== "active") return respond(404, { error: "We couldn't find that gift card. Check the code and try again." }, origin);
     return respond(200, { balance: card.balance }, origin);
   }
+  if (path === "/giftcards/offer") {
+    // The bonus offer, if the owners have one on (the gift card page shows it)
+    const offer = await bonusOffer(env, dayOf(now));
+    return respond(200, { bonus: offer ? { spend: offer.spend, bonus: offer.bonus, until: offer.until || "" } : null }, origin);
+  }
   if (path === "/giftcards/buy") {
     if (request.method === "POST") return startBuy(request, env, origin, ctx, now);
     if (request.method === "GET") return buyStatus(env, origin, ctx, new URL(request.url).searchParams.get("id"), now);
@@ -264,7 +270,7 @@ async function startBuy(request, env, origin, ctx, now) {
   // Test mode: no payment; the card is made now, marked TEST
   if (!live) {
     const card = await issueCard(env, ctx, { id, data: b, amount: c(b.amount) }, null, null, now, true);
-    return respond(200, { ok: true, test: true, done: doneBody(card) }, origin);
+    return respond(200, { ok: true, test: true, done: doneBody(card, card.bonusCard) }, origin);
   }
 
   const back = `${site(env)}/gift-cards?bought=${encodeURIComponent(id)}`;
@@ -302,7 +308,8 @@ async function getBuy(env, id) {
 }
 
 /** What the page shows once the card is made: never the code (it's in the email) */
-const doneBody = (card) => ({
+const doneBody = (card, bonus = null) => ({
+  bonus: bonus ? bonus.amount : 0,
   amount: card.amount, toName: card.to_name || "", toEmail: card.to_email || "", email: card.buyer_email,
   // sent: on its way (now, or already sent on its day); false while it waits for its day
   sendOn: card.send_on || "", sent: !!card.sent_at || !card.send_on || card.send_on <= dayOf(new Date()), test: card.test,
@@ -348,7 +355,10 @@ async function buyStatus(env, origin, ctx, id, now) {
       } catch (err) { console.error("Couldn't look for the gift card payment in Clover:", err.message); }
     }
   }
-  if (b.status === "paid" && b.code) return respond(200, { status: "paid", done: doneBody(await getCard(env, b.code)) }, origin);
+  if (b.status === "paid" && b.code) {
+    const bonus = cardRow(await (await database(env)).prepare("SELECT * FROM gift_cards WHERE buy_id = ?1 AND source = 'bonus'").bind(b.id).first());
+    return respond(200, { status: "paid", done: doneBody(await getCard(env, b.code), bonus) }, origin);
+  }
   if (b.status === "open" || b.status === "issuing") {
     if (now.getTime() - Date.parse(b.created_at) > BUY_HOLD_MINUTES * 60e3) return respond(200, { status: "unpaid" }, origin);
     return respond(200, { status: "waiting", amount: d(b.amount) }, origin);
@@ -425,13 +435,40 @@ async function issueCard(env, ctx, b, paymentId, payment, now, test) {
     throw err;
   }
   await db.prepare("UPDATE gift_card_buys SET status = 'paid', code = ?2, payment_id = ?3 WHERE id = ?1").bind(b.id, card.code, paymentId).run();
-  const words = `${test ? "TEST " : ""}Gift card ${money(card.amount)} bought online by ${card.buyer_name}${card.to_name ? ` for ${card.to_name}` : ""} (${codeEnd(card.code)})`;
+  // The owners' bonus offer: a bonus card for the buyer
+  let bonus = null;
+  try { bonus = await bonusCard(env, card, "Website", now, test, b.id); } catch (err) { console.error(`Bonus card for ${codeEnd(card.code)} failed:`, err.message); }
+  const words = `${test ? "TEST " : ""}Gift card ${money(card.amount)} bought online by ${card.buyer_name}${card.to_name ? ` for ${card.to_name}` : ""} (${codeEnd(card.code)})${bonus ? `, with a ${money(bonus.amount)} bonus card (${codeEnd(bonus.code)})` : ""}`;
   await addLog(env, "Website", words);
   await inBackground(ctx, Promise.all([
     notify(env, { title: `Gift card sold online${test ? " (test)" : ""}`, body: words, tag: `gift-${card.code}`, url: "#gifts" }),
     sendCardEmails(env, card, now),
+    bonus ? send(env, bonus.buyer_email, cardEmail(env, bonus)) : null,
   ]).catch((err) => console.error("Gift card notice or emails failed:", err.message)));
+  card.bonusCard = bonus;
   return card;
+}
+
+/* ---------- the owners' bonus offer ---------- */
+
+/** The bonus offer if it's on today: { on, spend, bonus, until } or null */
+export async function bonusOffer(env, today) {
+  const o = (await getSettings(env)).giftBonus;
+  return o && bonusFor(o, Infinity, today) ? o : null;
+}
+
+/**
+ * The bonus card a gift card bought earns (the owners' offer), for the buyer: made and
+ * returned, or null when the offer is off or the card doesn't reach it. Emailed by the caller.
+ */
+async function bonusCard(env, card, who, now, test, buyId = null) {
+  const offer = await bonusOffer(env, dayOf(now));
+  const amount = bonusFor(offer, card.amount, dayOf(now));
+  if (!amount) return null;
+  return insertCard(env, {
+    amount, source: "bonus", buyer_name: card.buyer_name, buyer_email: card.buyer_email, buyer_phone: card.buyer_phone,
+    created_by: who, note: `Bonus with ${codeEnd(card.code)} (buy ${money(offer.spend)}, get ${money(offer.bonus)})`, test, buy_id: buyId,
+  }, now);
 }
 
 /* ---------- the emails ---------- */
@@ -455,10 +492,13 @@ export function cardEmail(env, card, { copy = false } = {}) {
   const forSomeone = !!card.to_email;
   const to = firstName(card.to_name);
   const fromWho = firstName(card.buyer_name) || card.buyer_name;
-  const subject = (card.test ? "TEST: " : "") + (copy
+  const isBonus = card.source === "bonus";
+  const subject = (card.test ? "TEST: " : "") + (isBonus ? `Your ${money(card.amount)} Perfetto bonus card` : copy
     ? `Your Perfetto gift card for ${card.to_name}${card.sent_at || !card.send_on ? " is on its way" : ` arrives ${longDate(card.send_on)}`}`
     : forSomeone ? `${fromWho} sent you a Perfetto gift card` : `Your Perfetto gift card`);
-  const hello = copy
+  const hello = isBonus
+    ? `Thank you${card.buyer_name ? `, ${escapeHtml(firstName(card.buyer_name))}` : ""}, for giving Perfetto! Here's a ${escapeHtml(money(card.amount))} bonus card, just for you.`
+    : copy
     ? `Here's your copy of the gift card for ${escapeHtml(card.to_name)}${card.send_on && !card.sent_at ? `. We'll email it to them on ${escapeHtml(longDate(card.send_on))}` : `. We just emailed it to them`}.`
     : forSomeone ? `${escapeHtml(to ? `${to}, ` : "")}${escapeHtml(card.buyer_name)} sent you dinner at Perfetto.` : `Thank you${card.buyer_name ? `, ${escapeHtml(firstName(card.buyer_name))}` : ""}! Here's your gift card.`;
   const msg = card.message ? `
@@ -492,7 +532,8 @@ export function cardEmail(env, card, { copy = false } = {}) {
         <strong style="color:#1C1612;">How to use it</strong><br>
         Dining in: show this email (or the code) when you pay.<br>
         Pickup or delivery: enter the code at checkout on our website.<br>
-        It never expires, and what you don't spend stays on the card.
+        What you don't spend stays on the card.
+        <span style="display:block;margin-top:10px;font-size:12px;line-height:1.5;color:#8a7d72;">${escapeHtml(GIFT_TERMS)}</span>
       </td></tr>
       <tr><td style="padding:16px 32px 22px;background:#F5EEE3;font-size:12px;color:#62564C;text-align:center;">
         ${escapeHtml(DATA.info.name)} · ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)} · ${escapeHtml(DATA.info.phone)}
@@ -502,7 +543,7 @@ export function cardEmail(env, card, { copy = false } = {}) {
 </table></body></html>`;
   const text = `${copy ? `Your copy of the gift card for ${card.to_name}.` : forSomeone ? `${card.buyer_name} sent you a Perfetto gift card.` : "Your Perfetto gift card."}\n\n` +
     `Amount: ${money(card.amount)}\nCode: ${card.code}\n${card.message ? `\n"${card.message}"\n` : ""}\n` +
-    `Dining in: show the code when you pay. Pickup or delivery: enter it at checkout on ${site(env)}/pickup\nCheck your balance: ${balanceUrl(env)}\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city} · ${DATA.info.phone}`;
+    `Dining in: show the code when you pay. Pickup or delivery: enter it at checkout on ${site(env)}/pickup\nCheck your balance: ${balanceUrl(env)}\n\n${GIFT_TERMS}\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city} · ${DATA.info.phone}`;
   return { subject, html, text };
 }
 
@@ -537,6 +578,17 @@ export async function sendCardEmails(env, card, now) {
   }
 }
 
+/** To the buyer, when a card they scheduled goes out: "Your gift to Maria was delivered" */
+export function deliveredEmail(env, card) {
+  const subject = `Your gift card for ${card.to_name} was delivered`;
+  const words = `Your ${money(card.amount)} Perfetto gift card for ${card.to_name} was emailed to ${card.to_email} today, just as you planned.`;
+  return {
+    subject,
+    html: layout(subject, `<p style="margin:0 0 14px;">Hi ${escapeHtml(firstName(card.buyer_name))},</p><p style="margin:0 0 14px;">${escapeHtml(words)}</p><p style="margin:0;">Thank you for sharing Perfetto. Grazie!</p>`),
+    text: `Hi ${firstName(card.buyer_name)},\n\n${words}\n\nThank you for sharing Perfetto. Grazie!`,
+  };
+}
+
 /** Cards scheduled for today or before that haven't gone out (every 15 minutes, and when a gift card page is used) */
 export async function sendDueCards(env, now = nowFor(env)) {
   if (!hasDatabase(env)) return 0;
@@ -551,6 +603,8 @@ export async function sendDueCards(env, now = nowFor(env)) {
     try {
       await send(env, card.to_email, cardEmail(env, card));
       n++;
+      // The buyer hears it went out (a note, not a failure if it doesn't)
+      if (card.buyer_email && card.buyer_email !== card.to_email) await send(env, card.buyer_email, deliveredEmail(env, card)).catch((err) => console.error(`Gift card ${codeEnd(card.code)} delivered note failed:`, err.message));
     } catch (err) {
       console.error(`Scheduled gift card ${codeEnd(card.code)} failed:`, err.message);
       await db.prepare("UPDATE gift_cards SET sent_at = NULL, send_error = ?2 WHERE code = ?1").bind(card.code, ("tried: " + err.message).slice(0, 200)).run();
@@ -605,6 +659,7 @@ export async function giftCardsScreen(env, role, q, now) {
       order_id: u.order_id, undone: !!u.undone_at, canUndo: u.kind === "dine-in" && !u.undone_at,
     })),
     amounts: GIFT_AMOUNTS, min: GIFT_MIN, max: GIFT_MAX, cashOutUnder: CASH_OUT_UNDER,
+    bonus: await bonusOffer(env, today),
   };
   if (role !== "owner") return out;
   const o = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS b FROM gift_cards WHERE status = 'active' AND test = ?1").bind(env.PICKUP_MODE === "live" ? 0 : 1).first();
@@ -624,10 +679,61 @@ export async function giftCardsScreen(env, role, q, now) {
     };
   });
   out.q = term;
+  out.needsVoid = await needsVoid(env);
+  out.bonusSetting = (await getSettings(env)).giftBonus || null;
   return out;
 }
 
-const OWNER_ONLY = new Set(["comp", "cashOut", "void", "send"]);
+/**
+ * The nightly email's gift card part (nightly.js): a line with the day's gift cards
+ * (sold, spent), and what doesn't match Clover. report is the day's sales report
+ * (sales.js): its "Gift card" tender is what dine-in checks were closed with on Clover, and
+ * giftCards.sold what was paid for gift cards there (at the register and on the website).
+ * Returns { line, issues }.
+ */
+export async function giftNightNotes(env, date, report) {
+  const db = await database(env);
+  const live = env.PICKUP_MODE === "live";
+  const { results } = await db.prepare("SELECT u.kind, u.amount, u.tip, u.undone_at, u.who FROM gift_card_uses u JOIN gift_cards g ON g.code = u.code WHERE u.date = ?1 AND g.test = ?2").bind(date, live ? 0 : 1).all();
+  const sum = (rows, f) => rows.reduce((n, u) => n + f(u), 0);
+  const sold = sum(results.filter((u) => u.kind === "bought"), (u) => u.amount);
+  const dineIn = sum(results.filter((u) => u.kind === "dine-in" && !u.undone_at), (u) => -u.amount + u.tip);
+  const online = sum(results.filter((u) => u.kind === "online" || u.kind === "refund"), (u) => -u.amount);
+  const comps = sum(results.filter((u) => u.kind === "comp"), (u) => u.amount);
+  const parts = [
+    sold ? `${money(d(sold))} sold` : "", comps ? `${money(d(comps))} given` : "",
+    dineIn ? `${money(d(dineIn))} used dining in` : "", online > 0 ? `${money(d(online))} used online` : "",
+  ].filter(Boolean);
+  const issues = [];
+  if (live && report?.clover && !report.error) {
+    const tender = (report.tenders || []).filter((t) => /\bgift\s*cards?\b/i.test(t.name)).reduce((n, t) => n + c(t.amount), 0);
+    if (tender !== dineIn) {
+      issues.push(tender > dineIn
+        ? `Gift cards: checks closed on Clover with the Gift card tender come to ${money(d(tender))}, but only ${money(d(dineIn))} was taken off cards in the kitchen app. Look up the card and take the rest off it, or fix the check on Clover.`
+        : `Gift cards: ${money(d(dineIn))} was taken off cards in the kitchen app, but checks closed on Clover with the Gift card tender come to ${money(d(tender))}. A check may have been closed with another tender (or undo the use in the kitchen app).`);
+    }
+    const cloverSold = c(report.now?.giftCards?.sold || 0);
+    if (cloverSold !== sold) {
+      issues.push(cloverSold > sold
+        ? `Gift cards: ${money(d(cloverSold))} of gift cards were paid for on Clover, but only ${money(d(sold))} of cards were made. Make the missing card in the kitchen app (Gift cards, Sold).`
+        : `Gift cards: ${money(d(sold))} of cards were made, but only ${money(d(cloverSold))} was paid for gift cards on Clover. Check that each card sold at the counter was rung up as the Gift card item.`);
+    }
+  }
+  for (const n of await needsVoid(env)) issues.push(`${n.number} (${n.name}) was cancelled, but its ${money(n.amount)} Gift card payment is still on Clover: void it there, then tap Done on the Gift cards tab.`);
+  return { line: parts.join(" · "), issues };
+}
+
+/** Cancelled online orders whose Gift card payment Clover wouldn't remove: void them on Clover */
+export async function needsVoid(env) {
+  const db = await database(env);
+  const { results } = await db.prepare(`SELECT id, name, gift, created_at FROM orders WHERE gift LIKE '%"needs_void":true%' ORDER BY id DESC LIMIT 50`).all();
+  return results.map((r) => {
+    const g = JSON.parse(r.gift || "{}");
+    return { id: r.id, number: orderNumber(r.id), name: r.name, amount: g.gift, end: codeEnd(g.code), cloverOrder: g.clover_order_id || null, at: r.created_at };
+  });
+}
+
+const OWNER_ONLY = new Set(["comp", "cashOut", "void", "send", "cloverVoided", "bonus"]);
 
 /**
  * A change from the Gift cards tab. user: { who, role }. Returns { done, card? }.
@@ -639,6 +745,8 @@ const OWNER_ONLY = new Set(["comp", "cashOut", "void", "send"]);
  *   cashOut { code }                pays out a balance under $10 (owners)
  *   void   { code, note }           a lost or misused card: its balance goes (owners)
  *   send   { code, email? }         emails the card again (to another address if given)
+ *   cloverVoided { id }             a cancelled order's Gift card payment voided on Clover by hand (owners)
+ *   bonus  { on, spend, bonus, until }   the bonus offer: buy $spend or more, get a $bonus card (owners)
  */
 export async function giftCardAction(env, user, a, refuse, now) {
   const { who, role } = user;
@@ -702,11 +810,15 @@ export async function giftCardAction(env, user, a, refuse, now) {
         amount, source: a.action === "comp" ? "comp" : "counter", buyer_name: oneLine(clean(a.name, 100)), buyer_email: email,
         to_name: toName, to_email: toEmail, message: clean(a.message, MESSAGE_MAX), created_by: who, note, test,
       }, now);
-      const words = a.action === "comp" ? `Gave a ${money(amount)} gift card ${codeEnd(card.code)}${toName ? ` to ${toName}` : ""}: ${note}` : `Sold a ${money(amount)} gift card at the counter ${codeEnd(card.code)}`;
+      const bonus = a.action === "sell" ? await bonusCard(env, card, who, now, test) : null;
+      const words = (a.action === "comp" ? `Gave a ${money(amount)} gift card ${codeEnd(card.code)}${toName ? ` to ${toName}` : ""}: ${note}` : `Sold a ${money(amount)} gift card at the counter ${codeEnd(card.code)}`) +
+        (bonus ? `, with a ${money(bonus.amount)} bonus card ${codeEnd(bonus.code)}` : "");
       await log(words);
       if (card.to_email || card.buyer_email) await sendCardEmails(env, card, now);
+      if (bonus?.buyer_email) await send(env, bonus.buyer_email, cardEmail(env, bonus)).catch((err) => console.error("Bonus card email failed:", err.message));
       const emailed = card.to_email || card.buyer_email;
-      return show(card, `${words}.${emailed ? ` Emailed to ${emailed}.` : ""}${a.action === "sell" ? ` Make sure it was rung up on Clover as the "Gift card" item.` : ""}`);
+      const out = await show(card, `${words}.${emailed ? ` Emailed to ${emailed}.` : ""}${a.action === "sell" ? ` Make sure it was rung up on Clover as the "Gift card" item.` : ""}${bonus && !bonus.buyer_email ? ` Give the customer the bonus card's code too: ${bonus.code}` : ""}`);
+      return bonus ? { ...out, bonusCard: { code: bonus.code, amount: bonus.amount } } : out;
     }
     case "cashOut": {
       const card = await found();
@@ -745,6 +857,33 @@ export async function giftCardAction(env, user, a, refuse, now) {
       const words = `Emailed gift card ${codeEnd(card.code)} to ${to}`;
       await log(words);
       return show(card, words);
+    }
+    case "bonus": {
+      if (a.on !== true) {
+        const was = (await getSettings(env)).giftBonus;
+        await setSetting(env, "giftBonus", { ...(was || {}), on: false });
+        const words = "Turned off the gift card bonus";
+        await log(words);
+        return { done: words };
+      }
+      const spend = giftAmount(a.spend), bonus = Math.round(Number(a.bonus));
+      if (!spend || spend < BONUS_SPEND_MIN) refuse(`The card has to be at least ${money(BONUS_SPEND_MIN)} (whole dollars).`);
+      if (!(bonus >= 1 && bonus <= BONUS_MAX) || bonus !== Number(a.bonus)) refuse(`The bonus card can be ${money(1)} to ${money(BONUS_MAX)}, in whole dollars.`);
+      if (bonus >= spend) refuse("The bonus has to be less than the card it comes with.");
+      const until = String(a.until || "");
+      if (until && (!isDate(until) || until < today)) refuse("Choose an end date that hasn't passed, or leave it empty.");
+      await setSetting(env, "giftBonus", { on: true, spend, bonus, until, by: who, at: now.toISOString() });
+      const words = `Gift card bonus on: buy ${money(spend)} or more, get a ${money(bonus)} bonus card${until ? `, until ${longDate(until)}` : ""}`;
+      await log(words);
+      return { done: words };
+    }
+    case "cloverVoided": {
+      const order = await getOrder(env, Number(a.id));
+      if (!order?.gift?.needs_void) refuse("That one's already done.");
+      await setOrderFields(env, order.id, { gift: { ...order.gift, needs_void: false, recorded: false, voided_by: who, voided_at: now.toISOString() } });
+      const words = `Voided ${order.number}'s ${money(order.gift.gift)} Gift card payment on Clover`;
+      await log(words);
+      return { done: words };
     }
     default:
       refuse("Unknown action.");

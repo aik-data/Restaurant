@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import worker from "../../../worker/src/index.js";
 import { _clearTaxCache, checkoutLines } from "../../../worker/src/clover.js";
+import { giftNightNotes } from "../../../worker/src/giftcards.js";
 import { codeEnd, giftSplit, normalizeCode } from "../../src/lib/giftcards.js";
 import { pickupTotals } from "../../src/lib/pickup.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
@@ -55,6 +56,11 @@ globalThis.fetch = async (url, opts = {}) => {
     if (rest === "/orders") return json({ elements: clover.orders.filter((o) => inWindow(u, o.createdTime)) });
     const pay = rest.match(/^\/orders\/([^/]+)\/payments$/);
     if (pay) { clover.records.push({ order: decodeURIComponent(pay[1]), ...body }); return json({ id: "REC" + clover.records.length, ...body }); }
+    if (rest.startsWith("/orders/") && opts.method === "DELETE") {
+      if (clover.noDelete) return json({ message: "Order has payments" }, 400);
+      clover.deleted.push(decodeURIComponent(rest.slice(8)));
+      return new Response("", { status: 200 });
+    }
     if (rest.startsWith("/orders/")) return json({ id: rest.slice(8), ...body });
     if (rest.startsWith("/order_types")) return opts.method === "POST" ? json({ id: "OT1", ...body }) : json({ elements: [] });
     if (rest === "/print_event") { clover.printed.push(body.orderRef.id); return json({ id: "PE1" }); }
@@ -76,7 +82,7 @@ beforeEach(() => {
   _clearTaxCache();
   sent = [];
   calls = [];
-  clover = { sessions: 0, made: 0, checkouts: [], payments: {}, orders: [], items: [], tenders: [{ id: "CASH", label: "Cash" }], records: [], printed: [] };
+  clover = { sessions: 0, made: 0, checkouts: [], payments: {}, orders: [], items: [], tenders: [{ id: "CASH", label: "Cash" }], records: [], printed: [], deleted: [], noDelete: false };
   env = {
     DB: hasSqlite ? fakeD1() : null,
     KITCHEN_PIN: "246810", OWNER_PIN: "975310",
@@ -180,7 +186,7 @@ test("test mode: buying a card for someone makes it at once, emails them the car
   });
   assert.equal(code, 200, JSON.stringify(body));
   assert.equal(body.test, true);
-  assert.deepEqual({ ...body.done }, { amount: 50, toName: "Luis Ruiz", toEmail: "luis@example.com", email: "ana@example.com", sendOn: "", sent: true, test: true });
+  assert.deepEqual({ ...body.done }, { bonus: 0, amount: 50, toName: "Luis Ruiz", toEmail: "luis@example.com", email: "ana@example.com", sendOn: "", sent: true, test: true });
   assert.equal(body.done.code, undefined, "the page never shows the code");
   assert.equal(sent.length, 2);
   const [toThem, copy] = sent;
@@ -214,10 +220,14 @@ test("a card for a day ahead: the buyer's copy now, the card itself on the day",
   assert.equal(sent.length, 1, "not before the day");
   env.TEST_NOW = "2026-12-24T16:00:00Z";
   await cron();
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 3);
   assert.deepEqual(sent[1].to, ["luis@example.com"]);
+  // ...and the buyer hears it went out
+  assert.deepEqual(sent[2].to, ["ana@example.com"]);
+  assert.equal(sent[2].subject, "Your gift card for Luis was delivered");
+  assert.match(sent[2].text, /\$100 Perfetto gift card for Luis was emailed to luis@example\.com today/);
   await cron();
-  assert.equal(sent.length, 2, "once");
+  assert.equal(sent.length, 3, "once");
 });
 
 test("buying: checks the amount, the emails and the day; and limits each connection", async () => {
@@ -282,7 +292,7 @@ test("live: a gift card that covers the whole order: no card payment; made, paid
   const [status, body] = await call("POST", "/pickup", order({ giftCode: code.toLowerCase(), expectGift: 83.33 }));
   assert.equal(status, 200, JSON.stringify(body));
   assert.equal(body.number, "P-1001");
-  assert.deepEqual(body.gift, { end: codeEnd(code), amount: 83.33, pay: 0, covers: "all" });
+  assert.deepEqual(body.gift, { end: codeEnd(code), amount: 83.33, pay: 0, covers: "all", left: 16.67 });
   assert.equal(clover.checkouts.length, 0, "no payment page");
   assert.equal(await balance(code), 16.67);
   assert.ok(body.ticket.includes("PAID BY GIFT CARD"));
@@ -296,10 +306,33 @@ test("live: a gift card that covers the whole order: no card payment; made, paid
   const token = await login();
   const [, after] = await call("POST", "/kitchen/action", { action: "order.status", id: 1, status: "cancelled" }, token);
   assert.match(after.done, /put \$83\.33 back on gift card/);
+  assert.match(after.done, /took its Gift card payment out of Clover/);
   assert.equal(await balance(code), 100);
-  // Brought back: it comes off again
-  await call("POST", "/kitchen/action", { action: "order.status", id: 1, status: "new" }, token);
+  assert.deepEqual(clover.deleted, ["MADE1"], "the order made for it is deleted in Clover, payment and all");
+  // Brought back: it comes off again, and goes back into Clover (made and printed again)
+  const [, back] = await call("POST", "/kitchen/action", { action: "order.status", id: 1, status: "new" }, token);
+  assert.match(back.done, /its Gift card payment is back in Clover/);
   assert.equal(await balance(code), 16.67);
+  assert.deepEqual(clover.records.map((r) => r.order), ["MADE1", "MADE2"]);
+  assert.deepEqual(clover.printed, ["MADE1", "MADE2"]);
+});
+
+test("live: Clover won't delete a cancelled order's gift card payment: the owners see it to void by hand", async () => {
+  const code = await counterCard(100);
+  await call("POST", "/pickup", order({ giftCode: code, expectGift: 83.33 }));
+  clover.noDelete = true;
+  const owner = await login();
+  const [, after] = await call("POST", "/kitchen/action", { action: "order.status", id: 1, status: "cancelled" }, owner);
+  assert.match(after.done, /Clover wouldn't remove its \$83\.33 Gift card payment: void it on Clover/);
+  assert.equal(await balance(code), 100, "the card gets its money back all the same");
+  const [, screen] = await call("GET", "/kitchen/giftcards", undefined, owner);
+  assert.deepEqual(screen.needsVoid.map((n) => [n.number, n.amount, n.end]), [["P-1001", 83.33, codeEnd(code)]]);
+  const staff = await login("246810");
+  assert.equal((await gifts(staff, { action: "cloverVoided", id: 1 }))[0], 400, "owners only");
+  const [ok, done] = await gifts(owner, { action: "cloverVoided", id: 1 });
+  assert.equal(ok, 200);
+  assert.match(done.done, /Voided P-1001's \$83\.33 Gift card payment on Clover/);
+  assert.deepEqual(done.needsVoid, []);
 });
 
 test("live: a gift card pays part: the rest on Clover's page; once paid, the card's part is recorded on its own Clover order", async () => {
@@ -436,4 +469,84 @@ test("live: a Gift card item the owners made that counts as revenue is switched 
   await call("GET", "/kitchen/giftcards", undefined, owner);
   assert.equal(clover.items.length, 1);
   assert.equal(clover.items[0].isRevenue, false);
+});
+
+test("the owners' bonus offer: buy $100, get a $20 bonus card (on the page, online and at the counter)", async () => {
+  env.PICKUP_MODE = "test";
+  const owner = await login();
+  const staff = await login("246810");
+  assert.equal((await call("GET", "/giftcards/offer"))[1].bonus, null, "off to start");
+  assert.equal((await gifts(staff, { action: "bonus", on: true, spend: 100, bonus: 20 }))[0], 400, "owners only");
+  assert.match((await gifts(owner, { action: "bonus", on: true, spend: 100, bonus: 100 }))[1].error, /less than the card/);
+  assert.match((await gifts(owner, { action: "bonus", on: true, spend: 10, bonus: 5 }))[1].error, /at least \$25/);
+  const [on, set] = await gifts(owner, { action: "bonus", on: true, spend: 100, bonus: 20, until: "2026-12-31" });
+  assert.equal(on, 200, JSON.stringify(set));
+  assert.match(set.done, /buy \$100 or more, get a \$20 bonus card, until Thursday, December 31/);
+  assert.deepEqual((await call("GET", "/giftcards/offer"))[1].bonus, { spend: 100, bonus: 20, until: "2026-12-31" });
+  // Under $100: no bonus
+  const [, small] = await call("POST", "/giftcards/buy", { amount: 50, name: "Ana Ruiz", email: "ana@example.com" });
+  assert.equal(small.done.bonus, 0);
+  // $100 for someone else: their card, the buyer's copy, and a bonus card for the buyer
+  sent = [];
+  const [, big] = await call("POST", "/giftcards/buy", { amount: 100, name: "Ana Ruiz", email: "ana@example.com", forSomeone: true, toName: "Luis", toEmail: "luis@example.com" });
+  assert.equal(big.done.bonus, 20);
+  const bonusMail = sent.find((m) => /bonus card/.test(m.subject));
+  assert.equal(bonusMail.subject, "TEST: Your $20 Perfetto bonus card");
+  assert.deepEqual(bonusMail.to, ["ana@example.com"]);
+  const bonusCode = /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(bonusMail.text)[0];
+  assert.equal(await balance(bonusCode), 20);
+  // At the counter too: the bonus card's code comes back for staff to hand over
+  const [, sold] = await gifts(staff, { action: "sell", amount: 100 });
+  assert.equal(sold.bonusCard.amount, 20);
+  assert.match(sold.done, /with a \$20 bonus card/);
+  assert.deepEqual(sold.bonus, { on: true, spend: 100, bonus: 20, until: "2026-12-31", by: "Mom", at: sold.bonus.at }, "the offer still shows");
+  // ...not on cards the owners give
+  const [, comp] = await gifts(owner, { action: "comp", amount: 100, note: "Raffle prize" });
+  assert.equal(comp.bonusCard, undefined);
+  // Past its last day it's over
+  env.TEST_NOW = "2027-01-01T20:00:00Z";
+  assert.equal((await call("GET", "/giftcards/offer"))[1].bonus, null);
+  assert.equal((await call("POST", "/giftcards/buy", { amount: 100, name: "Ana Ruiz", email: "ana@example.com" }))[1].done.bonus, 0);
+  // Turned off
+  env.TEST_NOW = "2026-12-20T20:00:00Z";
+  await gifts(owner, { action: "bonus", on: false });
+  assert.equal((await call("GET", "/giftcards/offer"))[1].bonus, null);
+});
+
+test("the nightly email's gift card check: what doesn't match Clover", async () => {
+  const code = await counterCard(100);
+  const staff = await login("246810");
+  await gifts(staff, { action: "use", code, amount: 40, tip: 8 });
+  const today = "2026-12-01";
+  const report = (tender, sold) => ({ clover: true, tenders: tender == null ? [] : [{ name: "Gift card", count: 1, amount: tender }], now: { giftCards: { sold, count: 1 } } });
+  const matched = await giftNightNotes(env, today, report(48, 100));
+  assert.equal(matched.line, "$100 sold · $48 used dining in");
+  assert.deepEqual(matched.issues, []);
+  const off = await giftNightNotes(env, today, report(60, 0));
+  assert.equal(off.issues.length, 2);
+  assert.match(off.issues[0], /Gift card tender come to \$60, but only \$48 was taken off cards/);
+  assert.match(off.issues[1], /\$100 of cards were made, but only \$0 was paid for gift cards on Clover/);
+  // Without Clover's numbers, nothing to compare
+  assert.deepEqual((await giftNightNotes(env, today, { clover: false })).issues, []);
+});
+
+test("Sales: gift cards sold on Clover are money in, not sales (sales come when they're spent)", async () => {
+  const { addUp } = await import("../../../worker/src/sales.js");
+  const at = Date.parse("2026-12-01T20:00:00Z");
+  const days = addUp({
+    payments: [
+      { id: "P1", amount: 10000, tipAmount: 0, createdTime: at, tender: { label: "Credit Card" }, order: { id: "O1" } },
+      { id: "P2", amount: 2165, taxAmount: 165, tipAmount: 300, createdTime: at, tender: { label: "Gift card" }, order: { id: "O2" } },
+    ],
+    refunds: [],
+    orders: [
+      { id: "O1", lineItems: { elements: [{ name: "Gift card", price: 10000 }] } },
+      { id: "O2", lineItems: { elements: [{ name: "Lasagna", price: 2000 }] } },
+    ],
+  }, { payments: new Set(), orders: new Set() }, ["2026-12-01"]);
+  const d = days.get("2026-12-01");
+  assert.deepEqual(d.giftSold, [1, 10000]);
+  assert.equal(d.sales, 2000, "only the dinner paid by gift card is a sale");
+  assert.equal(d.checks, 1);
+  assert.deepEqual(d.tenders["Gift card"], [1, 2465]);
 });

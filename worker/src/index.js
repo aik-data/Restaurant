@@ -515,7 +515,7 @@ async function handleRequest(request, env, origin, ctx) {
  *   POST /uber/webhook      Uber's notice of how a delivery is going (deliveries.js)
  *   GET  /pickup/checkout, POST /pickup/checkout/cancel
  *                    the page back from Clover: has the payment come through?
- *   POST /giftcards/balance, POST /giftcards/buy, GET /giftcards/buy
+ *   POST /giftcards/balance, POST /giftcards/buy, GET /giftcards/buy, GET /giftcards/offer
  *                    the gift card page: a card's balance, and buying one on Clover's payment page (giftcards.js)
  *   GET  /pay/link, POST /pay/link
  *                    a catering payment link's page (/pay), and its Clover payment page (paylinks.js)
@@ -580,7 +580,7 @@ export default {
       return handlePayLink(request, env, origin, nowFor(env));
     }
     // Gift cards: the balance check and buying one (giftcards.js)
-    if (path === "/giftcards/balance" || path === "/giftcards/buy") return handleGiftCards(request, env, origin, path, ctx);
+    if (path === "/giftcards/balance" || path === "/giftcards/buy" || path === "/giftcards/offer") return handleGiftCards(request, env, origin, path, ctx);
     if (path.startsWith("/kitchen/")) return handleKitchen(request, env, origin, path, ctx);
     if (path !== "/") return respond(404, { error: "Not found" }, origin);
     if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);

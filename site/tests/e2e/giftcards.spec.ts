@@ -112,3 +112,40 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   await expect(page.getByText(/Close the check on Clover with the "Gift card" tender/)).toBeVisible();
   await expect(page.getByText("$0.00").first()).toBeVisible();
 });
+
+test("the owners' bonus offer: turned on in the kitchen app, shown on the gift card page, a bonus card with a $100 card", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await tab(page, "Gift").click();
+  const offer = page.locator("section").filter({ has: page.getByRole("heading", { name: "Bonus offer" }) });
+  await offer.getByLabel("Card of at least ($)").fill("100");
+  await offer.getByLabel("Bonus card ($)").fill("20");
+  await offer.getByRole("button", { name: "Turn it on" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Gift card bonus on" })).toBeVisible();
+  await expect(offer.getByRole("button", { name: "Turn it off" })).toBeVisible();
+
+  await page.goto("gift-cards");
+  await expect(page.getByText(/Bonus:.*buy a \$100 gift card or more, and get a \$20 bonus card/)).toBeVisible();
+  await expect(page.getByText("Plus a $20 bonus card for you")).toHaveCount(0); // $50 is chosen
+  await page.getByRole("radio", { name: "$100" }).click();
+  await expect(page.getByText("Plus a $20 bonus card for you")).toBeVisible();
+  await page.getByRole("radio", { name: "Me", exact: true }).click();
+  await page.getByLabel("Your name").fill("Ana Ruiz");
+  await page.getByLabel("Your email").fill("ana@example.com");
+  await page.getByRole("button", { name: "Pay $100" }).click();
+  await expect(page.getByText(/Plus a \$20 bonus card, just for you/)).toBeVisible();
+  const bonus = (await sentEmails()).find((m) => /bonus card/.test(m.subject))!;
+  expect(bonus.to).toEqual(["ana@example.com"]);
+  expect(codeIn(bonus.text)).not.toBe("");
+  expect(bonus.text).toContain("No expiration date and no fees");
+
+  // Turned off: gone from the page
+  await page.goto("kitchen");
+  await tab(page, "Gift").click();
+  await page.locator("section").filter({ has: page.getByRole("heading", { name: "Bonus offer" }) }).getByRole("button", { name: "Turn it off" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Turned off the gift card bonus" })).toBeVisible();
+  await page.goto("gift-cards");
+  await expect(page.getByRole("heading", { name: "Choose an amount" })).toBeVisible();
+  await expect(page.getByText(/Bonus:/)).toHaveCount(0);
+});

@@ -27,7 +27,7 @@ import {
   checkoutsToFind, claimCheck, usedPayments, getSettings, setSetting,
 } from "./store.js";
 import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyCode, saveCustomer, queueThanks } from "./promos.js";
-import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder, ordersBetween, findCheckoutPayment, giftTender, recordGiftPayment } from "./clover.js";
+import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder, ordersBetween, findCheckoutPayment, giftTender, recordGiftPayment, deleteOrder } from "./clover.js";
 import { giftForOrder, holdGift, releaseGift, checkoutsWithGift, useForOrder, codeEnd, giftPaymentNotice, takeFromCard, normalizeCode } from "./giftcards.js";
 import { notify, inBackground } from "./push.js";
 import { linkPaymentNotice } from "./paylinks.js";
@@ -114,7 +114,7 @@ function itemsTableHtml(order, options = optionsText) {
     (order.delivery ? row(order.delivery.free ? `Delivery (${courierName(order.delivery)}), free with code ${escapeHtml(prettyCode(order.promo_code))}` : `Delivery (${courierName(order.delivery)})`, deliveryAmount(order.delivery), "color:#6b5e57;") : "") +
     row(escapeHtml(order.tipLabel || (order.delivery ? (order.delivery.courier === "uber" ? "Driver tip" : "Dasher tip") : "Tip")), money(order.tip), "color:#6b5e57;") +
     row(`<strong>${order.payment_id && !order.gift ? "Total paid" : "Total"}</strong>`, `<strong>${money(order.total)}</strong>`, "border-top:2px solid #2b211c;") +
-    (order.gift ? row(`Gift card ${escapeHtml(codeEnd(order.gift.code))}`, "-" + money(order.gift.gift), "color:#6b5e57;") + row(order.payment_id ? "Paid by card" : "Left to pay", money(cardPart(order)), "color:#6b5e57;") : "") +
+    (order.gift ? row(`Gift card ${escapeHtml(codeEnd(order.gift.code))}`, "-" + money(order.gift.gift), "color:#6b5e57;") + row(order.payment_id ? "Paid by card" : "Left to pay", money(cardPart(order)), "color:#6b5e57;") + (order.gift.left != null ? row("Still on the gift card", money(order.gift.left), "color:#6b5e57;") : "") : "") +
     `</table>`;
 }
 
@@ -178,7 +178,7 @@ function customerPickupEmail(order) {
 }
 
 /** "Gift card PF-…-W4HT: -$20.00 / Paid by card: $12.40", for the plain-text emails */
-const giftText = (order) => (order.gift ? `\nGift card ${codeEnd(order.gift.code)}: -${money(order.gift.gift)}\n${order.payment_id ? "Paid by card" : "Left to pay"}: ${money(cardPart(order))}` : "");
+const giftText = (order) => (order.gift ? `\nGift card ${codeEnd(order.gift.code)}: -${money(order.gift.gift)}\n${order.payment_id ? "Paid by card" : "Left to pay"}: ${money(cardPart(order))}${order.gift.left != null ? `\nStill on the gift card: ${money(order.gift.left)}` : ""}` : "");
 
 function customerDeliveryEmail(order) {
   const d = order.delivery;
@@ -258,7 +258,7 @@ function doneBody(order) {
     tax: order.tax, tip: order.tip, tipLabel: order.tipLabel || (order.tip ? "Tip" : "No tip"), total: order.total,
     ticket: ticketLines(order), emailed: order.emailed !== false, confirmationSent: order.confirmation_sent !== false,
     allergy: order.allergy || "",
-    gift: order.gift ? { end: codeEnd(order.gift.code), amount: order.gift.gift, pay: cardPart(order), covers: order.gift.covers } : null,
+    gift: order.gift ? { end: codeEnd(order.gift.code), amount: order.gift.gift, pay: cardPart(order), covers: order.gift.covers, left: order.gift.left ?? null } : null,
     delivery: order.delivery ? {
       address: order.delivery.address, charge: order.delivery.charge, free: !!order.delivery.free, booked: order.delivery.status === "booked",
       dropoffLabel: order.delivery.dropoffAt ? arriveText(order.delivery.dropoffAt, order.delivery.deliverAt) : "", trackingUrl: order.delivery.trackingUrl || null,
@@ -379,14 +379,58 @@ async function recordGiftInClover(env, order, cloverId) {
     }
     if (!on) throw new Error("No Clover order for the gift card");
     const tip = g.covers === "all" ? order.tip : 0;
-    await recordGiftPayment(env, on, { tenderId, amount: Math.round((g.gift - tip) * 100) / 100, tip, ref: `${order.number}-gift` });
-    note = { recorded: true, clover_order_id: on };
+    const paid = await recordGiftPayment(env, on, { tenderId, amount: Math.round((g.gift - tip) * 100) / 100, tip, ref: `${order.number}-gift` });
+    note = { recorded: true, clover_order_id: on, clover_payment_id: paid?.id || null, removed_at: null, needs_void: false };
   } catch (err) {
     console.error(`Couldn't record ${order.number}'s gift card in Clover:`, err.message);
     note = { recorded: false, record_error: err.message.slice(0, 160) };
   }
   order.gift = { ...g, ...note };
   await setOrderFields(env, order.id, { gift: order.gift });
+}
+
+/**
+ * A cancelled order's gift card payment taken out of Clover: the Clover order it was
+ * recorded on (made by the website: the order with the dishes, or the gift card's own
+ * order) is deleted. If Clover won't, the order is marked needs_void, and the owners see
+ * it on the Gift cards tab (and in the nightly email) until they say it's voided.
+ * Returns words for the log.
+ */
+export async function removeGiftFromClover(env, order, now = new Date()) {
+  const g = order.gift;
+  if (!g?.recorded || !g.clover_order_id) return "";
+  try {
+    await deleteOrder(env, g.clover_order_id);
+    order.gift = { ...g, recorded: false, removed_at: now.toISOString(), removed_order: g.clover_order_id, clover_order_id: null, clover_payment_id: null, needs_void: false };
+    const fields = { gift: order.gift };
+    if (order.clover_order_id === g.clover_order_id) { fields.clover_order_id = null; order.clover_order_id = null; }
+    await setOrderFields(env, order.id, fields);
+    return " (and took its Gift card payment out of Clover)";
+  } catch (err) {
+    console.error(`Couldn't take ${order.number}'s gift card payment out of Clover:`, err.message);
+    order.gift = { ...g, needs_void: true, void_error: String(err.message).slice(0, 160) };
+    await setOrderFields(env, order.id, { gift: order.gift });
+    return `. Clover wouldn't remove its ${money(g.gift)} Gift card payment: void it on Clover, then tap Done on the Gift cards tab`;
+  }
+}
+
+/**
+ * A cancelled order brought back: its gift card payment goes back into Clover. If it was
+ * taken out, it's recorded again (an order paid all by gift card is made, and printed, again);
+ * if Clover wouldn't take it out, it's still there and nothing needs doing.
+ */
+export async function restoreGiftInClover(env, order) {
+  const g = order.gift;
+  if (!g) return "";
+  if (g.needs_void) {
+    order.gift = { ...g, needs_void: false, void_error: null };
+    await setOrderFields(env, order.id, { gift: order.gift });
+    return "";
+  }
+  if (!g.removed_at || order.test) return "";
+  if (g.covers === "part") await recordGiftInClover(env, order, null);
+  else await printInClover(env, order);
+  return order.gift.recorded ? " (its Gift card payment is back in Clover)" : ". Its Gift card payment couldn't be put back in Clover: ring it up there";
 }
 
 /**
@@ -548,6 +592,7 @@ export async function handlePickup(request, env, origin, ctx) {
       return respond(409, { error: "Your gift card's balance just changed. Please check your order and place it again.", gift: true, giftChanged: true, balance: held.balance }, origin);
     }
     gift.useId = held.useId;
+    gift.left = held.balance; // what's left on the card, for the emails
   }
   let order;
   try {
@@ -591,6 +636,7 @@ async function startCheckout(env, origin, record, promo, now) {
       return respond(409, { error: "Your gift card's balance just changed. Please check your order and place it again.", gift: true, giftChanged: true, balance: held.balance }, origin);
     }
     gift.useId = held.useId;
+    gift.left = held.balance; // what's left on the card, for the emails
     gift.ref = id;
   }
   try {

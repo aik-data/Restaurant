@@ -104,7 +104,9 @@ export function tenderName(t) {
   return label.slice(0, 40) || "Other";
 }
 
-const blankDay = () => ({ v: 1, payments: 0, checks: 0, sales: 0, tax: 0, tips: 0, refunds: 0, tenders: {}, hours: {}, dishes: {} });
+const blankDay = () => ({ v: 1, payments: 0, checks: 0, sales: 0, tax: 0, tips: 0, refunds: 0, tenders: {}, hours: {}, dishes: {}, giftSold: [0, 0] });
+/** A gift card sold (the "Gift card" item at the register, or one bought on the website): money in, but not a sale until it's spent */
+const GIFT_LINE = /\bgift\s*cards?\b/i;
 
 /**
  * Clover's payments, refunds and orders for a stretch, added up by day in Tehachapi.
@@ -114,6 +116,11 @@ export function addUp({ payments, refunds, orders }, website, dates) {
   const days = new Map(dates.map((d) => [d, blankDay()]));
   const dayOf = (ms) => days.get(localDay(Number(ms) || 0).date);
   const checkDate = new Map(); // a paid check's order id -> the day it was paid
+  // Orders that are only gift cards sold: their payments are gift cards sold, not sales
+  const giftOrders = new Set((orders || []).filter((o) => {
+    const lines = (o.lineItems?.elements || []).filter((li) => !li.refunded && !li.exchanged);
+    return lines.length > 0 && lines.every((li) => GIFT_LINE.test(String(li.name || "")));
+  }).map((o) => o.id));
   const fromWebsite = (p) => website.payments.has(p?.id) || (p?.order?.id && website.orders.has(p.order.id));
   for (const p of payments || []) {
     if (fromWebsite(p) || String(p.result || "SUCCESS").toUpperCase() !== "SUCCESS") continue;
@@ -121,6 +128,12 @@ export function addUp({ payments, refunds, orders }, website, dates) {
     const d = days.get(at.date);
     if (!d) continue;
     const amount = Number(p.amount) || 0, tax = Number(p.taxAmount) || 0, tip = Number(p.tipAmount) || 0;
+    if (p.order?.id && giftOrders.has(p.order.id)) {
+      const g = (d.giftSold ||= [0, 0]);
+      g[0]++;
+      g[1] += amount + tip;
+      continue;
+    }
     d.payments++;
     d.sales += amount - tax;
     d.tax += tax;
@@ -368,7 +381,7 @@ function dishReport(now, before, names) {
   return { dishes: sold, unsold: [...unsold.values()].sort((a, b) => b.before - a.before || a.name.localeCompare(b.name)) };
 }
 
-const blankSum = () => ({ storeSales: 0, storeChecks: 0, storeTax: 0, storeTips: 0, refunds: 0, onlineSales: 0, onlineOrders: 0, onlineTax: 0, onlineTips: 0, discounts: 0, deliveryCharged: 0, cateringSales: 0, cateringPayments: 0, delivery: null });
+const blankSum = () => ({ storeSales: 0, storeChecks: 0, storeTax: 0, storeTips: 0, refunds: 0, onlineSales: 0, onlineOrders: 0, onlineTax: 0, onlineTips: 0, discounts: 0, deliveryCharged: 0, cateringSales: 0, cateringPayments: 0, giftSold: 0, giftSoldCount: 0, delivery: null });
 
 function finish(t) {
   const sales = t.storeSales + t.onlineSales + t.cateringSales;
@@ -376,10 +389,12 @@ function finish(t) {
   const tax = t.storeTax + t.onlineTax, tips = t.storeTips + t.onlineTips;
   return {
     sales: dollars(sales), checks, average: checks ? dollars((t.storeSales + t.onlineSales) / checks) : 0,
-    tax: dollars(tax), tips: dollars(tips), refunds: dollars(t.refunds), taken: dollars(sales + tax + tips + t.deliveryCharged - t.refunds),
+    tax: dollars(tax), tips: dollars(tips), refunds: dollars(t.refunds), taken: dollars(sales + tax + tips + t.deliveryCharged - t.refunds + (t.giftSold || 0)),
     store: { sales: dollars(t.storeSales), checks: t.storeChecks, tax: dollars(t.storeTax), tips: dollars(t.storeTips), refunds: dollars(t.refunds) },
     online: { sales: dollars(t.onlineSales), orders: t.onlineOrders, tax: dollars(t.onlineTax), tips: dollars(t.onlineTips), discounts: dollars(t.discounts) },
     catering: { sales: dollars(t.cateringSales), payments: t.cateringPayments },
+    // Gift cards sold in Clover (at the register or on the website): money in, counted as sales when spent
+    giftCards: { sold: dollars(t.giftSold || 0), count: t.giftSoldCount || 0 },
     // DoorDash delivery on online orders: what customers paid for it (in taken) and what DoorDash cost
     delivery: t.delivery || deliveryTally([]),
   };
@@ -397,6 +412,7 @@ function summarize(dates, store, online, catering, detail) {
     if (!s) continue;
     if (s.partial) partial++;
     t.storeSales += s.sales; t.storeChecks += s.checks; t.storeTax += s.tax; t.storeTips += s.tips; t.refunds += s.refunds;
+    t.giftSold += s.giftSold?.[1] || 0; t.giftSoldCount += s.giftSold?.[0] || 0;
     const day = byDay.get(d);
     day.store += s.sales; day.checks += s.checks;
     if (!detail) continue;

@@ -185,8 +185,27 @@ schedules, so a card set to send on a later date goes out the next time the
 gift card page or the kitchen's Gift cards screen is opened on or after that day
 (the live site checks every 15 minutes).
 
-**Cancelling** an order paid with a gift card puts the money back on the card.
-If it was a live order, also void its Gift card payment on Clover.
+**Cancelling** an order paid with a gift card puts the money back on the card,
+and takes its Gift card payment out of Clover (by deleting the Clover order the
+website made for it). If Clover won't, the owners' Gift cards tab lists it under
+**Void on Clover** until someone voids it there and taps Done. Bringing the
+order back puts it back in Clover.
+
+**The nightly email** has a Gift cards line (sold, given, used) and says when
+Clover doesn't match: checks closed with the Gift card tender vs what was taken
+off cards in the kitchen app, and gift cards paid for in Clover vs cards made.
+Gift cards sold in Clover aren't counted as sales on the Sales tab (they're
+counted when they're spent).
+
+**Bonus offer** (owners, Gift cards tab): "buy $100 or more, get a $20 bonus
+card", with an optional last day. It shows on /gift-cards and when selling at
+the counter; the bonus card is a separate card for the buyer (its own email,
+or its code on the kitchen screen).
+
+Order confirmations (page and email) show what's still on the gift card. When a
+card scheduled for a later day goes out, the buyer gets a "your gift card was
+delivered" note. The fine print (no expiry, no fees, under $10 paid out on
+request) is on the page and in the email.
 
 The email's animation is `site/public/email/gift-card.gif`, made from
 `site/scripts/gift-card-gif/envelope.html` by

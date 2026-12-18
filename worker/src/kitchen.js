@@ -65,7 +65,7 @@ import { addressSuggestions } from "./address.js";
 import { bookDelivery, cancelOrderDelivery, deliveryTally, manualStep, refreshDeliveries } from "./deliveries.js";
 import { bookingLink, courierFor, deliveryFees, deliveryMode, deliveryOn, MODES, modeReady, readBookingLink, readFees } from "./delivery-settings.js";
 import { uberReady, uberTestQuote } from "./uber.js";
-import { sendTrackingEmail, ticketLines } from "./pickup-orders.js";
+import { sendTrackingEmail, ticketLines, removeGiftFromClover, restoreGiftInClover } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { addOnList, menuScreen, menuChange } from "./menu.js";
 import { keepSpecial, MAX_RUN_DAYS, MAX_TONIGHT, savedSpecials, specialId, specialPrice, specialsScreen, tonightSpecials } from "./specials.js";
@@ -626,10 +626,12 @@ async function apply(env, { who, role }, a, today) {
         const again = await takeFromCard(env, order.gift.code, Math.round(order.gift.gift * 100), { kind: "online", order_id: order.id, who, note: `${order.number} brought back` }, nowFor(env));
         if (!again.ok) refuse(`${order.number}'s gift card no longer has ${money(order.gift.gift)} on it, so the order can't be brought back. Take it by phone.`);
         refunded += ` and took ${money(order.gift.gift)} off gift card ${codeEnd(order.gift.code)} again`;
+        if (cloverReady(env)) refunded += await restoreGiftInClover(env, order);
       }
       if (order.gift && cancelling) {
         await releaseGift(env, { ...order.gift, ref: order.number }, `${order.number} cancelled`, nowFor(env), who);
-        refunded += ` and put ${money(order.gift.gift)} back on gift card ${codeEnd(order.gift.code)}${order.gift.recorded ? " (void its Gift card payment on Clover too)" : ""}`;
+        refunded += ` and put ${money(order.gift.gift)} back on gift card ${codeEnd(order.gift.code)}`;
+        if (cloverReady(env)) refunded += await removeGiftFromClover(env, order, nowFor(env));
       }
       await setOrderStatus(env, order.id, a.status);
       // A cancelled order gives its promo code back; bringing it back uses the code again

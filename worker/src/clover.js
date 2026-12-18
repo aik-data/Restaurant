@@ -76,7 +76,9 @@ async function rest(env, method, path, body) {
     res = await send();
   }
   if (!res.ok) throw new CloverError(await errorText(res), res.status);
-  return res.status === 204 ? {} : res.json();
+  if (res.status === 204) return {};
+  const text = await res.text();
+  return text ? JSON.parse(text) : {};
 }
 
 /* ---------- the tax rate ---------- */
@@ -419,6 +421,15 @@ export async function giftCardItem(env) {
     console.error("Couldn't make Clover's Gift card item non-revenue:", err.message);
     return { id: found.id, name: found.name, made: false, fixed: false, isRevenue: true };
   }
+}
+
+/**
+ * Deletes an order in Clover, with what was recorded on it. Clover has no way to void a
+ * payment made with a custom tender (the Gift card one), so a cancelled order's gift card
+ * payment is taken out of Clover's reports by deleting the order made for it.
+ */
+export async function deleteOrder(env, cloverOrderId) {
+  return rest(env, "DELETE", `/orders/${encodeURIComponent(cloverOrderId)}`);
 }
 
 /** Prints the order on the restaurant's order printer (set in Clover under Setup, Printers) */

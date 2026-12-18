@@ -52,7 +52,7 @@ type Done = {
   lines: Line[]; subtotal: number; discount?: number; promoCode?: string | null; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
   allergy?: string;
   /** A gift card that paid for some or all of it: its code's end, what it paid, what went on the card */
-  gift?: { end: string; amount: number; pay: number; covers: string } | null;
+  gift?: { end: string; amount: number; pay: number; covers: string; left?: number | null } | null;
   /** A delivery order: where, its price, and DoorDash's tracking link once it's booked */
   delivery?: { address: string; charge: number; free?: boolean; booked: boolean; dropoffLabel: string; trackingUrl: string | null } | null;
 };
@@ -1587,7 +1587,8 @@ function Confirmation({ done, by, onAgain }: { done: Done; by: string; onAgain: 
           <dt>{done.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(done.tip)}</dd>
           <dt className="font-semibold text-ink">Total</dt><dd className="m-0 text-right font-semibold text-ink tabular-nums">{cash(done.total)}</dd>
           {done.gift && (<><dt>Gift card {done.gift.end}</dt><dd className="m-0 text-right tabular-nums">−{cash(done.gift.amount)}</dd>
-            <dt>{done.test ? "Left to pay" : "Paid by card"}</dt><dd className="m-0 text-right tabular-nums">{cash(done.gift.pay)}</dd></>)}
+            <dt>{done.test ? "Left to pay" : "Paid by card"}</dt><dd className="m-0 text-right tabular-nums">{cash(done.gift.pay)}</dd>
+            {done.gift.left != null && <><dt>Still on the gift card</dt><dd className="m-0 text-right tabular-nums">{cash(done.gift.left)}</dd></>}</>)}
         </dl>
         <div className="flex flex-wrap gap-3">
           <Button type="button" onClick={onAgain}>Start another order</Button>

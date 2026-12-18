@@ -64,3 +64,20 @@ export function giftSplit(totals, balance, rate) {
   const g = x + taxOn(x);
   return { gift: g / 100, food: x / 100, tax: (g - x) / 100, pay: (T - g) / 100, covers: "part" };
 }
+
+/** The fine print, on the gift card page and in its email (California: no expiry or fees; under $10 paid out on request) */
+export const GIFT_TERMS = "No expiration date and no fees. Not redeemable for cash, except a balance under $10, which we'll pay out on request. Keep the code safe: anyone who has it can use it. Lost the email? We can find your card by your name or email.";
+
+/** The owners' bonus offer (a "buy $100, get a $20 bonus card" promo): its limits */
+export const BONUS_SPEND_MIN = 25;
+export const BONUS_MAX = 100;
+
+/**
+ * The bonus card a purchase gets: the offer { on, spend, bonus, until } (until: the last day,
+ * "" for none), the card's amount and today's date. 0 when it doesn't qualify.
+ */
+export function bonusFor(offer, amount, today) {
+  if (!offer || !offer.on || !(offer.bonus > 0) || !(offer.spend > 0)) return 0;
+  if (offer.until && today > offer.until) return 0;
+  return Number(amount) >= offer.spend ? offer.bonus : 0;
+}
