@@ -161,6 +161,9 @@ the balance kept in the order system's database.
   yourself. Paid on Clover's payment page; the code is only made once Clover
   says it's paid. The recipient gets the envelope email (the animated card at
   the top, then the amount, code and message); the buyer gets a copy.
+  The buyer goes on the customer list, and on the email list only if they tick
+  "Email me Perfetto coupons" (as at pickup checkout). Ticking it again later
+  changes nothing, and no welcome code comes from it.
 - **Balance:** anyone can type a code into "Check balance" on /gift-cards. It
   shows the balance only, and one connection gets 20 tries an hour.
 - **Pickup and delivery orders:** "Have a gift card?" at checkout. If the card

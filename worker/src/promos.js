@@ -35,7 +35,7 @@
  * open (they go out after the dinner rush), and what doesn't fit goes the next day.
  *
  * Routes (public):
- *   POST /pickup/promo      { code, email, items, tip } -> the discount, or why the code doesn't work
+ *   POST /pickup/promo      { code, email, phone, items, tip } -> the discount, or why the code doesn't work
  *   POST /list/join         { email, name } -> emails a link to confirm; { ok, welcome: the welcome code's terms or null }
  *   POST /list/confirm      { c, t } -> on the list; { ok, name, welcome: their welcome code or null }
  *   POST /list/unsubscribe  { c, t }, or ?c=&t= (one-click unsubscribe) -> off the list, no more offers
@@ -83,9 +83,14 @@ const firstName = (name) => String(name || "").trim().split(/\s+/)[0] || "";
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 /** Which orders count as customers' orders: in test mode the test orders, once live only real ones */
 const orderFilter = (env) => (env.PICKUP_MODE === "live" ? "AND test = 0" : "");
-/** This email address has an online order (not cancelled): a welcome code is for a first one */
-async function orderedBefore(d, env, email) {
-  return !!(await d.prepare(`SELECT 1 AS x FROM orders WHERE lower(email) = ?1 AND status != 'cancelled' ${orderFilter(env)} LIMIT 1`).bind(email).first());
+/**
+ * This email address (or this phone number, when there is one) has an online order, not
+ * cancelled: a welcome code is for a first one, so signing up again with another email
+ * address doesn't earn a second one for the same customer.
+ */
+async function orderedBefore(d, env, email, phone = "") {
+  const key = phone ? phoneKey(phone) : "";
+  return !!(await d.prepare(`SELECT 1 AS x FROM orders WHERE (lower(email) = ?1 OR (?2 != '' AND phone_key = ?2)) AND status != 'cancelled' ${orderFilter(env)} LIMIT 1`).bind(email, key).first());
 }
 /** The headers that give promo emails Gmail's and Yahoo's one-click unsubscribe */
 const listHeaders = (links) => ({ "List-Unsubscribe": `<${links.oneClick}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
@@ -192,7 +197,8 @@ export async function queueThanks(env, order, contact, now) {
  * Checks a code for an order placed with `email` for pickup on `pickupDate`.
  * Returns { promo: { code, type, value, min, expires, days } } or { error, unknown?, wrongEmail? }.
  */
-export async function findPromo(env, raw, email, pickupDate) {
+/** phone: the order's, when known (a welcome code is for a first order by email address or phone) */
+export async function findPromo(env, raw, email, pickupDate, phone = "") {
   const code = normalizeCode(raw);
   if (!code) return { error: "Enter your promo code." };
   const d = await database(env);
@@ -209,8 +215,8 @@ export async function findPromo(env, raw, email, pickupDate) {
   if (pickupDate > row.expires) return { error: `That promo code expired on ${longDate(row.expires)}.` };
   const days = row.days ? row.days.split(",").map(Number) : [];
   if (days.length && !days.includes(weekdayOf(pickupDate))) return { error: `That code works on ${dayList(days)}.` };
-  if (row.kind === "welcome" && (await orderedBefore(d, env, e))) {
-    return { error: "That welcome code is for a first online order, and this email address has ordered with us before. Thanks for coming back!" };
+  if (row.kind === "welcome" && (await orderedBefore(d, env, e, String(phone || "")))) {
+    return { error: "That welcome code is for a first online order, and you've ordered with us before. Thanks for coming back!" };
   }
   if (row.type === "delivery" && !(await deliveryOk(env))) {
     return { error: "That code is for free delivery, and we aren't delivering right now. Please call us if you have a question." };
@@ -576,7 +582,7 @@ async function checkCode(request, env, origin) {
   }
   const now = nowFor(env);
   const live = await liveStatus(env, now);
-  const found = await findPromo(env, body.code, oneLine(clean(body.email, 200)), live.date);
+  const found = await findPromo(env, body.code, oneLine(clean(body.email, 200)), live.date, oneLine(clean(body.phone, 40)));
   if (found.error) {
     if (found.unknown && who) await recordSend(env, "promo-miss", who);
     return respond(400, { error: found.error, wrongEmail: !!found.wrongEmail }, origin);
@@ -683,7 +689,7 @@ export async function giveWelcome(env, contact, now) {
   const had = await mine();
   if (had) return had.used_at || had.void_at || had.expires < today ? null : welcomeForPage(had);
   const offer = welcomeOffer(await getSettings(env));
-  if (!offer.on || (await orderedBefore(d, env, contact.email))) return null;
+  if (!offer.on || (await orderedBefore(d, env, contact.email, contact.phone || ""))) return null;
   let code;
   try {
     code = await makeCode(d, { contactId: contact.id, email: contact.email, kind: "welcome", type: "dollars", value: offer.amount, min: offer.min, expires: addDays(today, offer.days), now });

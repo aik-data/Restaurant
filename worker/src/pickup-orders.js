@@ -517,7 +517,7 @@ export async function handlePickup(request, env, origin, ctx) {
   // A personal promo code: it must belong to this email address, and still work today
   let promo = null;
   if (clean(body.promo, 40)) {
-    const found = await findPromo(env, body.promo, email, live.date);
+    const found = await findPromo(env, body.promo, email, live.date, phone);
     if (found.error) return respond(400, { error: found.error, promo: true }, origin);
     promo = found.promo;
   }

@@ -53,6 +53,7 @@ export default function GiftCards() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [specials, setSpecials] = useState(false);
   const [website, setWebsite] = useState(""); // spam trap
   const [problem, setProblem] = useState<Problem>(null);
   const [busy, setBusy] = useState(false);
@@ -111,7 +112,7 @@ export default function GiftCards() {
     try {
       const res = await fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ amount, name, email, phone, forSomeone, toName, toEmail, message, sendOn: forSomeone && later ? sendOn : "", website }),
+        body: JSON.stringify({ amount, name, email, phone, forSomeone, toName, toEmail, message, sendOn: forSomeone && later ? sendOn : "", specials, website }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.pay) { location.href = body.pay; return; }
@@ -239,6 +240,10 @@ export default function GiftCards() {
             <Field id="gift-phone" label="Phone" optional invalid={bad("phone")}>
               <Input id="gift-phone" type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} aria-invalid={bad("phone") || undefined} className={inputClass} />
             </Field>
+            <label className="col-span-full -mt-1 flex cursor-pointer items-start gap-3 text-[0.92rem] leading-snug text-ink-soft">
+              <input type="checkbox" checked={specials} onChange={(e) => setSpecials(e.target.checked)} className="mt-0.5 size-[18px] shrink-0 accent-[var(--ink)]" />
+              <span>Email me Perfetto coupons and important updates (unsubscribe anytime)</span>
+            </label>
           </div>
         </Section>
 

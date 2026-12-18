@@ -40,6 +40,7 @@ import { BONUS_MAX, BONUS_SPEND_MIN, CASH_OUT_UNDER, CODE_ALPHABET, GIFT_AMOUNTS
 import { database, hasDatabase, addLog, recentSends, recordSend, getSettings, setSetting, getOrder, setOrderFields, orderNumber } from "./store.js";
 import { cloverReady, createCheckout, getPayment, paymentWentThrough, giftCardItem, ordersBetween, paidCents } from "./clover.js";
 import { notify, inBackground } from "./push.js";
+import { saveCustomer } from "./promos.js";
 import { clean, oneLine, escapeHtml, money, respond, nowFor, isEmail, isPhone, isDate, readJson, clientKey, sendEmail, senderFor, layout } from "./shared.js";
 
 export { giftSplit, normalizeCode, codeEnd };
@@ -246,7 +247,7 @@ export function readBuy(body, today) {
   if (sendOn && (!isDate(sendOn) || sendOn < today)) return { error: "Choose today or a day coming up to send it.", field: "sendOn" };
   if (sendOn && sendOn > addDays(today, SEND_DAYS_MAX)) return { error: "Choose a day within the next year.", field: "sendOn" };
   if (sendOn === today) sendOn = "";
-  return { buy: { amount, name, email, phone, toName, toEmail, message, sendOn } };
+  return { buy: { amount, name, email, phone, toName, toEmail, message, sendOn, specials: body.specials === true } };
 }
 
 async function startBuy(request, env, origin, ctx, now) {
@@ -440,6 +441,9 @@ async function issueCard(env, ctx, b, paymentId, payment, now, test) {
   try { bonus = await bonusCard(env, card, "Website", now, test, b.id); } catch (err) { console.error(`Bonus card for ${codeEnd(card.code)} failed:`, err.message); }
   const words = `${test ? "TEST " : ""}Gift card ${money(card.amount)} bought online by ${card.buyer_name}${card.to_name ? ` for ${card.to_name}` : ""} (${codeEnd(card.code)})${bonus ? `, with a ${money(bonus.amount)} bonus card (${codeEnd(bonus.code)})` : ""}`;
   await addLog(env, "Website", words);
+  // The buyer joins the customer list, and the email list if they ticked the box (as with pickup orders)
+  try { await saveCustomer(env, { name: card.buyer_name, email: card.buyer_email, phone: card.buyer_phone || "" }, b.data.specials === true, now, "giftcard"); }
+  catch (err) { console.error("Couldn't save the gift card buyer:", err.message); }
   await inBackground(ctx, Promise.all([
     notify(env, { title: `Gift card sold online${test ? " (test)" : ""}`, body: words, tag: `gift-${card.code}`, url: "#gifts" }),
     sendCardEmails(env, card, now),

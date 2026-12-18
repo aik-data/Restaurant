@@ -45,6 +45,7 @@ test("buying a gift card for someone (test mode), then checking its balance", as
   await page.getByLabel(/A message/).fill("Happy birthday!");
   await page.getByLabel("Your name").fill("Ana Ruiz");
   await page.getByLabel("Your email").fill("ana@example.com");
+  await page.getByLabel("Email me Perfetto coupons and important updates (unsubscribe anytime)").check();
   await page.getByRole("button", { name: "Pay $100" }).click();
   await expect(page.getByRole("heading", { name: /Grazie/ })).toBeVisible();
   await expect(page.getByText(/is on its way to Luis Ruiz \(luis@example\.com\)/)).toBeVisible();

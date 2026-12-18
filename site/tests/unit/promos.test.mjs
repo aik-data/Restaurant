@@ -389,6 +389,40 @@ test("no welcome code after an online order: it's for a first order, one per ema
   assert.equal(promos.codes.length, 1);
 });
 
+test("joining the list two or three times: one welcome code, ever; a new email address with the same phone gets no first-order discount", async () => {
+  const first = await joinAndConfirm("lee@example.com", "Lee");
+  const code = first.body.welcome.code;
+  // Joining again, now and later, and tapping a new link: no second code, no second welcome email
+  for (const t of ["2026-12-01T23:05:00Z", "2026-12-01T23:20:00Z", "2026-12-01T23:50:00Z"]) {
+    at(t);
+    const [ok, j] = await call("POST", "/list/join", { email: "LEE@example.com", name: "Lee" });
+    assert.equal(ok, 200);
+    assert.ok(j.ok);
+  }
+  assert.equal(sent.filter((m) => /Welcome to Perfetto/.test(m.subject)).length, 1, "one welcome email");
+  assert.equal(sent.filter((m) => /Confirm your email/.test(m.subject)).length, 1, "already on the list: no new link either");
+  const owner = await login();
+  const [, promos] = await call("GET", "/kitchen/promos?from=welcome", null, owner);
+  assert.deepEqual(promos.codes.map((c) => c.code), [code]);
+
+  // Lee orders with that code, then joins with another email address: a code comes, but it
+  // won't work for Lee's phone number (the welcome code is for a first order)
+  const lee = { name: "Lee", email: "lee@example.com", phone: "(661) 555-0177" };
+  const [placed, pl] = await call("POST", "/pickup", order({ ...lee, promo: code }));
+  assert.equal(placed, 200, JSON.stringify(pl));
+  const other = await joinAndConfirm("lee.two@example.com", "Lee");
+  const code2 = other.body.welcome.code;
+  const lee2 = { ...lee, email: "lee.two@example.com", phone: "661-555-0177", pickupTime: "18:00" };
+  const [no, n] = await call("POST", "/pickup/promo", { code: code2, email: lee2.email, phone: lee2.phone, items: order().items });
+  assert.equal(no, 400);
+  assert.match(n.error, /for a first online order, and you've ordered with us before/);
+  const [refused, r] = await call("POST", "/pickup", order({ ...lee2, promo: code2 }));
+  assert.equal(refused, 400);
+  assert.match(r.error, /for a first online order/);
+  const [fresh, fr] = await call("POST", "/pickup/promo", { code: code2, email: lee2.email, phone: "(661) 555-0999", items: order().items });
+  assert.equal(fresh, 200, JSON.stringify(fr) +  "someone new with that email address could still use it");
+});
+
 test("the owners change the welcome code or turn it off; one that didn't send goes out later", async () => {
   const owner = await login();
   const [bad, b] = await act(owner, { action: "welcome.set", on: true, amount: 0, min: 30, days: 30 });

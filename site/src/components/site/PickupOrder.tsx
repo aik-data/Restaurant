@@ -437,7 +437,7 @@ export default function PickupOrder() {
       const res = await fetch(backendUrl("pickup/promo"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ code, email: f.email.trim(), items, tip }),
+        body: JSON.stringify({ code, email: f.email.trim(), phone: f.phone.trim(), items, tip }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.promo) {

@@ -230,6 +230,26 @@ test("a card for a day ahead: the buyer's copy now, the card itself on the day",
   assert.equal(sent.length, 3, "once");
 });
 
+test("the buyer joins the email list only if they tick the box; twice is the same as once, and no welcome code is sent", async () => {
+  env.PICKUP_MODE = "test";
+  const contact = (email) => env.DB.prepare("SELECT * FROM contacts WHERE email = ?1").bind(email).first();
+  const buy = (extra) => call("POST", "/giftcards/buy", { amount: 25, name: "Ana Ruiz", email: "Ana@Example.com", forSomeone: false, ...extra });
+  assert.equal((await buy({}))[0], 200);
+  const a = await contact("ana@example.com");
+  assert.equal(a.name, "Ana Ruiz", "a customer");
+  assert.notEqual(a.list, "subscribed", "not on the email list without the box");
+  sent = [];
+  assert.equal((await buy({ specials: true }))[0], 200);
+  assert.equal((await contact("ana@example.com")).list, "subscribed");
+  assert.equal((await buy({ specials: true }))[0], 200);
+  assert.equal((await contact("ana@example.com")).list, "subscribed");
+  const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM contacts WHERE email = ?1").bind("ana@example.com").first();
+  assert.equal(Number(rows.n), 1, "one contact, however often");
+  assert.ok(sent.every((m) => !/Welcome to Perfetto|promo code|% off|\$\d+ off/i.test(m.subject)), "only the gift card emails: " + sent.map((m) => m.subject).join(" | "));
+  const codes = await env.DB.prepare("SELECT COUNT(*) AS n FROM promo_codes").first();
+  assert.equal(Number(codes.n), 0, "no promo codes made");
+});
+
 test("buying: checks the amount, the emails and the day; and limits each connection", async () => {
   env.PICKUP_MODE = "test";
   const base = { amount: 50, name: "Ana", email: "ana@example.com" };
