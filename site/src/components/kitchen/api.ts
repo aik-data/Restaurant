@@ -461,6 +461,7 @@ export type GiftCard = {
   code: string; amount: number; balance: number; status: "active" | "void"; source: "online" | "counter" | "comp" | "bonus"; test: boolean; created_at: string; cashOut?: boolean;
   buyer_name?: string; buyer_email?: string; buyer_phone?: string; to_name?: string; to_email?: string; message?: string;
   send_on?: string; sent_at?: string | null; send_error?: string | null; created_by?: string; note?: string; payment_id?: string | null;
+  refundable?: boolean; refunded?: number; // owners: can go back to the buyer's card; what was
   uses?: GiftUse[];
 };
 export type GiftScreen = {

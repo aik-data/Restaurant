@@ -156,7 +156,15 @@ function CardView({ card, owner, busy, run }: { card: GiftCard; owner: boolean; 
   const [why, setWhy] = useState("");
   const [email, setEmail] = useState("");
   const [voiding, setVoiding] = useState(false);
+  const [refunding, setRefunding] = useState<0 | 1 | 2>(0); // the reason, then "can't be undone"
+  const [refundWhy, setRefundWhy] = useState("");
   const active = card.status === "active";
+  const refund = async () => {
+    const r = await run({ action: "refund", code: card.code, note: refundWhy, amount: card.balance });
+    setRefunding(0);
+    if (r) setRefundWhy("");
+  };
+  const buyer = card.buyer_name || "the buyer";
   const use = async (a: number, t: number) => {
     const r = await run({ action: "use", code: card.code, amount: a, tip: t, note });
     if (r) { setAmount(""); setTip(""); setNote(""); }
@@ -169,7 +177,7 @@ function CardView({ card, owner, busy, run }: { card: GiftCard; owner: boolean; 
           <p className="m-0 font-mono text-[0.95rem]">{card.code}</p>
           <p className="m-0 text-[0.84rem] text-ink-soft">{SOURCE[card.source]} {day(card.created_at)} · {cash(card.amount)}{card.to_name ? ` · for ${card.to_name}` : ""}{card.test ? " · TEST" : ""}</p>
         </div>
-        <p className="m-0 text-right"><span className="block font-display text-[2.2rem] leading-none tabular-nums">{cash(card.balance)}</span><span className="text-[0.8rem] text-ink-soft">{active ? "left" : "voided"}</span></p>
+        <p className="m-0 text-right"><span className="block font-display text-[2.2rem] leading-none tabular-nums">{cash(card.balance)}</span><span className="text-[0.8rem] text-ink-soft">{active ? "left" : card.refunded ? `refunded ${cash(card.refunded)}` : "voided"}</span></p>
       </div>
       {active && card.balance > 0 && (
         <div className="mt-4 grid gap-3">
@@ -210,6 +218,7 @@ function CardView({ card, owner, busy, run }: { card: GiftCard; owner: boolean; 
               <Btn kind="light" disabled={busy} onClick={() => run({ action: "send", code: card.code, email })}>Email it</Btn>
             </div>
           )}
+          {card.refundable && <Btn kind="danger" disabled={busy} onClick={() => setRefunding(1)}>Void and refund {cash(card.balance)}…</Btn>}
           {active && !voiding && <Btn kind="danger" disabled={busy} onClick={() => setVoiding(true)}>Void this card…</Btn>}
           {active && voiding && (
             <div className="grid gap-2">
@@ -222,6 +231,26 @@ function CardView({ card, owner, busy, run }: { card: GiftCard; owner: boolean; 
             </div>
           )}
         </div>
+      )}
+      {refunding === 1 && (
+        <Dialog title={`Refund gift card ${end(card.code)}?`} onClose={() => setRefunding(0)}>
+          <p className="m-0">The card is voided, and the {cash(card.balance)} left on it goes back to {buyer}'s card through Clover{card.balance < card.amount ? ` (it was ${cash(card.amount)}; ${cash(card.amount - card.balance)} was used)` : ""}.</p>
+          <div className="mt-4"><Label htmlFor="gc-refund-why">Why refund it?</Label><input id="gc-refund-why" value={refundWhy} onChange={(e) => setRefundWhy(e.target.value)} placeholder="Customer asked, bought by mistake…" className={fieldClass} /></div>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Btn kind="light" onClick={() => setRefunding(0)}>Keep the card</Btn>
+            <Btn kind="danger" disabled={!refundWhy.trim()} onClick={() => setRefunding(2)}>Next</Btn>
+          </div>
+        </Dialog>
+      )}
+      {refunding === 2 && (
+        <Dialog title="Are you sure?" onClose={() => setRefunding(0)}>
+          <p className="m-0">Refund <strong>{cash(card.balance)}</strong> to <strong>{buyer}</strong>{card.buyer_email ? ` (${card.buyer_email})` : ""} and void gift card <strong className="font-mono">{end(card.code)}</strong>?</p>
+          <p className="m-0 mt-2 text-[0.9rem] text-tomato">This can't be undone: the code stops working right away.</p>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Btn kind="light" onClick={() => setRefunding(0)}>No, keep it</Btn>
+            <Btn kind="danger" disabled={busy} onClick={refund}>Yes, refund {cash(card.balance)}</Btn>
+          </div>
+        </Dialog>
       )}
     </div>
   );
@@ -335,7 +364,7 @@ function DayCard({ s, owner, busy, run, onOpen, onShow }: { s: GiftScreen; owner
 
 const KIND_FILTERS: { value: GiftActivityKind; label: string }[] = [
   { value: "all", label: "All" }, { value: "sold", label: "Sold" }, { value: "given", label: "Given" }, { value: "used", label: "Used" },
-  { value: "back", label: "Put back / undone" }, { value: "cashout", label: "Cashed out" }, { value: "void", label: "Voided" },
+  { value: "back", label: "Put back / undone" }, { value: "cashout", label: "Cashed out" }, { value: "void", label: "Voided / refunded" },
 ];
 
 /** The owners: everything that ever happened on any gift card, newest first */

@@ -175,6 +175,46 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   await expect(page.getByText("Nothing on gift cards that day.")).toBeVisible();
 });
 
+test("kitchen: void and refund a card bought online, after two confirmations", async ({ page }) => {
+  await resetEmails();
+  await page.goto("gift-cards");
+  await page.getByRole("radio", { name: "$25" }).click();
+  await page.getByRole("radio", { name: "Me", exact: true }).click();
+  await page.getByLabel("Your name").fill("Ana Ruiz");
+  await page.getByLabel("Your email").fill("ana@example.com");
+  await page.getByRole("button", { name: "Pay $25" }).click();
+  await expect(page.getByRole("heading", { name: /Grazie/ })).toBeVisible();
+  const code = codeIn((await sentEmails()).find((m) => m.to[0] === "ana@example.com")!.text);
+
+  await signIn(page);
+  await tab(page, "Gift").click();
+  await page.locator("#gc-code").fill(code);
+  await page.getByRole("button", { name: "Look up" }).click();
+  const card = page.getByRole("dialog", { name: `Gift card PF-…-${code.slice(-4)}` });
+  await card.getByRole("button", { name: "Void and refund $25.00…" }).click();
+  // First: why
+  const first = page.getByRole("dialog", { name: `Refund gift card PF-…-${code.slice(-4)}?` });
+  await expect(first).toContainText("the $25.00 left on it goes back to Ana Ruiz's card through Clover");
+  await expect(first.getByRole("button", { name: "Next" })).toBeDisabled();
+  await first.getByLabel("Why refund it?").fill("Bought by mistake");
+  await first.getByRole("button", { name: "Next" }).click();
+  // Then: are you sure (No keeps it)
+  const sure = page.getByRole("dialog", { name: "Are you sure?" });
+  await expect(sure).toContainText("Refund $25.00 to Ana Ruiz (ana@example.com) and void gift card");
+  await expect(sure).toContainText("This can't be undone");
+  await sure.getByRole("button", { name: "No, keep it" }).click();
+  await expect(sure).toBeHidden();
+  await expect(card).toContainText("left");
+  await card.getByRole("button", { name: "Void and refund $25.00…" }).click();
+  await first.getByLabel("Why refund it?").fill("Bought by mistake");
+  await first.getByRole("button", { name: "Next" }).click();
+  await sure.getByRole("button", { name: "Yes, refund $25.00" }).click();
+  await expect(page.getByText(/Refunded \$25 to Ana Ruiz's card for gift card/)).toBeVisible();
+  await expect(card).toContainText("refunded $25.00");
+  await expect(card).toContainText("Refunded to their card");
+  await expect(card.getByRole("button", { name: /Void and refund/ })).toHaveCount(0);
+});
+
 test("the owners' bonus offer: turned on in the kitchen app, shown on the gift card page, a bonus card with a $100 card", async ({ page }) => {
   await resetEmails();
   await setNow(page);

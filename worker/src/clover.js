@@ -444,17 +444,18 @@ export async function printOrder(env, cloverOrderId) {
  * The same order is never refunded twice (Clover's Idempotency-Key). If Clover won't
  * refund it as a charge, it's refunded through its order.
  */
-export async function refundPayment(env, { paymentId, cloverOrderId, key }) {
+export async function refundPayment(env, { paymentId, cloverOrderId, key, amount }) {
   const headers = { Authorization: `Bearer ${env.CLOVER_ECOMM_KEY}`, "Content-Type": "application/json", Accept: "application/json", "User-Agent": AGENT, "Idempotency-Key": key };
   let error = "";
   try {
-    const res = await fetch(`${ecomm(env)}/v1/refunds`, { method: "POST", headers, body: JSON.stringify({ charge: paymentId }) });
+    // amount (cents): part of the charge; without it, all of it
+    const res = await fetch(`${ecomm(env)}/v1/refunds`, { method: "POST", headers, body: JSON.stringify(amount ? { charge: paymentId, amount } : { charge: paymentId }) });
     if (res.ok) {
       const j = await res.json();
       if (String(j.status || "").toLowerCase() !== "failed") return { ok: true, id: String(j.id || "") };
       error = `Clover: ${j.failure_message || j.failure_code || "the refund failed"}`;
     } else error = await errorText(res);
-    if (cloverOrderId) {
+    if (cloverOrderId && !amount) { // returning the order gives back all of it, so not for part
       const res2 = await fetch(`${ecomm(env)}/v1/orders/${encodeURIComponent(cloverOrderId)}/returns`, { method: "POST", headers: { ...headers, "Idempotency-Key": key + "-order" }, body: "{}" });
       if (res2.ok) {
         const j = await res2.json();

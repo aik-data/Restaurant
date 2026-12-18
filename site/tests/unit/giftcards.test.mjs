@@ -65,7 +65,11 @@ globalThis.fetch = async (url, opts = {}) => {
     if (rest.startsWith("/order_types")) return opts.method === "POST" ? json({ id: "OT1", ...body }) : json({ elements: [] });
     if (rest === "/print_event") { clover.printed.push(body.orderRef.id); return json({ id: "PE1" }); }
   }
-  if (u.origin === ECOMM && u.pathname === "/v1/refunds") return json({ id: "REF1", charge: body.charge, status: "succeeded" });
+  if (u.origin === ECOMM && u.pathname === "/v1/refunds") {
+    clover.refunds.push(body);
+    if (clover.noRefund) return json({ error: { message: "Charge has already been refunded" } }, 400);
+    return json({ id: "REF" + clover.refunds.length, charge: body.charge, status: "succeeded" });
+  }
   return json({ message: "Unknown fake address " + u.pathname }, 404);
 };
 function inWindow(u, t) {
@@ -82,7 +86,7 @@ beforeEach(() => {
   _clearTaxCache();
   sent = [];
   calls = [];
-  clover = { sessions: 0, made: 0, checkouts: [], payments: {}, orders: [], items: [], tenders: [{ id: "CASH", label: "Cash" }], records: [], printed: [], deleted: [], noDelete: false };
+  clover = { sessions: 0, made: 0, checkouts: [], payments: {}, orders: [], items: [], tenders: [{ id: "CASH", label: "Cash" }], records: [], printed: [], deleted: [], noDelete: false, refunds: [], noRefund: false };
   env = {
     DB: hasSqlite ? fakeD1() : null,
     KITCHEN_PIN: "246810", OWNER_PIN: "975310",
@@ -248,6 +252,74 @@ test("the buyer joins the email list only if they tick the box; twice is the sam
   assert.ok(sent.every((m) => !/Welcome to Perfetto|promo code|% off|\$\d+ off/i.test(m.subject)), "only the gift card emails: " + sent.map((m) => m.subject).join(" | "));
   const codes = await env.DB.prepare("SELECT COUNT(*) AS n FROM promo_codes").first();
   assert.equal(Number(codes.n), 0, "no promo codes made");
+});
+
+/** Buys a card live on (fake) Clover's page: its code */
+async function liveCard(amount, payment, extra = {}) {
+  const [, body] = await call("POST", "/giftcards/buy", { amount, name: "Ana Ruiz", email: "ana@example.com", ...extra });
+  clover.payments[payment] = { id: payment, amount: amount * 100, tipAmount: 0, result: "SUCCESS", order: { id: "CO-" + payment } };
+  await notice({ id: payment, data: `sess-${clover.sessions}` });
+  return /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(sent.findLast((m) => m.to[0] === "ana@example.com" && /gift card/.test(m.subject)).text)[0];
+}
+
+test("void and refund: what's left on a card bought online goes back to the buyer's card through Clover", async () => {
+  const owner = await login();
+  const staff = await login("246810");
+  // Bought for $50; $20 used dining in: $30 back, as part of Clover's $50 charge
+  const code = await liveCard(50, "PAYR");
+  await gifts(staff, { action: "use", code, amount: 20, tip: 0 });
+  const [, look] = await gifts(owner, { action: "lookup", code });
+  assert.equal(look.card.refundable, true);
+  assert.equal((await gifts(staff, { action: "lookup", code }))[1].card.refundable, undefined, "staff don't see it");
+  assert.match((await gifts(staff, { action: "refund", code, note: "Asked", amount: 30 }))[1].error, /Only the owners/);
+  assert.match((await gifts(owner, { action: "refund", code, amount: 30 }))[1].error, /Say why/);
+  assert.match((await gifts(owner, { action: "refund", code, note: "Asked", amount: 50 }))[1].error, /balance changed to \$30 just now/, "the balance they saw");
+  // Clover says no: the card stays as it was
+  clover.noRefund = true;
+  const [no, n] = await gifts(owner, { action: "refund", code, note: "Asked", amount: 30 });
+  assert.equal(no, 400);
+  assert.match(n.error, /Clover didn't refund it .*The card is still good, with \$30 on it/);
+  assert.equal(await balance(code), 30);
+  clover.noRefund = false;
+  const [ok, r] = await gifts(owner, { action: "refund", code, note: "Customer asked", amount: 30 });
+  assert.equal(ok, 200, JSON.stringify(r));
+  assert.deepEqual(clover.refunds.at(-1), { charge: "PAYR", amount: 3000 }, "part of the charge");
+  assert.match(r.done, /^Refunded \$30 to Ana Ruiz's card for gift card PF-…-\w{4} and voided it: Customer asked/);
+  assert.equal(r.card.status, "void");
+  assert.equal(r.card.balance, 0);
+  assert.equal(r.card.refunded, 30);
+  assert.equal(r.card.refundable, false);
+  assert.equal(r.card.uses[0].label, "Refunded to their card");
+  assert.equal(await balance(code), undefined, "the code stops working");
+  assert.match((await gifts(owner, { action: "refund", code, note: "Again", amount: 0 }))[1].error, /refunded already/);
+  const [, voided] = await call("GET", "/kitchen/giftcards?kind=void", null, owner);
+  assert.deepEqual(voided.activity.map((u) => u.kind), ["refunded"], "under Voided / refunded");
+
+  // A whole card: all of the charge (no amount)
+  const whole = await liveCard(25, "PAYW");
+  await gifts(owner, { action: "refund", code: whole, note: "Bought twice", amount: 25 });
+  assert.deepEqual(clover.refunds.at(-1), { charge: "PAYW" });
+
+  // A card sold at the counter: refunded on the Clover device instead
+  const [, sold] = await gifts(owner, { action: "sell", amount: 25, name: "Jo" });
+  assert.equal(sold.card.refundable, false);
+  assert.match((await gifts(owner, { action: "refund", code: sold.card.code, note: "x", amount: 25 }))[1].error, /Only a card bought on the website/);
+});
+
+test("void and refund: its bonus card goes too; a test card refunds without Clover", async () => {
+  env.PICKUP_MODE = "test";
+  const owner = await login();
+  await gifts(owner, { action: "bonus", on: true, spend: 100, bonus: 20, until: "" });
+  const [, bought] = await call("POST", "/giftcards/buy", { amount: 100, name: "Ana Ruiz", email: "ana@example.com" });
+  assert.equal(bought.done.bonus, 20);
+  const code = /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(sent.find((m) => /Your Perfetto gift card$/.test(m.subject)).text)[0];
+  const bonusCode = /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(sent.find((m) => /bonus card/.test(m.subject)).text)[0];
+  const [ok, r] = await gifts(owner, { action: "refund", code, note: "Changed their mind", amount: 100 });
+  assert.equal(ok, 200, JSON.stringify(r));
+  assert.match(r.done, /^TEST: Refunded \$100 .*and voided its \$20 bonus card PF-…-\w{4} \(\$20 left\)/);
+  assert.match(r.done, /Test card: nothing went to Clover/);
+  assert.equal(clover.refunds.length, 0);
+  assert.equal(await balance(bonusCode), undefined, "the bonus card stops working too");
 });
 
 test("buying: checks the amount, the emails and the day; and limits each connection", async () => {

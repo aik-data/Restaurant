@@ -160,6 +160,9 @@ const ADDED_COLUMNS = [
   "ALTER TABLE delivery_quotes ADD COLUMN deliver_at TEXT",
   // A gift card that paid for some or all of the order (giftcards.js), as JSON: { code, gift, food, tax, pay, covers, ... }
   "ALTER TABLE orders ADD COLUMN gift TEXT",
+  // A gift card bought online and refunded to the buyer's card (giftcards.js "refund")
+  "ALTER TABLE gift_cards ADD COLUMN refund_id TEXT",
+  "ALTER TABLE gift_cards ADD COLUMN refunded INTEGER",
 ];
 
 // Prices that moved to another slot (lib/menu-live.js menuSlots): [from, to]. Each moves

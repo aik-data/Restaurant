@@ -177,7 +177,10 @@ the balance kept in the order system's database.
   Owners only: selling one at the counter (ring it up in Clover, type the
   customer's name, then **Sold: make a $X card** and **Yes, make it** gives the
   code), giving one away (their name and a reason, confirmed the same way), cashing
-  out a card under $10, voiding one, emailing it again, every card with money
+  out a card under $10, voiding one, **Void and refund** (a card bought online:
+  what's left on it goes back to the buyer's card through Clover, after a
+  reason and an "Are you sure?"; its bonus card is voided too; if Clover says
+  no, the card stays as it was), emailing it again, every card with money
   on it (5 at first; used-up ones on request), and **All activity**: everything
   that ever happened on any card, by kind.
   **Today** shows what to match against Clover; it starts fresh at midnight, and

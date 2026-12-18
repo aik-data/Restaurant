@@ -32,13 +32,13 @@
  *   GET  /giftcards/buy?id=                   -> { status: waiting | paid | unpaid, ... }
  *   GET  /giftcards/offer                     -> { bonus: { spend, bonus, until } | null } (the owners' bonus offer)
  *   GET  /kitchen/giftcards?q=                -> the Gift cards tab (kitchen.js)
- *   POST /kitchen/giftcards { action, ... }   -> lookup, use, undo, sell, comp, cashOut, void, send
+ *   POST /kitchen/giftcards { action, ... }   -> lookup, use, undo, sell, comp, cashOut, void, refund, send
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, tehachapiNow } from "../../site/src/lib/pickup.js";
 import { BONUS_MAX, BONUS_SPEND_MIN, CASH_OUT_UNDER, CODE_ALPHABET, GIFT_AMOUNTS, GIFT_TERMS, bonusFor, GIFT_MAX, GIFT_MIN, SEND_DAYS_MAX, codeEnd, giftAmount, giftSplit, normalizeCode } from "../../site/src/lib/giftcards.js";
 import { database, hasDatabase, addLog, recentSends, recordSend, getSettings, setSetting, getOrder, setOrderFields, orderNumber } from "./store.js";
-import { cloverReady, createCheckout, getPayment, paymentWentThrough, giftCardItem, ordersBetween, paidCents } from "./clover.js";
+import { cloverReady, createCheckout, getPayment, paymentWentThrough, giftCardItem, ordersBetween, paidCents, refundPayment } from "./clover.js";
 import { notify, inBackground } from "./push.js";
 import { saveCustomer } from "./promos.js";
 import { clean, oneLine, escapeHtml, money, respond, nowFor, isEmail, isPhone, isDate, readJson, clientKey, sendEmail, senderFor, layout } from "./shared.js";
@@ -619,7 +619,7 @@ export async function sendDueCards(env, now = nowFor(env)) {
 
 /* ---------- the kitchen app's Gift cards tab ---------- */
 
-const KINDS = { bought: "Bought", comp: "Given", online: "Online order", "dine-in": "Dining in", refund: "Put back", undo: "Undone", "cash-out": "Cashed out", void: "Voided" };
+const KINDS = { bought: "Bought", comp: "Given", online: "Online order", "dine-in": "Dining in", refund: "Put back", undo: "Undone", "cash-out": "Cashed out", void: "Voided", refunded: "Refunded to their card" };
 
 /** A card as the tab shows it. Staff see the balance and tonight's uses, not who bought it. */
 function cardForTab(card, uses, role, today) {
@@ -630,6 +630,7 @@ function cardForTab(card, uses, role, today) {
     ...(owner ? {
       buyer_name: card.buyer_name, buyer_email: card.buyer_email, buyer_phone: card.buyer_phone, to_name: card.to_name, to_email: card.to_email,
       message: card.message, send_on: card.send_on, sent_at: card.sent_at, send_error: card.send_error, created_by: card.created_by, note: card.note, payment_id: card.payment_id,
+      refundable: refundable(card), refunded: card.refunded ? d(card.refunded) : 0,
     } : { to_name: card.to_name }),
     uses: uses.filter((u) => owner || u.date === today).map((u) => ({
       id: u.id, at: u.at, date: u.date, kind: u.kind, label: KINDS[u.kind] || u.kind, amount: u.amount, tip: u.tip, who: u.who, note: u.note, order_id: u.order_id,
@@ -640,7 +641,7 @@ function cardForTab(card, uses, role, today) {
 
 /** The owners' activity list: what each filter shows (gift_card_uses kinds) */
 const ACTIVITY = {
-  all: null, sold: ["bought"], given: ["comp"], used: ["dine-in", "online"], back: ["refund", "undo"], cashout: ["cash-out"], void: ["void"],
+  all: null, sold: ["bought"], given: ["comp"], used: ["dine-in", "online"], back: ["refund", "undo"], cashout: ["cash-out"], void: ["void", "refunded"],
 };
 
 /**
@@ -763,7 +764,10 @@ export async function needsVoid(env) {
   });
 }
 
-const OWNER_ONLY = new Set(["sell", "comp", "cashOut", "void", "send", "cloverVoided", "bonus"]);
+const OWNER_ONLY = new Set(["sell", "comp", "cashOut", "void", "refund", "send", "cloverVoided", "bonus"]);
+
+/** A card bought online, with money left and not refunded yet: its balance can go back to the buyer's card */
+const refundable = (card) => card.source === "online" && card.status === "active" && card.balance > 0 && !card.refund_id && (!!card.payment_id || !!card.test);
 
 /**
  * A change from the Gift cards tab. user: { who, role }. Returns { done, card? }.
@@ -774,6 +778,8 @@ const OWNER_ONLY = new Set(["sell", "comp", "cashOut", "void", "send", "cloverVo
  *   comp   { amount, ..., note }    given by the owners
  *   cashOut { code }                pays out a balance under $10 (owners)
  *   void   { code, note }           a lost or misused card: its balance goes (owners)
+ *   refund { code, note, amount }   a card bought online: voided, and what's left on it refunded to the
+ *                                   buyer's card through Clover; amount is the balance the owner saw (owners)
  *   send   { code, email? }         emails the card again (to another address if given)
  *   cloverVoided { id }             a cancelled order's Gift card payment voided on Clover by hand (owners)
  *   bonus  { on, spend, bonus, until }   the bonus offer: buy $spend or more, get a $bonus card (owners)
@@ -875,6 +881,53 @@ export async function giftCardAction(env, user, a, refuse, now) {
       const words = `Voided gift card ${codeEnd(card.code)} (${money(card.balance)} left on it): ${note}`;
       await log(words);
       return show(card, words);
+    }
+    case "refund": {
+      const card = await found();
+      if (card.refund_id) refuse("That card was refunded already.");
+      if (card.source !== "online") refuse("Only a card bought on the website can be refunded here. For one sold at the counter, void it, then refund the sale on the Clover device.");
+      if (card.status !== "active") refuse("That card was voided, so there's nothing on it to refund. Refund it on Clover (Transactions) if you need to.");
+      if (!(card.balance > 0)) refuse("There's nothing left on that card to refund.");
+      if (!card.payment_id && !card.test) refuse("Clover's payment for that card wasn't found. Void it, then refund it on Clover (Transactions).");
+      const note = oneLine(clean(a.note, 160));
+      if (!note) refuse("Say why it's refunded (it goes in the log).");
+      const cents = c(card.balance);
+      if (a.amount !== undefined && c(a.amount) !== cents) refuse(`The card's balance changed to ${money(card.balance)} just now. Look at it again before refunding.`);
+      const db = await database(env);
+      // Voided first, so it can't be spent while Clover refunds it
+      const off = await db.prepare("UPDATE gift_cards SET status = 'void', balance = 0 WHERE code = ?1 AND status = 'active' AND balance = ?2 AND refund_id IS NULL").bind(card.code, cents).run();
+      if (!(off.meta?.changes > 0)) refuse("That card changed just now. Look at it again before refunding.");
+      let refundId = "TEST";
+      if (!card.test) {
+        const partial = cents < c(card.amount);
+        const r = await refundPayment(env, { paymentId: card.payment_id, cloverOrderId: card.clover_order_id, key: `gift-refund-${card.code}`, amount: partial ? cents : undefined });
+        if (!r.ok) {
+          // Back as it was: nothing refunded, nothing lost
+          await db.prepare("UPDATE gift_cards SET status = 'active', balance = ?2 WHERE code = ?1 AND status = 'void' AND refund_id IS NULL").bind(card.code, cents).run();
+          console.error(`Gift card refund ${codeEnd(card.code)} failed:`, r.error);
+          refuse(`Clover didn't refund it (${r.error.slice(0, 160)}). The card is still good, with ${money(card.balance)} on it. Try again, or void it and refund it on Clover (Transactions).`);
+        }
+        refundId = r.id || "refunded";
+      }
+      await db.prepare("UPDATE gift_cards SET refund_id = ?2, refunded = ?3, note = CASE WHEN note = '' THEN ?4 ELSE note || ' · ' || ?4 END WHERE code = ?1")
+        .bind(card.code, refundId, cents, `Refunded: ${note}`).run();
+      await addUse(env, { code: card.code, kind: "refunded", amount: -cents, ref: refundId, who, note }, now);
+      // Its bonus card, if the purchase earned one, goes with it
+      let extra = "";
+      if (card.buy_id) {
+        const bonus = await db.prepare("SELECT * FROM gift_cards WHERE buy_id = ?1 AND source = 'bonus' AND status = 'active'").bind(card.buy_id).first();
+        if (bonus) {
+          const gone = await db.prepare("UPDATE gift_cards SET status = 'void', balance = 0, note = CASE WHEN note = '' THEN ?2 ELSE note || ' · ' || ?2 END WHERE code = ?1 AND status = 'active'")
+            .bind(bonus.code, `Its gift card ${codeEnd(card.code)} was refunded`).run();
+          if (gone.meta?.changes > 0) {
+            await addUse(env, { code: bonus.code, kind: "void", amount: -bonus.balance, who, note: `Its gift card ${codeEnd(card.code)} was refunded` }, now);
+            extra = `, and voided its ${money(d(bonus.amount))} bonus card ${codeEnd(bonus.code)} (${money(d(bonus.balance))} left)`;
+          }
+        }
+      }
+      const words = `${card.test ? "TEST: " : ""}Refunded ${money(card.balance)} to ${card.buyer_name || "the buyer"}'s card for gift card ${codeEnd(card.code)} and voided it${extra}: ${note}`;
+      await log(words);
+      return show(card, `${words}.${card.test ? " (Test card: nothing went to Clover.)" : " It shows on Clover as a refund; the money is back on their card in a few days."}`);
     }
     case "send": {
       const card = await found();
