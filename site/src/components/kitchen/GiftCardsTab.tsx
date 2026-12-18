@@ -1,7 +1,7 @@
 /*
  * The Gift cards tab (both views; worker/src/giftcards.js checks every change):
  *   - Look up a code: the card opens over the page (as does a code tapped in any list). Dining in: take an amount (and the tip) off it, then close
- *     the check on Clover with the "Gift card" tender. Undo works the same night.
+ *     the check on Clover with External Gift Card (Clover's own tender). Undo works the same night.
  *   - Owners: sold at the counter (ring up the "Gift card" item on Clover first, then make the
  *     card here, with the customer's name, after a "Yes, make it": shown on screen, emailed if they want).
  *   - Today: every use and sale, and the totals to match Clover's (it starts fresh at midnight;
@@ -22,6 +22,8 @@ type Props = { token: string; owner: boolean; say: (kind: "ok" | "err", text: st
 const cash = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" });
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
+/** What staff tap on Clover for a check paid with a gift card, until the screen says (GiftScreen.tender) */
+const TENDER = "External Gift Card";
 const end = (code: string) => `PF-…-${code.slice(-4)}`;
 const SOURCE = { online: "Bought online", counter: "Sold at the counter", comp: "Given by the owners", bonus: "Bonus card" };
 
@@ -140,7 +142,7 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
       </div>
       {popup && (
         <Dialog title={popCard ? `Gift card ${end(popCard.code)}` : "Gift card"} onClose={closePopup}>
-          {popCard ? <CardView card={popCard} owner={owner} busy={busy} run={run} /> : <p className="m-0 text-ink-soft">Loading…</p>}
+          {popCard ? <CardView card={popCard} owner={owner} busy={busy} run={run} tender={s.tender || TENDER} /> : <p className="m-0 text-ink-soft">Loading…</p>}
         </Dialog>
       )}
     </div>
@@ -149,7 +151,7 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
 
 
 /** A card looked up: its balance; use it (dining in); the owners' cash out, void, email again */
-function CardView({ card, owner, busy, run }: { card: GiftCard; owner: boolean; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null> }) {
+function CardView({ card, owner, busy, run, tender }: { card: GiftCard; owner: boolean; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null>; tender: string }) {
   const [amount, setAmount] = useState("");
   const [tip, setTip] = useState("");
   const [note, setNote] = useState("");
@@ -191,7 +193,7 @@ function CardView({ card, owner, busy, run }: { card: GiftCard; owner: boolean; 
             <Btn kind="light" disabled={busy} onClick={() => use(card.balance, 0)}>Use all {cash(card.balance)}</Btn>
           </div>
           {a + t > card.balance && <p className="m-0 text-[0.88rem] text-tomato">The card only has {cash(card.balance)}. Use all of it and take the rest by another payment.</p>}
-          <p className="m-0 text-[0.84rem] text-ink-soft">Then close the check on Clover with the "Gift card" tender for the same amount.</p>
+          <p className="m-0 text-[0.84rem] text-ink-soft">Then close the check on Clover with <strong className="font-semibold text-ink">{tender}</strong> for the same amount.</p>
         </div>
       )}
       {card.uses && card.uses.length > 0 && (
@@ -315,7 +317,7 @@ function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boole
   );
 }
 
-/** Tonight's gift card activity and totals, to match Clover's Gift card tender and item */
+/** Tonight's gift card activity and totals, to match Clover's External Gift Card tender and Gift card item */
 const LONG = (ymd: string) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 const USE_AMOUNT = (u: GiftUse) => `${u.amount < 0 ? "−" : "+"}${cash(Math.abs(u.amount) + (u.amount < 0 ? u.tip : 0))}`;
 
@@ -338,12 +340,13 @@ function UseRow({ u, busy, run, onOpen, withDay }: { u: GiftUse; busy?: boolean;
 function DayCard({ s, owner, busy, run, onOpen, onShow }: { s: GiftScreen; owner: boolean; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null>; onOpen: (code: string) => void; onShow: (v: GiftView) => void }) {
   const t = s.totals;
   const isToday = s.day === s.today;
-  const rows: [string, number][] = [["Dining in (Gift card tender on Clover)", t.dineIn + t.dineInTips], ["  of which tips", t.dineInTips], ["Sold at the counter", t.soldCounter], ["Sold online", t.sold - t.soldCounter], ["Spent on online orders", t.online], ["Given by the owners", t.comps], ["Cashed out", t.cashOut]];
+  const tender = s.tender || TENDER;
+  const rows: [string, number][] = [[`Dining in (${tender} on Clover)`, t.dineIn + t.dineInTips], ["  of which tips", t.dineInTips], ["Sold at the counter", t.soldCounter], ["Sold online", t.sold - t.soldCounter], ["Spent on online orders", t.online], ["Given by the owners", t.comps], ["Cashed out", t.cashOut]];
   const go = (n: number) => onShow({ date: addDays(s.day, n) });
   return (
     <Card
       title={isToday ? "Today" : LONG(s.day)}
-      hint={isToday ? "Starts fresh each day at midnight. Dining in should match the Gift card tender on Clover's closeout; sold at the counter, the Gift card item." : "An earlier day. Every card's full history is under All activity."}
+      hint={isToday ? `Starts fresh each day at midnight. Dining in should match ${tender} on Clover's closeout; sold at the counter, the Gift card item.` : "An earlier day. Every card's full history is under All activity."}
       action={owner ? (
         <span className="flex items-center gap-1">
           <Btn kind="ghost" className="min-h-9 px-2" aria-label="The day before" onClick={() => go(-1)}><IconChevronLeft size={18} aria-hidden="true" /></Btn>

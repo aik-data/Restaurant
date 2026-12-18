@@ -20,7 +20,7 @@
  *     while the customer is on Clover's payment page, and given back if they don't pay).
  *     Live mode records it in Clover with the "Gift card" tender, so Clover's sales add up.
  *   - Dining in (kitchen app): look up the code, take off an amount (and the tip), then close
- *     the check on the Clover device with the "Gift card" tender. Undo works the same night.
+ *     the check on the Clover device with External Gift Card (tenderName). Undo works the same night.
  * Taking money off a card is a single database step that only works while the balance
  * covers it, so a card can't be spent twice at once. Every change is kept (gift_card_uses).
  * Owners can cash out a card with less than $10 left (California law), and void a card.
@@ -342,6 +342,12 @@ export async function giftItemId(env) {
     return null;
   }
 }
+
+/**
+ * What staff tap on the Clover device to close a check paid with a Perfetto gift card: the tender's
+ * name as Clover has it (Clover's own "External Gift Card", here), once the order system has found it
+ */
+export const tenderName = (settings) => settings?.cloverGiftTender?.label || "External Gift Card";
 
 /**
  * The "Gift card" tender's id in Clover (clover.js giftTender), looked up (or made) once and
@@ -678,7 +684,6 @@ export async function giftCardsScreen(env, role, q, now, opts = {}) {
   const owner = role === "owner";
   const shown = owner && isDate(String(opts.date || "")) && opts.date <= today ? opts.date : today;
   await sendDueCards(env, now).catch((err) => console.error("Sending scheduled gift cards failed:", err.message));
-  // The owners opening this screen sets up the Gift card item in Clover, before the first sale
   // Clover's Gift card item (counter sales) and Gift card tender (closing a check paid with a card), set up once
   if (role === "owner" && env.PICKUP_MODE === "live" && cloverReady(env)) {
     await Promise.all([
@@ -706,6 +711,7 @@ export async function giftCardsScreen(env, role, q, now, opts = {}) {
     tonight: tonight.map(useForList),
     amounts: GIFT_AMOUNTS, min: GIFT_MIN, max: GIFT_MAX, cashOutUnder: CASH_OUT_UNDER,
     bonus: await bonusOffer(env, today),
+    tender: tenderName(await getSettings(env)),
   };
   if (role !== "owner") return out;
   const o = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS b FROM gift_cards WHERE status = 'active' AND test = ?1").bind(env.PICKUP_MODE === "live" ? 0 : 1).first();
@@ -768,8 +774,8 @@ export async function giftNightNotes(env, date, report) {
     const tender = (report.tenders || []).filter((t) => /\bgift\s*cards?\b/i.test(t.name)).reduce((n, t) => n + c(t.amount), 0);
     if (tender !== dineIn) {
       issues.push(tender > dineIn
-        ? `Gift cards: checks closed on Clover with the Gift card tender come to ${money(d(tender))}, but only ${money(d(dineIn))} was taken off cards in the kitchen app. Look up the card and take the rest off it, or fix the check on Clover.`
-        : `Gift cards: ${money(d(dineIn))} was taken off cards in the kitchen app, but checks closed on Clover with the Gift card tender come to ${money(d(tender))}. A check may have been closed with another tender (or undo the use in the kitchen app).`);
+        ? `Gift cards: checks closed on Clover with ${tenderName(await getSettings(env))} come to ${money(d(tender))}, but only ${money(d(dineIn))} was taken off cards in the kitchen app. Look up the card and take the rest off it, or fix the check on Clover.`
+        : `Gift cards: ${money(d(dineIn))} was taken off cards in the kitchen app, but checks closed on Clover with ${tenderName(await getSettings(env))} come to ${money(d(tender))}. A check may have been closed with another tender (or undo the use in the kitchen app).`);
     }
     const cloverSold = c(report.now?.giftCards?.sold || 0);
     if (cloverSold !== sold) {
@@ -790,6 +796,39 @@ export async function needsVoid(env) {
     const g = JSON.parse(r.gift || "{}");
     return { id: r.id, number: orderNumber(r.id), name: r.name, amount: g.gift, end: codeEnd(g.code), cloverOrder: g.clover_order_id || null, at: r.created_at };
   });
+}
+
+/**
+ * Gift cards over a stretch of days, for the Sales tab (sales.js): the kitchen app's own record,
+ * the same as the Gift cards tab. Sold is money taken for cards (online and at the counter);
+ * used is what cards paid for (dining in with tips, and online orders); given is the owners'
+ * cards and bonus cards; refunded went back to buyers' cards. Not sales: a card is counted as
+ * sales on the day it's spent, as the food it buys.
+ */
+export async function giftTotals(env, from, to) {
+  const out = { sold: 0, soldCount: 0, used: 0, usedDineIn: 0, usedOnline: 0, given: 0, refunded: 0 };
+  if (!hasDatabase(env)) return out;
+  const test = env.PICKUP_MODE === "live" ? 0 : 1;
+  const { results } = await (await database(env)).prepare(
+    "SELECT u.kind, u.amount, u.tip, u.undone_at FROM gift_card_uses u JOIN gift_cards g ON g.code = u.code WHERE u.date >= ?1 AND u.date <= ?2 AND g.test = ?3"
+  ).bind(from, to, test).all();
+  let sold = 0, dineIn = 0, online = 0, given = 0, refunded = 0;
+  for (const u of results) {
+    if (u.kind === "bought") { sold += u.amount; out.soldCount++; }
+    else if (u.kind === "dine-in" && !u.undone_at) dineIn += Math.abs(u.amount) + (u.tip || 0); // with the tip, as on the Gift cards tab
+    else if (u.kind === "online") online -= u.amount;
+    else if (u.kind === "refund") online -= u.amount; // an online order cancelled: put back on the card
+    else if (u.kind === "comp") given += u.amount;
+    else if (u.kind === "refunded") refunded += Math.abs(u.amount);
+  }
+  return { ...out, sold: d(sold), used: d(dineIn + online), usedDineIn: d(dineIn), usedOnline: d(online), given: d(given), refunded: d(refunded) };
+}
+
+/** What's still on cards now: the restaurant owes it in food */
+export async function giftOutstanding(env) {
+  if (!hasDatabase(env)) return { cards: 0, balance: 0 };
+  const o = await (await database(env)).prepare("SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS b FROM gift_cards WHERE status = 'active' AND balance > 0 AND test = ?1").bind(env.PICKUP_MODE === "live" ? 0 : 1).first();
+  return { cards: Number(o?.n || 0), balance: d(o?.b || 0) };
 }
 
 const OWNER_ONLY = new Set(["sell", "comp", "cashOut", "void", "refund", "send", "cloverVoided", "bonus"]);
@@ -843,7 +882,7 @@ export async function giftCardAction(env, user, a, refuse, now) {
       if (!r.ok) refuse(r.balance == null ? "That gift card can't be used." : `The card only has ${money(r.balance)} on it now.`);
       const words = `Took ${money(d(amount + tip))} off gift card ${codeEnd(card.code)}${tip ? ` (${money(d(tip))} tip)` : ""}${note ? ` for ${note}` : ""}; ${money(r.balance)} left`;
       await log(words);
-      return show(card, `${words}. Close the check on Clover with the "Gift card" tender.`);
+      return show(card, `${words}. Close the check on Clover with ${tenderName(await getSettings(env))}.`);
     }
     case "undo": {
       const db = await database(env);

@@ -70,7 +70,9 @@ export type SalesTotals = {
 export type DeliveryFee = { upTo: number; fee: number };
 /** DoorDash delivery over some orders (worker/src/deliveries.js deliveryTally), in dollars */
 export type DeliveryTally = { orders: number; free: number; charged: number; cost: number; covered: number };
+export type GiftTotals = { sold: number; soldCount: number; used: number; usedDineIn: number; usedOnline: number; given: number; refunded: number };
 export type Sales = {
+  gifts?: { now: GiftTotals; before: GiftTotals; outstanding: { cards: number; balance: number } };
   from: string; to: string; today: string;
   compare: { from: string; to: string };
   clover: boolean; // are the Clover keys saved?
@@ -465,6 +467,7 @@ export type GiftCard = {
   uses?: GiftUse[];
 };
 export type GiftScreen = {
+  tender?: string; // what staff tap on Clover to close a check paid with a card ("External Gift Card")
   today: string; day: string; // the day shown (today, or an earlier one for the owners)
   totals: { sold: number; soldCounter: number; dineIn: number; dineInTips: number; online: number; comps: number; cashOut: number };
   tonight: GiftUse[];

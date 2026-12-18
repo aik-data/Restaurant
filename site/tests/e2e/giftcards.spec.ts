@@ -145,7 +145,7 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   await looked.locator("#gc-amount").fill("30");
   await looked.locator("#gc-tip").fill("4.84");
   await looked.getByRole("button", { name: "Take $34.84 off the card" }).click();
-  await expect(page.getByText(/Close the check on Clover with the "Gift card" tender/)).toBeVisible();
+  await expect(page.getByText(/Close the check on Clover with External Gift Card/)).toBeVisible();
   await expect(looked.getByText("$0.00").first()).toBeVisible();
   await looked.getByRole("button", { name: "Close" }).click();
 

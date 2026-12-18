@@ -121,8 +121,8 @@ function fakeClover(u, opts) {
   if (u.pathname === m + "/items") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.items });
   if (u.pathname === m + "/modifier_groups") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.groups });
   if (u.pathname.startsWith(m + "/orders/")) return json({ id: u.pathname.slice(m.length + 8), ...body });
-  // Gift cards (giftcards.js): the "Gift card" tender, found or made, and its payments recorded on orders
-  if (u.pathname === m + "/tenders") return (opts.method || "GET") === "POST" ? json({ id: "TENDER-GIFT", ...body }) : json({ elements: [{ id: "TENDER-CASH", label: "Cash" }] });
+  // Gift cards (giftcards.js): Clover's own "External Gift Card" tender (as at the restaurant), and its payments recorded on orders
+  if (u.pathname === m + "/tenders") return (opts.method || "GET") === "POST" ? json({ id: "TENDER-GIFT", ...body }) : json({ elements: [{ id: "TENDER-CASH", label: "Cash" }, { id: "TENDER-EXT", label: "External Gift Card" }] });
   if (u.pathname.startsWith(m + "/order_types")) return (opts.method || "GET") === "POST" ? json({ id: "OT-ONLINE", ...body }) : json({ elements: [{ id: "OT-DINE", label: "Dine In" }] });
   if (u.pathname === m + "/print_event") return json({ id: "PE1", state: "CREATED" });
   if (u.pathname === "/v1/refunds") return json({ id: "REF1", charge: body.charge, status: "succeeded" });

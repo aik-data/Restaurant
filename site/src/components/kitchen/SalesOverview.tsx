@@ -89,6 +89,7 @@ export default function SalesOverview({ token, from, to, onSignedOut }: { token:
       )}
       <Reading data={data} loading={loading} />
       <Totals now={data.now} before={data.before} vs={vs} clover={data.clover} />
+      {data.gifts && <GiftKpis g={data.gifts} vs={vs} />}
       <DayChart data={data} />
       <div className="grid items-start gap-4 md:grid-cols-2">
         <Tenders tenders={data.tenders} />
@@ -210,6 +211,36 @@ function Totals({ now, before, vs, clover }: { now: SalesTotals; before: SalesTo
         Sales are food and drink before tax and tips{now.online.discounts > 0 ? `, after ${cash(now.online.discounts)} in promo codes` : ""}. Checks are checks paid at the restaurant plus online orders. Taken in is sales, tax and tips{now.delivery?.orders ? ", and what customers paid for delivery" : ""}, less refunds.
         {clover ? " In store is everything Clover took at the restaurant (cards and cash), leaving out the website's orders." : ""}
         {catering > 0 ? " Catering is deposits and payments made through payment links from the Catering tab, on the day they were paid; they aren't counted as checks." : ""} Cancelled and test orders aren't counted.
+      </p>
+    </section>
+  );
+}
+
+/** Gift cards in the stretch shown: sold, used, given; and what's still on cards today */
+function GiftKpis({ g, vs }: { g: NonNullable<Sales["gifts"]>; vs: string }) {
+  const { now, before, outstanding } = g;
+  if (!now.sold && !now.used && !now.given && !now.refunded && !outstanding.balance && !before.sold && !before.used) return null;
+  return (
+    <section aria-labelledby="sales-gifts" className="mt-3 grid gap-3">
+      <h3 id="sales-gifts" className="m-0 px-1 text-[0.76rem] font-semibold tracking-[0.12em] text-gold-ink uppercase">Gift cards</h3>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Tile label="Sold" value={usd(now.sold)}>
+          <p className="m-0 text-[0.8rem] text-ink-soft">{now.soldCount} {now.soldCount === 1 ? "card" : "cards"}</p>
+          <Change now={now.sold} before={before.sold} vs={vs} />
+        </Tile>
+        <Tile label="Used" value={usd(now.used)}>
+          <p className="m-0 text-[0.8rem] text-ink-soft">{usd(now.usedDineIn)} dining in · {usd(now.usedOnline)} online</p>
+          <Change now={now.used} before={before.used} vs={vs} />
+        </Tile>
+        <Tile label="Given & bonus" value={usd(now.given)}>
+          {now.refunded > 0 && <p className="m-0 text-[0.8rem] text-ink-soft">{usd(now.refunded)} refunded</p>}
+        </Tile>
+        <Tile label="Still on cards" value={usd(outstanding.balance)}>
+          <p className="m-0 text-[0.8rem] text-ink-soft">{outstanding.cards} {outstanding.cards === 1 ? "card" : "cards"}, today</p>
+        </Tile>
+      </div>
+      <p className="m-0 px-1 text-[0.84rem] leading-snug text-ink-soft">
+        Gift cards sold aren't sales: a card counts when it's spent, as the food it buys, so Used is already in the totals above (the food in Sales, with its tax and tips). Still on cards is what customers can still spend.
       </p>
     </section>
   );

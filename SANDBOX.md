@@ -171,7 +171,8 @@ the balance kept in the order system's database.
   charges what's left.
 - **Dining in:** kitchen app → Gift cards. Look up the code, enter the check
   (and tip), tap **Take $X off the card**, then close the check in Clover with
-  the **Gift card** tender for the same amount. Undo works the same night.
+  **External Gift Card** for the same amount (Clover's
+  own tender, turned on in Setup → Tenders). Undo works the same night.
   A code looked up, or tapped in a list, opens that card over the page (a wrong
   code just says so).
   Owners only: selling one at the counter (ring it up in Clover, type the
@@ -207,10 +208,15 @@ website made for it). If Clover won't, the owners' Gift cards tab lists it under
 order back puts it back in Clover.
 
 **The nightly email** has a Gift cards line (sold, given, used) and says when
-Clover doesn't match: checks closed with the Gift card tender vs what was taken
+Clover doesn't match: checks closed with External Gift Card vs what was taken
 off cards in the kitchen app, and gift cards paid for in Clover vs cards made.
 Gift cards sold in Clover aren't counted as sales on the Sales tab (they're
-counted when they're spent).
+counted when they're spent). The Sales tab has its own Gift cards row for the
+dates shown: Sold (and how many cards), Used (dining in with tips, and online),
+Given & bonus (and anything refunded), and Still on cards today.
+
+**Refresh** (top right of the kitchen app) reloads everything, including the
+tab on screen.
 
 **Bonus offer** (owners, Gift cards tab): "buy $100 or more, get a $20 bonus
 card", with an optional last day. It shows on /gift-cards and when selling at

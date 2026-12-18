@@ -322,6 +322,23 @@ test("void and refund: its bonus card goes too; a test card refunds without Clov
   assert.equal(await balance(bonusCode), undefined, "the bonus card stops working too");
 });
 
+test("the Sales tab's gift cards: sold, used dining in and online, given, refunded, and what's still on cards", async () => {
+  env.PICKUP_MODE = "test";
+  const owner = await login();
+  const [, a] = await call("POST", "/giftcards/buy", { amount: 50, name: "Ana Ruiz", email: "ana@example.com" });
+  assert.ok(a.done);
+  const code = /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(sent.find((m) => /Your Perfetto gift card$/.test(m.subject)).text)[0];
+  await gifts(owner, { action: "use", code, amount: 12, tip: 3 });
+  await gifts(owner, { action: "comp", amount: 20, note: "Raffle", toName: "Lee" });
+  const [, sold] = await gifts(owner, { action: "sell", amount: 25, name: "Jo" });
+  await gifts(owner, { action: "refund", code: sold.card.code, note: "x", amount: 25 }).catch(() => {});
+  const [c, r] = await call("GET", "/kitchen/sales?from=2026-12-01&to=2026-12-01", undefined, owner);
+  assert.equal(c, 200, JSON.stringify(r).slice(0, 300));
+  assert.deepEqual(r.gifts.now, { sold: 75, soldCount: 2, used: 15, usedDineIn: 15, usedOnline: 0, given: 20, refunded: 0 });
+  assert.deepEqual(r.gifts.before, { sold: 0, soldCount: 0, used: 0, usedDineIn: 0, usedOnline: 0, given: 0, refunded: 0 });
+  assert.deepEqual(r.gifts.outstanding, { cards: 3, balance: 80 });
+});
+
 test("buying: checks the amount, the emails and the day; and limits each connection", async () => {
   env.PICKUP_MODE = "test";
   const base = { amount: 50, name: "Ana", email: "ana@example.com" };
@@ -637,7 +654,7 @@ test("the nightly email's gift card check: what doesn't match Clover", async () 
   assert.deepEqual(matched.issues, []);
   const off = await giftNightNotes(env, today, report(60, 0));
   assert.equal(off.issues.length, 2);
-  assert.match(off.issues[0], /Gift card tender come to \$60, but only \$48 was taken off cards/);
+  assert.match(off.issues[0], /checks closed on Clover with .+ come to \$60, but only \$48 was taken off cards/);
   assert.match(off.issues[1], /\$100 of cards were made, but only \$0 was paid for gift cards on Clover/);
   // Without Clover's numbers, nothing to compare
   assert.deepEqual((await giftNightNotes(env, today, { clover: false })).issues, []);

@@ -15,7 +15,7 @@
  * staff sign-in can't reach the owners' parts however it's sent.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconChefHat, IconClockHour4, IconConfetti, IconGift, IconLoader2, IconLock, IconLockOpen, IconSettings, IconTicket, IconToolsKitchen2, IconUsers } from "@tabler/icons-react";
+import { IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconClockHour4, IconConfetti, IconGift, IconLoader2, IconLock, IconLockOpen, IconRefresh, IconSettings, IconTicket, IconToolsKitchen2, IconUsers } from "@tabler/icons-react";
 import { act, fetchState, getPass, login, Offline, setPass, SignedOut, type Pass, type State } from "./api";
 import { Btn, fieldClass, Label, longDate } from "./ui";
 import Tonight from "./Tonight";
@@ -71,6 +71,8 @@ export default function KitchenApp() {
   const [ready, setReady] = useState(false);
   const [state, setState] = useState<State | null>(null);
   const [tab, setTab] = useState<Tab>("tonight");
+  // The Refresh button: goes up on each tap, so the tab on screen loads its own data again too
+  const [reloads, setReloads] = useState(0);
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState("");
   const [toast, setToast] = useState<Toast>(null);
@@ -326,8 +328,8 @@ export default function KitchenApp() {
                 <IconLock size={18} stroke={1.6} aria-hidden="true" /> Owner
               </button>
             ) : null}
-            <button type="button" onClick={() => refresh(token)} className="grid size-11 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper-2" aria-label="Refresh">
-              {busy ? <IconLoader2 className="animate-spin" size={22} /> : <IconChefHat size={24} stroke={1.5} />}
+            <button type="button" onClick={() => { refresh(token); setReloads((n) => n + 1); }} className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-ink/15 px-3 text-[0.9rem] font-medium text-ink hover:bg-paper-2 sm:px-4" aria-label="Refresh">
+              <IconRefresh size={19} stroke={1.75} aria-hidden="true" className={cn(busy && "animate-spin")} /> <span className="hidden sm:inline">Refresh</span>
             </button>
           </div>
         </div>
@@ -339,7 +341,7 @@ export default function KitchenApp() {
         {offline && <p role="alert" className="m-0 mt-3 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.9rem] text-tomato">{offline}</p>}
       </header>
 
-      <main className={cn("mx-auto px-4 pt-4 md:px-6 lg:px-8 lg:pt-6 xl:max-w-[1360px]", !wide && "max-w-[720px] md:max-w-[768px] lg:max-w-[784px]")}>
+      <main key={reloads} className={cn("mx-auto px-4 pt-4 md:px-6 lg:px-8 lg:pt-6 xl:max-w-[1360px]", !wide && "max-w-[720px] md:max-w-[768px] lg:max-w-[784px]")}>
         {!state || (state.role === "owner") !== owner ? (
           <p className="mt-16 text-center text-ink-soft">{offline ? "Waiting for the connection…" : "Loading tonight…"}</p>
         ) : view === "tonight" ? (

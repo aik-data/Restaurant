@@ -34,6 +34,7 @@ import { outOfStock } from "./live.js";
 import { deliveryTally } from "./deliveries.js";
 import { cloverDayStatus, cloverDays, cloverItems, getSettings, menuLinks, rereadCloverDays, onlineSalesRows, paidPayLinks, saveCloverDays, setSetting, websiteCloverIds } from "./store.js";
 import { TIME_ZONE, isDate } from "./shared.js";
+import { giftOutstanding, giftTotals } from "./giftcards.js";
 
 const MAX_DAYS = 400; // the longest stretch the tab shows at once
 const READ_AHEAD_DAYS = 400; // how far back the schedule fills in
@@ -479,10 +480,11 @@ export async function salesReport(env, from, to, now, { refresh = false } = {}) 
   // their numbers stay on screen until they're read (the app asks again until nothing's pending)
   if (refresh && cloverOn(env)) await rereadCloverDays(env, dates.slice(-REFRESH_DAYS)[0], to);
   const read = await readDays(env, [...dates, ...before], now, { size: s.salesReadAhead?.size });
-  const [store, storeBefore, online, onlineBefore, catering, cateringBefore, names] = await Promise.all([
+  const [store, storeBefore, online, onlineBefore, catering, cateringBefore, names, giftsNow, giftsBefore, giftsLeft] = await Promise.all([
     cloverDays(env, from, to), cloverDays(env, cmp.from, cmp.to),
     onlineSalesRows(env, from, to), onlineSalesRows(env, cmp.from, cmp.to),
     paidPayLinks(env, from, to), paidPayLinks(env, cmp.from, cmp.to), dishNames(env, s),
+    giftTotals(env, from, to), giftTotals(env, cmp.from, cmp.to), giftOutstanding(env),
   ]);
   const nowSum = summarize(dates, store, online, catering, true);
   const beforeSum = summarize(before, storeBefore, onlineBefore, cateringBefore, false);
@@ -499,6 +501,8 @@ export async function salesReport(env, from, to, now, { refresh = false } = {}) 
     partialDays: nowSum.partialDays,
     days: nowSum.days, hours: nowSum.hours, weekdays: nowSum.weekdays, tenders: nowSum.tenders,
     dishes: items.dishes, unsold: items.unsold,
+    // Gift cards: sold, used, given and refunded in this stretch (and the one compared), and what's on cards now
+    gifts: { now: giftsNow, before: giftsBefore, outstanding: giftsLeft },
     // When in-store sales were last read from Clover (the latest day shown)
     cloverAt: reads.at(-1) || null,
   };
