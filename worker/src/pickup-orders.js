@@ -27,7 +27,8 @@ import {
   checkoutsToFind, claimCheck, usedPayments, getSettings, setSetting,
 } from "./store.js";
 import { findPromo, claimPromo, attachPromo, unclaimPromo, releasePromo, prettyCode, saveCustomer, queueThanks } from "./promos.js";
-import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder, ordersBetween, findCheckoutPayment } from "./clover.js";
+import { cloverReady, taxRateFor, checkoutLines, createCheckout, signatureOk, readNotice, getPayment, paymentWentThrough, paidCents, nameOrder, printOrder, onlineOrderType, createFreeOrder, ordersBetween, findCheckoutPayment, giftTender, recordGiftPayment } from "./clover.js";
+import { giftForOrder, holdGift, releaseGift, checkoutsWithGift, useForOrder, codeEnd, giftPaymentNotice, takeFromCard, normalizeCode } from "./giftcards.js";
 import { notify, inBackground } from "./push.js";
 import { linkPaymentNotice } from "./paylinks.js";
 import { deliveryForOrder, bookDelivery, clockText, courierName, arriveText } from "./deliveries.js";
@@ -90,10 +91,14 @@ export function ticketLines(order, { prices = true } = {}) {
     if (order.delivery) out.push(pad(d.free ? `Delivery (promo ${prettyCode(order.promo_code)})`.slice(0, WIDTH - 9) : "Delivery", deliveryAmount(d)), pad(d.courier === "uber" ? "Driver tip" : "Dasher tip", money(order.tip)));
     else out.push(pad("Tip", money(order.tip)));
     out.push(pad("TOTAL", money(order.total)));
+    if (order.gift) out.push(pad(`Gift card ${codeEnd(order.gift.code)}`, "-" + money(order.gift.gift)), pad(order.payment_id ? "Paid by card" : "Left to pay", money(cardPart(order))));
   }
-  out.push(order.test ? "TEST ORDER: NOT CHARGED" : order.payment_id ? "PAID ONLINE" : "NOTHING TO PAY");
+  out.push(order.test ? "TEST ORDER: NOT CHARGED" : order.gift && !order.payment_id ? "PAID BY GIFT CARD" : order.payment_id ? (order.gift ? "PAID ONLINE + GIFT CARD" : "PAID ONLINE") : "NOTHING TO PAY");
   return out;
 }
+
+/** What went on the customer's card when a gift card paid part of the order */
+const cardPart = (order) => Math.max(0, Math.round((order.total - (order.gift?.gift || 0)) * 100) / 100);
 
 /** What the customer paid for delivery: "$10.00", or "FREE" with a free-delivery code */
 const deliveryAmount = (d) => (d.free ? "FREE" : money(d.charge));
@@ -108,7 +113,8 @@ function itemsTableHtml(order, options = optionsText) {
     row("Tax", money(order.tax), "color:#6b5e57;") +
     (order.delivery ? row(order.delivery.free ? `Delivery (${courierName(order.delivery)}), free with code ${escapeHtml(prettyCode(order.promo_code))}` : `Delivery (${courierName(order.delivery)})`, deliveryAmount(order.delivery), "color:#6b5e57;") : "") +
     row(escapeHtml(order.tipLabel || (order.delivery ? (order.delivery.courier === "uber" ? "Driver tip" : "Dasher tip") : "Tip")), money(order.tip), "color:#6b5e57;") +
-    row(`<strong>${order.payment_id ? "Total paid" : "Total"}</strong>`, `<strong>${money(order.total)}</strong>`, "border-top:2px solid #2b211c;") +
+    row(`<strong>${order.payment_id && !order.gift ? "Total paid" : "Total"}</strong>`, `<strong>${money(order.total)}</strong>`, "border-top:2px solid #2b211c;") +
+    (order.gift ? row(`Gift card ${escapeHtml(codeEnd(order.gift.code))}`, "-" + money(order.gift.gift), "color:#6b5e57;") + row(order.payment_id ? "Paid by card" : "Left to pay", money(cardPart(order)), "color:#6b5e57;") : "") +
     `</table>`;
 }
 
@@ -165,11 +171,14 @@ function customerPickupEmail(order) {
   const text = `Thanks, ${first}! Your Perfetto pickup order ${order.number} is in.\n${ready}, ${DATA.info.address}, ${DATA.info.city}.\n\n` +
     order.items.map((l) => `${l.qty} x ${l.name}${customerOptionsText(l) ? ` (${customerOptionsText(l)})` : ""}: ${money(l.amount)}`).join("\n") +
     (order.discount ? `\nPromo code ${prettyCode(order.promo_code)}: -${money(order.discount)}` : "") +
-    `\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}` +
+    `\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}` + giftText(order) +
     (order.allergy ? `\n\nFood allergy: ${order.allergy}. We've flagged your order for the kitchen. For a severe allergy, please call us too.` : "") +
     `\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
   return { subject, html, text };
 }
+
+/** "Gift card PF-…-W4HT: -$20.00 / Paid by card: $12.40", for the plain-text emails */
+const giftText = (order) => (order.gift ? `\nGift card ${codeEnd(order.gift.code)}: -${money(order.gift.gift)}\n${order.payment_id ? "Paid by card" : "Left to pay"}: ${money(cardPart(order))}` : "");
 
 function customerDeliveryEmail(order) {
   const d = order.delivery;
@@ -189,7 +198,7 @@ function customerDeliveryEmail(order) {
   const text = `Thanks, ${first}! Your Perfetto delivery order ${order.number} is in.\n${arrive ? `Arriving about ${arrive}` : "On its way soon"} to ${d.address}.${d.trackingUrl ? `\nTrack it: ${d.trackingUrl}` : ""}\n\n` +
     order.items.map((l) => `${l.qty} x ${l.name}${optionsText(l) ? ` (${optionsText(l)})` : ""}: ${money(l.amount)}`).join("\n") +
     (order.discount ? `\nPromo code ${prettyCode(order.promo_code)}: -${money(order.discount)}` : "") +
-    `\nDelivery: ${d.free ? `FREE (code ${prettyCode(order.promo_code)})` : money(d.charge)}\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}` +
+    `\nDelivery: ${d.free ? `FREE (code ${prettyCode(order.promo_code)})` : money(d.charge)}\nTotal: ${money(order.total)}${order.test ? " (test order, not charged)" : ""}` + giftText(order) +
     (order.allergy ? `\n\nFood allergy: ${order.allergy}. We've flagged your order for the kitchen. For a severe allergy, please call us too.` : "") +
     `\n\nQuestions? Call ${DATA.info.phone}.\n\nThe Perfetto family`;
   return { subject, html, text };
@@ -249,6 +258,7 @@ function doneBody(order) {
     tax: order.tax, tip: order.tip, tipLabel: order.tipLabel || (order.tip ? "Tip" : "No tip"), total: order.total,
     ticket: ticketLines(order), emailed: order.emailed !== false, confirmationSent: order.confirmation_sent !== false,
     allergy: order.allergy || "",
+    gift: order.gift ? { end: codeEnd(order.gift.code), amount: order.gift.gift, pay: cardPart(order), covers: order.gift.covers } : null,
     delivery: order.delivery ? {
       address: order.delivery.address, charge: order.delivery.charge, free: !!order.delivery.free, booked: order.delivery.status === "booked",
       dropoffLabel: order.delivery.dropoffAt ? arriveText(order.delivery.dropoffAt, order.delivery.deliverAt) : "", trackingUrl: order.delivery.trackingUrl || null,
@@ -321,7 +331,63 @@ async function orderTypeId(env) {
 
 /** A live order there was nothing to pay for (a promo code covered it all): it never went through Clover's payment page */
 export const FREE = "Nothing to pay";
-const isFree = (order) => !order.test && !order.payment_id && order.pay_note === FREE;
+/** ...or a gift card paid for all of it */
+export const GIFT_PAID = "Paid by gift card";
+const isFree = (order) => !order.test && !order.payment_id && (order.pay_note === FREE || order.pay_note === GIFT_PAID);
+
+/**
+ * The "Gift card" tender's id in Clover (clover.js giftTender), looked up (or made) once and
+ * kept in the settings; tried again the next day if Clover won't.
+ */
+async function giftTenderId(env) {
+  const s = await getSettings(env);
+  const kept = s.cloverGiftTender;
+  if (kept?.id) return kept.id;
+  const today = new Date().toISOString().slice(0, 10);
+  if (kept?.failed === today) return null;
+  try {
+    const t = await giftTender(env);
+    await setSetting(env, "cloverGiftTender", { id: t.id, label: t.label, made: t.made });
+    if (t.made) console.log(`Made the "${t.label}" tender in Clover`);
+    return t.id;
+  } catch (err) {
+    console.error("Couldn't find or make the Gift card tender in Clover:", err.message);
+    await setSetting(env, "cloverGiftTender", { failed: today, error: err.message.slice(0, 160) });
+    return null;
+  }
+}
+
+/**
+ * Records what a gift card paid for an order in Clover, with the "Gift card" tender, so
+ * Clover's sales and tenders add up: on the order made with its dishes (it paid for all the
+ * food), or, when it paid part of the food, on an order of its own ("Gift card toward P-1047")
+ * that isn't printed. Never fails; what happened is kept on the order's gift.
+ */
+async function recordGiftInClover(env, order, cloverId) {
+  const g = order.gift;
+  if (!g || g.recorded) return;
+  let note;
+  try {
+    const tenderId = await giftTenderId(env);
+    if (!tenderId) throw new Error("No Gift card tender in Clover");
+    let on = cloverId;
+    if (g.covers === "part") {
+      on = await createFreeOrder(env, order, {
+        title: `${order.number} GIFT CARD`, note: `Gift card ${codeEnd(g.code)} toward online order ${order.number} (${order.name})`, orderTypeId: null,
+        total: g.gift, dishes: false, lines: [{ name: `Gift card toward ${order.number}`, price: g.food, note: `${codeEnd(g.code)} · tax ${money(g.tax)}` }],
+      });
+    }
+    if (!on) throw new Error("No Clover order for the gift card");
+    const tip = g.covers === "all" ? order.tip : 0;
+    await recordGiftPayment(env, on, { tenderId, amount: Math.round((g.gift - tip) * 100) / 100, tip, ref: `${order.number}-gift` });
+    note = { recorded: true, clover_order_id: on };
+  } catch (err) {
+    console.error(`Couldn't record ${order.number}'s gift card in Clover:`, err.message);
+    note = { recorded: false, record_error: err.message.slice(0, 160) };
+  }
+  order.gift = { ...g, ...note };
+  await setOrderFields(env, order.id, { gift: order.gift });
+}
 
 /**
  * Names a paid order in Clover (its number, pickup time and customer), labels it with
@@ -338,14 +404,24 @@ async function printInClover(env, order) {
     const naming = async () => ({
       orderTypeId: await orderTypeId(env),
       title: `${order.number} ${order.delivery ? courierName(order.delivery).toUpperCase() : "PICKUP"} ${when}${order.allergy ? " ALLERGY" : ""}`,
-      note: `${order.allergy ? `FOOD ALLERGY: ${order.allergy}\n` : ""}${order.delivery ? `${courierName(order.delivery)} delivery to ${order.delivery.address}` : "Online pickup"} ${when} · ${order.name} · ${order.phone}${order.payment_id ? "" : " · NOTHING TO PAY"}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
+      note: `${order.allergy ? `FOOD ALLERGY: ${order.allergy}\n` : ""}${order.delivery ? `${courierName(order.delivery)} delivery to ${order.delivery.address}` : "Online pickup"} ${when} · ${order.name} · ${order.phone}${order.gift ? ` · GIFT CARD ${money(order.gift.gift)}` : ""}${order.payment_id || order.gift ? "" : " · NOTHING TO PAY"}${order.notes ? `\nNotes: ${order.notes}` : ""}`,
     });
     let named = false;
-    if (!cloverId && order.payment_id) cloverId = (await getPayment(env, order.payment_id))?.order?.id || null;
+    // A gift card that paid for all the food: the order printed is the one made here with the dishes
+    // (Clover's payment page, if any, only had the tip and delivery)
+    const giftDishes = order.gift && order.gift.covers !== "part";
+    if (!cloverId && order.payment_id && !giftDishes) cloverId = (await getPayment(env, order.payment_id))?.order?.id || null;
     else if (!cloverId) {
-      cloverId = await createFreeOrder(env, order, { ...(await naming()), discountName: order.promo_code ? `Promo ${prettyCode(order.promo_code)}` : "Promo" });
+      const g = order.gift;
+      const delivered = g?.covers === "all" && order.delivery && Number(order.delivery.charge) > 0;
+      cloverId = await createFreeOrder(env, order, {
+        ...(await naming()), discountName: order.promo_code ? `Promo ${prettyCode(order.promo_code)}` : "Promo",
+        ...(g ? { total: g.covers === "all" ? Math.round((order.total - order.tip) * 100) / 100 : g.gift } : {}),
+        lines: delivered ? [{ name: `Delivery (${courierName(order.delivery)})`, price: order.delivery.charge }] : [],
+      });
       named = true;
     }
+    if (cloverId && order.gift) await recordGiftInClover(env, order, cloverId);
     if (!cloverId) printed = "Clover didn't say which order the payment was for";
     else {
       if (!named) {
@@ -430,6 +506,21 @@ export async function handlePickup(request, env, origin, ctx) {
     return respond(409, { error: `A price on our menu just changed, so your total is now ${money(totals.total)}. Please check your order and place it again.`, menuChanged: true }, origin);
   }
 
+  // A gift card (giftcards.js): it pays like a promo, before tax, then the tip and delivery
+  let gift = null;
+  if (clean(body.giftCode, 40)) {
+    // The customer's own earlier try, never paid, holds the card: it gives it back first
+    const code = normalizeCode(body.giftCode);
+    if (code) {
+      for (const h of await checkoutsWithGift(env, code)) {
+        if (await moveCheckout(env, h.id, ["open"], "replaced")) await releaseGift(env, h.gift, "Started the order again", now);
+      }
+    }
+    const g = await giftForOrder(env, body.giftCode, totals, typeof body.expectGift === "number" ? body.expectGift : undefined);
+    if (g.error) return respond(g.changed ? 409 : 400, { error: g.error, gift: true, ...(g.changed ? { giftChanged: true, balance: g.balance } : {}) }, origin);
+    gift = { code: g.code, ...g.split };
+  }
+
   const who = clientKey(request);
   if (who && (await recentSends(env, "pickup", who, 60)) >= ORDERS_PER_HOUR) {
     return respond(429, { error: `You've placed several orders in the last hour. To order more, please call us at ${DATA.info.phone}.` }, origin);
@@ -438,10 +529,10 @@ export async function handlePickup(request, env, origin, ctx) {
   const record = {
     pickup_date: live.date, pickup_time: slot.time, asap, name, phone, email, notes, allergy,
     items: totals.lines, subtotal: totals.subtotal, tax: totals.tax, tip: totals.tip, total: totals.total,
-    promo_code: promo?.code || null, discount: totals.discount, tipLabel: totals.tipLabel, delivery,
+    promo_code: promo?.code || null, discount: totals.discount, tipLabel: totals.tipLabel, delivery, gift,
   };
   // Live: the customer pays on Clover's page first; the order is made when Clover confirms it
-  if (liveMode && Math.round(totals.total * 100) > 0) {
+  if (liveMode && Math.round((gift ? gift.pay : totals.total) * 100) > 0) {
     if (who) await recordSend(env, "pickup", who);
     return startCheckout(env, origin, { ...record, specials: body.specials === true }, promo, now);
   }
@@ -449,14 +540,25 @@ export async function handlePickup(request, env, origin, ctx) {
   // Test mode (or nothing to pay): the order goes straight in.
   // The code is marked used before the order is saved, so two orders can't both use it
   if (promo && !(await claimPromo(env, promo.code, now))) return respond(400, { error: "That promo code has already been used.", promo: true }, origin);
+  // ...and the gift card's amount comes off it (only while the balance covers it)
+  if (gift) {
+    const held = await holdGift(env, gift.code, gift, "", now);
+    if (!held.ok) {
+      if (promo) await unclaimPromo(env, promo.code);
+      return respond(409, { error: "Your gift card's balance just changed. Please check your order and place it again.", gift: true, giftChanged: true, balance: held.balance }, origin);
+    }
+    gift.useId = held.useId;
+  }
   let order;
   try {
-    order = await insertOrder(env, { ...record, test: !liveMode, pay_note: liveMode ? FREE : null });
+    order = await insertOrder(env, { ...record, test: !liveMode, pay_note: liveMode ? (gift ? GIFT_PAID : FREE) : null });
   } catch (err) {
     if (promo) await unclaimPromo(env, promo.code);
+    if (gift) await releaseGift(env, gift, "The order didn't go through", now);
     throw err;
   }
   if (promo) await attachPromo(env, promo.code, order.id, now);
+  if (gift) await useForOrder(env, gift.useId, order.id);
   if (who) await recordSend(env, "pickup", who);
   // A delivery is booked before the emails, so they have DoorDash's tracking link
   if (order.delivery) await bookDelivery(env, order, now);
@@ -472,15 +574,36 @@ async function startCheckout(env, origin, record, promo, now) {
     // The customer's own earlier checkout, never paid, has the code: this one takes it over
     const held = await checkoutsHolding(env, promo.code);
     if (!held.length) return respond(400, { error: "That promo code has already been used.", promo: true }, origin);
-    for (const h of held) await moveCheckout(env, h.id, ["open"], "replaced");
+    for (const h of held) {
+      if ((await moveCheckout(env, h.id, ["open"], "replaced")) && h.order?.gift) await releaseGift(env, h.order.gift, "Started the order again", now);
+    }
   }
   const id = randomKey();
-  await insertCheckout(env, { id, order: record }, now);
+  const gift = record.gift;
+  if (gift) {
+    // The customer's own earlier checkout, never paid, holds the card: it gives it back first
+    for (const h of await checkoutsWithGift(env, gift.code)) {
+      if (await moveCheckout(env, h.id, ["open"], "replaced")) await releaseGift(env, h.gift, "Started the order again", now);
+    }
+    const held = await holdGift(env, gift.code, gift, id, now);
+    if (!held.ok) {
+      if (promo) await releasePromo(env, promo.code);
+      return respond(409, { error: "Your gift card's balance just changed. Please check your order and place it again.", gift: true, giftChanged: true, balance: held.balance }, origin);
+    }
+    gift.useId = held.useId;
+    gift.ref = id;
+  }
+  try {
+    await insertCheckout(env, { id, order: record }, now);
+  } catch (err) {
+    if (gift) await releaseGift(env, gift, "The order didn't go through", now);
+    throw err;
+  }
   let page;
   try {
     const tax = await taxRateFor(env, DATA.pickup.taxRate);
     const site = String(env.SITE_URL || "https://perfettotehachapi.com").replace(/\/+$/, "");
-    page = await createCheckout(env, record, checkoutLines(record, tax), {
+    page = await createCheckout(env, record, checkoutLines(record, tax, { gift: gift ? gift.food : 0 }), {
       success: `${site}/pickup?paid=${id}`,
       failure: `${site}/pickup?unpaid=${id}`,
       cancel: `${site}/pickup?unpaid=${id}`,
@@ -489,10 +612,11 @@ async function startCheckout(env, origin, record, promo, now) {
     console.error("Clover's payment page didn't open:", err.message);
     await moveCheckout(env, id, ["open"], "failed", { note: err.message.slice(0, 200) });
     if (promo) await releasePromo(env, promo.code);
+    if (gift) await releaseGift(env, gift, "Clover's payment page didn't open", now);
     return respond(502, { error: `We couldn't open the payment page. Please try again, or call us at ${DATA.info.phone} to order.` }, origin);
   }
   await setCheckoutSession(env, id, page.sessionId);
-  return respond(200, { ok: true, pay: page.href, checkout: id, total: record.total }, origin);
+  return respond(200, { ok: true, pay: page.href, checkout: id, total: record.total, ...(gift ? { charge: gift.pay } : {}) }, origin);
 }
 
 /**
@@ -509,7 +633,10 @@ export async function handleCheckout(request, env, origin, path, ctx) {
     if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
     const body = (await readJson(request, 2000)) || {};
     const c = await getCheckout(env, clean(body.id, 64));
-    if (c && (await moveCheckout(env, c.id, ["open"], "cancelled")) && c.promo_code) await releasePromo(env, c.promo_code);
+    if (c && (await moveCheckout(env, c.id, ["open"], "cancelled"))) {
+      if (c.promo_code) await releasePromo(env, c.promo_code);
+      if (c.order.gift) await releaseGift(env, c.order.gift, "Left Clover's payment page without paying", nowFor(env));
+    }
     return respond(200, { ok: true }, origin);
   }
   if (request.method !== "GET") return respond(405, { error: "Method not allowed" }, origin);
@@ -543,6 +670,7 @@ export async function expireCheckouts(env) {
     if (!(await moveCheckout(env, c.id, ["open"], "expired"))) continue;
     n++;
     if (c.promo_code) await releasePromo(env, c.promo_code);
+    if (c.order.gift) await releaseGift(env, c.order.gift, "Not paid in time", nowFor(env));
   }
   return n;
 }
@@ -612,6 +740,9 @@ async function takeNotice(request, env, ctx, raw, n) {
     // A catering payment link's payment page (paylinks.js)
     const done = n.sessionId ? await linkPaymentNotice(env, ctx, n.sessionId, n, signed, nowFor(env)) : null;
     if (done) return done;
+    // A gift card bought on the website (giftcards.js)
+    const card = n.sessionId ? await giftPaymentNotice(env, ctx, n.sessionId, n, signed, nowFor(env)) : null;
+    if (card) return card;
     console.error(`Clover: a payment notice for a checkout the website doesn't know (${n.sessionId || "none"})`);
     return [200, "Unknown checkout"];
   }
@@ -646,6 +777,15 @@ async function settleCheckout(env, ctx, c, paymentId, payment) {
   const before = c.status;
   if (!(await moveCheckout(env, c.id, [before], "paying"))) return [200, "Already being handled"];
   const now = nowFor(env);
+  // Paid after it had run out or been replaced: its gift card amount was given back, so it comes off again
+  if (before !== "open" && c.order.gift) {
+    const again = await takeFromCard(env, c.order.gift.code, Math.round(c.order.gift.gift * 100), { kind: "online", ref: c.id, who: "Website", note: "Paid late" }, now);
+    if (again.ok) c.order.gift.useId = again.useId;
+    else {
+      c.order.gift.short = true;
+      console.error(`Checkout ${c.id} was paid late, but its gift card ${codeEnd(c.order.gift.code)} no longer covers ${money(c.order.gift.gift)}`);
+    }
+  }
   let order;
   try {
     order = await orderFromCheckout(env, c, paymentId, payment, now);
@@ -723,23 +863,28 @@ async function orderFromCheckout(env, c, paymentId, payment, now) {
     if (s.open && s.asap && s.asap.time > pickupTime) pickupTime = s.asap.time;
   }
   // What Clover charged. Clover works the tax out line by line, so it can differ by a cent or two
-  const want = Math.round(o.total * 100);
+  // (With a gift card, the customer's card paid only the rest: gift.pay)
+  const want = Math.round((o.gift ? o.gift.pay : o.total) * 100);
   const got = payment ? paidCents(payment) : want;
   let { tax, total } = o;
   let note = null;
   if (Math.abs(got - want) <= 3) {
     tax = Math.round(o.tax * 100 + got - want) / 100;
-    total = got / 100;
+    total = Math.round(o.total * 100 + got - want) / 100;
   } else {
-    note = `Clover charged ${money(got / 100)}; the order came to ${money(o.total)}.`;
+    note = `Clover charged ${money(got / 100)}; the order came to ${money(want / 100)}.`;
     console.error(`Clover: ${note} (checkout ${c.id})`);
   }
+  if (o.gift?.short) note = `${note ? note + " " : ""}Paid late: the gift card ${codeEnd(o.gift.code)} no longer had ${money(o.gift.gift)} on it. Collect it from the customer.`;
   const { specials: _s, tipLabel, ...fields } = o;
   const order = await insertOrder(env, {
     ...fields, pickup_time: pickupTime, tax, total, test: false,
-    checkout_id: c.id, payment_id: paymentId, paid: got / 100, clover_order_id: payment?.order?.id || null, pay_note: note,
+    checkout_id: c.id, payment_id: paymentId, paid: got / 100, pay_note: note,
+    // A gift card that paid for all the food: the dishes' order is made in Clover when it prints (printInClover)
+    clover_order_id: o.gift && o.gift.covers !== "part" ? null : payment?.order?.id || null,
   });
   order.tipLabel = tipLabel;
   if (o.promo_code) await attachPromo(env, o.promo_code, order.id, now);
+  if (o.gift?.useId) await useForOrder(env, o.gift.useId, order.id);
   return order;
 }

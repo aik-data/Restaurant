@@ -58,6 +58,7 @@ import { syncMenu } from "./menu.js";
 import { readAhead } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { handlePayLink } from "./paylinks.js";
+import { handleGiftCards, sendDueCards } from "./giftcards.js";
 import { handleReservations, remindReservations } from "./reservations.js";
 import { handleDelivery, handleDoorDashWebhook, handleUberWebhook, refreshDeliveries } from "./deliveries.js";
 
@@ -514,6 +515,8 @@ async function handleRequest(request, env, origin, ctx) {
  *   POST /uber/webhook      Uber's notice of how a delivery is going (deliveries.js)
  *   GET  /pickup/checkout, POST /pickup/checkout/cancel
  *                    the page back from Clover: has the payment come through?
+ *   POST /giftcards/balance, POST /giftcards/buy, GET /giftcards/buy
+ *                    the gift card page: a card's balance, and buying one on Clover's payment page (giftcards.js)
  *   GET  /pay/link, POST /pay/link
  *                    a catering payment link's page (/pay), and its Clover payment page (paylinks.js)
  *   GET  /status     what the kitchen app controls, for the website, the menu's Clover prices included (live.js, menu.js)
@@ -576,6 +579,8 @@ export default {
       if (!hasDatabase(env)) return respond(503, { error: "Payments aren't set up yet. Please call us." }, origin);
       return handlePayLink(request, env, origin, nowFor(env));
     }
+    // Gift cards: the balance check and buying one (giftcards.js)
+    if (path === "/giftcards/balance" || path === "/giftcards/buy") return handleGiftCards(request, env, origin, path, ctx);
     if (path.startsWith("/kitchen/")) return handleKitchen(request, env, origin, path, ctx);
     if (path !== "/") return respond(404, { error: "Not found" }, origin);
     if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
@@ -594,6 +599,7 @@ export default {
     }
     ctx.waitUntil(sendPromoEmails(env).catch((err) => console.error("Promo emails failed:", err.message)));
     ctx.waitUntil(expireCheckouts(env).catch((err) => console.error("Expiring unpaid checkouts failed:", err.message)));
+    ctx.waitUntil(sendDueCards(env, nowFor(env)).catch((err) => console.error("Sending scheduled gift cards failed:", err.message)));
     ctx.waitUntil(remindReservations(env, nowFor(env)).catch((err) => console.error("Reservation reminders failed:", err.message)));
     ctx.waitUntil(scheduledClover(event, env));
   },

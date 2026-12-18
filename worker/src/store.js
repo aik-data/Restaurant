@@ -32,6 +32,11 @@
  *   employees       the people on the timesheet and their 4-digit clock-in PINs (timesheet.js)
  *   employee_rates  each employee's hourly rate, and the pay period it counts from
  *   shifts          each clock-in and clock-out (or a shift the owners added)
+ *   gift_cards      gift cards (giftcards.js): bought online, sold at the counter or given by the
+ *                   owners; the balance in cents. gift_card_uses is every change to a balance
+ *                   (bought, spent online or dining in, undone, cashed out), and gift_card_buys
+ *                   the cards being paid for on Clover's payment page (the code is made only
+ *                   once Clover confirms the payment)
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -106,6 +111,12 @@ const SCHEMA = [
   // DoorDash delivery quotes shown on the pickup page (deliveries.js): id is our external_delivery_id
   // (it books that delivery), fee DoorDash's in cents, charge what the customer pays in dollars;
   // the order carries the quote it used, so the page can't change the price
+  "CREATE TABLE IF NOT EXISTS gift_cards (code TEXT PRIMARY KEY, created_at TEXT NOT NULL, amount INTEGER NOT NULL, balance INTEGER NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', buyer_name TEXT NOT NULL DEFAULT '', buyer_email TEXT NOT NULL DEFAULT '', buyer_phone TEXT NOT NULL DEFAULT '', to_name TEXT NOT NULL DEFAULT '', to_email TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '', send_on TEXT NOT NULL DEFAULT '', sent_at TEXT, receipt_at TEXT, send_error TEXT, buy_id TEXT, payment_id TEXT, clover_order_id TEXT, created_by TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', test INTEGER NOT NULL DEFAULT 0)",
+  "CREATE TABLE IF NOT EXISTS gift_card_uses (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, at TEXT NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL, amount INTEGER NOT NULL, tip INTEGER NOT NULL DEFAULT 0, order_id INTEGER, ref TEXT NOT NULL DEFAULT '', who TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', undone_at TEXT, undone_by TEXT)",
+  "CREATE INDEX IF NOT EXISTS gift_card_uses_by_code ON gift_card_uses (code)",
+  "CREATE INDEX IF NOT EXISTS gift_card_uses_by_date ON gift_card_uses (date)",
+  "CREATE TABLE IF NOT EXISTS gift_card_buys (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, amount INTEGER NOT NULL, data TEXT NOT NULL, session_id TEXT, href TEXT, status TEXT NOT NULL DEFAULT 'open', code TEXT, payment_id TEXT, checked_at TEXT)",
+  "CREATE INDEX IF NOT EXISTS gift_card_buys_by_session ON gift_card_buys (session_id)",
   "CREATE TABLE IF NOT EXISTS delivery_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, address TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', pickup_time TEXT NOT NULL, order_value REAL NOT NULL, fee INTEGER NOT NULL, charge REAL NOT NULL, dropoff_at TEXT, used_at TEXT)",
 ];
 
@@ -147,6 +158,8 @@ const ADDED_COLUMNS = [
   "ALTER TABLE delivery_quotes ADD COLUMN miles REAL",
   // When the customer asked for it to get there ("asap", or "18:30"; deliveries.js)
   "ALTER TABLE delivery_quotes ADD COLUMN deliver_at TEXT",
+  // A gift card that paid for some or all of the order (giftcards.js), as JSON: { code, gift, food, tax, pay, covers, ... }
+  "ALTER TABLE orders ADD COLUMN gift TEXT",
 ];
 
 // Prices that moved to another slot (lib/menu-live.js menuSlots): [from, to]. Each moves
@@ -304,8 +317,9 @@ const orderNumber = (id) => "P-" + (1000 + id);
 function readOrderRow(r) {
   let items = [];
   try { items = JSON.parse(r.items); } catch { /* keep empty */ }
-  let delivery = null;
+  let delivery = null, gift = null;
   try { delivery = r.delivery ? JSON.parse(r.delivery) : null; } catch { /* keep none */ }
+  try { gift = r.gift ? JSON.parse(r.gift) : null; } catch { /* keep none */ }
   const flag = (v) => (v == null ? null : !!v);
   const { phone_key: _k, ...row } = r;
   return {
@@ -313,7 +327,7 @@ function readOrderRow(r) {
     emailed: flag(r.emailed), confirmation_sent: flag(r.confirmation_sent),
     payment_id: r.payment_id || null, paid: r.paid == null ? null : Number(r.paid), clover_order_id: r.clover_order_id || null,
     printed: r.printed || null, refund_id: r.refund_id || null, refund_error: r.refund_error || null, pay_note: r.pay_note || null,
-    delivery,
+    delivery, gift,
   };
 }
 
@@ -321,19 +335,19 @@ function readOrderRow(r) {
 export async function insertOrder(env, o) {
   const d = await db(env);
   const res = await d.prepare(
-    "INSERT INTO orders (created_at, pickup_date, pickup_time, name, phone, email, items, subtotal, tax, tip, total, notes, status, test, asap, promo_code, discount, phone_key, checkout_id, payment_id, paid, clover_order_id, pay_note, allergy, delivery) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
+    "INSERT INTO orders (created_at, pickup_date, pickup_time, name, phone, email, items, subtotal, tax, tip, total, notes, status, test, asap, promo_code, discount, phone_key, checkout_id, payment_id, paid, clover_order_id, pay_note, allergy, delivery, gift) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'new', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
   ).bind(nowIso(), o.pickup_date, o.pickup_time, o.name, o.phone, o.email, JSON.stringify(o.items), o.subtotal, o.tax, o.tip, o.total, o.notes || "", o.test ? 1 : 0, o.asap ? 1 : 0, o.promo_code || null, o.discount || 0, phoneKey(o.phone),
-    o.checkout_id || null, o.payment_id || null, o.paid ?? null, o.clover_order_id || null, o.pay_note || null, o.allergy || "", o.delivery ? JSON.stringify(o.delivery) : null).run();
+    o.checkout_id || null, o.payment_id || null, o.paid ?? null, o.clover_order_id || null, o.pay_note || null, o.allergy || "", o.delivery ? JSON.stringify(o.delivery) : null, o.gift ? JSON.stringify(o.gift) : null).run();
   const id = Number(res.meta.last_row_id);
   return {
     ...o, allergy: o.allergy || "", discount: o.discount || 0, promo_code: o.promo_code || null, id, number: orderNumber(id), status: "new",
     payment_id: o.payment_id || null, paid: o.paid ?? null, clover_order_id: o.clover_order_id || null, printed: null, refund_id: null, refund_error: null, pay_note: o.pay_note || null,
-    delivery: o.delivery || null,
+    delivery: o.delivery || null, gift: o.gift || null,
   };
 }
 
 // Order columns that change after the order is saved (Clover's part: printing, refunds; DoorDash's delivery)
-const ORDER_FIELDS = new Set(["clover_order_id", "printed", "refund_id", "refund_error", "pay_note", "delivery"]);
+const ORDER_FIELDS = new Set(["clover_order_id", "printed", "refund_id", "refund_error", "pay_note", "delivery", "gift"]);
 
 /** Notes Clover's part of an order. Never fails: the order is saved either way. */
 export async function setOrderFields(env, id, fields) {
@@ -341,7 +355,7 @@ export async function setOrderFields(env, id, fields) {
   if (!keys.length) return;
   try {
     const d = await db(env);
-    const value = (k) => (k === "delivery" && fields[k] ? JSON.stringify(fields[k]) : fields[k] ?? null);
+    const value = (k) => ((k === "delivery" || k === "gift") && fields[k] ? JSON.stringify(fields[k]) : fields[k] ?? null);
     await d.prepare(`UPDATE orders SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")} WHERE id = ?1`).bind(id, ...keys.map(value)).run();
   } catch (err) {
     console.error("Couldn't note the order's Clover details:", err.message);

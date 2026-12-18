@@ -124,9 +124,11 @@ export function lineNote(parts, allergy, first) {
  * up to exactly the discounted amount; the tax is worked out on that, as on the website.
  * The tip is its own line, untaxed. A food allergy (totals.allergy) is on every dish's note.
  */
-export function checkoutLines(totals, tax) {
+export function checkoutLines(totals, tax, { gift = 0 } = {}) {
   const sub = cents(totals.subtotal);
-  const off = Math.min(cents(totals.discount), sub);
+  const promo = Math.min(cents(totals.discount), sub);
+  // A gift card (giftcards.js giftSplit) pays for part of the food the same way, before tax
+  const off = Math.min(promo + cents(gift), sub);
   const lines = totals.lines || totals.items; // pickupTotals' lines, or a saved order's items
   const out = [];
   let given = 0;
@@ -138,10 +140,10 @@ export function checkoutLines(totals, tax) {
     // Some of the dishes cost a cent more so the line adds up exactly
     const each = Math.floor(pay / l.qty);
     const extra = pay - each * l.qty;
-    const note = lineNote([optionsText(l), off ? "promo price" : ""], totals.allergy, i === 0);
+    const note = lineNote([optionsText(l), promo ? "promo price" : "", gift ? "part paid by gift card" : ""], totals.allergy, i === 0);
     const item = (price, qty) => ({ name: String(l.name).slice(0, 120), price, unitQty: qty, ...(note ? { note } : {}), taxRates: [{ id: tax.id, name: tax.name, rate: tax.rate }] });
     if (extra) out.push(item(each + 1, extra));
-    if (l.qty - extra) out.push(item(each, l.qty - extra));
+    if (l.qty - extra && each > 0) out.push(item(each, l.qty - extra));
   });
   // Delivery by DoorDash or Uber: listed on its own, so it isn't taxed (deliveries.js); the tip is then the driver's
   const delivery = totals.delivery?.charge ?? totals.deliveryFee ?? 0;
@@ -282,7 +284,8 @@ function deliveryLines(d) {
  */
 export function findCheckoutPayment(checkout, orders, used = new Set()) {
   const o = checkout.order || {};
-  const want = cents(o.total);
+  // A gift card paid for part of it: the card paid the rest, and dishes it paid for in full aren't on Clover's page
+  const want = cents(o.gift ? o.gift.pay : o.total);
   const names = new Set((o.items || []).map((l) => nameKey(String(l.name).slice(0, 120))));
   const delivered = cents(o.delivery?.charge || 0) > 0;
   const dl = deliveryLines(o.delivery);
@@ -295,7 +298,7 @@ export function findCheckoutPayment(checkout, orders, used = new Set()) {
     if (!lines.length || Number(order.createdTime) < from) continue;
     if (lines.some((li) => li.item?.id)) continue; // rung up from Clover's menu: an in-store check
     const got = new Set(lines.map((li) => nameKey(li.name)));
-    if (got.size !== names.size || [...names].some((n) => !got.has(n))) continue;
+    if (o.gift ? [...got].some((n) => !names.has(n)) : got.size !== names.size || [...names].some((n) => !got.has(n))) continue;
     for (const p of order.payments?.elements || []) {
       if (!p?.id || used.has(p.id) || !paymentWentThrough(p)) continue;
       if (Math.abs(paidCents(p) - want) > 3) continue;
@@ -340,25 +343,70 @@ export async function onlineOrderType(env) {
  * (one line per plate, with its side and extras in the note), the promo code as a
  * discount, and the total ($0). Named like a paid one (title, note, order type).
  * Returns its id. Clover's order API doesn't add up totals itself, so the total is set.
+ * For an order a gift card paid for (giftcards.js): total is what the card pays (the
+ * order's total by default), and lines adds lines after the dishes (the delivery).
+ * With dishes: false it has only those lines (part of an order paid by a gift card).
  */
-export async function createFreeOrder(env, order, { title, note, orderTypeId, discountName }) {
+export async function createFreeOrder(env, order, { title, note, orderTypeId, discountName, total = order.total, lines = [], dishes = true }) {
   const made = await rest(env, "POST", "/orders", {
-    state: "open", currency: "USD", total: cents(order.total), title: title.slice(0, 127), note: note.slice(0, 500),
+    state: "open", currency: "USD", total: cents(total), title: title.slice(0, 127), note: note.slice(0, 500),
     ...(orderTypeId ? { orderType: { id: orderTypeId } } : {}),
   });
   const id = encodeURIComponent(made.id);
   const items = [];
-  order.items.forEach((l, k) => {
-    for (let i = 0; i < l.qty; i++) {
-      const n = lineNote([optionsText(l)], order.allergy, k === 0 && i === 0);
-      items.push({ name: String(l.name).slice(0, 120), price: cents(l.price), ...(n ? { note: n } : {}) });
-    }
-  });
+  if (dishes) {
+    order.items.forEach((l, k) => {
+      for (let i = 0; i < l.qty; i++) {
+        const n = lineNote([optionsText(l)], order.allergy, k === 0 && i === 0);
+        items.push({ name: String(l.name).slice(0, 120), price: cents(l.price), ...(n ? { note: n } : {}) });
+      }
+    });
+  }
+  for (const l of lines) items.push({ name: String(l.name).slice(0, 120), price: cents(l.price), ...(l.note ? { note: String(l.note).slice(0, NOTE_MAX) } : {}) });
   for (let i = 0; i < items.length; i += 100) await rest(env, "POST", `/orders/${id}/bulk_line_items`, { items: items.slice(i, i + 100) });
-  const off = cents(order.discount);
+  const off = dishes ? cents(order.discount) : 0;
   if (off > 0) await rest(env, "POST", `/orders/${id}/discounts`, { name: (discountName || "Promo").slice(0, 60), amount: -off });
-  await rest(env, "POST", `/orders/${id}`, { total: cents(order.total) });
+  await rest(env, "POST", `/orders/${id}`, { total: cents(total) });
   return made.id;
+}
+
+/* ---------- gift cards (giftcards.js) ---------- */
+
+export const GIFT_TENDER = "Gift card";
+
+/**
+ * The restaurant's "Gift card" tender in Clover (Setup, Tenders): staff close a check paid
+ * with a Perfetto gift card with it, and the website records what a card paid for online
+ * with it. Made if there's none yet. Returns { id, label, made }.
+ */
+export async function giftTender(env) {
+  const list = (await rest(env, "GET", "/tenders?limit=100")).elements || [];
+  const found = list.find((t) => /\bgift\s*card\b/i.test(String(t.label || ""))) || list.find((t) => /\bgift\b/i.test(String(t.label || "")));
+  if (found) return { id: found.id, label: found.label, made: false };
+  const made = await rest(env, "POST", "/tenders", { label: GIFT_TENDER, labelKey: "com.perfettotehachapi.giftcard", enabled: true, visible: true, opensCashDrawer: false, supportsTipping: true });
+  return { id: made.id, label: made.label || GIFT_TENDER, made: true };
+}
+
+/**
+ * Records a gift card's payment on a Clover order, with the Gift card tender: Clover's
+ * sales and tender reports then show what was paid by gift card. amount and tip in dollars.
+ */
+export async function recordGiftPayment(env, cloverOrderId, { tenderId, amount, tip = 0, ref }) {
+  return rest(env, "POST", `/orders/${encodeURIComponent(cloverOrderId)}/payments`, {
+    tender: { id: tenderId }, amount: cents(amount), ...(cents(tip) > 0 ? { tipAmount: cents(tip) } : {}),
+    ...(ref ? { externalPaymentId: String(ref).slice(0, 32) } : {}), result: "SUCCESS",
+  });
+}
+
+/**
+ * The restaurant's own "Gift card" item in Clover's inventory (set up as non-revenue, so a
+ * gift card sold isn't counted as a sale twice: once sold, once spent), if there is one.
+ * Its id goes on the gift card line of Clover's payment page. null if there's none.
+ */
+export async function giftCardItem(env) {
+  const list = (await rest(env, "GET", `/items?filter=${encodeURIComponent("name=Gift card")}&limit=20`)).elements || [];
+  const found = list.find((i) => /^\s*(perfetto\s+)?gift\s*cards?\s*$/i.test(String(i.name || "")) && !i.deleted);
+  return found ? { id: found.id, name: found.name, isRevenue: found.isRevenue !== false } : null;
 }
 
 /** Prints the order on the restaurant's order printer (set in Clover under Setup, Printers) */

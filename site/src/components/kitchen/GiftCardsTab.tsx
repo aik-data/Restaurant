@@ -1,0 +1,276 @@
+/*
+ * The Gift cards tab (both views; worker/src/giftcards.js checks every change):
+ *   - Look up a code: its balance. Dining in: take an amount (and the tip) off it, then close
+ *     the check on Clover with the "Gift card" tender. Undo works the same night.
+ *   - Sold at the counter: ring up the "Gift card" item on Clover first, then make the card here
+ *     (shown on screen, emailed if they want).
+ *   - Tonight: every use and sale, and the totals to match Clover's.
+ *   - Owners: give a card (with why), cash out a card under $10, void one, email it again,
+ *     and every card with what's outstanding.
+ */
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
+import { IconArrowBackUp, IconGift, IconSearch } from "@tabler/icons-react";
+import { fetchGiftCards, giftAct, SignedOut, type GiftCard, type GiftScreen } from "./api";
+import { Btn, Card, fieldClass, Label } from "./ui";
+import { normalizeCode } from "@/lib/giftcards.js";
+import { cn } from "@/lib/utils";
+
+type Props = { token: string; owner: boolean; say: (kind: "ok" | "err", text: string) => void; onSignedOut: (why?: string) => void };
+
+const cash = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" });
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
+const end = (code: string) => `PF-…-${code.slice(-4)}`;
+const SOURCE = { online: "Bought online", counter: "Sold at the counter", comp: "Given by the owners" };
+
+export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) {
+  const [s, setS] = useState<GiftScreen | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState("");
+  const [card, setCard] = useState<GiftCard | null>(null);
+  const [q, setQ] = useState("");
+  const [made, setMade] = useState<GiftCard | null>(null);
+
+  const failed = useCallback((e: unknown) => {
+    if (e instanceof SignedOut) onSignedOut(e.message);
+    else say("err", e instanceof Error ? e.message : "That didn't work. Try again.");
+  }, [onSignedOut, say]);
+
+  const load = useCallback(async (search = "") => {
+    try {
+      setS(await fetchGiftCards(token, search));
+      setErr("");
+    } catch (e) {
+      if (e instanceof SignedOut) onSignedOut(e.message);
+      else setErr(e instanceof Error ? e.message : "Couldn't load the gift cards.");
+    }
+  }, [token, onSignedOut]);
+  useEffect(() => { load(); }, [load]);
+
+  /** An action; returns the screen (with done and card) or null */
+  async function run(action: Record<string, unknown>): Promise<GiftScreen | null> {
+    setBusy(true);
+    try {
+      const r = await giftAct(token, { ...action, q });
+      setS(r);
+      if (r.card) setCard(r.card);
+      if (r.done) say("ok", r.done);
+      return r;
+    } catch (e) {
+      failed(e);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function lookup(e?: FormEvent, raw = code) {
+    e?.preventDefault();
+    const k = normalizeCode(raw);
+    if (!k) { say("err", "That code isn't right. It looks like PF-XXXX-XXXX-XXXX."); return; }
+    setCode(k);
+    setMade(null);
+    await run({ action: "lookup", code: k });
+  }
+
+  if (!s) return <p className="mt-16 text-center text-ink-soft">{err || "Loading gift cards…"}</p>;
+
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:items-start">
+      <div className="grid gap-4">
+        <Card title="Look up a gift card" hint="Type the code from the customer's email.">
+          <form onSubmit={lookup} className="flex gap-2">
+            <label htmlFor="gc-code" className="sr-only">Gift card code</label>
+            <input id="gc-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="PF-XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false} className={cn(fieldClass, "font-mono tracking-[0.06em]")} />
+            <Btn type="submit" disabled={busy}><IconSearch size={18} aria-hidden="true" /> Look up</Btn>
+          </form>
+          {card && <CardView card={card} owner={owner} busy={busy} run={run} />}
+        </Card>
+        <SellCard s={s} owner={owner} busy={busy} run={run} onMade={(c) => { setMade(c); setCard(c); setCode(c.code); }} />
+        {made && (
+          <Card title="The new gift card">
+            <p className="m-0 text-[0.9rem] text-ink-soft">Give the customer this code (it's also in their email if you entered one):</p>
+            <p className="m-0 mt-3 rounded-xl bg-ink px-4 py-4 text-center font-mono text-[1.6rem] font-bold tracking-[0.08em] text-gold select-all">{made.code}</p>
+            <p className="m-0 mt-2 text-center text-ink-soft">{cash(made.amount)}</p>
+          </Card>
+        )}
+      </div>
+      <div className="grid gap-4">
+        <Tonight s={s} busy={busy} run={run} onOpen={(c) => lookup(undefined, c)} />
+        {owner && (
+          <Card title="All gift cards" hint={s.outstanding ? `${s.outstanding.cards} card${s.outstanding.cards === 1 ? "" : "s"} with ${cash(s.outstanding.balance)} still on them (what the restaurant owes in meals).` : undefined}>
+            <form onSubmit={(e) => { e.preventDefault(); load(q); }} className="mb-3 flex gap-2">
+              <label htmlFor="gc-search" className="sr-only">Search gift cards</label>
+              <input id="gc-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, email or the code's last 4" className={fieldClass} />
+              <Btn type="submit" kind="light">Search</Btn>
+            </form>
+            {!s.cards?.length ? <p className="m-0 text-ink-soft">{s.q ? "No gift cards match." : "No gift cards yet."}</p> : (
+              <ul className="m-0 list-none p-0">
+                {s.cards.map((c) => (
+                  <li key={c.code} className="border-t border-ink/10 first:border-t-0">
+                    <button type="button" onClick={() => lookup(undefined, c.code)} className="flex w-full cursor-pointer items-center justify-between gap-3 bg-transparent py-2.5 text-left">
+                      <span className="min-w-0">
+                        <span className="block font-mono text-[0.92rem]">{end(c.code)}{c.test && <span className="ml-2 rounded bg-gold/25 px-1.5 font-sans text-[0.72rem] font-semibold">TEST</span>}{c.status === "void" && <span className="ml-2 rounded bg-tomato/15 px-1.5 font-sans text-[0.72rem] font-semibold text-tomato">VOID</span>}</span>
+                        <span className="block truncate text-[0.84rem] text-ink-soft">
+                          {day(c.created_at)} · {c.to_name ? `for ${c.to_name}` : c.buyer_name || SOURCE[c.source]}
+                          {c.send_on && !c.sent_at ? ` · sends ${c.send_on}` : ""}{c.send_error ? " · email failed" : ""}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right tabular-nums"><strong>{cash(c.balance)}</strong><span className="block text-[0.8rem] text-ink-soft">of {cash(c.amount)}</span></span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A card looked up: its balance; use it (dining in); the owners' cash out, void, email again */
+function CardView({ card, owner, busy, run }: { card: GiftCard; owner: boolean; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null> }) {
+  const [amount, setAmount] = useState("");
+  const [tip, setTip] = useState("");
+  const [note, setNote] = useState("");
+  const [why, setWhy] = useState("");
+  const [email, setEmail] = useState("");
+  const [voiding, setVoiding] = useState(false);
+  const active = card.status === "active";
+  const use = async (a: number, t: number) => {
+    const r = await run({ action: "use", code: card.code, amount: a, tip: t, note });
+    if (r) { setAmount(""); setTip(""); setNote(""); }
+  };
+  const a = Number(amount) || 0, t = Number(tip) || 0;
+  return (
+    <div className="mt-4 rounded-xl border border-ink/10 bg-paper/60 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="m-0 font-mono text-[0.95rem]">{card.code}</p>
+          <p className="m-0 text-[0.84rem] text-ink-soft">{SOURCE[card.source]} {day(card.created_at)} · {cash(card.amount)}{card.to_name ? ` · for ${card.to_name}` : ""}{card.test ? " · TEST" : ""}</p>
+        </div>
+        <p className="m-0 text-right"><span className="block font-display text-[2.2rem] leading-none tabular-nums">{cash(card.balance)}</span><span className="text-[0.8rem] text-ink-soft">{active ? "left" : "voided"}</span></p>
+      </div>
+      {active && card.balance > 0 && (
+        <div className="mt-4 grid gap-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label htmlFor="gc-amount">Check amount</Label><input id="gc-amount" type="number" inputMode="decimal" min={0} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={fieldClass} placeholder="0.00" /></div>
+            <div><Label htmlFor="gc-tip">Tip</Label><input id="gc-tip" type="number" inputMode="decimal" min={0} step="0.01" value={tip} onChange={(e) => setTip(e.target.value)} className={fieldClass} placeholder="0.00" /></div>
+          </div>
+          <div><Label htmlFor="gc-note" extra="optional">Table or check</Label><input id="gc-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={80} className={fieldClass} placeholder="Table 4" /></div>
+          <div className="flex flex-wrap gap-2">
+            <Btn kind="gold" disabled={busy || a + t <= 0 || a + t > card.balance} onClick={() => use(a, t)}>Take {cash(a + t)} off the card</Btn>
+            <Btn kind="light" disabled={busy} onClick={() => use(card.balance, 0)}>Use all {cash(card.balance)}</Btn>
+          </div>
+          {a + t > card.balance && <p className="m-0 text-[0.88rem] text-tomato">The card only has {cash(card.balance)}. Use all of it and take the rest by another payment.</p>}
+          <p className="m-0 text-[0.84rem] text-ink-soft">Then close the check on Clover with the "Gift card" tender for the same amount.</p>
+        </div>
+      )}
+      {card.uses && card.uses.length > 0 && (
+        <ul className="m-0 mt-4 list-none border-t border-ink/10 p-0 pt-2 text-[0.88rem]">
+          {card.uses.map((u) => (
+            <li key={u.id} className={cn("flex items-center justify-between gap-3 py-1.5", u.undone && "text-ink-soft line-through")}>
+              <span>{day(u.at)} {clock(u.at)} · {u.label}{u.note ? ` · ${u.note}` : ""}{u.who ? ` · ${u.who}` : ""}</span>
+              <span className="flex shrink-0 items-center gap-2 tabular-nums">
+                {u.amount < 0 ? "−" : "+"}{cash(Math.abs(u.amount) + (u.amount < 0 ? u.tip : 0))}
+                {u.canUndo && <Btn kind="ghost" className="min-h-8 px-2" disabled={busy} onClick={() => run({ action: "undo", id: u.id })}><IconArrowBackUp size={16} aria-hidden="true" /> Undo</Btn>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {owner && (
+        <div className="mt-4 grid gap-3 border-t border-ink/10 pt-4">
+          {card.buyer_name || card.buyer_email ? <p className="m-0 text-[0.86rem] text-ink-soft">Bought by {card.buyer_name || "—"}{card.buyer_email ? ` (${card.buyer_email})` : ""}{card.to_email ? `; for ${card.to_name} (${card.to_email})` : ""}{card.send_on ? `; sends ${card.send_on}` : ""}{card.sent_at ? `; emailed ${day(card.sent_at)}` : ""}{card.send_error ? `; email failed: ${card.send_error}` : ""}{card.note ? `; ${card.note}` : ""}</p> : null}
+          {active && card.cashOut && <Btn kind="light" disabled={busy} onClick={() => run({ action: "cashOut", code: card.code })}>Cash out {cash(card.balance)}</Btn>}
+          {active && (
+            <div className="flex gap-2">
+              <label htmlFor="gc-email" className="sr-only">Email address</label>
+              <input id="gc-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={card.to_email || card.buyer_email || "Email address"} className={fieldClass} />
+              <Btn kind="light" disabled={busy} onClick={() => run({ action: "send", code: card.code, email })}>Email it</Btn>
+            </div>
+          )}
+          {active && !voiding && <Btn kind="danger" disabled={busy} onClick={() => setVoiding(true)}>Void this card…</Btn>}
+          {active && voiding && (
+            <div className="grid gap-2">
+              <Label htmlFor="gc-why">Why void it?</Label>
+              <input id="gc-why" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Lost, refunded, misused…" className={fieldClass} />
+              <div className="flex gap-2">
+                <Btn kind="danger" disabled={busy || !why.trim()} onClick={async () => { if (await run({ action: "void", code: card.code, note: why })) setVoiding(false); }}>Void it ({cash(card.balance)} left)</Btn>
+                <Btn kind="ghost" onClick={() => setVoiding(false)}>Keep it</Btn>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Sold at the counter (both views), or given by the owners */
+function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boolean; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null>; onMade: (c: GiftCard) => void }) {
+  const [comp, setComp] = useState(false);
+  const [pick, setPick] = useState<number | "other">(s.amounts[1] ?? 50);
+  const [other, setOther] = useState("");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [toName, setToName] = useState("");
+  const [toEmail, setToEmail] = useState("");
+  const [message, setMessage] = useState("");
+  const [note, setNote] = useState("");
+  const amount = pick === "other" ? Number(other) : pick;
+  const go = async () => {
+    const r = await run({ action: comp ? "comp" : "sell", amount, name, email, toName, toEmail, message, note });
+    if (r?.card) { onMade(r.card); setName(""); setEmail(""); setToName(""); setToEmail(""); setMessage(""); setNote(""); }
+  };
+  const chip = (on: boolean) => cn("min-h-11 rounded-full border px-4 font-semibold tabular-nums", on ? "border-ink bg-ink text-cream" : "border-ink/20 bg-white text-ink");
+  return (
+    <Card title={comp ? "Give a gift card" : "Sell a gift card"} hint={comp ? "From the owners: no payment. Say why; it goes in the log." : "Ring up the \"Gift card\" item on Clover first and take the payment. Then make the card here."}
+      action={owner ? <Btn kind="ghost" className="min-h-8 px-2 text-[0.85rem]" onClick={() => setComp(!comp)}>{comp ? "Sell one instead" : "Give one instead"}</Btn> : undefined}>
+      <div className="flex flex-wrap gap-2">
+        {s.amounts.map((a) => <button key={a} type="button" className={chip(pick === a)} onClick={() => setPick(a)}>${a}</button>)}
+        <button type="button" className={chip(pick === "other")} onClick={() => setPick("other")}>Other</button>
+      </div>
+      {pick === "other" && <div className="mt-3 max-w-[12rem]"><Label htmlFor="gc-other">Amount (${s.min}–${s.max})</Label><input id="gc-other" inputMode="numeric" value={other} onChange={(e) => setOther(e.target.value.replace(/\D/g, "").slice(0, 3))} className={fieldClass} /></div>}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div><Label htmlFor="gc-buyer" extra="optional">{comp ? "Their name" : "Customer's name"}</Label><input id="gc-buyer" value={comp ? toName : name} onChange={(e) => (comp ? setToName : setName)(e.target.value)} className={fieldClass} /></div>
+        <div><Label htmlFor="gc-buyer-email" extra="optional">Email it to</Label><input id="gc-buyer-email" type="email" value={comp ? toEmail : email} onChange={(e) => (comp ? setToEmail : setEmail)(e.target.value)} className={fieldClass} /></div>
+        {!comp && <div><Label htmlFor="gc-to" extra="optional">It's for</Label><input id="gc-to" value={toName} onChange={(e) => setToName(e.target.value)} className={fieldClass} /></div>}
+        {!comp && <div><Label htmlFor="gc-to-email" extra="optional">Their email</Label><input id="gc-to-email" type="email" value={toEmail} onChange={(e) => setToEmail(e.target.value)} className={fieldClass} /></div>}
+      </div>
+      <div className="mt-3"><Label htmlFor="gc-message" extra="optional">Message on the email</Label><input id="gc-message" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={300} className={fieldClass} /></div>
+      {comp && <div className="mt-3"><Label htmlFor="gc-why-comp">Why</Label><input id="gc-why-comp" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Sorry about the wait on Friday" className={fieldClass} /></div>}
+      <Btn kind="gold" className="mt-4" disabled={busy || !(amount >= s.min && amount <= s.max) || (comp && !note.trim())} onClick={go}>
+        <IconGift size={18} aria-hidden="true" /> {comp ? `Give a $${amount || 0} card` : `Sold: make a $${amount || 0} card`}
+      </Btn>
+    </Card>
+  );
+}
+
+/** Tonight's gift card activity and totals, to match Clover's Gift card tender and item */
+function Tonight({ s, busy, run, onOpen }: { s: GiftScreen; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null>; onOpen: (code: string) => void }) {
+  const t = s.totals;
+  const rows: [string, number][] = [["Dining in (Gift card tender on Clover)", t.dineIn + t.dineInTips], ["  of which tips", t.dineInTips], ["Sold at the counter", t.soldCounter], ["Sold online", t.sold - t.soldCounter], ["Spent on online orders", t.online], ["Given by the owners", t.comps], ["Cashed out", t.cashOut]];
+  return (
+    <Card title="Tonight" hint="Dining in should match the Gift card tender on Clover's closeout; sold at the counter, the Gift card item.">
+      <dl className="m-0 grid grid-cols-[1fr_auto] gap-y-1 text-[0.92rem]">
+        {rows.filter(([, v], i) => i === 0 || v).map(([k, v]) => (<Fragment key={k}><dt className={cn(k.startsWith("  ") ? "pl-4 text-ink-soft" : "")}>{k.trim()}</dt><dd className="m-0 text-right tabular-nums">{cash(v)}</dd></Fragment>))}
+      </dl>
+      {s.tonight.length > 0 && (
+        <ul className="m-0 mt-4 list-none border-t border-ink/10 p-0 pt-2 text-[0.88rem]">
+          {s.tonight.map((u) => (
+            <li key={u.id} className={cn("flex items-center justify-between gap-3 py-1.5", u.undone && "text-ink-soft line-through")}>
+              <button type="button" onClick={() => u.code && onOpen(u.code)} className="min-w-0 cursor-pointer bg-transparent p-0 text-left">{clock(u.at)} · <span className="font-mono">{u.end}</span> · {u.label}{u.note ? ` · ${u.note}` : ""}{u.who ? ` · ${u.who}` : ""}</button>
+              <span className="flex shrink-0 items-center gap-2 tabular-nums">
+                {u.amount < 0 ? "−" : "+"}{cash(Math.abs(u.amount) + (u.amount < 0 ? u.tip : 0))}
+                {u.canUndo && <Btn kind="ghost" className="min-h-8 px-2" disabled={busy} onClick={() => run({ action: "undo", id: u.id })}><IconArrowBackUp size={16} aria-hidden="true" /> Undo</Btn>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}

@@ -44,6 +44,10 @@
  *   GET  /kitchen/menu                      -> the website menu and its links to Clover (owner, menu.js)
  *   POST /kitchen/menu    { action, ... }   -> refresh from Clover, link, edit, add, hide... (owner)
  *   GET  /kitchen/push/key                  -> the key a phone needs to turn notifications on
+ *   GET  /kitchen/giftcards?q               -> the Gift cards tab: tonight's uses and totals, and for the
+ *                                              owners every card (search q) and what's outstanding (giftcards.js)
+ *   POST /kitchen/giftcards { action, ... } -> look up, use (dining in), undo, sell at the counter (both views);
+ *                                              give, cash out, void, email again (owner)
  *   POST /kitchen/push/subscribe   { subscription }   this phone gets notifications
  *   POST /kitchen/push/unsubscribe { endpoint }       ...and stops
  *   POST /kitchen/push/test        { endpoint }       sends this phone a test notification
@@ -69,6 +73,7 @@ import { salesReport } from "./sales.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
 import { clockScreen, employeeAction, employeesScreen, missingClockOuts, myHours, punch } from "./timesheet.js";
+import { codeEnd, giftCardAction, giftCardsScreen, releaseGift, takeFromCard } from "./giftcards.js";
 
 const PASS_DAYS = 180;
 const UNLOCK_MINUTES = 60;
@@ -614,6 +619,18 @@ async function apply(env, { who, role }, a, today) {
           refunded += `. The ${amount} refund didn't go through, so refund it on the Clover device (Transactions)`;
         }
       }
+      // A gift card that paid for it: cancelling puts the amount back on the card; bringing it back takes it off again
+      const cancelling = a.status === "cancelled" && order.status !== "cancelled";
+      const restoring = a.status !== "cancelled" && order.status === "cancelled";
+      if (order.gift && restoring) {
+        const again = await takeFromCard(env, order.gift.code, Math.round(order.gift.gift * 100), { kind: "online", order_id: order.id, who, note: `${order.number} brought back` }, nowFor(env));
+        if (!again.ok) refuse(`${order.number}'s gift card no longer has ${money(order.gift.gift)} on it, so the order can't be brought back. Take it by phone.`);
+        refunded += ` and took ${money(order.gift.gift)} off gift card ${codeEnd(order.gift.code)} again`;
+      }
+      if (order.gift && cancelling) {
+        await releaseGift(env, { ...order.gift, ref: order.number }, `${order.number} cancelled`, nowFor(env), who);
+        refunded += ` and put ${money(order.gift.gift)} back on gift card ${codeEnd(order.gift.code)}${order.gift.recorded ? " (void its Gift card payment on Clover too)" : ""}`;
+      }
       await setOrderStatus(env, order.id, a.status);
       // A cancelled order gives its promo code back; bringing it back uses the code again
       if ((a.status === "cancelled") !== (order.status === "cancelled")) await promoForCancelled(env, order, a.status === "cancelled", nowFor(env));
@@ -971,6 +988,25 @@ export async function handleKitchen(request, env, origin, path, ctx) {
         throw err;
       }
       return respond(200, { ...(await employeesScreen(env, String(body.show || body.period || ""), now)), done }, origin);
+    }
+  }
+
+  // Gift cards (giftcards.js): both views look up, use and sell; owners give, cash out, void and see them all
+  if (path === "/kitchen/giftcards") {
+    const now = nowFor(env);
+    const url = new URL(request.url);
+    if (request.method === "GET") return respond(200, await giftCardsScreen(env, user.role, url.searchParams.get("q") || "", now), origin);
+    if (request.method === "POST") {
+      const body = await readJson(request, 4000);
+      if (!body || typeof body.action !== "string") return respond(400, { error: "Invalid request." }, origin);
+      let r;
+      try {
+        r = await giftCardAction(env, user, body, refuse, now);
+      } catch (err) {
+        if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+        throw err;
+      }
+      return respond(200, { ...(await giftCardsScreen(env, user.role, String(body.q || ""), now)), ...r }, origin);
     }
   }
 

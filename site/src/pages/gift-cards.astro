@@ -1,0 +1,29 @@
+---
+/*
+ * Gift cards (/gift-cards): buy one, emailed now or on a chosen day, paid on Clover's
+ * payment page (worker/src/giftcards.js), and check a card's balance (#balance).
+ */
+import Layout from "@/layouts/Layout.astro";
+import PageHero from "@/components/site/PageHero.astro";
+import GiftCards from "@/components/site/GiftCards";
+import { pic } from "@/lib/images";
+import { asset } from "@/lib/utils";
+import { D } from "@/lib/data";
+
+const photo = await pic(D.media.hero[0].src, [480, 768, 1280, 1920], 60);
+---
+<Layout
+  page="giftcards"
+  lcp={photo}
+  title="Gift Cards | Perfetto Italian Restaurant, Tehachapi"
+  description="Give dinner at Perfetto Italian Restaurant in Downtown Tehachapi. Gift cards from $10 to $500, emailed right away or on the day you choose. Check a gift card's balance."
+>
+  <PageHero photo={photo} back={{ href: asset(""), label: "Perfetto" }} lede="Give someone dinner at Perfetto. Choose an amount, add a note, and we'll email it to them now or on the day you choose.">
+    <Fragment slot="title">Gift <em>cards</em></Fragment>
+  </PageHero>
+  <section aria-label="Gift cards" class="surface-paper">
+    <div class="container-site pt-[clamp(50px,6vw,90px)] pb-[clamp(90px,10vw,140px)]">
+      <GiftCards client:load />
+    </div>
+  </section>
+</Layout>

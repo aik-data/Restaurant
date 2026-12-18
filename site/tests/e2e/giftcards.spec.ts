@@ -1,0 +1,114 @@
+/*
+ * Gift cards against the test Worker (tests/server.mjs): buying one on /gift-cards (test mode,
+ * and live on the fake Clover's page), the balance check, paying for a pickup order with one,
+ * and the kitchen app's Gift cards tab (selling one at the counter, taking a check off one).
+ */
+import type { Page } from "@playwright/test";
+import { test, expect, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
+
+const OWNER = "975310";
+const live = () => fetch(WORKER + "/__mode", { method: "POST", body: JSON.stringify({ mode: "live" }) });
+const codeIn = (text: string) => /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(text)?.[0] ?? "";
+const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp(`^${name}`) });
+
+async function signIn(page: Page) {
+  await page.goto("kitchen");
+  await page.getByLabel("Your name").fill("Mom");
+  await page.getByLabel("PIN", { exact: true }).fill(OWNER);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Taking online orders")).toBeVisible();
+}
+
+test("buying a gift card for someone (test mode), then checking its balance", async ({ page }) => {
+  await resetEmails();
+  await page.goto("gift-cards");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Gift cards");
+  await page.getByRole("radio", { name: "$100" }).click();
+  await page.getByLabel("Their name").fill("Luis Ruiz");
+  await page.getByLabel("Their email").fill("luis@example.com");
+  await page.getByLabel(/A message/).fill("Happy birthday!");
+  await page.getByLabel("Your name").fill("Ana Ruiz");
+  await page.getByLabel("Your email").fill("ana@example.com");
+  await page.getByRole("button", { name: "Pay $100" }).click();
+  await expect(page.getByRole("heading", { name: /Grazie/ })).toBeVisible();
+  await expect(page.getByText(/is on its way to Luis Ruiz \(luis@example\.com\)/)).toBeVisible();
+
+  const emails = await sentEmails();
+  const card = emails.find((m) => m.to[0] === "luis@example.com")!;
+  expect(card.subject).toMatch(/Ana sent you a Perfetto gift card/);
+  expect(card.html).toContain("/email/gift-card.gif");
+  const code = codeIn(card.text);
+  expect(code).not.toBe("");
+  expect(emails.find((m) => m.to[0] === "ana@example.com")?.subject).toMatch(/gift card for Luis Ruiz/);
+
+  // The animation the email shows is on the site
+  const gif = await page.request.get("email/gift-card.gif");
+  expect(gif.status()).toBe(200);
+  expect(gif.headers()["content-type"]).toContain("image/gif");
+
+  await page.goto("gift-cards#balance");
+  await page.getByLabel("Gift card code").fill(code.toLowerCase().replace(/-/g, " "));
+  await page.getByRole("button", { name: "Check balance" }).click();
+  await expect(page.getByText("$100.00")).toBeVisible();
+  await page.getByLabel("Gift card code").fill("PF-2222-3333-4444");
+  await page.getByRole("button", { name: "Check balance" }).click();
+  await expect(page.getByRole("alert")).toContainText("couldn't find that gift card");
+});
+
+test("live: buying a gift card on Clover's page; the card is emailed once it's paid", async ({ page }) => {
+  await resetEmails();
+  await live();
+  await page.goto("gift-cards");
+  await page.getByRole("radio", { name: "Me", exact: true }).click();
+  await page.getByRole("radio", { name: "Other" }).click();
+  await page.getByRole("textbox", { name: /^Amount/ }).fill("35");
+  await page.getByLabel("Your name").fill("Ana Ruiz");
+  await page.getByLabel("Your email").fill("ana@example.com");
+  await page.getByRole("button", { name: "Pay $35" }).click();
+  await expect(page.getByRole("heading", { name: "Fake Clover checkout" })).toBeVisible();
+  expect(await sentEmails()).toHaveLength(0);
+  await page.getByRole("button", { name: "Pay" }).click();
+  await expect(page.getByRole("heading", { name: /Grazie/ })).toBeVisible();
+  await expect(page.getByText(/\$35 gift card is on its way to ana@example\.com/)).toBeVisible();
+  await expect.poll(async () => (await sentEmails()).length).toBe(1);
+});
+
+test("kitchen: sell a card at the counter, pay for a pickup order with it, take a dine-in check off the rest", async ({ page }) => {
+  await resetEmails();
+  await live();
+  await setNow(page);
+  await signIn(page);
+  await tab(page, "Gift").click();
+  await page.getByRole("button", { name: "$50", exact: true }).click();
+  await page.getByRole("button", { name: /Sold: make a \$50 card/ }).click();
+  const shown = page.locator(".select-all");
+  await expect(shown).toHaveText(/PF-/);
+  const code = (await shown.textContent())!.trim();
+
+  // A pickup order: one Caesar salad, no tip ($14 + $1.16 tax), all on the gift card
+  await page.goto("pickup");
+  await page.getByRole("tab", { name: "Salads" }).click();
+  await page.getByRole("button", { name: "Add Caesar Salad" }).click();
+  await page.getByRole("button", { name: "No tip", exact: true }).click();
+  await page.getByLabel("When would you like it?").selectOption("17:15");
+  await page.locator("#p-name").fill("Maria Lopez");
+  await page.locator("#p-phone").fill("(661) 555-0100");
+  await page.locator("#p-email").fill("maria@example.com");
+  await page.getByRole("button", { name: "Have a gift card?" }).click();
+  await page.locator("#p-gift").fill(code);
+  await page.getByRole("button", { name: "Apply" }).last().click();
+  await expect(page.getByText(/\$50\.00 on it\. It pays \$15\.16, and \$34\.84 stays on it/)).toBeVisible();
+  await page.getByRole("button", { name: "Place order" }).click();
+  await expect(page.getByText("Paid with your gift card.")).toBeVisible();
+
+  // Dining in: $30 and a $4.84 tip use the rest
+  await page.goto("kitchen#gifts");
+  await page.locator("#gc-code").fill(code);
+  await page.getByRole("button", { name: "Look up" }).click();
+  await expect(page.getByText("$34.84").first()).toBeVisible();
+  await page.locator("#gc-amount").fill("30");
+  await page.locator("#gc-tip").fill("4.84");
+  await page.getByRole("button", { name: "Take $34.84 off the card" }).click();
+  await expect(page.getByText(/Close the check on Clover with the "Gift card" tender/)).toBeVisible();
+  await expect(page.getByText("$0.00").first()).toBeVisible();
+});

@@ -1,0 +1,413 @@
+/*
+ * Gift cards (worker/src/giftcards.js, site/src/lib/giftcards.js), against a real (in-memory)
+ * database and a fake Clover: buying one (test mode and Clover's payment page), the emails and
+ * the scheduled send, the balance check, paying for an online order with one (all of it, the
+ * food, or part), and the kitchen app's Gift cards tab.
+ * "Now" starts at Tuesday, December 1, 2026, 3 PM in Tehachapi.
+ * Run with: npm run test:unit
+ */
+import { test as nodeTest, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import worker from "../../../worker/src/index.js";
+import { _clearTaxCache, checkoutLines } from "../../../worker/src/clover.js";
+import { codeEnd, giftSplit, normalizeCode } from "../../src/lib/giftcards.js";
+import { pickupTotals } from "../../src/lib/pickup.js";
+import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
+import { fakeD1, hasSqlite } from "../fake-d1.mjs";
+import { PRICED } from "../clover-prices.mjs";
+
+const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
+
+const API = "https://clover.test";
+const ECOMM = "https://scl.clover.test";
+const MID = "MERCHANT1";
+const SECRET = "whsec-test-secret";
+
+/* ---------- a fake Clover (and email service) ---------- */
+let sent, calls, clover;
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+globalThis.fetch = async (url, opts = {}) => {
+  const u = new URL(String(url));
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  if (u.host === "api.resend.com") { sent.push(body); return json({ id: "x" }); }
+  calls.push({ method: opts.method || "GET", path: u.pathname, search: u.search, body });
+  if (u.origin === API && u.pathname === "/invoicingcheckoutservice/v1/checkouts") {
+    const id = `sess-${++clover.sessions}`;
+    clover.checkouts.push({ id, body });
+    return json({ href: `https://checkout.clover.test/${id}`, checkoutSessionId: id });
+  }
+  if (u.origin === API && u.pathname.startsWith(`/v3/merchants/${MID}`)) {
+    const rest = u.pathname.slice(`/v3/merchants/${MID}`.length);
+    if (rest === "/tax_rates") return json({ elements: [{ id: "TAX825", name: "Sales Tax", rate: 825000, isDefault: true }] });
+    if (rest.startsWith("/payments/")) {
+      const p = clover.payments[decodeURIComponent(rest.slice(10))];
+      return p ? json(p) : json({ message: "Not found" }, 404);
+    }
+    if (rest === "/items") return json({ elements: clover.items });
+    if (rest === "/tenders") {
+      if (opts.method === "POST") { clover.tenders.push({ id: "TENDER-GIFT", ...body }); return json({ id: "TENDER-GIFT", ...body }); }
+      return json({ elements: clover.tenders });
+    }
+    if (rest === "/orders" && opts.method === "POST") { const id = `MADE${++clover.made}`; return json({ id, ...body }); }
+    if (rest === "/orders") return json({ elements: clover.orders.filter((o) => inWindow(u, o.createdTime)) });
+    const pay = rest.match(/^\/orders\/([^/]+)\/payments$/);
+    if (pay) { clover.records.push({ order: decodeURIComponent(pay[1]), ...body }); return json({ id: "REC" + clover.records.length, ...body }); }
+    if (rest.startsWith("/orders/")) return json({ id: rest.slice(8), ...body });
+    if (rest.startsWith("/order_types")) return opts.method === "POST" ? json({ id: "OT1", ...body }) : json({ elements: [] });
+    if (rest === "/print_event") { clover.printed.push(body.orderRef.id); return json({ id: "PE1" }); }
+  }
+  if (u.origin === ECOMM && u.pathname === "/v1/refunds") return json({ id: "REF1", charge: body.charge, status: "succeeded" });
+  return json({ message: "Unknown fake address " + u.pathname }, 404);
+};
+function inWindow(u, t) {
+  for (const f of u.searchParams.getAll("filter")) {
+    const m = /^createdTime(>=|<)(\d+)$/.exec(f);
+    if (m && (m[1] === ">=" ? t < Number(m[2]) : t >= Number(m[2]))) return false;
+  }
+  return true;
+}
+
+const ORIGIN = "https://perfettotehachapi.com";
+let env;
+beforeEach(() => {
+  _clearTaxCache();
+  sent = [];
+  calls = [];
+  clover = { sessions: 0, made: 0, checkouts: [], payments: {}, orders: [], items: [], tenders: [{ id: "CASH", label: "Cash" }], records: [], printed: [] };
+  env = {
+    DB: hasSqlite ? fakeD1() : null,
+    KITCHEN_PIN: "246810", OWNER_PIN: "975310",
+    RESEND_API_KEY: "re_test",
+    CATERING_FROM_EMAIL: "Perfetto Catering <catering@example.com>",
+    CATERING_TO_EMAIL: "owners@example.com",
+    ALLOWED_ORIGINS: ORIGIN,
+    PICKUP_MODE: "live",
+    SITE_URL: ORIGIN,
+    EMAILS_PER_DAY: "0",
+    TEST_NOW: "2026-12-01T23:00:00Z", // Tuesday 3 PM in Tehachapi
+    CLOVER_MERCHANT_ID: MID, CLOVER_ECOMM_KEY: "ecomm-key", CLOVER_API_TOKEN: "api-token", CLOVER_WEBHOOK_SECRET: SECRET,
+    CLOVER_API_BASE: API, CLOVER_ECOMM_BASE: ECOMM,
+  };
+});
+
+const call = async (method, path, body, token, { ip = "1.2.3.4" } = {}) => {
+  const headers = { "Content-Type": "application/json", "CF-Connecting-IP": ip, Origin: ORIGIN };
+  if (token) headers.Authorization = "Bearer " + token;
+  const waiting = [];
+  const r = await worker.fetch(new Request("https://w.example" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }), env, { waitUntil: (p) => waiting.push(p) });
+  const out = [r.status, await r.json()];
+  await Promise.all(waiting);
+  return out;
+};
+const login = async (pin = "975310") => (await call("POST", "/kitchen/login", { pin, name: pin === "975310" ? "Mom" : "Sam" }))[1].token;
+const gifts = (token, body) => call("POST", "/kitchen/giftcards", body, token);
+const later = (seconds) => { env.TEST_NOW = new Date(Date.parse(env.TEST_NOW) + seconds * 1000).toISOString(); };
+const cron = async () => {
+  const waiting = [];
+  await worker.scheduled({}, env, { waitUntil: (p) => waiting.push(p) });
+  await Promise.all(waiting);
+};
+const sign = (raw, t = 1764630000) => `t=${t},v1=${crypto.createHmac("sha256", SECRET).update(`${t}.${raw}`).digest("hex")}`;
+async function notice(fields) {
+  const raw = JSON.stringify({ createdTime: 1764630000000, status: "APPROVED", type: "PAYMENT", merchantId: MID, ...fields });
+  const r = await worker.fetch(new Request("https://w.example/clover/webhook", { method: "POST", headers: { "Content-Type": "application/json", "Clover-Signature": sign(raw) }, body: raw }), env, { waitUntil: () => {} });
+  return [r.status, await r.text()];
+}
+/** The customer pays what Clover's page asked: its lines, and the tax on the taxed ones */
+function charge(sessionId) {
+  const lines = clover.checkouts.find((x) => x.id === sessionId).body.shoppingCart.lineItems;
+  const tax = Math.round(lines.filter((l) => l.taxRates).reduce((n, l) => n + l.price * l.unitQty, 0) * 0.0825);
+  return { total: lines.reduce((n, l) => n + l.price * l.unitQty, 0) + tax, tax, lines };
+}
+async function pay(sessionId, paymentId = "PAY1", orderId = "CLOVERORDER1") {
+  const { total, tax } = charge(sessionId);
+  clover.payments[paymentId] = { id: paymentId, amount: total, tipAmount: 0, taxAmount: tax, result: "SUCCESS", order: { id: orderId } };
+  return notice({ id: paymentId, data: sessionId });
+}
+const order = (extra = {}) => ({
+  items: [{ id: "bolognese-lasagna", qty: 2, side: "Soup" }, { id: "caesar-salad", qty: 1 }], // $66, tax $5.45, 18% tip $11.88: $83.33
+  pickupTime: "17:15", name: "Maria Lopez", phone: "(661) 555-0100", email: "maria@example.com",
+  notes: "", tip: { kind: "percent", value: 18 }, website: "", ...extra,
+});
+/** A card sold at the counter by the owners, with this much on it; returns its code */
+async function counterCard(amount) {
+  const [code, body] = await gifts(await login(), { action: "sell", amount });
+  assert.equal(code, 200, JSON.stringify(body));
+  return body.card.code;
+}
+const balance = async (code) => (await call("POST", "/giftcards/balance", { code }))[1].balance;
+
+/* ---------- the shared rules ---------- */
+
+test("gift card codes: any case, with or without dashes and PF; never mistakable letters", () => {
+  assert.equal(normalizeCode("pf-7kq9-m2xd-w4ht"), "PF-7KQ9-M2XD-W4HT");
+  assert.equal(normalizeCode(" 7KQ9 M2XD W4HT "), "PF-7KQ9-M2XD-W4HT");
+  assert.equal(normalizeCode("PF7KQ9M2XDW4HT"), "PF-7KQ9-M2XD-W4HT");
+  assert.equal(normalizeCode("PF-7KQ9-M2XD"), "", "a promo code's length isn't a gift card");
+  assert.equal(normalizeCode("PF-0KQ9-M2XD-W4HT"), "", "no zero");
+  assert.equal(normalizeCode("PF-IKQ9-M2XD-W4HT"), "", "no I");
+  assert.equal(codeEnd("PF-7KQ9-M2XD-W4HT"), "PF-…-W4HT");
+});
+
+test("what a gift card pays: everything, the food and tax, or part of the food with its tax", () => {
+  const live = { date: "2026-12-01", soldOut: [], closures: [], ...PRICED };
+  const t = pickupTotals(DATA, live, order().items, order().tip); // $66 + $5.45 + $11.88
+  assert.equal(t.total, 83.33);
+  assert.deepEqual(giftSplit(t, 100, 0.0825), { gift: 83.33, food: 66, tax: 5.45, pay: 0, covers: "all" });
+  assert.deepEqual(giftSplit(t, 75, 0.0825), { gift: 71.45, food: 66, tax: 5.45, pay: 11.88, covers: "food" });
+  const part = giftSplit(t, 25, 0.0825);
+  assert.equal(part.covers, "part");
+  assert.ok(part.gift <= 25 && part.gift > 24.9, "uses nearly all of it, never more");
+  assert.equal(Math.round(part.food * 100) + Math.round(part.food * 100 * 0.0825), Math.round(part.gift * 100), "food plus its tax");
+  assert.equal(Math.round((part.gift + part.pay) * 100), 8333);
+  assert.equal(giftSplit(t, 0, 0.0825), null);
+  // On Clover's page the dishes cost what's left of the food after the card
+  const lines = checkoutLines(t, { id: "TAX825", name: "Sales Tax", rate: 825000 }, { gift: part.food });
+  const food = lines.filter((l) => l.taxRates).reduce((n, l) => n + l.price * l.unitQty, 0);
+  assert.equal(food, 6600 - Math.round(part.food * 100));
+  assert.ok(lines.every((l) => l.price > 0));
+});
+
+/* ---------- buying one ---------- */
+
+test("test mode: buying a card for someone makes it at once, emails them the card and the buyer a copy", async () => {
+  env.PICKUP_MODE = "test";
+  const [code, body] = await call("POST", "/giftcards/buy", {
+    amount: 50, name: "Ana Ruiz", email: "ana@example.com", forSomeone: true, toName: "Luis Ruiz", toEmail: "luis@example.com", message: "Happy birthday!",
+  });
+  assert.equal(code, 200, JSON.stringify(body));
+  assert.equal(body.test, true);
+  assert.deepEqual({ ...body.done }, { amount: 50, toName: "Luis Ruiz", toEmail: "luis@example.com", email: "ana@example.com", sendOn: "", sent: true, test: true });
+  assert.equal(body.done.code, undefined, "the page never shows the code");
+  assert.equal(sent.length, 2);
+  const [toThem, copy] = sent;
+  assert.deepEqual(toThem.to, ["luis@example.com"]);
+  assert.match(toThem.subject, /^TEST: Ana sent you a Perfetto gift card$/);
+  assert.match(toThem.from, /Gift Cards <giftcards@example\.com>/);
+  assert.match(toThem.html, /\/email\/gift-card\.gif/);
+  assert.match(toThem.html, /\$50/);
+  assert.match(toThem.html, /Happy birthday!/);
+  assert.match(toThem.html, /gift-cards#balance/);
+  const cardCode = /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(toThem.text)[0];
+  assert.deepEqual(copy.to, ["ana@example.com"]);
+  assert.match(copy.subject, /gift card for Luis Ruiz is on its way/);
+  assert.ok(copy.text.includes(cardCode));
+  // The balance check: the balance and nothing else
+  const [c2, b2] = await call("POST", "/giftcards/balance", { code: cardCode.toLowerCase() });
+  assert.equal(c2, 200);
+  assert.deepEqual(b2, { balance: 50 });
+  assert.equal((await call("POST", "/giftcards/balance", { code: "PF-2222-3333-4444" }))[0], 404);
+  assert.equal((await call("POST", "/giftcards/balance", { code: "nope" }))[0], 400);
+});
+
+test("a card for a day ahead: the buyer's copy now, the card itself on the day", async () => {
+  env.PICKUP_MODE = "test";
+  const [code, body] = await call("POST", "/giftcards/buy", { amount: 100, name: "Ana Ruiz", email: "ana@example.com", forSomeone: true, toName: "Luis", toEmail: "luis@example.com", sendOn: "2026-12-24" });
+  assert.equal(code, 200, JSON.stringify(body));
+  assert.equal(body.done.sent, false);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /arrives Thursday, December 24/);
+  await cron();
+  assert.equal(sent.length, 1, "not before the day");
+  env.TEST_NOW = "2026-12-24T16:00:00Z";
+  await cron();
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1].to, ["luis@example.com"]);
+  await cron();
+  assert.equal(sent.length, 2, "once");
+});
+
+test("buying: checks the amount, the emails and the day; and limits each connection", async () => {
+  env.PICKUP_MODE = "test";
+  const base = { amount: 50, name: "Ana", email: "ana@example.com" };
+  assert.equal((await call("POST", "/giftcards/buy", { ...base, amount: 5 }))[1].field, "amount");
+  assert.equal((await call("POST", "/giftcards/buy", { ...base, amount: 25.5 }))[1].field, "amount");
+  assert.equal((await call("POST", "/giftcards/buy", { ...base, amount: 501 }))[1].field, "amount");
+  assert.equal((await call("POST", "/giftcards/buy", { ...base, email: "nope" }))[1].field, "email");
+  assert.equal((await call("POST", "/giftcards/buy", { ...base, forSomeone: true, toName: "Luis", toEmail: "bad" }))[1].field, "toEmail");
+  assert.equal((await call("POST", "/giftcards/buy", { ...base, forSomeone: true, toName: "Luis", toEmail: "l@example.com", sendOn: "2026-11-30" }))[1].field, "sendOn");
+  for (let i = 0; i < 6; i++) assert.equal((await call("POST", "/giftcards/buy", base, null, { ip: "9.9.9.9" }))[0], 200);
+  assert.equal((await call("POST", "/giftcards/buy", base, null, { ip: "9.9.9.9" }))[0], 429);
+});
+
+test("balance checks are limited per connection", async () => {
+  for (let i = 0; i < 20; i++) assert.equal((await call("POST", "/giftcards/balance", { code: "PF-2222-3333-4444" }, null, { ip: "5.5.5.5" }))[0], 404);
+  assert.equal((await call("POST", "/giftcards/balance", { code: "PF-2222-3333-4444" }, null, { ip: "5.5.5.5" }))[0], 429);
+});
+
+test("live: the buyer pays on Clover's page; the card is made only once Clover confirms it", async () => {
+  clover.items = [{ id: "ITEM-GIFT", name: "Gift Card", isRevenue: false }];
+  const [code, body] = await call("POST", "/giftcards/buy", { amount: 75, name: "Ana Ruiz", email: "ana@example.com", phone: "661 555 0101" });
+  assert.equal(code, 200, JSON.stringify(body));
+  assert.match(body.pay, /checkout\.clover\.test\/sess-1/);
+  const line = clover.checkouts[0].body.shoppingCart.lineItems;
+  assert.deepEqual(line.map((l) => [l.name, l.price, l.unitQty, l.itemRefUuid, !!l.taxRates]), [["Perfetto gift card $75", 7500, 1, "ITEM-GIFT", false]]);
+  assert.equal(clover.checkouts[0].body.redirectUrls.success, `${ORIGIN}/gift-cards?bought=${body.id}`);
+  assert.deepEqual((await call("GET", `/giftcards/buy?id=${body.id}`))[1], { status: "waiting", amount: 75 });
+  assert.equal(sent.length, 0);
+
+  clover.payments.PAYG = { id: "PAYG", amount: 7500, tipAmount: 0, result: "SUCCESS", order: { id: "CO-G" } };
+  assert.deepEqual(await notice({ id: "PAYG", data: "sess-1" }), [200, "OK"]);
+  assert.deepEqual(await notice({ id: "PAYG", data: "sess-1" }), [200, "Already done"]);
+  const [, done] = await call("GET", `/giftcards/buy?id=${body.id}`);
+  assert.equal(done.status, "paid");
+  assert.equal(done.done.amount, 75);
+  assert.equal(done.done.test, false);
+  assert.equal(sent.length, 1, "one email: the card is the buyer's own");
+  assert.match(sent[0].subject, /^Your Perfetto gift card$/);
+  const cardCode = /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(sent[0].text)[0];
+  assert.equal(await balance(cardCode), 75);
+});
+
+test("live: Clover's notice doesn't come, so the page back from Clover finds the payment itself", async () => {
+  const [, body] = await call("POST", "/giftcards/buy", { amount: 25, name: "Ana", email: "ana@example.com" });
+  const at = Date.parse(env.TEST_NOW) + 5000;
+  const payment = { id: "PAYQ", amount: 2500, tipAmount: 0, result: "SUCCESS", createdTime: at };
+  clover.orders.push({ id: "COQ", createdTime: at, lineItems: { elements: [{ name: "Perfetto gift card $25", price: 2500 }] }, payments: { elements: [payment] } });
+  assert.equal((await call("GET", `/giftcards/buy?id=${body.id}`))[1].status, "waiting", "not looked for at once");
+  later(15);
+  const [, r] = await call("GET", `/giftcards/buy?id=${body.id}`);
+  assert.equal(r.status, "paid");
+  assert.equal(sent.length, 1);
+});
+
+/* ---------- paying for an online order with one ---------- */
+
+test("live: a gift card that covers the whole order: no card payment; made, paid with the Gift card tender, and printed in Clover", async () => {
+  const code = await counterCard(100);
+  sent = [];
+  const [status, body] = await call("POST", "/pickup", order({ giftCode: code.toLowerCase(), expectGift: 83.33 }));
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.number, "P-1001");
+  assert.deepEqual(body.gift, { end: codeEnd(code), amount: 83.33, pay: 0, covers: "all" });
+  assert.equal(clover.checkouts.length, 0, "no payment page");
+  assert.equal(await balance(code), 16.67);
+  assert.ok(body.ticket.includes("PAID BY GIFT CARD"));
+  // In Clover: the order with its dishes, the Gift card tender made, the payment recorded with the tip, printed
+  assert.equal(clover.tenders.at(-1).label, "Gift card");
+  assert.deepEqual(clover.records.map((r) => [r.order, r.tender.id, r.amount, r.tipAmount]), [["MADE1", "TENDER-GIFT", 7145, 1188]]);
+  assert.deepEqual(clover.printed, ["MADE1"]);
+  const confirmation = sent.find((m) => m.to[0] === "maria@example.com");
+  assert.match(confirmation.html, /Gift card PF-…-/);
+  // Cancelling it puts the amount back on the card
+  const token = await login();
+  const [, after] = await call("POST", "/kitchen/action", { action: "order.status", id: 1, status: "cancelled" }, token);
+  assert.match(after.done, /put \$83\.33 back on gift card/);
+  assert.equal(await balance(code), 100);
+  // Brought back: it comes off again
+  await call("POST", "/kitchen/action", { action: "order.status", id: 1, status: "new" }, token);
+  assert.equal(await balance(code), 16.67);
+});
+
+test("live: a gift card pays part: the rest on Clover's page; once paid, the card's part is recorded on its own Clover order", async () => {
+  const code = await counterCard(25);
+  const t = pickupTotals(DATA, { date: "2026-12-01", soldOut: [], closures: [], ...PRICED }, order().items, order().tip);
+  const split = giftSplit(t, 25, 0.0825);
+  const [status, body] = await call("POST", "/pickup", order({ giftCode: code, expectGift: split.gift }));
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.charge, split.pay);
+  assert.equal(await balance(code), Math.round((25 - split.gift) * 100) / 100, "held while they pay");
+  const { total } = charge("sess-1");
+  assert.ok(Math.abs(total - Math.round(split.pay * 100)) <= 1, `Clover asks ${total}, the page said ${split.pay}`);
+  // A second try at the same order gives back the first one's hold before taking it again
+  const [s2, b2] = await call("POST", "/pickup", order({ giftCode: code, expectGift: split.gift }));
+  assert.equal(s2, 200, JSON.stringify(b2));
+  assert.equal(await balance(code), Math.round((25 - split.gift) * 100) / 100);
+
+  assert.deepEqual(await pay("sess-2", "PAY2", "HOSTED2"), [200, "OK"]);
+  await new Promise((r) => setTimeout(r, 20));
+  const [, done] = await call("GET", `/pickup/checkout?id=${b2.checkout}`);
+  assert.equal(done.status, "paid");
+  assert.equal(done.order.gift.amount, split.gift);
+  assert.ok(Math.abs(done.order.total - 83.33) <= 0.011, "within a cent (Clover rounds the tax on what it charged)");
+  // Clover: the payment page's order printed; the gift card's part on an order of its own
+  assert.ok(clover.printed.includes("HOSTED2"));
+  const rec = clover.records.at(-1);
+  assert.equal(rec.tender.id, "TENDER-GIFT");
+  assert.equal(rec.amount, Math.round(split.gift * 100));
+  assert.notEqual(rec.order, "HOSTED2");
+});
+
+test("live: leaving Clover's page without paying gives the gift card's amount back", async () => {
+  const code = await counterCard(30);
+  const t = pickupTotals(DATA, { date: "2026-12-01", soldOut: [], closures: [], ...PRICED }, order().items, order().tip);
+  const [, body] = await call("POST", "/pickup", order({ giftCode: code, expectGift: giftSplit(t, 30, 0.0825).gift }));
+  assert.ok(body.pay);
+  assert.ok((await balance(code)) < 1);
+  await call("POST", "/pickup/checkout/cancel", { id: body.checkout });
+  assert.equal(await balance(code), 30);
+});
+
+test("the gift card's balance changed since the page showed it: the order stops and says so", async () => {
+  const code = await counterCard(40);
+  const [status, body] = await call("POST", "/pickup", order({ giftCode: code, expectGift: 83.33 }));
+  assert.equal(status, 409);
+  assert.equal(body.giftChanged, true);
+  assert.equal(body.balance, 40);
+  assert.equal((await call("POST", "/pickup", order({ giftCode: "PF-2222-3333-4444" })))[1].gift, true);
+});
+
+test("test mode: a gift card pays for a test order straight away", async () => {
+  env.PICKUP_MODE = "test";
+  const code = await counterCard(50);
+  const [status, body] = await call("POST", "/pickup", order({ giftCode: code }));
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.gift.covers, "part");
+  assert.ok((await balance(code)) < 0.1);
+  assert.equal(clover.records.length, 0, "nothing in Clover in test mode");
+});
+
+/* ---------- the kitchen app ---------- */
+
+test("kitchen: look up a card, take a check and tip off it, undo it the same night", async () => {
+  const code = await counterCard(60);
+  const staff = await login("246810");
+  const [, look] = await gifts(staff, { action: "lookup", code: code.replace(/-/g, " ") });
+  assert.equal(look.card.balance, 60);
+  assert.equal(look.card.buyer_email, undefined, "staff don't see who bought it");
+  const [, used] = await gifts(staff, { action: "use", code, amount: 42.5, tip: 8, note: "Table 4" });
+  assert.match(used.done, /Took \$50\.50 off gift card PF-…-.{4} \(\$8 tip\) for Table 4; \$9\.50 left/);
+  assert.equal(used.card.balance, 9.5);
+  assert.equal(used.totals.dineIn, 42.5);
+  assert.equal(used.totals.dineInTips, 8);
+  const [over, why] = await gifts(staff, { action: "use", code, amount: 20 });
+  assert.equal(over, 400);
+  assert.match(why.error, /only has \$9\.50/);
+  const use = used.tonight.find((u) => u.kind === "dine-in");
+  const [, undone] = await gifts(staff, { action: "undo", id: use.id });
+  assert.equal(undone.card.balance, 60);
+  assert.equal((await gifts(staff, { action: "undo", id: use.id }))[0], 400, "once");
+  // The next night it can't be undone from the kitchen
+  await gifts(staff, { action: "use", code, amount: 10 });
+  env.TEST_NOW = "2026-12-02T23:00:00Z";
+  const [, next] = await gifts(staff, { action: "lookup", code });
+  assert.equal(next.card.uses.length, 0, "staff see tonight's uses only");
+});
+
+test("kitchen: staff sell cards; only the owners give one, cash one out under $10, void one", async () => {
+  const staff = await login("246810");
+  const [sold, s] = await gifts(staff, { action: "sell", amount: 25, email: "guest@example.com" });
+  assert.equal(sold, 200, JSON.stringify(s));
+  assert.equal(s.card.source, "counter");
+  assert.equal(sent.at(-1).to[0], "guest@example.com");
+  assert.equal((await gifts(staff, { action: "comp", amount: 25, note: "Sorry" }))[0], 400);
+  assert.equal((await gifts(staff, { action: "cashOut", code: s.card.code }))[0], 400);
+  const owner = await login();
+  assert.equal((await gifts(owner, { action: "comp", amount: 25 }))[0], 400, "a comp says why");
+  const [, comp] = await gifts(owner, { action: "comp", amount: 20, note: "Long wait Friday", toName: "Jo" });
+  assert.equal(comp.card.source, "comp");
+  assert.equal((await gifts(owner, { action: "cashOut", code: comp.card.code }))[0], 400, "not $10 or more");
+  await gifts(owner, { action: "use", code: comp.card.code, amount: 15 });
+  const [, cashed] = await gifts(owner, { action: "cashOut", code: comp.card.code });
+  assert.equal(cashed.card.balance, 0);
+  assert.equal(cashed.totals.cashOut, 5);
+  const [, voided] = await gifts(owner, { action: "void", code: s.card.code, note: "Refunded on Clover" });
+  assert.equal(voided.card.status, "void");
+  assert.equal((await call("POST", "/giftcards/balance", { code: s.card.code }))[0], 404);
+  const [, screen] = await call("GET", "/kitchen/giftcards?q=", null, owner);
+  assert.equal(screen.cards.length, 2);
+  assert.deepEqual(screen.outstanding, { cards: 1, balance: 0 });
+  const [, staffScreen] = await call("GET", "/kitchen/giftcards", null, staff);
+  assert.equal(staffScreen.cards, undefined);
+});

@@ -4,6 +4,7 @@ import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevro
 import { D } from "@/lib/data";
 import { TRAVEL_MIN, customerOptionsText, deliveryTimes, isSoupSide, lineKey, needsDressing, optionsText, sidesWords, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { loadLive, type Live } from "@/lib/live";
+import { codeEnd, giftSplit, normalizeCode } from "@/lib/giftcards.js";
 import { backendUrl } from "@/lib/endpoint";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
 import { Input } from "@/components/ui/input";
@@ -19,7 +20,9 @@ import { MobileTotal } from "./order/EstimateCard";
 const DRAFT_KEY = "perfetto-pickup-draft";
 // While the customer is on Clover's payment page: which checkout, and what to put back if they return without paying
 const PAYING_KEY = "perfetto-pickup-paying";
-type Paying = { id: string; promo: string; tip: Tip; customTip: string; specials: boolean; delivery?: boolean };
+type Paying = { id: string; promo: string; tip: Tip; customTip: string; specials: boolean; delivery?: boolean; gift?: string };
+/** A gift card the server knows (worker/src/giftcards.js): its code and balance */
+type Gift = { code: string; balance: number };
 /** A delivery price the server keeps (worker/src/deliveries.js): fee is what the customer pays, travel the
  * minutes from the kitchen to the door; key what it was asked for (the address, note and arrival time) */
 type Quote = { quote: string; fee: number; dropoffLabel: string; travel: number; at: string; got: number; key: string };
@@ -48,6 +51,8 @@ type Done = {
   number: string; asap: boolean; pickupLabel: string; test: boolean; confirmationSent: boolean; email: string;
   lines: Line[]; subtotal: number; discount?: number; promoCode?: string | null; tax: number; tip: number; tipLabel: string; total: number; ticket: string[];
   allergy?: string;
+  /** A gift card that paid for some or all of it: its code's end, what it paid, what went on the card */
+  gift?: { end: string; amount: number; pay: number; covers: string } | null;
   /** A delivery order: where, its price, and DoorDash's tracking link once it's booked */
   delivery?: { address: string; charge: number; free?: boolean; booked: boolean; dropoffLabel: string; trackingUrl: string | null } | null;
 };
@@ -122,6 +127,12 @@ export default function PickupOrder() {
   const [promo, setPromo] = useState<Promo | null>(null);
   const [promoMsg, setPromoMsg] = useState("");
   const [checking, setChecking] = useState(false);
+  // A gift card: what's typed, and the card once the server says it has a balance
+  const [giftOpen, setGiftOpen] = useState(false);
+  const [giftInput, setGiftInput] = useState("");
+  const [gift, setGift] = useState<Gift | null>(null);
+  const [giftMsg, setGiftMsg] = useState("");
+  const [giftChecking, setGiftChecking] = useState(false);
   // Delivery by DoorDash (only when the restaurant offers it): the price comes from DoorDash for the address
   const [delivery, setDelivery] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -179,6 +190,7 @@ export default function PickupOrder() {
       setSpecials(!!was.specials);
       if (was.delivery) setDelivery(true);
       if (was.promo) { setPromoInput(was.promo); setPromoOpen(true); promoFromLink.current = true; }
+      if (was.gift) { setGiftInput(was.gift); setGiftOpen(true); }
     }
     setMsg({ kind: "err", body: "Your payment wasn't finished, so your order wasn't placed. Everything is still here: place it again when you're ready." });
   }, []);
@@ -284,6 +296,9 @@ export default function PickupOrder() {
   const totals = pickupTotals(D, live, items, tip, promo, delivering ? { fee: quote ? quote.fee : 0, by } : null);
   const itemCount = items.reduce((n, i) => n + i.qty, 0);
   const testMode = !live || live.pickupMode !== "live";
+  // What the gift card pays (lib/giftcards.js), and what's left to pay
+  const split = gift ? giftSplit(totals, gift.balance, D.pickup.taxRate) : null;
+  const toPay = split ? split.pay : totals.total;
   const chosen = time === ASAP ? slots.asap : slots.slots.find((s) => s.time === time);
   const arrival = deliverAt === ASAP ? arrivals.asap : arrivals.times.find((t) => t.time === deliverAt);
   // Only once tonight's times have loaded, so the page built ahead of time matches
@@ -440,6 +455,27 @@ export default function PickupOrder() {
       setChecking(false);
     }
   }
+  async function applyGift() {
+    const code = normalizeCode(giftInput);
+    setGiftMsg("");
+    if (!code) { setGiftMsg("That code isn't right. It looks like PF-XXXX-XXXX-XXXX."); return; }
+    if (!hasBackend) { setGiftMsg("Gift cards work once online ordering is connected."); return; }
+    setGiftChecking(true);
+    try {
+      const res = await fetch(backendUrl("giftcards/balance"), { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ code }) });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && typeof body.balance === "number") {
+        if (body.balance <= 0) { setGift(null); setGiftMsg("That gift card has no balance left."); }
+        else { setGift({ code, balance: body.balance }); setGiftInput(code); }
+      } else { setGift(null); setGiftMsg(body.error || "We couldn't check that gift card just now. Please try again."); }
+    } catch {
+      setGiftMsg("We couldn't check that gift card just now. Please try again.");
+    } finally {
+      setGiftChecking(false);
+    }
+  }
+  const removeGift = () => { setGift(null); setGiftInput(""); setGiftMsg(""); };
+
   const removePromo = () => { setPromo(null); setPromoInput(""); setPromoMsg(""); if (msg?.cause === "delivery") setMsg(null); };
   /** "Not you?": forgets the remembered name, phone and email on this device and empties them */
   const forgetMe = () => {
@@ -495,6 +531,11 @@ export default function PickupOrder() {
       setMsg({ kind: "err", body: "Tap Apply to add your promo code, or remove it." });
       return;
     }
+    if (giftInput.trim() && !gift) {
+      setGiftOpen(true);
+      setMsg({ kind: "err", body: "Tap Apply to use your gift card, or remove it." });
+      return;
+    }
     if (promo && totals.promoNeedsDelivery) {
       setMsg({ kind: "err", body: "Your code is for free delivery. Choose delivery above to use it, or remove the code.", cause: "delivery" });
       return;
@@ -540,6 +581,7 @@ export default function PickupOrder() {
         // expectTotal: if a price changed since the page loaded, the server says so instead of charging a different total
         body: JSON.stringify({
           items, pickupTime: time, tip, ...f, allergy: allergyOn ? f.allergy.trim() : "", hasAllergy: allergyOn, specials, promo: promo?.code || "", expectTotal,
+          ...(gift ? { giftCode: gift.code, expectGift: giftSplit({ ...totals, total: expectTotal }, gift.balance, D.pickup.taxRate)?.gift ?? 0 } : {}),
           ...(delivering && q ? { fulfillment: "delivery", address: f.address.trim(), instructions: f.instructions.trim(), deliveryQuote: q.quote, deliverAt } : { fulfillment: "pickup", address: "", instructions: "" }),
         }),
       });
@@ -548,7 +590,7 @@ export default function PickupOrder() {
         // Live: on to Clover's payment page. The cart is saved now (not in a moment) in case they come back without paying.
         saveDraft(DRAFT_KEY, { cart, f: { ...f, website: "" }, allergyOn, delivery: delivering });
         saveMe({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() });
-        try { sessionStorage.setItem(PAYING_KEY, JSON.stringify({ id: body.checkout, promo: promo?.code || "", tip, customTip, specials, delivery: delivering } satisfies Paying)); } catch { /* fine */ }
+        try { sessionStorage.setItem(PAYING_KEY, JSON.stringify({ id: body.checkout, promo: promo?.code || "", tip, customTip, specials, delivery: delivering, gift: gift?.code } satisfies Paying)); } catch { /* fine */ }
         setLeaving(true);
         window.location.assign(body.pay);
         return;
@@ -561,6 +603,8 @@ export default function PickupOrder() {
         setPromo(null);
         setPromoInput("");
         setPromoOpen(false);
+        removeGift();
+        setGiftOpen(false);
         setSpecials(false);
         setTime(ASAP);
         setDeliverAt(ASAP);
@@ -571,6 +615,12 @@ export default function PickupOrder() {
         setMsg({ kind: "err", body: body.error, cause: body.field === "time" || /pickup time/i.test(body.error) ? "time" : undefined });
         // The code stopped working (used, expired): take it off so the total is right again
         if (body.promo) { setPromo(null); setPromoMsg(body.error); setPromoOpen(true); }
+        // The gift card's balance changed (spent somewhere else): show what it has now
+        if (body.gift) {
+          setGiftOpen(true);
+          if (body.giftChanged && typeof body.balance === "number" && body.balance > 0 && gift) setGift({ ...gift, balance: body.balance });
+          else { setGift(null); setGiftMsg(body.error); }
+        }
         // DoorDash's price changed: show the new one, so the total is right when they place it again
         if (body.deliveryChanged && body.quote) setQuote({ ...body.quote, travel: body.quote.travel ?? travel, got: Date.now(), key: quoteKey() });
         if (body.field === "address") setQuoteMsg(body.error);
@@ -809,11 +859,21 @@ export default function PickupOrder() {
               : (<><dt>Delivery ({by})</dt><dd className="m-0 text-right tabular-nums">{quote ? cash(quote.fee) : "–"}</dd></>))}
             <dt>{totals.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(totals.tip)}</dd>
           </dl>
+          {split && gift && (
+            <dl className="m-0 mt-1.5 grid grid-cols-[1fr_auto] gap-y-1.5 text-[0.9rem] text-muted-foreground">
+              <dt>Order total</dt><dd className="m-0 text-right tabular-nums">{cash(totals.total)}</dd>
+              <dt className="text-gold-2">Gift card {codeEnd(gift.code)}</dt><dd className="m-0 text-right text-gold-2 tabular-nums">−{cash(split.gift)}</dd>
+            </dl>
+          )}
           <PromoBox
             open={promoOpen} onOpen={() => setPromoOpen(true)}
             value={promoInput} onChange={(v) => { setPromoInput(v); setPromoMsg(""); }}
             promo={promo} short={totals.promoShort} needsDelivery={totals.promoNeedsDelivery} msg={promoMsg} checking={checking}
             onApply={applyPromo} onRemove={removePromo}
+          />
+          <GiftBox
+            open={giftOpen} onOpen={() => setGiftOpen(true)} value={giftInput} onChange={(v) => { setGiftInput(v); setGiftMsg(""); }}
+            gift={gift} split={split} msg={giftMsg} checking={giftChecking} onApply={applyGift} onRemove={removeGift}
           />
           <fieldset className="m-0 mt-4 border-0 p-0">
             <legend className="mb-2 p-0 text-[0.78rem] font-semibold tracking-[0.12em] text-muted-foreground uppercase">{delivering ? "Tip your driver" : "Add a tip"}</legend>
@@ -836,8 +896,8 @@ export default function PickupOrder() {
             )}
           </fieldset>
           <div className="mt-4 flex items-baseline justify-between border-t border-cream/30 pt-3.5 text-[0.8rem] tracking-[0.18em] text-muted-foreground uppercase">
-            <span>Total</span>
-            <strong className="font-display text-[2.4rem] font-light tracking-normal text-cream tabular-nums">{cash(totals.total)}</strong>
+            <span>{split ? "Left to pay" : "Total"}</span>
+            <strong className="font-display text-[2.4rem] font-light tracking-normal text-cream tabular-nums">{cash(toPay)}</strong>
           </div>
           {testMode && (
             <p className="my-4 rounded-md bg-gold/12 px-3.5 py-3 text-[0.84rem] leading-normal text-cream">
@@ -847,9 +907,10 @@ export default function PickupOrder() {
           <Button type="submit" className="w-full" disabled={sending || leaving || closedNotice || (delivering && quoting)}>
             {leaving ? (<><IconLoader2 className="animate-spin" size={18} /> Opening secure payment…</>)
               : sending ? (<><IconLoader2 className="animate-spin" size={18} /> {testMode ? "Placing your order…" : "One moment…"}</>)
-              : (<>{testMode ? "Place test order" : `Pay ${cash(totals.total)}`} <IconArrowRight size={18} stroke={1.5} /></>)}
+              : (<>{testMode ? "Place test order" : split && toPay === 0 ? "Place order" : `Pay ${cash(toPay)}`} <IconArrowRight size={18} stroke={1.5} /></>)}
           </Button>
-          {!testMode && <p className="mt-3 mb-0 text-[0.8rem] text-faint">You'll pay on Clover's secure page, then come back here to see your order.</p>}
+          {!testMode && toPay > 0 && <p className="mt-3 mb-0 text-[0.8rem] text-faint">You'll pay {split ? "the rest " : ""}on Clover's secure page, then come back here to see your order.</p>}
+          {!testMode && split && toPay === 0 && <p className="mt-3 mb-0 text-[0.8rem] text-faint">Your gift card pays for all of it.</p>}
           <p className="mt-3 mb-0 text-[0.8rem] text-faint">
             {itemCount ? `${itemCount} item${itemCount === 1 ? "" : "s"} · ` : ""}Prefer to order by phone? Call <a className="whitespace-nowrap text-cream underline underline-offset-2" href={D.info.phoneHref}>{D.info.phone}</a>
           </p>
@@ -864,7 +925,7 @@ export default function PickupOrder() {
           <label>Leave this empty <input type="text" name="website" tabIndex={-1} autoComplete="off" value={f.website} onChange={(e) => set("website")(e.target.value)} /></label>
         </div>
 
-        <MobileTotal label="Total" action="Review order" total={totals.total} show={itemCount > 0 && !summaryInView} onReview={() => summaryRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
+        <MobileTotal label={split ? "Left to pay" : "Total"} action="Review order" total={toPay} show={itemCount > 0 && !summaryInView} onReview={() => summaryRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
       </form>
     </MotionConfig>
   );
@@ -1428,6 +1489,51 @@ function PromoBox({ open, onOpen, value, onChange, promo, short, needsDelivery =
   );
 }
 
+/** "Have a gift card?" in the order summary: the code, checked for its balance */
+function GiftBox({ open, onOpen, value, onChange, gift, split, msg, checking, onApply, onRemove }: {
+  open: boolean; onOpen: () => void; value: string; onChange: (v: string) => void; gift: Gift | null;
+  split: { gift: number; pay: number; covers: string } | null; msg: string; checking: boolean; onApply: () => void; onRemove: () => void;
+}) {
+  if (!open && !gift) {
+    return (
+      <button type="button" onClick={onOpen} className="mt-3 ml-4 border-0 bg-transparent p-0 text-[0.88rem] text-cream underline underline-offset-2 hover:text-gold-2">
+        Have a gift card?
+      </button>
+    );
+  }
+  if (gift) {
+    const left = Math.max(0, Math.round((gift.balance - (split?.gift || 0)) * 100) / 100);
+    return (
+      <div className="mt-3 rounded-md border border-gold/40 bg-gold/10 px-3.5 py-3 text-[0.86rem] leading-normal text-cream" role="status">
+        <div className="flex items-start justify-between gap-3">
+          <p className="m-0">
+            <strong className="font-semibold text-gold-2">Gift card {codeEnd(gift.code)}</strong>: {cash(gift.balance)} on it.
+            {split ? <> It pays {cash(split.gift)}{split.covers === "food" ? " (the food and tax; the tip and delivery go on your card)" : ""}{left > 0 ? `, and ${cash(left)} stays on it` : ""}.</> : null}
+          </p>
+          <button type="button" onClick={onRemove} className="shrink-0 border-0 bg-transparent p-0 text-[0.84rem] text-cream underline underline-offset-2 hover:text-gold-2">Remove</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3">
+      <label htmlFor="p-gift" className="mb-1.5 block text-[0.78rem] font-semibold tracking-[0.12em] text-muted-foreground uppercase">Gift card code</label>
+      <div className="flex gap-2">
+        <Input
+          id="p-gift" value={value} onChange={(e) => onChange(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onApply(); } }}
+          placeholder="PF-XXXX-XXXX-XXXX" aria-describedby={msg ? "p-gift-msg" : undefined} aria-invalid={msg ? true : undefined}
+          className="h-11 min-w-0 flex-1 border-cream/25 bg-transparent font-mono tracking-wider text-cream uppercase placeholder:text-cream/35"
+        />
+        <button type="button" onClick={onApply} disabled={checking} className="min-h-11 shrink-0 rounded-full border border-cream/35 px-4 text-[0.9rem] text-cream transition-colors hover:border-cream/70 disabled:opacity-60">
+          {checking ? "Checking…" : "Apply"}
+        </button>
+      </div>
+      {msg && <p id="p-gift-msg" role="alert" className="m-0 mt-2 text-[0.84rem] leading-snug text-[#F2A08E]">{msg}</p>}
+    </div>
+  );
+}
+
 function Confirmation({ done, by, onAgain }: { done: Done; by: string; onAgain: () => void }) {
   const top = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -1458,7 +1564,8 @@ function Confirmation({ done, by, onAgain }: { done: Done; by: string; onAgain: 
           <p className="mt-0 mb-6"><a href={done.delivery.trackingUrl} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center rounded-full bg-ink px-5 font-medium text-cream no-underline">Track your delivery <IconArrowRight size={18} stroke={1.5} className="ml-1.5" /></a></p>
         )}
         {done.test && <p className="mb-6 rounded-md border border-gold-ink/30 bg-white px-4 py-3 text-[0.92rem] text-ink-soft"><strong className="text-ink">Test order:</strong> no card was charged. The restaurant got it marked TEST.</p>}
-        {!done.test && done.total > 0 && <p className="mt-0 mb-6 text-ink-soft">Paid {cash(done.total)} by card. Clover emails your receipt.</p>}
+        {!done.test && (done.gift ? done.gift.pay : done.total) > 0 && <p className="mt-0 mb-6 text-ink-soft">Paid {cash(done.gift ? done.gift.pay : done.total)} by card{done.gift ? ` and ${cash(done.gift.amount)} by gift card` : ""}. Clover emails your receipt.</p>}
+        {!done.test && done.gift && done.gift.pay === 0 && <p className="mt-0 mb-6 text-ink-soft">Paid with your gift card.</p>}
         {done.allergy && (
           <p className="mt-0 mb-6 rounded-md border border-tomato/35 bg-[#FFF4F1] px-4 py-3 text-[0.95rem] text-ink">
             <strong className="font-semibold">Food allergy: {done.allergy}.</strong> We flagged your order for the kitchen. For a severe allergy, please call us too: <a href={D.info.phoneHref} className="whitespace-nowrap underline underline-offset-2">{D.info.phone}</a>.
@@ -1479,6 +1586,8 @@ function Confirmation({ done, by, onAgain }: { done: Done; by: string; onAgain: 
           {done.delivery && (<><dt>Delivery ({by})</dt><dd className="m-0 text-right tabular-nums">{done.delivery.free ? "Free" : cash(done.delivery.charge)}</dd></>)}
           <dt>{done.tipLabel}</dt><dd className="m-0 text-right tabular-nums">{cash(done.tip)}</dd>
           <dt className="font-semibold text-ink">Total</dt><dd className="m-0 text-right font-semibold text-ink tabular-nums">{cash(done.total)}</dd>
+          {done.gift && (<><dt>Gift card {done.gift.end}</dt><dd className="m-0 text-right tabular-nums">−{cash(done.gift.amount)}</dd>
+            <dt>{done.test ? "Left to pay" : "Paid by card"}</dt><dd className="m-0 text-right tabular-nums">{cash(done.gift.pay)}</dd></>)}
         </dl>
         <div className="flex flex-wrap gap-3">
           <Button type="button" onClick={onAgain}>Start another order</Button>

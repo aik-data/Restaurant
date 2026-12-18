@@ -448,3 +448,29 @@ export const pushKey = (token: string) => call<{ key: string }>("GET", "kitchen/
 export const pushSubscribe = (token: string, subscription: PushSubscriptionJSON) => call<{ ok: true }>("POST", "kitchen/push/subscribe", { subscription }, token);
 export const pushUnsubscribe = (token: string, endpoint: string) => call<{ ok: true }>("POST", "kitchen/push/unsubscribe", { endpoint }, token);
 export const pushTest = (token: string, endpoint: string) => call<{ ok: true }>("POST", "kitchen/push/test", { endpoint }, token);
+
+/* ---------- gift cards (worker/src/giftcards.js) ---------- */
+
+/** One change to a card's balance: amount in dollars, minus for what was spent */
+export type GiftUse = {
+  id: number; at: string; date?: string; kind: string; label: string; amount: number; tip: number; who: string; note: string;
+  order_id: number | null; undone: boolean; canUndo: boolean; code?: string; end?: string;
+};
+/** A card as the Gift cards tab shows it. Who bought it and the emails are the owners' only. */
+export type GiftCard = {
+  code: string; amount: number; balance: number; status: "active" | "void"; source: "online" | "counter" | "comp"; test: boolean; created_at: string; cashOut?: boolean;
+  buyer_name?: string; buyer_email?: string; buyer_phone?: string; to_name?: string; to_email?: string; message?: string;
+  send_on?: string; sent_at?: string | null; send_error?: string | null; created_by?: string; note?: string; payment_id?: string | null;
+  uses?: GiftUse[];
+};
+export type GiftScreen = {
+  today: string;
+  totals: { sold: number; soldCounter: number; dineIn: number; dineInTips: number; online: number; comps: number; cashOut: number };
+  tonight: GiftUse[];
+  amounts: number[]; min: number; max: number; cashOutUnder: number;
+  outstanding?: { cards: number; balance: number }; // owners
+  cards?: GiftCard[]; q?: string; // owners: the latest cards, or the ones found
+  done?: string; card?: GiftCard; // after an action
+};
+export const fetchGiftCards = (token: string, q = "") => call<GiftScreen>("GET", `kitchen/giftcards?${new URLSearchParams({ q })}`, undefined, token);
+export const giftAct = (token: string, action: Record<string, unknown>) => call<GiftScreen>("POST", "kitchen/giftcards", action, token);

@@ -120,6 +120,8 @@ function fakeClover(u, opts) {
   if (u.pathname === m + "/items") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.items });
   if (u.pathname === m + "/modifier_groups") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.groups });
   if (u.pathname.startsWith(m + "/orders/")) return json({ id: u.pathname.slice(m.length + 8), ...body });
+  // Gift cards (giftcards.js): the "Gift card" tender, found or made, and its payments recorded on orders
+  if (u.pathname === m + "/tenders") return (opts.method || "GET") === "POST" ? json({ id: "TENDER-GIFT", ...body }) : json({ elements: [{ id: "TENDER-CASH", label: "Cash" }] });
   if (u.pathname.startsWith(m + "/order_types")) return (opts.method || "GET") === "POST" ? json({ id: "OT-ONLINE", ...body }) : json({ elements: [{ id: "OT-DINE", label: "Dine In" }] });
   if (u.pathname === m + "/print_event") return json({ id: "PE1", state: "CREATED" });
   if (u.pathname === "/v1/refunds") return json({ id: "REF1", charge: body.charge, status: "succeeded" });
@@ -387,7 +389,7 @@ function headersFor(pathname) {
   return out;
 }
 
-const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".jpg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".woff2": "font/woff2", ".xml": "application/xml", ".txt": "text/plain", ".webmanifest": "application/manifest+json" };
+const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp", ".woff2": "font/woff2", ".xml": "application/xml", ".txt": "text/plain", ".webmanifest": "application/manifest+json" };
 function site(root, port) {
   http
     .createServer((req, res) => {

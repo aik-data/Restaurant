@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test, expect, scrollThrough, setNow, resetEmails, WORKER, PRICES } from "./helpers";
 
 // The last two: the home page and catering order with catering prices on (the :8790 copy)
-for (const path of ["", "pickup", "reserve", "reservation.html?r=1&t=x", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "email.html?a=unsubscribe&c=1&t=x", "pay.html?l=AAAAAAAAAAAAAAAAAAAAAAAA", "404.html", PRICES, PRICES + "order.html"]) {
+for (const path of ["", "pickup", "reserve", "reservation.html?r=1&t=x", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "gift-cards", "email.html?a=unsubscribe&c=1&t=x", "pay.html?l=AAAAAAAAAAAAAAAAAAAAAAAA", "404.html", PRICES, PRICES + "order.html"]) {
   test(`no accessibility problems on /${path}`, async ({ page }) => {
     await page.goto(path);
     await scrollThrough(page);
@@ -66,6 +66,9 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
     body: JSON.stringify({ action: "add", date: "2026-12-02", time: "18:00", party: 4, name: "Rossi", phone: "661-555-0110", notes: "Birthday" }),
   });
   expect(added.status).toBe(200);
+  await nav("Gift").click();
+  await expect(page.getByLabel("Gift card code")).toBeVisible();
+  await check();
   await nav("Timesheet").click();
   await expect(page.getByText("Nobody is on the timesheet yet")).toBeVisible();
   await check();

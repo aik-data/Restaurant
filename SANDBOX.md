@@ -147,3 +147,45 @@ and set "Free on orders of ($)" (50 to start; each code keeps the minimum it
 was sent with). The code only works on delivery orders, and only while
 delivery is on. Sales and History show what deliveries cost, what customers
 paid for them, and what the restaurant covered.
+
+## Gift cards
+
+Our own gift cards (no Clover gift card plan): codes like `PF-7KQ9-M2XD-W4HT`,
+the balance kept in the order system's database.
+
+- **Buying one:** /gift-cards ($25, $50, $100 or any amount from $10 to $500),
+  for someone else (their name, email, a message, now or on a date) or for
+  yourself. Paid on Clover's payment page; the code is only made once Clover
+  says it's paid. The recipient gets the envelope email (the animated card at
+  the top, then the amount, code and message); the buyer gets a copy.
+- **Balance:** anyone can type a code into "Check balance" on /gift-cards. It
+  shows the balance only, and one connection gets 20 tries an hour.
+- **Pickup and delivery orders:** "Have a gift card?" at checkout. If the card
+  covers the whole order, no card payment is needed; otherwise Clover's page
+  charges what's left.
+- **Dining in:** kitchen app → Gift cards. Look up the code, enter the check
+  (and tip), tap **Take $X off the card**, then close the check in Clover with
+  the **Gift card** tender for the same amount. Undo works the same night.
+  Selling one at the counter: ring it up in Clover, then **Sold: make a $X
+  card** gives the code. Owners can also give one away (with a reason), cash
+  out a card under $10, void one, email it again, and search every card.
+  "Tonight" shows what to match against Clover.
+
+**Set up in Clover once (live site):** Inventory → add an item named exactly
+`Gift card`, price varies, and turn off "Revenue" for it (so gift cards sold
+online aren't counted as sales until they're spent). The **Gift card** tender
+is added to Clover by the order system the first time it needs it.
+
+**In the sandbox** everything is test mode: buying a card makes it straight
+away (no payment, marked TEST), and pickup orders paid with it go nowhere near
+Clover. Cards made in the sandbox only work in the sandbox. The sandbox has no
+schedules, so a card set to send on a later date goes out the next time the
+gift card page or the kitchen's Gift cards screen is opened on or after that day
+(the live site checks every 15 minutes).
+
+**Cancelling** an order paid with a gift card puts the money back on the card.
+If it was a live order, also void its Gift card payment on Clover.
+
+The email's animation is `site/public/email/gift-card.gif`, made from
+`site/scripts/gift-card-gif/envelope.html` by
+`node site/scripts/gift-card-gif/make.mjs` (needs ffmpeg).

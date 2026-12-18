@@ -15,7 +15,7 @@
  * staff sign-in can't reach the owners' parts however it's sent.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconChefHat, IconClockHour4, IconConfetti, IconLoader2, IconLock, IconLockOpen, IconSettings, IconTicket, IconToolsKitchen2, IconUsers } from "@tabler/icons-react";
+import { IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconChefHat, IconClockHour4, IconConfetti, IconGift, IconLoader2, IconLock, IconLockOpen, IconSettings, IconTicket, IconToolsKitchen2, IconUsers } from "@tabler/icons-react";
 import { act, fetchState, getPass, login, Offline, setPass, SignedOut, type Pass, type State } from "./api";
 import { Btn, fieldClass, Label, longDate } from "./ui";
 import Tonight from "./Tonight";
@@ -28,6 +28,7 @@ import CateringTab from "./CateringTab";
 import ReservationsTab from "./ReservationsTab";
 import TimesheetTab from "./TimesheetTab";
 import EmployeesTab from "./EmployeesTab";
+import GiftCardsTab from "./GiftCardsTab";
 import { registerWorker, stopPush } from "./device";
 import { cn } from "@/lib/utils";
 import { timeLabel, toMinutes } from "@/lib/pickup.js";
@@ -38,6 +39,8 @@ const TABS = [
   { id: "reservations", label: "Reservations", short: "Tables", Icon: IconCalendarUser, kitchen: true },
   { id: "history", label: "Sales", Icon: IconChartBar, kitchen: false },
   { id: "catering", label: "Catering", Icon: IconConfetti, kitchen: true },
+  // Gift cards: look one up and use it dining in, sell one at the counter (both views); the owners' comps and every card
+  { id: "gifts", label: "Gift cards", short: "Gifts", Icon: IconGift, kitchen: true },
   // Clocking in and out, and each employee's own hours (the kitchen view only); the owners'
   // employees, PINs, rates and pay-period hours
   { id: "timesheet", label: "Timesheet", Icon: IconClockHour4, kitchen: true },
@@ -291,7 +294,7 @@ export default function KitchenApp() {
   const tabs = tabsFor(owner);
   const view = shownTab(tab, owner);
   // Narrow tabs stay one readable column on tablets; on a computer every tab has room for two columns
-  const wide = view === "tonight" || view === "catering" || view === "history" || view === "reservations" || view === "employees";
+  const wide = view === "tonight" || view === "gifts" || view === "catering" || view === "history" || view === "reservations" || view === "employees";
   const title = TABS.find((t) => t.id === view)?.label ?? "";
 
   const badges: Partial<Record<Tab, number>> = {
@@ -346,6 +349,8 @@ export default function KitchenApp() {
             token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)}
             news={(state.reservations?.unseen ?? []).map((n) => `${n.id}:${n.kind}`).join(",")}
           />
+        ) : view === "gifts" ? (
+          <GiftCardsTab token={token} owner={owner} say={say} onSignedOut={signedOutOwner} />
         ) : view === "timesheet" ? (
           <TimesheetTab token={token} onSignedOut={signedOutOwner} />
         ) : !owner ? (

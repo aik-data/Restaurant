@@ -1,0 +1,134 @@
+<!doctype html>
+<!--
+  The gift card email's animation (scripts/gift-card-gif/make.mjs): an envelope opens and a
+  Perfetto gift card slides out. render(t) draws the moment t seconds in; the script takes a
+  picture of each frame and makes them into public/email/gift-card.gif. No amount on the card,
+  so one picture serves every card.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Newsreader"; font-style: italic; src: url("../../src/assets/fonts/newsreader-italic.woff2") format("woff2"); }
+  @font-face { font-family: "Newsreader"; font-style: normal; src: url("../../src/assets/fonts/newsreader-roman.woff2") format("woff2"); }
+  @font-face { font-family: "Hanken"; src: url("../../src/assets/fonts/hanken-grotesk.woff2") format("woff2"); }
+  html, body { margin: 0; padding: 0; background: #F3EADC; }
+  #stage { position: relative; width: 560px; height: 380px; overflow: hidden; background: radial-gradient(ellipse 65% 60% at 50% 50%, #FBF4E8 0%, #F3EADC 60%, #EADCC4 100%); perspective: 900px; }
+  .abs { position: absolute; }
+  #env { left: 130px; top: 170px; width: 300px; height: 190px; transform-style: preserve-3d; }
+  #back { inset: 0; background: #8F2A1A; border-radius: 6px; }
+  #inside { left: 6px; right: 6px; top: 6px; height: 120px; background: #6E1F13; border-radius: 4px; }
+  #flap { left: 0; top: 0; width: 300px; height: 112px; transform-origin: 50% 0; }
+  #flap .face { position: absolute; inset: 0; clip-path: polygon(0 0, 100% 0, 50% 100%); backface-visibility: hidden; }
+  #flap .out { background: #B8402A; }
+  #flap .in { background: #9A3320; transform: rotateX(180deg); }
+  #front { inset: 0; background: #C44A31; clip-path: polygon(0 0, 50% 58%, 100% 0, 100% 100%, 0 100%); border-radius: 6px; }
+  #front::after { content: ""; position: absolute; inset: 0; background: linear-gradient(160deg, rgba(255,255,255,.08), rgba(0,0,0,.10)); }
+  #seal { left: 128px; top: 84px; width: 44px; height: 44px; border-radius: 50%; background: #D3AE6B; box-shadow: inset 0 0 0 3px #E3C58A, 0 2px 5px rgba(60,20,10,.45); color: #5A3A14; font: italic 26px/44px "Newsreader", serif; text-align: center; }
+  #card { left: 145px; top: 182px; width: 270px; height: 168px; border-radius: 14px; background: linear-gradient(135deg, #251C15 0%, #1A140F 100%); box-shadow: 0 22px 34px -16px rgba(40,20,10,.65); overflow: hidden; }
+  #card .rule { position: absolute; inset: 9px; border: 1px solid #D3AE6B; border-radius: 8px; opacity: .85; }
+  #card .word { position: absolute; left: 0; right: 0; top: 46px; text-align: center; font: italic 300 50px/1 "Newsreader", serif; color: #F3EADC; letter-spacing: -0.01em; }
+  #card .kind { position: absolute; left: 0; right: 0; top: 108px; text-align: center; font: 600 10.5px/1 "Hanken", sans-serif; letter-spacing: .32em; color: #D3AE6B; }
+  #card .town { position: absolute; left: 22px; bottom: 20px; font: 500 8.5px/1 "Hanken", sans-serif; letter-spacing: .22em; color: rgba(243,234,220,.55); }
+  #card svg { position: absolute; right: 18px; bottom: 14px; }
+  #shine { position: absolute; top: -40px; bottom: -40px; width: 60px; background: linear-gradient(90deg, rgba(255,240,210,0), rgba(255,240,210,.22), rgba(255,240,210,0)); transform: rotate(18deg); }
+  .spark { position: absolute; width: 26px; height: 26px; }
+  .spark::before, .spark::after { content: ""; position: absolute; left: 50%; top: 50%; background: #B8893A; border-radius: 2px; }
+  .spark::before { width: 3px; height: 26px; margin: -13px 0 0 -1.5px; }
+  .spark::after { width: 26px; height: 3px; margin: -1.5px 0 0 -13px; }
+  #title { left: 0; right: 0; top: 22px; text-align: center; font: italic 300 22px/1 "Newsreader", serif; color: #62564C; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="title" class="abs">A little something for you</div>
+  <div id="env" class="abs">
+    <div id="back" class="abs"></div>
+    <div id="inside" class="abs"></div>
+    <div id="flap" class="abs"><div class="face out"></div><div class="face in"></div></div>
+  </div>
+  <div id="card" class="abs">
+    <div class="rule"></div>
+    <div class="word">Perfetto</div>
+    <div class="kind">GIFT CARD</div>
+    <div class="town">TEHACHAPI · CA</div>
+    <svg width="46" height="30" viewBox="0 0 46 30" fill="none" stroke="#D3AE6B" stroke-width="1.2" stroke-linecap="round">
+      <path d="M4 26 C 16 20, 28 14, 42 4"/>
+      <ellipse cx="13" cy="19" rx="5" ry="2.2" transform="rotate(-50 13 19)"/>
+      <ellipse cx="20" cy="17" rx="5" ry="2.2" transform="rotate(30 20 17)"/>
+      <ellipse cx="26" cy="11" rx="5" ry="2.2" transform="rotate(-50 26 11)"/>
+      <ellipse cx="33" cy="10" rx="5" ry="2.2" transform="rotate(30 33 10)"/>
+      <circle cx="38" cy="13" r="2.4" fill="#5E6B3A" stroke="none"/>
+    </svg>
+    <div id="shine"></div>
+  </div>
+  <div id="envFront" class="abs" style="left:130px;top:170px;width:300px;height:190px;">
+    <div id="front" class="abs"></div>
+    <div id="flapTop" class="abs" style="left:0;top:0;width:300px;height:112px;transform-origin:50% 0;"><div class="abs" style="inset:0;background:#B8402A;clip-path:polygon(0 0,100% 0,50% 100%);"></div></div>
+    <div id="seal" class="abs">P</div>
+  </div>
+  <div id="sparks"></div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const clamp = (x) => Math.max(0, Math.min(1, x));
+  const seg = (t, a, b) => clamp((t - a) / (b - a));
+  const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+  const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const backOut = (x) => { const c1 = 1.5, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+  const SPARKS = [[96, 70, 1.0], [452, 92, 0.8], [118, 196, 0.6], [470, 214, 0.9], [300, 26, 0.55], [402, 46, 0.7], [160, 40, 0.5]];
+  $("sparks").innerHTML = SPARKS.map((_, i) => `<div class="spark" id="s${i}"></div>`).join("");
+
+  // Seconds: 0–0.7 the envelope floats in; 0.7–1.4 the seal goes and the flap opens;
+  // 1.4–2.6 the card rises out; 2.6–3.3 it comes forward and settles; sparkles to the end
+  window.render = (t) => {
+    const arrive = easeOut(seg(t, 0, 0.7));
+    const bob = Math.sin(t * 3.2) * 3 * (1 - seg(t, 1.2, 1.6));
+    const envDrop = easeInOut(seg(t, 1.5, 2.7)) * 70;
+    const envY = 170 + (1 - arrive) * 24 + bob + envDrop;
+    const envOpacity = 1;
+    for (const id of ["env", "envFront"]) { $(id).style.top = envY + "px"; $(id).style.opacity = envOpacity; }
+    // the seal pops, then the flap opens (the top flap shows until it passes upright, then the inside face, behind the card)
+    const seal = seg(t, 0.7, 0.95);
+    $("seal").style.opacity = 1 - seal;
+    $("seal").style.transform = `scale(${1 + seal * 0.4})`;
+    const open = easeInOut(seg(t, 0.85, 1.45));
+    const angle = open * 180;
+    $("flapTop").style.transform = `rotateX(${angle}deg)`;
+    $("flapTop").style.opacity = angle < 90 ? 1 : 0;
+    $("flap").style.transform = `rotateX(${angle}deg)`;
+    $("flap").style.opacity = angle >= 90 ? 1 : 0;
+    // the card: inside the envelope, rising out of it, then forward and a little bigger
+    const rise = easeInOut(seg(t, 1.4, 2.6));
+    const settle = backOut(seg(t, 2.5, 3.3));
+    const inside = envY + 12;
+    const cardY = inside - rise * 205 + settle * 6;
+    const scale = 1 + settle * 0.16;
+    const tilt = -3 * Math.sin(rise * Math.PI);
+    const card = $("card");
+    card.style.top = cardY + "px";
+    card.style.transform = `scale(${scale}) rotate(${tilt}deg)`;
+    // in the pocket it's behind the envelope's front; once out, in front of it
+    card.style.zIndex = rise > 0.92 ? 5 : 1;
+    $("envFront").style.zIndex = 3;
+    // a glint across the card as it settles
+    const glint = seg(t, 3.0, 3.8);
+    $("shine").style.left = (-80 + glint * 420) + "px";
+    $("shine").style.opacity = glint > 0 && glint < 1 ? 1 : 0;
+    $("title").style.opacity = 1 - seg(t, 1.3, 1.8);
+    $("title").style.transform = `translateY(${-seg(t, 1.3, 1.8) * 10}px)`;
+    SPARKS.forEach(([x, y, size], i) => {
+      const start = 2.9 + i * 0.12;
+      const p = seg(t, start, start + 0.7);
+      const s = Math.sin(p * Math.PI);
+      const el = $("s" + i);
+      el.style.left = x - 13 + "px";
+      el.style.top = y - 13 + "px";
+      el.style.opacity = s;
+      el.style.transform = `scale(${size * (0.3 + s)}) rotate(${p * 90}deg)`;
+    });
+  };
+  window.render(0);
+</script>
+</body>
+</html>

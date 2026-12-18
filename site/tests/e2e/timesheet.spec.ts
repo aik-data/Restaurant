@@ -62,7 +62,7 @@ test("the owners add employees with their own PINs; staff get the Timesheet tab,
 
   // The owners: Employees, and no Timesheet tab (clocking in and out is the kitchen's)
   await signIn(page);
-  await expect(nav(page).getByRole("button")).toHaveText([/^Orders/, /Reservations/, "Sales", /^Catering/, /^Employees/, "Menu", "Hours", "Promos", "Settings"]);
+  await expect(nav(page).getByRole("button")).toHaveText([/^Orders/, /Reservations/, "Sales", /^Catering/, /Gift cards/, /^Employees/, "Menu", "Hours", "Promos", "Settings"]);
   await tab(page, "Employees").click();
   await expect(page.getByText("No employees yet.")).toBeVisible();
 
@@ -114,7 +114,7 @@ test("the owners add employees with their own PINs; staff get the Timesheet tab,
 
   // The kitchen staff: Timesheet, but no Employees tab
   await signIn(page, STAFF);
-  await expect(nav(page).getByRole("button")).toHaveText([/^Orders/, /Reservations/, /^Catering/, /^Timesheet/]);
+  await expect(nav(page).getByRole("button")).toHaveText([/^Orders/, /Reservations/, /^Catering/, /Gift cards/, /^Timesheet/]);
   await tab(page, "Timesheet").click();
   await expect(page.getByRole("button", { name: "Clock in" })).toBeVisible();
   await expect(page.getByText("Nobody is clocked in right now.")).toBeVisible();

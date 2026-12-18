@@ -4,7 +4,7 @@ import { skylineSvg } from "@/lib/skyline";
 import { asset } from "@/lib/utils";
 import ListSignup from "./ListSignup";
 
-interface Props { page: "home" | "order" | "events" | "pickup" | "reserve" | "notfound" | "legal" }
+interface Props { page: "home" | "order" | "events" | "pickup" | "reserve" | "giftcards" | "notfound" | "legal" }
 const { page } = Astro.props;
 const home = page === "home";
 const onHome = (hash: string) => (home ? hash : asset("") + hash);
@@ -17,6 +17,7 @@ const explore = [
   ...(D.info.orderOnline ? [{ label: "Order pickup", href: /^https?:/.test(D.info.orderOnline) ? D.info.orderOnline : asset(D.info.orderOnline) }] : []),
   { label: CATERING_CTA, href: asset("order") },
   { label: "Private events", href: asset("events") },
+  { label: "Gift cards", href: asset("gift-cards") },
 ];
 const h4 = "mb-3 font-sans text-[0.74rem] font-semibold tracking-[0.22em] text-gold uppercase";
 ---
