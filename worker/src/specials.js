@@ -3,9 +3,12 @@
  * makes it up, so running it again is one tap in the kitchen app (Menu tab,
  * Tonight's specials). Several can run on one night.
  *   settings.specials = { list: [{ id, name, desc, ref, price, sides, addOns }] }
- *   settings.special  = { date, list: [{ name, desc, ref, price, sides, addOns, saved }] }
- *     tonight's (saved: the id of the one on the list it is; before several could run
- *     it was one special: { date, name, ... })
+ *   settings.special  = { date, list: [{ name, desc, ref, price, sides, addOns, saved, until }] }
+ *     the ones running (saved: the id of the one on the list it is; until: the last
+ *     day it runs, YYYY-MM-DD, through closing; none: the night it was set, date.
+ *     Before several could run it was one special: { date, name, ... })
+ *   A special starts tonight and runs through its last day (up to MAX_RUN_DAYS
+ *   ahead); the website sees tonight's specials only, never the last day.
  * The one last run first. Until the owners change the list it's menu-data.js's
  * (DATA.specials), each with the Clover item that has its name.
  *   ref:    its item in Clover
@@ -22,17 +25,23 @@ import { cloverItems } from "./store.js";
 export const MAX_SPECIALS = 60;
 /** The specials that can run on one night */
 export const MAX_TONIGHT = 6;
+/** How far ahead a special's last day can be, in days after tonight */
+export const MAX_RUN_DAYS = 60;
 
-/** Tonight's specials, as saved (none when they were another day's) */
+/** Tonight's specials, as saved: the ones whose last day hasn't passed (until: that day) */
 export function tonightSpecials(settings, today) {
   const v = settings.special;
-  if (!v || v.date !== today) return [];
+  if (!v || typeof v.date !== "string" || v.date > today) return [];
   const list = Array.isArray(v.list) ? v.list : v.name ? [v] : [];
-  return list.filter((x) => x && x.name).map((x) => ({
-    name: String(x.name), desc: String(x.desc || ""), ref: String(x.ref || ""),
-    price: typeof x.price === "number" && x.price > 0 ? x.price : null,
-    sides: !!x.sides, addOns: Array.isArray(x.addOns) ? x.addOns.map(String) : [], saved: String(x.saved || ""),
-  }));
+  return list
+    .filter((x) => x && x.name)
+    .map((x) => ({
+      name: String(x.name), desc: String(x.desc || ""), ref: String(x.ref || ""),
+      price: typeof x.price === "number" && x.price > 0 ? x.price : null,
+      sides: !!x.sides, addOns: Array.isArray(x.addOns) ? x.addOns.map(String) : [], saved: String(x.saved || ""),
+      until: typeof x.until === "string" && x.until > v.date ? x.until : v.date,
+    }))
+    .filter((x) => x.until >= today);
 }
 
 /** A special's id on the pickup page and for sold out: "special-s-ab12cd" (no "~" or ",": cart keys use them) */

@@ -20,9 +20,10 @@ export type Closure = { id: string; start: string; end?: string; type: "closed" 
  * One of tonight's specials. id: "special-..." (the pickup page's, and for sold out tonight); price: from its
  * Clover item, or the price typed in the kitchen app for an item priced at the register (null: none, so it can't
  * be ordered online); sides: comes with a house salad or soup; addOns: the add-ons it can have.
- * The kitchen app only: ref: its Clover item; typed: the price typed for it (null: Clover's); saved: which saved special it is
+ * The kitchen app only: ref: its Clover item; typed: the price typed for it (null: Clover's); saved: which saved special it is;
+ * until: its last day (YYYY-MM-DD; today: tonight only)
  */
-export type Special = { id: string; name: string; desc: string; price: number | null; sides: boolean; addOns: string[]; ref?: string; typed?: number | null; saved?: string };
+export type Special = { id: string; name: string; desc: string; price: number | null; sides: boolean; addOns: string[]; ref?: string; typed?: number | null; saved?: string; until?: string };
 export type Live = {
   date: string;
   soldOut: string[]; // sold out tonight: marked on the menu and pickup pages, back tomorrow morning

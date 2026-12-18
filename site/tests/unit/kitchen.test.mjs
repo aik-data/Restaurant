@@ -429,6 +429,7 @@ test("kitchen staff can mark ready and picked up, pause, set busy mode and mark 
     { action: "special.pick", id: "d-pasta-perfetto" },
     { action: "special.keep", name: "Osso Buco", ref: "item:OSSO" },
     { action: "special.forget", id: "d-pasta-perfetto" },
+    { action: "special.until", id: "d-pasta-perfetto", until: "2026-12-04" },
     { action: "notice", text: "Hi", href: "" },
     { action: "closure.add", start: "2026-12-24", type: "closed" },
     { action: "blackout.add", date: "2026-12-24" },
@@ -681,6 +682,80 @@ test("at most 6 specials a night: the 7th waits until one comes off", async () =
   [code, st] = await act(token, { action: "special", name: names[6], ref: "item:S6" });
   assert.equal(code, 200, JSON.stringify(st));
   assert.deepEqual((await status()).specials.map((x) => x.name), [...names.slice(1, 6), "Gnocchi"]);
+});
+
+test("a special can run several days: tonight through its last day, then it comes off by itself; the website never sees the last day", async () => {
+  const token = await login();
+  await specials();
+  // Tonight only, unless a later last day is chosen
+  let [code, st] = await act(token, { action: "special", name: "Osso Buco", ref: "item:OSSO" });
+  assert.equal(code, 200, JSON.stringify(st));
+  assert.equal(st.done, "Running Osso Buco tonight: $32 from Clover");
+  assert.equal(st.live.specials[0].until, "2026-12-01");
+  [code, st] = await act(token, { action: "special", name: "Veal Saltimbocca", ref: "item:SALT", until: "2026-12-04" });
+  assert.equal(code, 200, JSON.stringify(st));
+  assert.equal(st.done, "Running Veal Saltimbocca through Fri, Dec 4: $30 from Clover");
+  const veal = st.live.specials.find((x) => x.name === "Veal Saltimbocca");
+  assert.equal(veal.until, "2026-12-04");
+  // The website sees tonight's specials, never their last day
+  let seen = (await status()).specials;
+  assert.deepEqual(seen.map((x) => x.name), ["Osso Buco", "Veal Saltimbocca"]);
+  assert.ok(seen.every((x) => !("until" in x)));
+
+  // A last day from tonight to 60 days ahead
+  for (const until of ["2026-11-30", "2027-02-30", "soon", "2027-01-31"]) {
+    [code, st] = await act(token, { action: "special", saved: veal.saved, name: "Veal Saltimbocca", ref: "item:SALT", until });
+    assert.equal(code, 400, until);
+    assert.match(st.error, /Pick a last day from tonight to Sat, Jan 30\./);
+  }
+  [code, st] = await act(token, { action: "special.until", id: veal.saved, until: "2027-01-30" });
+  assert.equal(code, 200, JSON.stringify(st));
+  assert.equal(st.done, "Running Veal Saltimbocca through Sat, Jan 30");
+  [, st] = await act(token, { action: "special.until", id: veal.saved, until: "2026-12-01" });
+  assert.equal(st.done, "Running Veal Saltimbocca tonight only");
+  [, st] = await act(token, { action: "special.until", id: veal.saved, until: "2026-12-04" });
+  assert.equal(st.done, "Running Veal Saltimbocca through Fri, Dec 4");
+  assert.equal((await act(token, { action: "special.until", id: veal.saved }))[0], 400, "a last day is needed");
+  assert.equal((await act(token, { action: "special.until", id: "nope", until: "2026-12-04" }))[0], 400, "only a running special");
+
+  // Saved again from the editor without a last day (an older app), changed on the list, or tapped
+  // on the list again: it keeps its last day
+  [, st] = await act(token, { action: "special", saved: veal.saved, name: "Veal Saltimbocca", desc: "With prosciutto and sage", ref: "item:SALT" });
+  assert.equal(st.done, "Saved Veal Saltimbocca through Fri, Dec 4: $30 from Clover");
+  [, st] = await act(token, { action: "special.keep", saved: veal.saved, name: "Veal Saltimbocca", desc: "With prosciutto and sage", ref: "item:SALT" });
+  assert.equal(st.done, "Saved Veal Saltimbocca on the specials list, and tonight's");
+  [, st] = await act(token, { action: "special.pick", id: veal.saved });
+  assert.equal(st.done, "Still running Veal Saltimbocca through Fri, Dec 4: $30 from Clover");
+  assert.deepEqual(st.live.specials.map((x) => [x.name, x.until, x.desc]), [["Osso Buco", "2026-12-01", ""], ["Veal Saltimbocca", "2026-12-04", "With prosciutto and sage"]]);
+
+  // Sold out is for tonight only: the next day it's back, still running, and Osso Buco (tonight only) is off
+  [, st] = await act(token, { action: "soldOut.tonight", id: veal.id, value: true });
+  assert.ok(st.menu[0].items.find((x) => x.id === veal.id).soldOut);
+  env.TEST_NOW = "2026-12-02T23:00:00Z";
+  [, st] = await act(token, { action: "pause", value: false });
+  assert.deepEqual(st.live.specials.map((x) => [x.name, x.until]), [["Veal Saltimbocca", "2026-12-04"]]);
+  assert.deepEqual(st.menu[0].items.map((x) => [x.name, x.soldOut]), [["Veal Saltimbocca", false]]);
+  // Another special tonight leaves its run as it is
+  [, st] = await act(token, { action: "special", name: "Osso Buco", ref: "item:OSSO" });
+  assert.deepEqual(st.live.specials.map((x) => [x.name, x.until]), [["Veal Saltimbocca", "2026-12-04"], ["Osso Buco", "2026-12-02"]]);
+
+  // Its last day, then the morning after it's off by itself
+  env.TEST_NOW = "2026-12-04T23:00:00Z";
+  assert.deepEqual((await status()).specials.map((x) => x.name), ["Veal Saltimbocca"]);
+  env.TEST_NOW = "2026-12-05T18:00:00Z";
+  assert.deepEqual((await status()).specials, []);
+  [, st] = await act(token, { action: "pause", value: false });
+  assert.deepEqual(st.live.specials, []);
+
+  // Take it off ends the whole run, not just tonight
+  [, st] = await act(token, { action: "special.pick", id: veal.saved });
+  assert.equal(st.done, "Running Veal Saltimbocca tonight: $30 from Clover", "a tap from the list runs it tonight only");
+  [, st] = await act(token, { action: "special.until", id: veal.saved, until: "2026-12-07" });
+  [code, st] = await act(token, { action: "special.off", id: veal.saved });
+  assert.equal(code, 200, JSON.stringify(st));
+  assert.equal(st.done, "Took Veal Saltimbocca off the specials (it was running through Mon, Dec 7)");
+  env.TEST_NOW = "2026-12-06T18:00:00Z";
+  assert.deepEqual((await status()).specials, []);
 });
 
 test("garlic bread: the customer's copy says it comes with each entrée; the kitchen ticket leaves it off; an extra paid order is marked on the ticket and in the app", async () => {
