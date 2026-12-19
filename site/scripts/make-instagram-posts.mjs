@@ -5,7 +5,8 @@
  *
  *   node scripts/make-instagram-posts.mjs
  *
- * Writes ../brand/social/instagram/01-gift-cards.png … 05-catering-events.png
+ * Writes ../brand/social/instagram/01-gift-cards.png … 05-catering-events.png,
+ * and 06-follow-on-instagram.png (for Facebook: announces the Instagram account)
  */
 import { chromium } from "@playwright/test";
 import fs from "node:fs";
@@ -104,11 +105,40 @@ const posts = {
     <div class="rule" style="margin:64px 0 40px"></div>
     <div class="small" style="color:rgb(243 234 220 / .72);line-height:1.7">Request a quote at<br><span style="font-family:News;font-style:italic;font-size:44px;letter-spacing:0;color:${CREAM}">perfettotehachapi.com</span></div>
   </div></body>`,
+
+  // 6. For Facebook: "We're on Instagram", a phone showing the profile with
+  // posts 1–5. A function, so it's built after those five are written.
+  "06-follow-on-instagram": () => {
+    const tile = (n) => `<div style="aspect-ratio:4/5;background:url(data:image/png;base64,${fs.readFileSync(path.join(out, n)).toString("base64")}) center/cover"></div>`;
+    const grid = ["02-holiday-closure", "01-gift-cards", "04-dinner-hours", "05-catering-events", "03-from-scratch"].map((n) => tile(`${n}.png`)).join("");
+    // a plain outline camera glyph, drawn here, in gold
+    const glyph = `<svg width="58" height="58" viewBox="0 0 24 24" fill="none" stroke="${GOLD}" stroke-width="1.7"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.1"/><circle cx="17.3" cy="6.7" r=".9" fill="${GOLD}" stroke="none"/></svg>`;
+    return `<body class="dark"><div class="frame"></div>
+    <div class="col" style="justify-content:flex-start;padding-top:110px">
+      <img src="${svg("perfetto-wide-no-tagline-dark-bg")}" style="width:330px;margin-bottom:54px">
+      <div style="display:flex;align-items:center;gap:20px;margin-bottom:26px">${glyph}<span class="kicker">We're on Instagram</span></div>
+      <h1 style="font-size:96px"><em style="color:${GOLD}">@perfettotehachapi</em></h1>
+      <div class="small" style="margin-top:26px;color:rgb(243 234 220 / .78);line-height:1.6">Specials, holiday hours and what's coming<br>out of the kitchen. Come follow along!</div>
+    </div>
+    <div style="position:absolute;left:50%;top:650px;width:540px;height:800px;margin-left:-270px;border-radius:64px 64px 0 0;background:#2a221c;padding:22px 22px 0;box-shadow:0 -10px 60px rgb(0 0 0 / .5)">
+      <div style="height:100%;border-radius:46px 46px 0 0;background:#fff;overflow:hidden;font-family:Hanken,sans-serif;color:#111">
+        <div style="display:flex;align-items:center;gap:22px;padding:40px 30px 22px">
+          <img src="${svg("perfetto-seal-dark-bg")}" style="width:96px;height:96px;border-radius:50%;background:${INK}">
+          <div style="text-align:left"><div style="font-size:25px;font-weight:700">perfettotehachapi</div>
+            <div style="font-size:19px;color:#555;margin-top:4px">Perfetto Italian Restaurant</div>
+            <div style="font-size:19px;margin-top:8px"><b>5</b> posts</div></div>
+        </div>
+        <div style="margin:0 30px 20px;padding:13px;border-radius:12px;background:#0095f6;color:#fff;font-size:21px;font-weight:700;text-align:center">Follow</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:3px">${grid}</div>
+      </div>
+    </div></body>`;
+  },
 };
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1080, height: 1350 } });
-for (const [name, body] of Object.entries(posts)) {
+for (const [name, make] of Object.entries(posts)) {
+  const body = typeof make === "function" ? make() : make;
   await page.setContent(`<!doctype html><html><head><style>${base}</style></head>${body}</html>`);
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
