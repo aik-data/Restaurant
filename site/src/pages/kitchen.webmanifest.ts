@@ -19,9 +19,9 @@ export const GET: APIRoute = () =>
         background_color: "#F5EEE3",
         theme_color: "#F5EEE3",
         icons: [
-          { src: asset("icons/kitchen-192.png"), sizes: "192x192", type: "image/png", purpose: "any" },
-          { src: asset("icons/kitchen-512.png"), sizes: "512x512", type: "image/png", purpose: "any" },
-          { src: asset("icons/kitchen-maskable-512.png"), sizes: "512x512", type: "image/png", purpose: "maskable" },
+          { src: asset("icons/kitchen-192.png") + "?v=2", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: asset("icons/kitchen-512.png") + "?v=2", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: asset("icons/kitchen-maskable-512.png") + "?v=2", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
       },
       null,
