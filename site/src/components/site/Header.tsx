@@ -3,6 +3,7 @@ import { IconArrowRight, IconPhone, IconX } from "@tabler/icons-react";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { buttonVariants } from "@/components/ui/button";
 import OpenStatus, { type Schedule } from "./OpenStatus";
+import { Sprig } from "./Sprig";
 import { asset, cn } from "@/lib/utils";
 
 type Page = "home" | "order" | "events" | "pickup" | "reserve" | "giftcards" | "notfound" | "legal";
@@ -85,8 +86,12 @@ export default function Header({ page, schedule, phone, phoneHref, pickup, cater
       style={{ viewTransitionName: "site-header" }}
     >
       <nav aria-label="Main" className="container-site flex h-(--header-h) items-center justify-between gap-6">
-        <a href={home ? "#top" : asset("")} className="group flex items-baseline gap-3 text-cream no-underline">
-          <span className="font-display text-[2rem] leading-none tracking-[-0.01em] italic">Perfetto</span>{" "}
+        <a href={home ? "#top" : asset("")} className="group flex items-center gap-3 text-cream no-underline">
+          <span className="flex items-center gap-[0.2em] font-display text-[2rem] leading-none tracking-[-0.01em] italic">
+            <Sprig className="h-[1.05em] w-auto translate-y-[0.04em]" />
+            <span>Perfetto</span>
+            <Sprig flip className="h-[1.05em] w-auto translate-y-[0.04em]" />
+          </span>{" "}
           <span className="hidden text-[0.7rem] font-medium tracking-[0.26em] text-faint uppercase xl:inline">Italian Restaurant</span>
         </a>
 
@@ -130,7 +135,11 @@ export default function Header({ page, schedule, phone, phoneHref, pickup, cater
             <SheetTitle className="sr-only">Menu</SheetTitle>
             <SheetDescription className="sr-only">Pages and sections of the Perfetto website</SheetDescription>
             <div className="flex h-(--header-h) items-center justify-between border-b border-border px-6">
-              <span className="font-display text-[1.8rem] leading-none italic">Perfetto</span>
+              <span className="flex items-center gap-[0.2em] font-display text-[1.8rem] leading-none italic">
+                <Sprig className="h-[1.05em] w-auto translate-y-[0.04em]" />
+                <span>Perfetto</span>
+                <Sprig flip className="h-[1.05em] w-auto translate-y-[0.04em]" />
+              </span>
               <SheetClose className="-mr-2 grid size-11 place-items-center rounded-full text-cream/80 transition-colors hover:text-cream" aria-label="Close menu">
                 <IconX size={24} stroke={1.25} />
               </SheetClose>
