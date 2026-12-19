@@ -186,6 +186,9 @@ test("kitchen: void and refund a card bought online, after two confirmations", a
   await expect(page.getByRole("heading", { name: /Grazie/ })).toBeVisible();
   const code = codeIn((await sentEmails()).find((m) => m.to[0] === "ana@example.com")!.text);
 
+  // A fixed afternoon, like the other kitchen tests: signIn waits for "Taking online orders",
+  // which isn't there after online ordering closes for the night
+  await setNow(page);
   await signIn(page);
   await tab(page, "Gift").click();
   await page.locator("#gc-code").fill(code);
