@@ -24,7 +24,7 @@ Colour versions: `light-bg`, `dark-bg`, `black`, `white`, `gold`.
 | `logo/svg/` | Vector masters. Print at any size. |
 | `logo/png/` | Transparent PNGs, 2 sizes each |
 | `web-icons/` | favicon.ico, 16/32/48, apple-touch-icon, 192/512, maskable, `site.webmanifest` |
-| `social/` | Facebook/Instagram profile 1080 (seal dark, seal light, icon), cover 1640×624 |
+| `social/` | Facebook/Instagram profile 1080 (seal dark, seal light, icon), cover 1640×624; Google Business Profile cover 1640×923 (16:9, the Facebook cover with more black above and below) |
 | `clover/` | Receipt logo (pure black and white, 576 px wide, with or without tagline), business logo 512 |
 
 ## Colours

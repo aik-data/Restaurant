@@ -24,13 +24,15 @@
   #flap .in { background: #9A3320; transform: rotateX(180deg); }
   #front { inset: 0; background: #C44A31; clip-path: polygon(0 0, 50% 58%, 100% 0, 100% 100%, 0 100%); border-radius: 6px; }
   #front::after { content: ""; position: absolute; inset: 0; background: linear-gradient(160deg, rgba(255,255,255,.08), rgba(0,0,0,.10)); }
-  #seal { left: 128px; top: 84px; width: 44px; height: 44px; border-radius: 50%; background: #D3AE6B; box-shadow: inset 0 0 0 3px #E3C58A, 0 2px 5px rgba(60,20,10,.45); color: #5A3A14; font: italic 26px/44px "Newsreader", serif; text-align: center; }
+  #seal { left: 128px; top: 84px; width: 44px; height: 44px; border-radius: 50%; background: #D3AE6B; box-shadow: inset 0 0 0 3px #E3C58A, 0 2px 5px rgba(60,20,10,.45); }
+  /* the brand kit's small wreath-and-P icon, pressed into the gold: dark ink at 80% reads as deep brown */
+  #seal img { position: absolute; left: 7px; top: 7.5px; width: 30px; height: auto; opacity: .8; }
   #card { left: 145px; top: 182px; width: 270px; height: 168px; border-radius: 14px; background: linear-gradient(135deg, #251C15 0%, #1A140F 100%); box-shadow: 0 22px 34px -16px rgba(40,20,10,.65); overflow: hidden; }
   #card .rule { position: absolute; inset: 9px; border: 1px solid #D3AE6B; border-radius: 8px; opacity: .85; }
-  #card .word { position: absolute; left: 0; right: 0; top: 46px; text-align: center; font: italic 300 50px/1 "Newsreader", serif; color: #F3EADC; letter-spacing: -0.01em; }
+  /* the brand kit's wide logo: "Perfetto" between two olive sprigs, for dark backgrounds */
+  #card .logo { position: absolute; left: 25px; top: 36px; width: 220px; height: auto; }
   #card .kind { position: absolute; left: 0; right: 0; top: 108px; text-align: center; font: 600 10.5px/1 "Hanken", sans-serif; letter-spacing: .32em; color: #D3AE6B; }
   #card .town { position: absolute; left: 22px; bottom: 20px; font: 500 8.5px/1 "Hanken", sans-serif; letter-spacing: .22em; color: rgba(243,234,220,.55); }
-  #card svg { position: absolute; right: 18px; bottom: 14px; }
   #shine { position: absolute; top: -40px; bottom: -40px; width: 60px; background: linear-gradient(90deg, rgba(255,240,210,0), rgba(255,240,210,.22), rgba(255,240,210,0)); transform: rotate(18deg); }
   .spark { position: absolute; width: 26px; height: 26px; }
   .spark::before, .spark::after { content: ""; position: absolute; left: 50%; top: 50%; background: #B8893A; border-radius: 2px; }
@@ -49,23 +51,15 @@
   </div>
   <div id="card" class="abs">
     <div class="rule"></div>
-    <div class="word">Perfetto</div>
+    <img class="logo" src="../../../brand/logo/svg/perfetto-wide-no-tagline-dark-bg.svg" alt="">
     <div class="kind">GIFT CARD</div>
     <div class="town">TEHACHAPI · CA</div>
-    <svg width="46" height="30" viewBox="0 0 46 30" fill="none" stroke="#D3AE6B" stroke-width="1.2" stroke-linecap="round">
-      <path d="M4 26 C 16 20, 28 14, 42 4"/>
-      <ellipse cx="13" cy="19" rx="5" ry="2.2" transform="rotate(-50 13 19)"/>
-      <ellipse cx="20" cy="17" rx="5" ry="2.2" transform="rotate(30 20 17)"/>
-      <ellipse cx="26" cy="11" rx="5" ry="2.2" transform="rotate(-50 26 11)"/>
-      <ellipse cx="33" cy="10" rx="5" ry="2.2" transform="rotate(30 33 10)"/>
-      <circle cx="38" cy="13" r="2.4" fill="#5E6B3A" stroke="none"/>
-    </svg>
     <div id="shine"></div>
   </div>
   <div id="envFront" class="abs" style="left:130px;top:170px;width:300px;height:190px;">
     <div id="front" class="abs"></div>
     <div id="flapTop" class="abs" style="left:0;top:0;width:300px;height:112px;transform-origin:50% 0;"><div class="abs" style="inset:0;background:#B8402A;clip-path:polygon(0 0,100% 0,50% 100%);"></div></div>
-    <div id="seal" class="abs">P</div>
+    <div id="seal" class="abs"><img src="../../../brand/logo/svg/perfetto-icon-small-black.svg" alt=""></div>
   </div>
   <div id="sparks"></div>
 </div>

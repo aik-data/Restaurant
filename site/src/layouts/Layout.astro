@@ -32,7 +32,7 @@ const pickup = D.info.orderOnline ? (/^https?:/.test(D.info.orderOnline) ? D.inf
 const directions = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(D.info.mapsQuery);
 // Pickup or catering first (see pickupFocus in lib/pickup.js): what the inline script and site.ts need to decide
 const focusCfg = pickup ? JSON.stringify({ schedule: D.info.schedule, pickup: D.pickup }) : "";
-// The picture shown when a link to the site is shared (made by scripts/make-icons.mjs), and a dish photo for Google
+// The picture shown when a link to the site is shared (made by scripts/make-share-image.mjs), and a dish photo for Google
 const share = await pic("img/share.jpg", [1200], 82, "jpg");
 const shareUrl = new URL(share.src, Astro.site).href;
 const photo = await pic("img/hero-pasta.jpg", [1200], 78, "jpg");
