@@ -6,7 +6,8 @@
  *   node scripts/make-instagram-posts.mjs
  *
  * Writes ../brand/social/instagram/01-gift-cards.png … 05-catering-events.png,
- * and 06-follow-on-instagram.png (for Facebook: announces the Instagram account)
+ * 06-follow-on-instagram.png (for Facebook: announces the Instagram account)
+ * and 07-giveaway.png (the New Year's $50 gift card giveaway)
  */
 import { chromium } from "@playwright/test";
 import fs from "node:fs";
@@ -132,6 +133,30 @@ const posts = {
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:3px">${grid}</div>
       </div>
     </div></body>`;
+  },
+
+  // 7. New Year's giveaway ($50 gift card, drawn Jan 1): same picture on
+  // Facebook and Instagram; the ways to enter differ, so they're in the captions
+  "07-giveaway": () => {
+    const spark = (x, y, s, o) => `<div style="position:absolute;left:${x}px;top:${y}px;font-size:${s}px;color:${GOLD};opacity:${o}">✦</div>`;
+    const sparks = [[130, 520, 34, .8], [210, 720, 20, .5], [880, 500, 28, .7], [930, 690, 40, .85], [170, 640, 16, .4], [860, 610, 16, .45]].map((a) => spark(...a)).join("");
+    const step = (n, t) => `<div style="display:flex;align-items:center;gap:18px"><div style="width:58px;height:58px;border-radius:50%;border:2px solid ${GOLD};color:${GOLD};font-family:News;font-size:34px;display:flex;align-items:center;justify-content:center">${n}</div><div style="font-size:34px;color:${CREAM}">${t}</div></div>`;
+    return `<body class="dark"><div class="frame"></div>${sparks}<div class="col">
+    <img src="${svg("perfetto-wide-no-tagline-dark-bg")}" style="width:320px;margin-bottom:46px">
+    <div class="kicker" style="margin-bottom:22px">New Year's giveaway</div>
+    <h1 style="font-size:104px">Win a <em style="color:${GOLD}">$50</em><br>gift card</h1>
+    <div style="margin:50px 0 54px;width:470px;height:296px;border-radius:26px;background:linear-gradient(150deg,#2a211b,#141009);box-shadow:0 0 80px rgb(211 174 107 / .22),0 24px 50px rgb(0 0 0 / .6);position:relative;transform:rotate(-5deg);display:flex;flex-direction:column;align-items:center;justify-content:center">
+      <div style="position:absolute;inset:14px;border:1.5px solid ${GOLD};border-radius:16px;opacity:.75"></div>
+      <img src="${svg("perfetto-wide-no-tagline-dark-bg")}" style="width:300px">
+      <div style="display:flex;align-items:baseline;gap:18px;margin-top:6px"><span style="font-size:19px;font-weight:600;letter-spacing:.32em;color:${GOLD}">GIFT CARD</span><span style="font-family:News;font-style:italic;font-size:50px;color:${CREAM}">$50</span></div>
+    </div>
+    <div class="kicker" style="font-size:24px;margin-bottom:26px">How to enter</div>
+    <div style="display:flex;flex-direction:column;gap:18px;align-items:flex-start">${step(1, "Follow us")}${step(2, "Comment on this post")}</div>
+    <div class="small" style="margin-top:28px;color:${GOLD}">✦ Bonus entries: see the caption ✦</div>
+    <div class="rule" style="margin:36px 0 28px"></div>
+    <div class="small" style="color:rgb(243 234 220 / .85)">Ends Dec 31 · Winner announced at noon on New Year's Day</div>
+    <div style="font-size:19px;letter-spacing:.04em;margin-top:14px;color:rgb(243 234 220 / .5)">No purchase necessary. Full rules in the caption.</div>
+  </div></body>`;
   },
 };
 

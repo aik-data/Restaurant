@@ -1,0 +1,293 @@
+<!doctype html>
+<!--
+  The giveaway drawing wheel. This is the template: make-giveaway-wheel.mjs
+  fills in the fonts and logos and writes brand/giveaway/perfetto-giveaway-wheel.html,
+  one file that opens by double-click with no internet.
+
+  Entries: one per line. "Maria L. x3" counts as three entries. Slices are
+  shuffled so one person's entries are spread around the wheel. The winner is
+  picked with the browser's cryptographic random numbers before the wheel
+  moves; the spin only shows it.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perfetto Giveaway Wheel</title>
+<style>
+  @font-face { font-family: Hanken; src: url(__HANKEN__); }
+  @font-face { font-family: News; font-style: normal; src: url(__NEWS_ROMAN__); }
+  @font-face { font-family: News; font-style: italic; src: url(__NEWS_ITALIC__); }
+  :root { --ink: #0F0C0A; --ink-2: #1b1612; --cream: #F3EADC; --gold: #D3AE6B; --red: #B5412C; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body { background: radial-gradient(ellipse at 40% 45%, #221b16 0%, var(--ink) 65%); color: var(--cream); font-family: Hanken, system-ui, sans-serif; display: flex; overflow: hidden; }
+  button { font: inherit; cursor: pointer; }
+
+  .stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; min-width: 0; position: relative; }
+  .title { text-align: center; margin-bottom: 44px; }
+  .title img { height: 64px; }
+  .kicker { font-size: 15px; font-weight: 600; letter-spacing: .3em; text-transform: uppercase; color: var(--gold); margin-top: 10px; }
+  .title h1 { font-family: News; font-weight: 400; font-size: clamp(30px, 4.2vh, 46px); margin-top: 4px; }
+  .title h1 em { color: var(--gold); }
+  .count { font-size: 15px; letter-spacing: .06em; color: rgb(243 234 220 / .6); margin-top: 6px; }
+
+  .wheel-wrap { position: relative; }
+  canvas#wheel { display: block; border-radius: 50%; box-shadow: 0 0 0 10px #2a221c, 0 0 0 12px var(--gold), 0 0 90px rgb(211 174 107 / .25), 0 30px 60px rgb(0 0 0 / .6); }
+  .hub { position: absolute; left: 50%; top: 50%; width: 22%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 4px var(--gold), 0 6px 20px rgb(0 0 0 / .6); display: flex; align-items: center; justify-content: center; }
+  .hub img { width: 92%; }
+  .pointer { position: absolute; left: 50%; top: -26px; width: 48px; height: 62px; margin-left: -24px; transform-origin: 50% 20%; filter: drop-shadow(0 4px 6px rgb(0 0 0 / .6)); transition: transform .08s; z-index: 2; }
+  .pointer.tick { transform: rotate(-14deg); }
+  .now { margin-top: 26px; min-height: 40px; font-family: News; font-style: italic; font-size: 30px; color: var(--gold); text-align: center; }
+
+  .spin { margin-top: 10px; padding: 16px 56px; border: 0; border-radius: 999px; background: var(--gold); color: var(--ink); font-weight: 700; font-size: 20px; letter-spacing: .18em; text-transform: uppercase; box-shadow: 0 10px 30px rgb(211 174 107 / .25); }
+  .spin:disabled { opacity: .45; cursor: default; }
+
+  .panel { width: 360px; flex: none; background: rgb(255 255 255 / .03); border-left: 1px solid rgb(211 174 107 / .25); padding: 24px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+  .panel h2 { font-family: News; font-weight: 400; font-size: 26px; }
+  .panel p, .panel li { font-size: 14px; line-height: 1.5; color: rgb(243 234 220 / .7); }
+  textarea { width: 100%; flex: 1; min-height: 260px; resize: vertical; background: var(--ink); color: var(--cream); border: 1px solid rgb(211 174 107 / .35); border-radius: 10px; padding: 12px; font: 15px/1.55 Hanken, sans-serif; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { flex: 1; padding: 11px 12px; border-radius: 10px; border: 1px solid rgb(211 174 107 / .5); background: transparent; color: var(--cream); font-size: 14px; white-space: nowrap; }
+  .btn:hover { background: rgb(211 174 107 / .12); }
+  .btn.primary { background: var(--gold); color: var(--ink); border-color: var(--gold); font-weight: 700; }
+  .panel > .btn { flex: none; }
+  .history { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .history li b { color: var(--cream); font-weight: 600; }
+  .sample { font-size: 13px; color: var(--gold); }
+
+  body.recording .panel { display: none; }
+  .corner { position: absolute; top: 16px; right: 16px; display: none; gap: 8px; }
+  body.recording .corner { display: flex; }
+  .corner .btn { flex: none; opacity: .35; }
+  .corner .btn:hover { opacity: 1; }
+
+  .overlay { position: fixed; inset: 0; background: rgb(15 12 10 / .78); display: none; align-items: center; justify-content: center; z-index: 10; }
+  .overlay.show { display: flex; animation: fade .4s ease; }
+  @keyframes fade { from { opacity: 0; } }
+  .card { position: relative; width: min(620px, 90vw); padding: 46px 40px 34px; border-radius: 28px; text-align: center; background: linear-gradient(160deg, #2a211b, #120e0b); box-shadow: 0 0 0 2px var(--gold), 0 0 120px rgb(211 174 107 / .35); animation: pop .6s cubic-bezier(.2, 1.4, .4, 1); }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } }
+  .card img { width: 120px; }
+  .card .kicker { margin-top: 16px; }
+  .card .name { font-family: News; font-style: italic; font-size: clamp(44px, 7vw, 76px); line-height: 1.05; color: var(--gold); margin: 10px 0 12px; word-break: break-word; }
+  .card .prize { font-size: 20px; letter-spacing: .05em; }
+  .card .hny { font-family: News; font-style: italic; font-size: 26px; margin-top: 16px; color: rgb(243 234 220 / .85); }
+  .card .row { margin-top: 26px; }
+  canvas#confetti { position: fixed; inset: 0; pointer-events: none; z-index: 11; }
+</style>
+</head>
+<body>
+  <main class="stage">
+    <div class="corner"><button class="btn" id="fs">Full screen</button><button class="btn" id="exitRec">Show entries</button></div>
+    <div class="title">
+      <img src="__LOGO__" alt="Perfetto">
+      <div class="kicker">New Year's giveaway</div>
+      <h1>Win a <em>$50</em> gift card</h1>
+      <div class="count" id="count"></div>
+    </div>
+    <div class="wheel-wrap" id="wrap">
+      <svg class="pointer" id="pointer" viewBox="0 0 48 62"><path d="M24 60 L4 14 A22 22 0 0 1 44 14 Z" fill="#D3AE6B" stroke="#0F0C0A" stroke-width="3"/><circle cx="24" cy="17" r="7" fill="#0F0C0A"/></svg>
+      <canvas id="wheel"></canvas>
+      <div class="hub"><img src="__SEAL__" alt=""></div>
+    </div>
+    <div class="now" id="now"></div>
+    <button class="spin" id="spin">Spin</button>
+  </main>
+
+  <aside class="panel">
+    <h2>Entries</h2>
+    <p>One entry per line. Write <b>x2</b>, <b>x3</b> or <b>x4</b> after a name for more entries, like <b>Maria L. x3</b>.</p>
+    <div class="sample" id="sampleNote">These are sample names. Replace them with the real entries.</div>
+    <textarea id="entries" spellcheck="false"></textarea>
+    <div class="row"><button class="btn" id="shuffle">Shuffle wheel</button><button class="btn" id="sound">Sound: on</button></div>
+    <button class="btn primary" id="rec">Recording mode</button>
+    <p>Recording mode hides this panel so only the wheel shows. Press <b>Space</b> to spin. To record on Windows, press <b>Win + Alt + R</b> to start and stop.</p>
+    <h2 style="font-size:20px;margin-top:6px">Draws</h2>
+    <ul class="history" id="history"><li>No spins yet.</li></ul>
+  </aside>
+
+  <div class="overlay" id="overlay">
+    <div class="card">
+      <img src="__SEAL__" alt="">
+      <div class="kicker">And the winner is</div>
+      <div class="name" id="winName"></div>
+      <div class="prize">$50 Perfetto gift card</div>
+      <div class="hny">Happy New Year!</div>
+      <div class="row">
+        <button class="btn" id="again">Remove this name and spin again</button>
+        <button class="btn primary" id="close">Done</button>
+      </div>
+    </div>
+  </div>
+  <canvas id="confetti"></canvas>
+
+<script>
+const SAMPLE = "Maria L. x3\nJames R.\nSofia G. x2\nDaniel K.\nAva M. x4\nEthan W.\nOlivia P. x2\nNoah B.\nMia C. x3\nLucas H.\nEmma S. x2\nLiam T.";
+const COLORS = [["#1b1612", "#F3EADC"], ["#D3AE6B", "#0F0C0A"], ["#F3EADC", "#0F0C0A"], ["#B5412C", "#F3EADC"]];
+const $ = (id) => document.getElementById(id);
+const wheel = $("wheel"), ctx = wheel.getContext("2d");
+let slices = [], rotation = 0, spinning = false, sound = true, size = 600, lastIdx = -1, lastTick = 0, audio;
+
+// A whole number from 0 to n-1, from the browser's cryptographic random source, with no bias
+function randInt(n) {
+  const max = Math.floor(0x100000000 / n) * n, buf = new Uint32Array(1);
+  do crypto.getRandomValues(buf); while (buf[0] >= max);
+  return buf[0] % n;
+}
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = randInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+function parse(text) {
+  const out = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = line.match(/^(.*?)\s*[x×]\s*(\d{1,2})$/i);
+    const name = (m ? m[1] : line).trim(), n = m ? Math.min(+m[2], 20) : 1;
+    if (name) for (let i = 0; i < n; i++) out.push(name);
+  }
+  return out;
+}
+// Shuffled so one person's entries aren't side by side
+function rebuild() {
+  slices = shuffle(parse($("entries").value));
+  $("now").textContent = ""; lastIdx = -1;
+  const people = new Set(slices).size;
+  $("count").textContent = slices.length ? `${slices.length} ${slices.length === 1 ? "entry" : "entries"} from ${people} ${people === 1 ? "person" : "people"}` : "Add entries to spin";
+  $("spin").disabled = spinning || slices.length < 2;
+  draw();
+}
+
+function resize() {
+  const stage = document.querySelector(".stage");
+  const avail = Math.min(stage.clientWidth - 80, stage.clientHeight - document.querySelector(".title").offsetHeight - 210);
+  size = Math.max(260, Math.min(760, avail));
+  const dpr = window.devicePixelRatio || 1;
+  wheel.width = wheel.height = Math.round(size * dpr);
+  wheel.style.width = wheel.style.height = size + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+
+function color(i, n) {
+  let c = i % 4;
+  if (i === n - 1 && n > 1 && c === 0) c = 2; // the last slice never matches the first
+  return COLORS[c];
+}
+function draw() {
+  const r = size / 2, n = slices.length;
+  ctx.clearRect(0, 0, size, size);
+  if (!n) { ctx.fillStyle = "#1b1612"; ctx.beginPath(); ctx.arc(r, r, r, 0, Math.PI * 2); ctx.fill(); return; }
+  const a = (Math.PI * 2) / n;
+  ctx.save(); ctx.translate(r, r); ctx.rotate(rotation - Math.PI / 2);
+  for (let i = 0; i < n; i++) {
+    const [bg, fg] = color(i, n);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, r, i * a, (i + 1) * a); ctx.closePath();
+    ctx.fillStyle = bg; ctx.fill();
+    if (n <= 80) { ctx.strokeStyle = "rgba(15,12,10,.35)"; ctx.lineWidth = 1; ctx.stroke(); }
+    if (n <= 120) {
+      const fs = Math.max(9, Math.min(r * 0.085, (r * a) * 0.55));
+      ctx.save(); ctx.rotate(i * a + a / 2);
+      ctx.fillStyle = fg; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+      ctx.font = `600 ${fs}px Hanken, sans-serif`;
+      let label = slices[i];
+      const maxW = r * 0.68;
+      while (ctx.measureText(label).width > maxW && label.length > 3) label = label.slice(0, -2) + "…";
+      ctx.fillText(label, r - 16, 0);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+// Which slice is under the pointer at the top
+function under() { const n = slices.length, a = (Math.PI * 2) / n; return Math.floor((((-rotation) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / a) % n; }
+
+function tick() {
+  if (!sound) return;
+  const t = performance.now();
+  if (t - lastTick < 35) return;
+  lastTick = t;
+  audio = audio || new AudioContext();
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = "triangle"; o.frequency.value = 1500;
+  g.gain.setValueAtTime(0.12, audio.currentTime); g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.04);
+  o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.05);
+  const p = $("pointer"); p.classList.add("tick"); setTimeout(() => p.classList.remove("tick"), 60);
+}
+
+function spin() {
+  if (spinning || slices.length < 2) return;
+  spinning = true; $("spin").disabled = true; $("now").textContent = "";
+  const n = slices.length, a = (Math.PI * 2) / n, TAU = Math.PI * 2;
+  const win = randInt(n);                          // the winner is chosen here
+  const offset = (0.2 + (randInt(1000) / 1000) * 0.6) * a; // lands inside the slice, not on a line
+  const delta = (((-(win * a + offset) - rotation) % TAU) + TAU) % TAU;
+  const start = rotation, target = rotation + TAU * (7 + randInt(3)) + delta, dur = 8000 + randInt(1500), t0 = performance.now();
+  const ease = (t) => 1 - Math.pow(1 - t, 4);
+  (function frame(now) {
+    const t = Math.min(1, (now - t0) / dur);
+    rotation = start + (target - start) * ease(t);
+    draw();
+    const i = under();
+    if (i !== lastIdx) { lastIdx = i; tick(); $("now").textContent = slices[i]; }
+    if (t < 1) return requestAnimationFrame(frame);
+    rotation %= TAU; spinning = false;
+    done(slices[win]);
+  })(t0);
+}
+
+function done(name) {
+  const li = document.createElement("li");
+  li.innerHTML = `<b></b> · ${new Date().toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · out of ${slices.length} entries`;
+  li.querySelector("b").textContent = name;
+  const h = $("history"); if (h.firstElementChild?.textContent === "No spins yet.") h.innerHTML = ""; h.prepend(li);
+  $("winName").textContent = name;
+  $("overlay").classList.add("show");
+  confetti();
+  $("spin").disabled = slices.length < 2;
+}
+
+// Remove every entry for that name (for a winner who doesn't qualify), then spin again
+$("again").onclick = () => {
+  const name = $("winName").textContent;
+  $("entries").value = $("entries").value.split("\n").filter((l) => { const m = l.trim().match(/^(.*?)\s*[x×]\s*(\d{1,2})$/i); return (m ? m[1] : l).trim() !== name; }).join("\n");
+  save(); $("overlay").classList.remove("show"); rebuild(); setTimeout(spin, 600);
+};
+$("close").onclick = () => $("overlay").classList.remove("show");
+
+function confetti() {
+  const c = $("confetti"), x = c.getContext("2d"), W = c.width = innerWidth, H = c.height = innerHeight;
+  const cols = ["#D3AE6B", "#F3EADC", "#B5412C", "#e8cf99"];
+  const ps = Array.from({ length: 220 }, () => ({ x: W / 2, y: H * 0.42, vx: (Math.random() - 0.5) * 22, vy: -Math.random() * 20 - 6, s: 6 + Math.random() * 8, r: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4, c: cols[Math.floor(Math.random() * 4)] }));
+  const t0 = performance.now();
+  (function f(now) {
+    x.clearRect(0, 0, W, H);
+    for (const p of ps) { p.vy += 0.45; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.r += p.vr; x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.fillStyle = p.c; x.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); x.restore(); }
+    if (now - t0 < 5000) requestAnimationFrame(f); else x.clearRect(0, 0, W, H);
+  })(t0);
+}
+
+// Keeps the entries if the page is closed or reloaded (some browsers block this for files; then it just doesn't keep them)
+function save() { try { localStorage.setItem("perfetto-wheel", $("entries").value); } catch {} }
+function load() { try { return localStorage.getItem("perfetto-wheel"); } catch { return null; } }
+$("entries").value = load() ?? SAMPLE;
+const sampleNote = () => { $("sampleNote").style.display = $("entries").value.trim() === SAMPLE ? "" : "none"; };
+$("entries").oninput = () => { save(); sampleNote(); if (!spinning) rebuild(); };
+$("shuffle").onclick = () => { if (!spinning) rebuild(); };
+$("sound").onclick = () => { sound = !sound; $("sound").textContent = "Sound: " + (sound ? "on" : "off"); };
+$("rec").onclick = () => { document.body.classList.add("recording"); resize(); };
+$("exitRec").onclick = () => { document.body.classList.remove("recording"); if (document.fullscreenElement) document.exitFullscreen(); resize(); };
+$("fs").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+$("spin").onclick = spin;
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "TEXTAREA") return;
+  if (e.code === "Space" || e.code === "Enter") { e.preventDefault(); if ($("overlay").classList.contains("show")) $("overlay").classList.remove("show"); else spin(); }
+  if (e.code === "Escape") $("overlay").classList.remove("show");
+});
+addEventListener("resize", resize);
+document.addEventListener("fullscreenchange", resize);
+sampleNote();
+document.fonts.ready.then(() => { rebuild(); resize(); });
+rebuild(); resize();
+</script>
+</body>
+</html>
