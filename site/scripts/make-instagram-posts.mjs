@@ -1,0 +1,118 @@
+/*
+ * Makes the first Instagram posts: five 1080 × 1350 (4:5) graphics in the
+ * olive wreath style, with no food photos (the website's food photos are
+ * stock, so they stay off Instagram). Run from site/:
+ *
+ *   node scripts/make-instagram-posts.mjs
+ *
+ * Writes ../brand/social/instagram/01-gift-cards.png … 05-catering-events.png
+ */
+import { chromium } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const out = path.join(root, "../brand/social/instagram");
+fs.mkdirSync(out, { recursive: true });
+const dataUrl = (file, type) => `data:${type};base64,${fs.readFileSync(path.join(root, file)).toString("base64")}`;
+const svg = (name) => dataUrl(`../brand/logo/svg/${name}.svg`, "image/svg+xml");
+
+const INK = "#0F0C0A", CREAM = "#F3EADC", GOLD = "#D3AE6B", RED = "#B5412C";
+const base = `
+  @font-face { font-family: Hanken; src: url(${dataUrl("src/assets/fonts/hanken-grotesk.woff2", "font/woff2")}); }
+  @font-face { font-family: News; font-style: italic; src: url(${dataUrl("src/assets/fonts/newsreader-italic.woff2", "font/woff2")}); }
+  @font-face { font-family: News; font-style: normal; src: url(${dataUrl("src/assets/fonts/newsreader-roman.woff2", "font/woff2")}); }
+  * { margin: 0; box-sizing: border-box; }
+  body { width: 1080px; height: 1350px; overflow: hidden; font-family: Hanken, sans-serif; position: relative; }
+  .frame { position: absolute; inset: 44px; border: 2px solid; opacity: .55; pointer-events: none; }
+  .col { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 120px; }
+  .kicker { font-size: 28px; font-weight: 600; letter-spacing: .28em; text-transform: uppercase; color: ${GOLD}; }
+  h1 { font-family: News; font-weight: 400; line-height: 1.04; letter-spacing: -.01em; }
+  h1 em { font-style: italic; }
+  .rule { width: 96px; height: 2px; background: ${GOLD}; }
+  .small { font-size: 27px; letter-spacing: .05em; }
+  .dark { background: radial-gradient(ellipse at 50% 38%, #1d1713 0%, ${INK} 70%); color: ${CREAM}; }
+  .dark .frame { border-color: ${GOLD}; }
+  .light { background: radial-gradient(ellipse at 50% 40%, #faf3e8 0%, ${CREAM} 72%); color: ${INK}; }
+  .light .frame { border-color: #b8925a; }
+`;
+
+const posts = {
+  // 1. Gift cards: the card in a red envelope, like the gift card email
+  "01-gift-cards": `<body class="light"><div class="frame"></div><div class="col">
+    <img src="${svg("perfetto-wide-no-tagline-light-bg")}" style="width:360px;margin-bottom:56px">
+    <div style="position:relative;width:600px;height:400px;margin-bottom:64px">
+      <div style="position:absolute;left:70px;top:0;width:460px;height:290px;border-radius:24px;background:#1b1612;box-shadow:0 18px 40px rgb(0 0 0 / .28);display:flex;flex-direction:column;align-items:center;justify-content:center">
+        <div style="position:absolute;inset:14px;border:1.5px solid ${GOLD};border-radius:14px;opacity:.7"></div>
+        <img src="${svg("perfetto-wide-no-tagline-dark-bg")}" style="width:330px;margin-top:-30px">
+        <div style="font-size:20px;font-weight:600;letter-spacing:.32em;color:${GOLD};margin-top:14px">GIFT CARD</div>
+      </div>
+      <div style="position:absolute;left:0;bottom:0;width:600px;height:230px;border-radius:10px;background:linear-gradient(180deg,#c8513a,${RED});box-shadow:0 26px 50px rgb(80 20 10 / .3);overflow:hidden">
+        <div style="position:absolute;left:0;top:0;width:0;height:0;border-left:300px solid transparent;border-right:300px solid transparent;border-top:120px solid rgb(0 0 0 / .14)"></div>
+      </div>
+    </div>
+    <div class="kicker" style="margin-bottom:22px">Holiday gift cards</div>
+    <h1 style="font-size:92px">Give dinner<br><em style="color:${RED}">at Perfetto.</em></h1>
+    <div class="small" style="margin-top:34px;color:rgb(15 12 10 / .72);line-height:1.6">Emailed now or on the day you choose, with your note<br>Any amount, $10 to $500 · Never expires</div>
+    <div class="rule" style="margin:40px 0 26px"></div>
+    <div class="small" style="font-weight:600;letter-spacing:.2em;font-size:22px;color:#8a6a3c">BUY ONLINE AT</div>
+    <div style="font-family:News;font-style:italic;font-size:44px;margin-top:6px">perfettotehachapi.com</div>
+  </div></body>`,
+
+  // 2. Holiday closure
+  "02-holiday-closure": `<body class="dark"><div class="frame"></div><div class="col">
+    <img src="${svg("perfetto-wide-no-tagline-dark-bg")}" style="width:380px;margin-bottom:90px">
+    <div class="kicker" style="margin-bottom:34px">Closed for the holidays</div>
+    <h1 style="font-size:132px;white-space:nowrap">Dec 20 – Jan 5</h1>
+    <div class="small" style="margin-top:30px;color:rgb(243 234 220 / .72)">Sunday, December 20 through Tuesday, January 5</div>
+    <div class="rule" style="margin:64px 0"></div>
+    <h1 style="font-size:66px">We reopen <em style="color:${GOLD}">Wednesday, January 6</em></h1>
+    <div class="small" style="margin-top:46px;color:rgb(243 234 220 / .72);line-height:1.6">Gift cards are still available online<br>at perfettotehachapi.com</div>
+    <div style="font-family:News;font-style:italic;font-size:46px;margin-top:70px;color:${CREAM}">Buone feste!</div>
+    <div class="small" style="margin-top:10px;color:rgb(243 234 220 / .6);font-size:24px">From our family to yours</div>
+  </div></body>`,
+
+  // 3. Made from scratch
+  "03-from-scratch": `<body class="dark"><div class="frame"></div><div class="col">
+    <img src="${svg("perfetto-seal-dark-bg")}" style="width:300px;margin-bottom:80px">
+    <div class="kicker" style="margin-bottom:34px">Handcrafted Italian</div>
+    <h1 style="font-size:104px">Everything made<br>from scratch.</h1>
+    <h1 style="font-size:104px;margin-top:10px"><em style="color:${GOLD}">Pasta included.</em></h1>
+    <div class="rule" style="margin:70px 0 40px"></div>
+    <div class="small" style="color:rgb(243 234 220 / .72)">209 S Green St · Downtown Tehachapi</div>
+  </div></body>`,
+
+  // 4. Dinner hours
+  "04-dinner-hours": `<body class="light"><div class="frame"></div><div class="col">
+    <img src="${svg("perfetto-wide-no-tagline-light-bg")}" style="width:420px;margin-bottom:90px">
+    <div class="kicker" style="color:#9a7642;margin-bottom:30px">Dinner</div>
+    <h1 style="font-size:96px;white-space:nowrap">Tuesday – Saturday</h1>
+    <h1 style="font-size:120px;margin-top:6px"><em style="color:${RED}">4:30 – 8 PM</em></h1>
+    <div class="small" style="margin-top:34px;color:rgb(15 12 10 / .6)">Closed Sunday &amp; Monday</div>
+    <div class="rule" style="margin:70px 0 44px"></div>
+    <div class="small" style="color:rgb(15 12 10 / .78);line-height:1.7">Dine in, or order pickup online<br><span style="font-family:News;font-style:italic;font-size:44px;letter-spacing:0;color:${INK}">perfettotehachapi.com</span></div>
+    <div class="small" style="margin-top:44px;color:rgb(15 12 10 / .6);font-size:25px">209 S Green St, Tehachapi · (661) 822-1711</div>
+  </div></body>`,
+
+  // 5. Catering and private events
+  "05-catering-events": `<body class="dark"><div class="frame"></div><div class="col">
+    <img src="${svg("perfetto-wide-no-tagline-dark-bg")}" style="width:380px;margin-bottom:96px">
+    <div class="kicker" style="margin-bottom:34px">Let us cook for your crowd</div>
+    <h1 style="font-size:116px">Catering &amp;<br><em style="color:${GOLD}">private events</em></h1>
+    <div class="small" style="margin-top:50px;color:rgb(243 234 220 / .78);line-height:1.7">Office lunches · Birthdays · Showers<br>Rehearsal dinners · Holiday parties</div>
+    <div class="rule" style="margin:64px 0 40px"></div>
+    <div class="small" style="color:rgb(243 234 220 / .72);line-height:1.7">Request a quote at<br><span style="font-family:News;font-style:italic;font-size:44px;letter-spacing:0;color:${CREAM}">perfettotehachapi.com</span></div>
+  </div></body>`,
+};
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1080, height: 1350 } });
+for (const [name, body] of Object.entries(posts)) {
+  await page.setContent(`<!doctype html><html><head><style>${base}</style></head>${body}</html>`);
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+  await page.screenshot({ path: path.join(out, `${name}.png`) });
+  console.log(`Wrote brand/social/instagram/${name}.png`);
+}
+await browser.close();
