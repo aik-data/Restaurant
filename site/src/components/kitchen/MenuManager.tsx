@@ -88,7 +88,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
     try {
       const d = await menuAct(token, action);
       setData(d);
-      say("ok", d.done ? `Saved: ${d.done}` : "Saved");
+      say("ok", d.done || "");
       onChanged?.();
       return "";
     } catch (e) {

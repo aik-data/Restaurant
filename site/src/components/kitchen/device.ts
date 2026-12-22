@@ -83,7 +83,8 @@ export async function stopPush(token: string) {
   } catch { /* nothing to undo */ }
 }
 
-export function usePush(token: string) {
+/** done: told what was just turned on, turned off or sent, for the pop-up */
+export function usePush(token: string, done: (text: string) => void) {
   const [state, setState] = useState<PushState>("checking");
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
@@ -122,19 +123,21 @@ export function usePush(token: string) {
       sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
       await pushSubscribe(token, sub.toJSON());
       setState("on");
+      done("Notifications are on for this device");
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : "Notifications couldn't be turned on. Try again.");
     } finally {
       setWorking(false);
     }
-  }, [token]);
+  }, [token, done]);
 
   const turnOff = useCallback(async () => {
     setWorking(true);
     await stopPush(token);
     setState("off");
     setWorking(false);
-  }, [token]);
+    done("Notifications are off for this device");
+  }, [token, done]);
 
   const test = useCallback(async () => {
     setError("");
@@ -144,12 +147,13 @@ export function usePush(token: string) {
       const sub = await reg?.pushManager.getSubscription();
       if (!sub) { setState("off"); return; }
       await pushTest(token, sub.endpoint);
+      done("Test notification sent to this device");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The test didn't go through.");
     } finally {
       setWorking(false);
     }
-  }, [token]);
+  }, [token, done]);
 
   return { state, error, working, turnOn, turnOff, test };
 }

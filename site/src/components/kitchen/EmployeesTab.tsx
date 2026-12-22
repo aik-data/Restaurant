@@ -67,7 +67,7 @@ export default function EmployeesTab({ token, say, onSignedOut, onChanged }: Pro
     try {
       const r = await employeesAct(token, { show: s?.period.start ?? period, ...body });
       setS(r);
-      say("ok", r.done ? `Saved: ${r.done}` : "Saved");
+      say("ok", r.done || "");
       onChanged();
       return true;
     } catch (e) {

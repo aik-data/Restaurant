@@ -11,6 +11,7 @@ the site, and publishes nothing if one fails.
 | `unit/status.test.mjs` | The "Open now / Closed" line, including holiday closures |
 | `unit/pickup.test.mjs` | Pickup times, salad or soup and extras, totals, tax and tip, when the site leads with pickup |
 | `unit/kitchen.test.mjs` | Pickup orders and the kitchen app's backend: sign-in, statuses, sold out tonight and out of stock, hours (and the reservations already booked on a day that's closed or given special hours), history, the soup list |
+| `unit/kitchen-notice.test.mjs` | The kitchen app's confirmation pop-up: "Email sent" only when it was |
 | `unit/inbox.test.mjs` | Catering and event requests saved for the kitchen app, email warnings |
 | `unit/push.test.mjs` | Kitchen notifications: encryption, sign-up, sending, cleanup |
 | `unit/edge.test.mjs` | The website's /api address handing requests to the order system |

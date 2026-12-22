@@ -123,7 +123,7 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
   const [touched, setTouched] = useState(!!row);
   const [stock, setStock] = useState<Stock | undefined>(row?.stock?.stock);
   const [err, setErr] = useState("");
-  // The toasts sit under the sheet, so what goes wrong in here is said in here
+  // What goes wrong in here is said in here, by the fields
   const actHere: Act = async (action) => { setErr(""); const m = await act(action, true); if (m) setErr(m); return m; };
   const slots = row?.kind === "dish" ? data.slots.filter((s) => s.dish === row.id) : [];
   const alcohol = !!row?.alcohol;

@@ -25,7 +25,7 @@ const STATUS: Record<Order["status"], { label: string; cls: string }> = {
   cancelled: { label: "Cancelled", cls: "bg-ink/10 text-ink-soft line-through" },
 };
 
-export default function Tonight({ state, run, busy, onPrint, token, onSignOut, onReservations }: { state: State; run: Run; busy: boolean; onPrint: (lines: string[]) => void; token: string; onSignOut: () => void; onReservations: () => void }) {
+export default function Tonight({ state, run, busy, onPrint, token, onSignOut, onReservations, onDone }: { state: State; run: Run; busy: boolean; onPrint: (lines: string[]) => void; token: string; onSignOut: () => void; onReservations: () => void; onDone: (text: string) => void }) {
   const { live, slots } = state;
   const owner = state.role === "owner";
   const [view, setView] = useState<"todo" | "done">("todo");
@@ -154,7 +154,7 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, o
         <SoupTonight state={state} run={run} busy={busy} />
         {!owner && <SoldOutTonight state={state} run={run} busy={busy} />}
       </div>
-      <ThisPhone token={token} who={owner ? "" : state.who} onSignOut={onSignOut} className="xl:col-start-2" />
+      <ThisPhone token={token} who={owner ? "" : state.who} onSignOut={onSignOut} onDone={onDone} className="xl:col-start-2" />
     </div>
   );
 }
@@ -282,9 +282,9 @@ function SoldOutTonight({ state, run, busy }: { state: State; run: Run; busy: bo
 }
 
 /** Keep the screen on, and notifications: set on each phone (and, for kitchen staff, signing out) */
-function ThisPhone({ token, who, onSignOut, className }: { token: string; who: string; onSignOut: () => void; className?: string }) {
+function ThisPhone({ token, who, onSignOut, onDone, className }: { token: string; who: string; onSignOut: () => void; onDone: (text: string) => void; className?: string }) {
   const awake = useWakeLock();
-  const push = usePush(token);
+  const push = usePush(token, onDone);
   const pushText: Record<string, string> = {
     checking: "Checking this phone…",
     unsupported: "This phone's browser can't show notifications from the kitchen app.",

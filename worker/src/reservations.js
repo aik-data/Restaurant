@@ -588,7 +588,7 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
         sent = await toGuest(env, r, "booked");
         await setFields(env, r.id, { confirmation_sent: sent });
       }
-      return log(`Added reservation ${number(r)}: ${r.name}, ${guests(r.party)}, ${at(r)}${over ? ` (over the limit: ${over})` : ""}${sent ? ", and emailed them" : ""}`);
+      return log(`Added reservation ${number(r)}: ${r.name}, ${guests(r.party)}, ${at(r)}${over ? ` (over the limit: ${over})` : ""}${sent ? ", and emailed them" : r.email && a.confirm !== false ? ". The email didn't go out: call them" : ""}`);
     }
     case "edit": {
       const r = await find();
@@ -602,7 +602,7 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       const next = { ...r, ...det, tables, minutes };
       let sent = false;
       if (moved && next.email && a.confirm === true && holding(r)) sent = await toGuest(env, next, "booked");
-      return log(`Changed reservation ${number(r)}: ${next.name}, ${guests(next.party)}, ${at(next)}${over && moved && holding(r) ? ` (over the limit: ${over})` : ""}${sent ? ", and emailed them the new time" : ""}`);
+      return log(`Changed reservation ${number(r)}: ${next.name}, ${guests(next.party)}, ${at(next)}${over && moved && holding(r) ? ` (over the limit: ${over})` : ""}${sent ? ", and emailed them the new time" : moved && next.email && a.confirm === true && holding(r) ? ". The email didn't go out: call them" : ""}`);
     }
     case "status": {
       const r = await find();
@@ -618,7 +618,7 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       await setFields(env, r.id, { status, over, status_at: now.toISOString(), status_by: who, ...seen(r) });
       let sent = false;
       if (status === "cancelled" && a.tell === true && r.email) sent = await toGuest(env, { ...r, status }, "cancelled");
-      return log(`Marked reservation ${number(r)} (${r.name}, ${at(r)}) ${STATUS_WORDS[status]}${sent ? " and emailed them" : ""}`);
+      return log(`Marked reservation ${number(r)} (${r.name}, ${at(r)}) ${STATUS_WORDS[status]}${sent ? " and emailed them" : status === "cancelled" && a.tell === true && r.email ? ". The email didn't go out: call them" : ""}`);
     }
     case "confirm": {
       const r = await find();
@@ -634,7 +634,7 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       const note = clean(a.note, 500);
       await setFields(env, r.id, { status: "declined", status_at: now.toISOString(), status_by: who, ...seen(r) });
       const sent = r.email ? await toGuest(env, { ...r, status: "declined" }, "declined", note) : false;
-      return log(`Declined ${r.name}'s request for ${guests(r.party)} (${number(r)}, ${at(r)})${sent ? " and emailed them" : ". Call them to let them know"}`);
+      return log(`Declined ${r.name}'s request for ${guests(r.party)} (${number(r)}, ${at(r)})${sent ? " and emailed them" : r.email ? ". The email didn't go out: call them" : ". Call them to let them know"}`);
     }
     case "settings": {
       if (!owner) refuse("Only the owners can change the reservation settings.");

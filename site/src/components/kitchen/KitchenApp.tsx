@@ -15,7 +15,7 @@
  * staff sign-in can't reach the owners' parts however it's sent.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconClockHour4, IconConfetti, IconGift, IconLoader2, IconLock, IconLockOpen, IconRefresh, IconSettings, IconTicket, IconToolsKitchen2, IconUsers } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCircleCheck, IconMailCheck, IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconClockHour4, IconConfetti, IconGift, IconLoader2, IconLock, IconLockOpen, IconRefresh, IconSettings, IconTicket, IconToolsKitchen2, IconUsers } from "@tabler/icons-react";
 import { act, fetchState, getPass, login, Offline, setPass, SignedOut, type Pass, type State } from "./api";
 import { Btn, fieldClass, Label, longDate } from "./ui";
 import Tonight from "./Tonight";
@@ -31,6 +31,7 @@ import EmployeesTab from "./EmployeesTab";
 import GiftCardsTab from "./GiftCardsTab";
 import { registerWorker, stopPush } from "./device";
 import { cn } from "@/lib/utils";
+import { savedNotice } from "@/lib/kitchen-notice.js";
 import { timeLabel, toMinutes } from "@/lib/pickup.js";
 
 const TABS = [
@@ -51,7 +52,8 @@ const TABS = [
   { id: "website", label: "Settings", Icon: IconSettings, kitchen: false },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
-type Toast = { kind: "ok" | "err" | "new"; text: string; n: number } | null;
+/** ok: a change saved (or an email sent), with what the server says it did; note: anything else worth saying */
+type Toast = { kind: "ok" | "err" | "new" | "note"; text: string; n: number } | null;
 type Unlock = Pass & { expires: number };
 const REFRESH_MS = 20_000;
 const IDLE_LOCK_MS = 10 * 60_000;
@@ -88,12 +90,16 @@ export default function KitchenApp() {
   const retryTimer = useRef(0);
   const retries = useRef(0);
 
-  const say = useCallback((kind: "ok" | "err" | "new", text: string) => {
+  const say = useCallback((kind: "ok" | "err" | "new" | "note", text: string) => {
     setToast((t) => ({ kind, text, n: (t?.n ?? 0) + 1 }));
     window.clearTimeout(toastTimer.current);
+    // About an email: it stays until they tap OK
+    if (kind === "ok" && savedNotice(text).email) return;
     // Up long enough to read: longer for a problem, and for a longer note (up to 12 seconds)
-    toastTimer.current = window.setTimeout(() => setToast(null), Math.min(12_000, Math.max(kind === "err" ? 6000 : 3500, text.length * 60)));
+    toastTimer.current = window.setTimeout(() => setToast(null), Math.min(12_000, Math.max(kind === "err" ? 8000 : 4500, text.length * 60)));
   }, []);
+  const noted = useCallback((text: string) => say("note", text), [say]);
+  const hush = useCallback(() => { window.clearTimeout(toastTimer.current); setToast(null); }, []);
 
   const active = unlock ?? pass;
   const owner = active?.role === "owner";
@@ -107,7 +113,7 @@ export default function KitchenApp() {
     setUnlock(null);
     setState(null);
     setTab((t) => (TABS.find((x) => x.id === t)?.kitchen ? t : "tonight"));
-    if (why) say("ok", why);
+    if (why) say("note", why);
   }, [say]);
 
   const signOut = useCallback((why = "") => {
@@ -264,7 +270,7 @@ export default function KitchenApp() {
       setState(s);
       setOffline("");
       noticeNewOrders(s);
-      say("ok", s.done ? `Saved: ${s.done}` : "Saved");
+      say("ok", s.done || "");
       return true;
     } catch (err) {
       if (err instanceof SignedOut) (unlockRef.current?.token === active.token ? lock("The owner view locked. Unlock it again to make changes.") : signOut(err.message));
@@ -292,7 +298,7 @@ export default function KitchenApp() {
   }, [printing]);
 
   if (!ready) return null;
-  if (!pass || !active) return <SignIn onIn={(p) => { setPass(p); setPassState(p); setTab("tonight"); }} toast={toast} />;
+  if (!pass || !active) return <SignIn onIn={(p) => { setPass(p); setPassState(p); setTab("tonight"); }} toast={toast} onHush={hush} />;
   const tabs = tabsFor(owner);
   const view = shownTab(tab, owner);
   // Narrow tabs stay one readable column on tablets; on a computer every tab has room for two columns
@@ -345,7 +351,7 @@ export default function KitchenApp() {
         {!state || (state.role === "owner") !== owner ? (
           <p className="mt-16 text-center text-ink-soft">{offline ? "Waiting for the connection…" : "Loading tonight…"}</p>
         ) : view === "tonight" ? (
-          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} onSignOut={() => signOut()} onReservations={() => go("reservations")} />
+          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} onSignOut={() => signOut()} onReservations={() => go("reservations")} onDone={noted} />
         ) : view === "reservations" ? (
           <ReservationsTab
             token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)}
@@ -402,8 +408,8 @@ export default function KitchenApp() {
         </p>
       </nav>
 
-      <ToastView toast={toast} side />
-      {unlocking && <OwnerUnlock onClose={() => setUnlocking(false)} onIn={(p) => { setUnlocking(false); setState(null); setUnlock(p); say("ok", "Owner view unlocked"); }} />}
+      <ToastView toast={toast} onClose={hush} side />
+      {unlocking && <OwnerUnlock onClose={() => setUnlocking(false)} onIn={(p) => { setUnlocking(false); setState(null); setUnlock(p); say("note", "Owner view unlocked"); }} />}
       {printing && <pre id="print-ticket" className="hidden">{printing.join("\n")}</pre>}
     </div>
   );
@@ -465,29 +471,40 @@ function OwnerUnlock({ onClose, onIn }: { onClose: () => void; onIn: (p: Unlock)
   );
 }
 
-/** side: centered over the page, beside the tabs down the left on a computer */
-function ToastView({ toast, side }: { toast: Toast; side?: boolean }) {
+/**
+ * The pop-up that says a change was saved, an email went out or something didn't work. It sits
+ * over everything, open windows too, but doesn't block the app: the next tap still works.
+ * side: centered over the page, beside the tabs down the left on a computer.
+ */
+function ToastView({ toast, onClose, side }: { toast: Toast; onClose: () => void; side?: boolean }) {
+  const bad = toast?.kind === "err";
+  const n = toast?.kind === "ok" ? savedNotice(toast.text) : null;
+  const title = bad ? "That didn't work" : n?.title;
+  const Icon = bad || n?.warn ? IconAlertTriangle : n?.email ? IconMailCheck : IconCircleCheck;
   return (
-    <div aria-live="polite" className={cn("pointer-events-none fixed inset-x-0 top-[calc(10px+env(safe-area-inset-top))] z-40 flex justify-center px-4", side && "lg:pl-64")}>
+    <div aria-live="polite" className={cn("pointer-events-none fixed inset-x-0 top-[calc(12px+env(safe-area-inset-top))] z-[60] flex justify-center px-4", side && "lg:pl-64")}>
       {toast && (
-        <p
+        <div
           key={toast.n}
-          role={toast.kind === "err" ? "alert" : "status"}
+          role={bad ? "alert" : "status"}
           className={cn(
-            "m-0 max-w-[560px] animate-in rounded-xl px-4 py-3 text-[0.95rem] leading-snug shadow-[0_18px_40px_-18px_rgb(0_0_0/.5)] duration-300 fade-in slide-in-from-top-2",
-            toast.kind === "ok" && "bg-ink text-cream",
-            toast.kind === "err" && "bg-tomato text-white",
-            toast.kind === "new" && "bg-gold text-[#1A120B] font-semibold"
+            "pointer-events-auto flex w-full max-w-[460px] animate-in items-start gap-3 rounded-2xl border-2 bg-white px-4 py-3.5 text-ink shadow-[0_24px_60px_-16px_rgb(0_0_0/.6)] duration-300 fade-in zoom-in-95 slide-in-from-top-2",
+            bad ? "border-tomato" : n?.warn ? "border-gold" : toast.kind === "new" ? "border-gold bg-gold text-[#1A120B]" : "border-ink"
           )}
         >
-          {toast.text}
-        </p>
+          {title && <Icon size={28} stroke={1.8} className={cn("mt-0.5 shrink-0", bad ? "text-tomato" : "text-gold-ink")} aria-hidden="true" />}
+          <div className="min-w-0 flex-1 self-center">
+            {title && <p className="m-0 text-[1.08rem] leading-snug font-semibold">{title}</p>}
+            {toast.text && <p className={cn("m-0 text-[0.95rem] leading-snug break-words", title ? "mt-0.5" : "font-semibold")}>{toast.text}</p>}
+          </div>
+          <button type="button" onClick={onClose} aria-label="OK, close this message" className="min-h-10 shrink-0 cursor-pointer self-center rounded-full border border-ink/25 bg-transparent px-4 text-[0.92rem] font-semibold hover:border-ink">OK</button>
+        </div>
       )}
     </div>
   );
 }
 
-function SignIn({ onIn, toast }: { onIn: (p: Pass) => void; toast: Toast }) {
+function SignIn({ onIn, toast, onHush }: { onIn: (p: Pass) => void; toast: Toast; onHush: () => void }) {
   const [name, setName] = useState(() => { try { return localStorage.getItem("perfetto-kitchen-name") || ""; } catch { return ""; } });
   const [pin, setPin] = useState("");
   const [err, setErr] = useState("");
@@ -531,7 +548,7 @@ function SignIn({ onIn, toast }: { onIn: (p: Pass) => void; toast: Toast }) {
         </Btn>
       </form>
       <p className="mt-6 text-center text-[0.86rem] leading-relaxed text-ink-soft">Kitchen staff: the staff PIN. Owners: the owner PIN.<br />This device stays signed in for six months.</p>
-      <ToastView toast={toast} />
+      <ToastView toast={toast} onClose={onHush} />
     </main>
   );
 }

@@ -83,7 +83,7 @@ export default function ReservationsTab({ token, owner, today, schedule, live, s
       asked.current++; // a refresh that started before this can't show the old book
       setScreen(s);
       setAsk(null);
-      say("ok", s.done ? `Saved: ${s.done}` : "Saved");
+      say("ok", s.done || "");
       onChanged();
       return true;
     } catch (err) {

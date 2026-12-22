@@ -984,9 +984,12 @@ export async function giftCardAction(env, user, a, refuse, now) {
         (bonus ? `, with a ${money(bonus.amount)} bonus card ${codeEnd(bonus.code)}` : "");
       await log(words);
       if (card.to_email || card.buyer_email) await sendCardEmails(env, card, now);
-      if (bonus?.buyer_email) await send(env, bonus.buyer_email, cardEmail(env, bonus)).catch((err) => console.error("Bonus card email failed:", err.message));
+      let bonusSent = true;
+      if (bonus?.buyer_email) await send(env, bonus.buyer_email, cardEmail(env, bonus)).catch((err) => { bonusSent = false; console.error("Bonus card email failed:", err.message); });
       const emailed = card.to_email || card.buyer_email;
-      const out = await show(card, `${words}.${emailed ? ` Emailed to ${emailed}.` : ""}${a.action === "sell" ? ` Make sure it was rung up on Clover as the "Gift card" item.` : ""}${bonus && !bonus.buyer_email ? ` Give the customer the bonus card's code too: ${bonus.code}` : ""}`);
+      const failed = !!emailed && !!(await getCard(env, card.code)).send_error; // sendCardEmails notes it on the card
+      const mailWords = !emailed ? "" : failed ? ` The email didn't go out: give them the code, or open the card and tap "Email it".` : !bonusSent ? ` Emailed to ${emailed}, but the bonus card's email didn't go out. Its code: ${bonus.code}` : ` Emailed to ${emailed}.`;
+      const out = await show(card, `${words}.${mailWords}${a.action === "sell" ? ` Make sure it was rung up on Clover as the "Gift card" item.` : ""}${bonus && !bonus.buyer_email ? ` Give the customer the bonus card's code too: ${bonus.code}` : ""}`);
       return bonus ? { ...out, bonusCard: { code: bonus.code, amount: bonus.amount } } : out;
     }
     case "cashOut": {

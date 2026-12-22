@@ -289,3 +289,32 @@ test("a bonus for the email list: set in the kitchen app with the card's dates, 
   await expect(page.getByText("Grazie!")).toBeVisible();
   await expect(page.getByText(/bonus card, just for you/)).toHaveCount(0);
 });
+
+test("a pop-up confirms an email from inside the card's window, and stays until OK; a save's goes by itself", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await tab(page, "Gift").click();
+  await page.getByLabel("Customer's name").fill("Ana Ruiz");
+  await page.getByRole("button", { name: /Sold: make a \$50 card/ }).click();
+  await page.getByRole("button", { name: "Yes, make it" }).click();
+  const pop = page.getByRole("status").filter({ hasText: "Sold a $50" });
+  await expect(pop.getByText("Saved", { exact: true })).toBeVisible();
+  await pop.getByRole("button", { name: "OK, close this message" }).click();
+  await expect(pop).toHaveCount(0);
+
+  await page.getByRole("button", { name: /^Open gift card/ }).first().click();
+  const card = page.getByRole("dialog");
+  await card.getByLabel("Email address").fill("ana@example.com");
+  await card.getByRole("button", { name: "Email it" }).click();
+  const sent = page.getByRole("status").filter({ hasText: "Email sent" });
+  await expect(sent).toContainText("to ana@example.com");
+  // In front of the open window: a tap where its button is reaches it (it was hidden behind before)
+  const ok = sent.getByRole("button", { name: "OK, close this message" });
+  await ok.click({ trial: true });
+  await page.clock.runFor(30_000);
+  await expect(sent).toBeVisible();
+  await ok.click();
+  await expect(sent).toHaveCount(0);
+  await expect(card).toBeVisible();
+});
