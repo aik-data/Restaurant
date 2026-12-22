@@ -42,6 +42,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, hoursOn, pickupTotals, promoLabel, promoText, tehachapiNow, toMinutes } from "../../site/src/lib/pickup.js";
+import { bonusFor, goodDates, LIST_OFFER } from "../../site/src/lib/giftcards.js";
 import { liveStatus, THANKS_DEFAULT, thanksOffer, welcomeFor, welcomeOffer } from "./live.js";
 import { deliveryOn } from "./delivery-settings.js";
 import { database, getSettings, hasDatabase, phoneKey, recentSends, recordSend, setSetting, vaultPutOnce } from "./store.js";
@@ -284,6 +285,27 @@ const button = (href, label) =>
 const paragraphs = (text) => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
   .map((p) => `<p style="margin:0 0 14px;">${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("");
 
+/** The owners' gift card bonus (Gift cards tab) while it's on, or null: a promo email can carry it instead of a code */
+const giftBonusOn = (settings, today) => (bonusFor(settings.giftBonus, Infinity, today) ? settings.giftBonus : null);
+const giftBonusText = (g) => `Get a ${money(g.bonus)} bonus for every ${money(g.spend)} in gift cards you buy`;
+
+/** The gift card bonus in a promo email: what you get, until when, the bonus card's dates */
+function bonusLines(g, email) {
+  return {
+    until: g.until ? `Buy by ${longDate(g.until)}` : "",
+    good: g.from || g.through ? `The bonus card can be used ${goodDates(g.from, g.through)}.${g.through ? " The gift card you buy never expires." : ""}` : "",
+    who: g.audience === "list" ? `Just for our email list, one bonus card per person: use this email address (${email}) when you buy.` : "",
+  };
+}
+function bonusBox(g, email) {
+  const l = bonusLines(g, email);
+  return `<div style="margin:20px 0;padding:16px 18px;border:1px dashed #b8402f;border-radius:10px;text-align:center;">
+    <div style="font-size:18px;font-weight:bold;">${escapeHtml(giftBonusText(g))}</div>
+    ${l.until ? `<div style="font-size:15px;margin-top:6px;"><strong>${escapeHtml(l.until)}</strong></div>` : ""}
+    ${l.good ? `<div style="font-size:14px;margin-top:6px;">${escapeHtml(l.good)}</div>` : ""}
+  </div>`;
+}
+
 /** The code, what it's worth and until when */
 function codeBox(code, promo, expires) {
   const days = promo.days?.length ? `<div style="font-size:14px;">Good on ${escapeHtml(dayList(promo.days))}</div>` : "";
@@ -364,20 +386,23 @@ export function thanksEmail({ name, email, code, promo, expires, test, onList, l
 }
 
 /** A promo email the owners wrote, with the person's own code if it has an offer */
-export function campaignEmail({ name, email, subject, message, code, promo, expires, links, site, test = false }) {
+export function campaignEmail({ name, email, subject, message, code, promo, expires, bonus = null, links, site, test = false }) {
   const first = firstName(name);
+  const giftUrl = `${site}/gift-cards?offer=${LIST_OFFER}`;
+  const b = bonus ? bonusLines(bonus, email) : null;
   const orderUrl = code ? `${site}/pickup?code=${prettyCode(code)}` : `${site}/pickup`;
   const why = "You're getting this because you joined the Perfetto email list.";
   const html = letter(`
     <p style="margin:0 0 14px;">Hi${first ? ` ${escapeHtml(first)}` : ""},</p>
     ${paragraphs(message)}
-    ${code ? codeBox(code, promo, expires) : ""}
-    ${button(orderUrl, promo?.type === "delivery" ? "Order delivery" : "Order pickup")}
-    ${code ? codeTerms(email, false, promo) : ""}
+    ${bonus ? bonusBox(bonus, email) : code ? codeBox(code, promo, expires) : ""}
+    ${bonus ? button(giftUrl, "Buy a gift card") : button(orderUrl, promo?.type === "delivery" ? "Order delivery" : "Order pickup")}
+    ${b?.who ? `<p style="margin:0 0 14px;font-size:13px;color:#6b5e57;">${escapeHtml(b.who)}</p>` : code ? codeTerms(email, false, promo) : ""}
     <p style="margin:16px 0 0;">The Perfetto family</p>
   `, why, links.page);
   const text = `Hi${first ? ` ${first}` : ""},\n\n${message.trim()}\n\n` +
-    (code ? codeTextLines(code, promo, expires, email, orderUrl) : `Order pickup: ${orderUrl}`) + "\n\nThe Perfetto family" + textFooter(why, links.page);
+    (bonus ? [`${giftBonusText(bonus)}.`, b.until && `${b.until}.`, b.good, `\nBuy a gift card: ${giftUrl}`, b.who].filter(Boolean).join("\n")
+      : code ? codeTextLines(code, promo, expires, email, orderUrl) : `Order pickup: ${orderUrl}`) + "\n\nThe Perfetto family" + textFooter(why, links.page);
   return { subject: (test ? "TEST: " : "") + subject, html, text };
 }
 
@@ -489,6 +514,12 @@ async function buildMessage(env, d, row, ctx) {
     if (!camp || camp.status === "stopped") return { skip: "Stopped" };
     if (row.list !== "subscribed") return { skip: "Not on the list anymore" };
     const o = camp.offer ? JSON.parse(camp.offer) : null;
+    if (o?.type === "giftcard") {
+      // As the offer is now; one still waiting when the offer ends doesn't go out
+      const bonus = giftBonusOn(ctx.settings, today);
+      if (!bonus) return { skip: "The gift card bonus ended" };
+      return { code: null, message: { ...base, ...campaignEmail({ name: row.name, email: row.email, subject: camp.subject, message: camp.message, bonus, links, site }) } };
+    }
     let c = null;
     if (o) {
       c = await codeRow();
@@ -536,7 +567,8 @@ export async function sendPromoEmails(env, now = nowFor(env), { batches = 3 } = 
     const { results: rows } = await d.prepare(
       "SELECT o.*, c.email, c.name, c.list FROM outbox o LEFT JOIN contacts c ON c.id = o.contact_id WHERE o.status = 'queued' AND o.send_after <= ?1 ORDER BY o.send_after, o.id LIMIT ?2"
     ).bind(now.toISOString(), room).all();
-    const ctx = { offer: thanksOffer(await getSettings(env)), campaigns: new Map(), now, from, site: siteUrl(env) };
+    const settings = await getSettings(env);
+    const ctx = { settings, offer: thanksOffer(settings), campaigns: new Map(), now, from, site: siteUrl(env) };
     const ready = [];
     const finished = []; // [id, status, note]
     for (const row of rows) {
@@ -915,6 +947,7 @@ export async function promosData(env, url, today) {
     offer: thanksOffer(settings),
     welcome: welcomeOffer(settings),
     nextClosed: next,
+    giftBonus: giftBonusOn(settings, today),
     thanks: num(thanks),
     gifts: num(gifts),
     welcomes: num(welcomes),
@@ -965,6 +998,15 @@ export function readOffer(o, today, refuse, deliveryOk = false) {
   return { type, value, min, max, validDays, until, days: days.length === open.length ? [] : days };
 }
 
+/** A promo email's offer: a code (readOffer), or the gift card bonus as it's set on the Gift cards tab */
+async function campaignOffer(env, o, today, refuse) {
+  if (o?.type !== "giftcard") return { offer: readOffer(o, today, refuse, await deliveryOk(env)), bonus: null };
+  const bonus = giftBonusOn(await getSettings(env), today);
+  if (!bonus) refuse("Turn on the bonus offer first (Gift cards tab), then send its email.");
+  const { spend, until, from, through, audience } = bonus;
+  return { offer: { type: "giftcard", value: bonus.bonus, min: spend, until: until || null, from: from || "", through: through || "", audience: audience || "all" }, bonus };
+}
+
 /** Delivery by DoorDash is on (delivery-settings.js), so a free-delivery code can be used */
 const deliveryOk = async (env) => deliveryOn(env, await getSettings(env));
 
@@ -1010,13 +1052,13 @@ export async function promoAction(env, who, a, today, refuse) {
     }
     case "campaign.test": {
       const { subject, message } = readEmailText(a, refuse);
-      const offer = readOffer(a.offer, today, refuse, await deliveryOk(env));
+      const { offer, bonus } = await campaignOffer(env, a.offer, today, refuse);
       const from = senderFor(env, "promo");
       if (!env.RESEND_API_KEY || !from) refuse("Email isn't set up yet.");
       const sample = "PFTEST0000"; // never a real code: 0 isn't in the codes' alphabet
       const msg = campaignEmail({
         name: who, email: inbox(env)[0] || "", subject, message, test: true, site: siteUrl(env),
-        code: offer ? sample : null, promo: offer, expires: offer ? offer.until || addDays(today, offer.validDays) : null,
+        bonus, code: offer && !bonus ? sample : null, promo: bonus ? null : offer, expires: offer && !bonus ? offer.until || addDays(today, offer.validDays) : null,
         links: { page: `${siteUrl(env)}/email`, oneClick: `${siteUrl(env)}/email` },
       });
       try {
@@ -1030,22 +1072,23 @@ export async function promoAction(env, who, a, today, refuse) {
     }
     case "campaign.send": {
       const { subject, message } = readEmailText(a, refuse);
-      const offer = readOffer(a.offer, today, refuse, await deliveryOk(env));
+      const { offer, bonus } = await campaignOffer(env, a.offer, today, refuse);
       if (!AUDIENCES[a.audience]) refuse("Choose who it goes to.");
       if (!env.RESEND_API_KEY || !senderFor(env, "promo")) refuse("Email isn't set up yet.");
+      // The next closed day (Sunday or Monday morning), unless they chose right now
+      const when = a.when === "now" ? null : await nextClosedSend(env, now);
+      if (bonus?.until && when && when.day > bonus.until) refuse(`The gift card bonus ends ${longDate(bonus.until)}, before this email would go out (${when.text}). Choose "Right now", or give the bonus a later last day.`);
       const people = (await contactsWithOrders(env)).filter((c) => inAudience(a.audience, c, today));
       if (!people.length) refuse("Nobody is in that group yet.");
       const res = await d.prepare("INSERT INTO campaigns (created_at, created_by, subject, message, offer, audience, status, total) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'sending', ?7)")
         .bind(now.toISOString(), who, subject, message, offer ? JSON.stringify(offer) : "", a.audience, people.length).run();
       const id = Number(res.meta.last_row_id);
-      // The next closed day (Sunday or Monday morning), unless they chose right now
-      const when = a.when === "now" ? null : await nextClosedSend(env, now);
       const at = when ? when.at : now.toISOString();
       for (let i = 0; i < people.length; i += 100) {
         await d.batch(people.slice(i, i + 100).map((c) => d.prepare("INSERT INTO outbox (kind, contact_id, campaign_id, send_after, created_at) VALUES ('campaign', ?1, ?2, ?3, ?4)").bind(c.id, id, at, now.toISOString())));
       }
       const n = people.length;
-      const offerWords = offer ? `, each with their own code for ${promoText(offer)}` : "";
+      const offerWords = bonus ? `, with the gift card bonus (${money(bonus.bonus)} for every ${money(bonus.spend)})` : offer ? `, each with their own code for ${promoText(offer)}` : "";
       if (at > now.toISOString()) {
         return `Scheduled "${subject}" for ${longDate(when.day)} at 10 AM, to ${n} ${n === 1 ? "person" : "people"}${offerWords}`;
       }

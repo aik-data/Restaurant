@@ -209,7 +209,8 @@ export type OverInfo = { text: string; peak: number; limit: number; from: string
 
 /** A discount as the owners set it: $ or % off, the food total it needs, how long it lasts, which days it works */
 /** max: the most a percent-off code takes off, in dollars (none or 0: no limit) */
-export type Offer = { type: "dollars" | "percent" | "delivery"; value: number; min: number; max?: number; validDays?: number | null; until?: string | null; days?: number[] };
+/** giftcard: no code; the gift card bonus, value dollars for every min (from..through: the bonus card's dates) */
+export type Offer = { from?: string; through?: string; type: "dollars" | "percent" | "delivery" | "giftcard"; value: number; min: number; max?: number; validDays?: number | null; until?: string | null; days?: number[] };
 export type ThanksOffer = { on: boolean; amount: number; min: number; days: number; hours: number };
 /** The welcome code for joining the email list: for a first online order */
 export type WelcomeOffer = { on: boolean; amount: number; min: number; days: number };
@@ -233,6 +234,8 @@ export type Promos = {
   offer: ThanksOffer;
   welcome: WelcomeOffer;
   nextClosed: { at: string; day: string; text: string };
+  /** The gift card bonus (Gift cards tab), while it's on */
+  giftBonus: GiftBonus | null;
   thanks: Stats;
   gifts: Stats;
   welcomes: Stats;
@@ -463,6 +466,7 @@ export type GiftCard = {
   code: string; amount: number; balance: number; status: "active" | "void"; source: "online" | "counter" | "comp" | "bonus"; test: boolean; created_at: string; cashOut?: boolean;
   buyer_name?: string; buyer_email?: string; buyer_phone?: string; to_name?: string; to_email?: string; message?: string;
   send_on?: string; sent_at?: string | null; send_error?: string | null; created_by?: string; note?: string; payment_id?: string | null;
+  good?: string; closed?: string; // a bonus card with dates: when it works, and why it can't be used today ("" if it can)
   refundable?: boolean; refunded?: number; // owners: can go back to the buyer's card; what was
   uses?: GiftUse[];
 };
@@ -478,9 +482,12 @@ export type GiftScreen = {
   activity?: GiftUse[]; activityMore?: boolean; activityKind?: GiftActivityKind; activityLimit?: number; // owners: every card's history
   needsVoid?: { id: number; number: string; name: string; amount: number; end: string; cloverOrder: string | null; at: string }[]; // owners: cancelled orders' Gift card payments to void on Clover
   done?: string; card?: GiftCard; bonusCard?: { code: string; amount: number }; // after an action
-  bonus?: { spend: number; bonus: number; until: string } | null; // the bonus offer, while it's on
-  bonusSetting?: { on: boolean; spend: number; bonus: number; until: string } | null; // owners: the offer as set
+  bonus?: GiftBonus | null; // the bonus offer, while it's on
+  bonusSetting?: GiftBonus | null; // owners: the offer as set
+  bonusLink?: string; // owners: the gift card page's link for an offer that's only for the email list
 };
+/** The bonus offer: `bonus` dollars for every `spend`, through `until`; the bonus card works from..through ("" for any day) */
+export type GiftBonus = { on: boolean; spend: number; bonus: number; until: string; from?: string; through?: string; audience?: "all" | "list" };
 export type GiftActivityKind = "all" | "sold" | "given" | "used" | "back" | "cashout" | "void";
 /** What the Gift cards tab is showing: the day, used-up cards too, the activity filter and how much of it */
 export type GiftView = { date?: string; all?: boolean; kind?: GiftActivityKind; limit?: number };

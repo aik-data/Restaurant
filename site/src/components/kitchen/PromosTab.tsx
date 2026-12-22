@@ -12,11 +12,12 @@ import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   fetchCustomer, fetchCustomers, fetchPromos, SignedOut,
-  type Campaign, type Code, type CodeStatus, type Customer, type CustomerDetail, type Customers, type Offer, type Promos, type ThanksOffer, type WelcomeOffer,
+  type Campaign, type Code, type CodeStatus, type Customer, type CustomerDetail, type Customers, type GiftBonus, type Offer, type Promos, type ThanksOffer, type WelcomeOffer,
 } from "./api";
 import { CustomerHistory } from "./CustomerHistory";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, Label, shortDate, Toggle, ShowMore } from "./ui";
+import { goodDates } from "@/lib/giftcards.js";
 
 type View = "emails" | "offer" | "codes" | "people";
 const VIEWS: { value: View; label: string }[] = [
@@ -30,7 +31,7 @@ const DAY_PLURAL = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays",
 const DRAFT_KEY = "perfetto-promo-draft";
 
 const dollars = (n: number) => (Number.isInteger(n) ? `$${n}` : cash(n));
-const offerLabel = (o: { type: string; value: number }) => (o.type === "delivery" ? "Free delivery" : o.type === "percent" ? `${o.value}% off` : `${dollars(o.value)} off`);
+const offerLabel = (o: { type: string; value: number }) => (o.type === "giftcard" ? "Gift card bonus" : o.type === "delivery" ? "Free delivery" : o.type === "percent" ? `${o.value}% off` : `${dollars(o.value)} off`);
 /** Delivery by DoorDash is on (Settings), so a code can be for free delivery */
 const DeliveryOn = createContext(false);
 /** A free-delivery code's order minimum to start from */
@@ -38,6 +39,7 @@ const FREE_DELIVERY_MIN = "50";
 const listOf = (names: string[]) => (names.length < 3 ? names.join(" and ") : names.slice(0, -1).join(", ") + " and " + names.at(-1));
 /** "$5 off a pickup order of $25 or more, good for 14 days, on Tuesdays and Wednesdays"; "25% off a pickup order, up to $50 off, ..." */
 function offerText(o: Offer) {
+  if (o.type === "giftcard") return `${dollars(o.value)} bonus for every ${dollars(o.min)} in gift cards${o.until ? `, through ${shortDate(o.until)}` : ""}${o.from || o.through ? `; the bonus card works ${goodDates(o.from ?? "", o.through ?? "")}` : ""}`;
   const parts = [o.type === "delivery"
     ? "Free delivery" + (o.min > 0 ? ` on an order of ${dollars(o.min)} or more` : " on a delivery order")
     : offerLabel(o) + (o.min > 0 ? ` a pickup order of ${dollars(o.min)} or more` : " a pickup order")];
@@ -129,7 +131,7 @@ export default function PromosTab({ token, today, openDays, run, busy, onSignedO
 /* ---------- a discount: $ or % off, minimum, how long, which days ---------- */
 
 /** max: the most a percent-off code takes off, in dollars ("" for no limit; drafts saved before it have none) */
-type OfferDraft = { type: "none" | "dollars" | "percent" | "delivery"; value: string; min: string; max?: string; validDays: string; days: number[] };
+type OfferDraft = { type: "none" | "dollars" | "percent" | "delivery" | "giftcard"; value: string; min: string; max?: string; validDays: string; days: number[] };
 
 /** "On a $300 order: $50 off instead of $75." for 25% off, at most $50 */
 function maxExample(pct: number, max: number) {
@@ -138,11 +140,12 @@ function maxExample(pct: number, max: number) {
   return `On a ${dollars(order)} order: ${dollars(max)} off instead of ${dollars(Math.round(order * pct) / 100)}.`;
 }
 
-function OfferFields({ id, o, set, openDays, allowNone = true }: { id: string; o: OfferDraft; set: (o: OfferDraft) => void; openDays: number[]; allowNone?: boolean }) {
+function OfferFields({ id, o, set, openDays, allowNone = true, bonus }: { id: string; o: OfferDraft; set: (o: OfferDraft) => void; openDays: number[]; allowNone?: boolean; /** promo emails only: the gift card bonus, or null while it's off */ bonus?: GiftBonus | null }) {
   const deliveryOn = useContext(DeliveryOn);
   const kinds = [
     ...(allowNone ? [{ value: "none" as const, label: "No code" }] : []), { value: "dollars" as const, label: "$ off" }, { value: "percent" as const, label: "% off" },
     ...(deliveryOn || o.type === "delivery" ? [{ value: "delivery" as const, label: "Free delivery" }] : []),
+    ...(bonus !== undefined ? [{ value: "giftcard" as const, label: "Gift card bonus" }] : []),
   ];
   const free = o.type === "delivery";
   return (
@@ -160,7 +163,13 @@ function OfferFields({ id, o, set, openDays, allowNone = true }: { id: string; o
           The delivery is free on a delivery order of at least the minimum: the customer pays nothing for it and the restaurant pays DoorDash. Nothing comes off the food. Sales shows what delivery cost.
         </p>
       )}
-      {o.type !== "none" && (
+      {o.type === "giftcard" && (
+        <p className="m-0 -mt-1 text-[0.86rem] text-ink-soft">
+          {bonus ? <>{offerText(bonusOffer(bonus))}. No code: the email's button opens the gift card page with the bonus on it. Change it on the Gift cards tab.</>
+            : <span className="text-tomato">The bonus offer is off. Turn it on first, on the Gift cards tab.</span>}
+        </p>
+      )}
+      {o.type !== "none" && o.type !== "giftcard" && (
         <>
           <div className={cn("grid gap-3 max-[520px]:grid-cols-1", free ? "grid-cols-2" : "grid-cols-3")}>
             {!free && (
@@ -210,8 +219,11 @@ function OfferFields({ id, o, set, openDays, allowNone = true }: { id: string; o
   );
 }
 
+/** The gift card bonus as a promo email's offer */
+const bonusOffer = (g: GiftBonus): Offer => ({ type: "giftcard", value: g.bonus, min: g.spend, until: g.until, from: g.from, through: g.through });
+
 const toOffer = (o: OfferDraft, openDays: number[]): Offer | null =>
-  o.type === "none" ? null : {
+  o.type === "none" ? null : o.type === "giftcard" ? { type: "giftcard", value: 0, min: 0 } : {
     type: o.type, value: o.type === "delivery" ? 0 : Number(o.value) || 0, min: Number(o.min) || 0, ...(o.type === "percent" && Number(o.max) > 0 ? { max: Number(o.max) } : {}),
     validDays: Number(o.validDays) || 14, days: o.days.length === openDays.length ? [] : o.days,
   };
@@ -244,6 +256,7 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
   function check() {
     if (!d.subject.trim()) return "Write a subject line.";
     if (!d.message.trim()) return "Write a message.";
+    if (offer?.type === "giftcard") return data.giftBonus ? "" : "The gift card bonus is off. Turn it on first, on the Gift cards tab.";
     if (offer && offer.type !== "delivery" && !(offer.value > 0)) return "Enter the discount.";
     return "";
   }
@@ -260,7 +273,7 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
     setErr(problem);
     if (problem) return;
     const whenText = d.when === "now" || today0 ? "right now" : `on ${data.nextClosed.text}`;
-    if (!confirm(`Send "${d.subject.trim()}" to ${count} ${count === 1 ? "person" : "people"} ${whenText}?${offer ? " Each gets their own code." : ""}`)) return;
+    if (!confirm(`Send "${d.subject.trim()}" to ${count} ${count === 1 ? "person" : "people"} ${whenText}?${offer?.type === "giftcard" ? " With the gift card bonus." : offer ? " Each gets their own code." : ""}`)) return;
     if (await run({ action: "campaign.send", ...payload() })) {
       setD(blankDraft(openDays));
       try { localStorage.removeItem(DRAFT_KEY); } catch { /* private mode */ }
@@ -269,7 +282,7 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
   const reuse = (c: Campaign) => {
     setD({
       subject: c.subject, message: c.message, audience: c.audience in data.audiences ? c.audience : "all", when: "closed",
-      offer: c.offer ? { type: c.offer.type, value: String(c.offer.value), min: String(c.offer.min), max: c.offer.max ? String(c.offer.max) : "", validDays: String(c.offer.validDays || 14), days: c.offer.days?.length ? c.offer.days : openDays } : { ...blankDraft(openDays).offer, type: "none" },
+      offer: c.offer?.type === "giftcard" ? { ...blankDraft(openDays).offer, type: "giftcard" } : c.offer ? { type: c.offer.type, value: String(c.offer.value), min: String(c.offer.min), max: c.offer.max ? String(c.offer.max) : "", validDays: String(c.offer.validDays || 14), days: c.offer.days?.length ? c.offer.days : openDays } : { ...blankDraft(openDays).offer, type: "none" },
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -287,7 +300,7 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
             <textarea id="pe-message" className={cn(fieldClass, "h-auto min-h-36 py-3 leading-relaxed")} rows={6} maxLength={3000} value={d.message} onChange={(e) => setD({ ...d, message: e.target.value })}
               placeholder={"Write it like a note to a regular. It starts with \"Hi Maria,\" and ends with \"The Perfetto family\".\n\nLeave a blank line between paragraphs."} />
           </div>
-          <OfferFields id="pe" o={d.offer} set={(offer) => setD({ ...d, offer })} openDays={openDays} />
+          <OfferFields id="pe" o={d.offer} set={(offer) => setD({ ...d, offer })} openDays={openDays} bonus={data.giftBonus} />
           <fieldset className="m-0 border-0 p-0">
             <legend className="mb-1.5 p-0 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">Who it goes to</legend>
             <div className="grid gap-1.5">
@@ -309,7 +322,7 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
           </div>
           <p className="m-0 rounded-lg bg-paper-2 px-3.5 py-3 text-[0.92rem] leading-snug text-ink">
             {count ? <><strong>{count} {count === 1 ? "person" : "people"}</strong> ({audience?.label.toLowerCase()})</> : <>Nobody is in this group yet</>}
-            {offer ? <>, each with their own code: {offerText(offer)}.</> : <>, no code.</>}
+            {offer?.type === "giftcard" ? <>, with the gift card bonus.</> : offer ? <>, each with their own code: {offerText(offer)}.</> : <>, no code.</>}
           </p>
           {err && <p role="alert" className="m-0 text-[0.9rem] text-tomato">{err}</p>}
           <div className="flex flex-wrap gap-2">
@@ -363,7 +376,7 @@ function CampaignRow({ c, run, busy, onReuse, onCodes }: { c: Campaign; run: Run
           <span className="block font-semibold text-ink">{c.subject}</span>
           <span className="block text-[0.86rem] text-ink-soft">{status} · {c.audienceLabel}</span>
           <span className="block text-[0.86rem] text-ink-soft">
-            {c.offer ? <>{offerLabel(c.offer)} codes · <strong className="text-ink">{c.used}</strong> used · {cash(c.revenue)} in orders</> : "No code"}
+            {c.offer?.type === "giftcard" ? "Gift card bonus" : c.offer ? <>{offerLabel(c.offer)} codes · <strong className="text-ink">{c.used}</strong> used · {cash(c.revenue)} in orders</> : "No code"}
             {c.failed ? <span className="text-tomato"> · {c.failed} didn't send</span> : null}
           </span>
         </span>
@@ -376,7 +389,7 @@ function CampaignRow({ c, run, busy, onReuse, onCodes }: { c: Campaign; run: Run
           <p className="m-0 text-[0.84rem] text-ink-soft">By {c.created_by}, {when(c.created_at)}{c.skipped ? ` · ${c.skipped} skipped (unsubscribed or stopped)` : ""}</p>
           <div className="flex flex-wrap gap-2">
             <Btn kind="light" onClick={onReuse}>Use again</Btn>
-            {c.offer && <Btn kind="light" onClick={onCodes}><IconTicket size={18} stroke={1.6} aria-hidden="true" /> See its codes</Btn>}
+            {c.offer && c.offer.type !== "giftcard" && <Btn kind="light" onClick={onCodes}><IconTicket size={18} stroke={1.6} aria-hidden="true" /> See its codes</Btn>}
             {c.queued > 0 && c.status !== "stopped" && (
               <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Stop "${c.subject}"? The ${c.queued} not sent yet won't go out.`)) run({ action: "campaign.stop", id: c.id }); }}>Stop sending</Btn>
             )}
@@ -542,7 +555,7 @@ function CodesView({ data, today, q, setQ, status, setStatus, from, setFrom, run
   from: string; setFrom: (v: string) => void; run: Run; busy: boolean;
 }) {
   const n = data.codeCounts;
-  const emails = data.campaigns.filter((c) => c.offer);
+  const emails = data.campaigns.filter((c) => c.offer && c.offer.type !== "giftcard");
   // A promo email older than the list of 30 still shows by name once it's picked
   const picked = /^c\d+$/.test(from) && !emails.some((c) => `c${c.id}` === from);
   const shown = data.codes.length;

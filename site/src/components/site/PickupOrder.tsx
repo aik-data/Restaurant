@@ -4,7 +4,7 @@ import { IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconChevro
 import { D } from "@/lib/data";
 import { TRAVEL_MIN, customerOptionsText, deliveryTimes, isSoupSide, lineKey, needsDressing, optionsText, sidesWords, orderingStatus, parseLineKey, pickupMenu, pickupSlots, pickupTotals, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { loadLive, type Live } from "@/lib/live";
-import { codeEnd, giftSplit, normalizeCode } from "@/lib/giftcards.js";
+import { codeEnd, giftSplit, goodDates, normalizeCode } from "@/lib/giftcards.js";
 import { backendUrl } from "@/lib/endpoint";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
 import { Input } from "@/components/ui/input";
@@ -22,7 +22,7 @@ const DRAFT_KEY = "perfetto-pickup-draft";
 const PAYING_KEY = "perfetto-pickup-paying";
 type Paying = { id: string; promo: string; tip: Tip; customTip: string; specials: boolean; delivery?: boolean; gift?: string };
 /** A gift card the server knows (worker/src/giftcards.js): its code and balance */
-type Gift = { code: string; balance: number };
+type Gift = { code: string; balance: number; good?: string };
 /** A delivery price the server keeps (worker/src/deliveries.js): fee is what the customer pays, travel the
  * minutes from the kitchen to the door; key what it was asked for (the address, note and arrival time) */
 type Quote = { quote: string; fee: number; dropoffLabel: string; travel: number; at: string; got: number; key: string };
@@ -466,7 +466,8 @@ export default function PickupOrder() {
       const body = await res.json().catch(() => ({}));
       if (res.ok && typeof body.balance === "number") {
         if (body.balance <= 0) { setGift(null); setGiftMsg("That gift card has no balance left."); }
-        else { setGift({ code, balance: body.balance }); setGiftInput(code); }
+        else if (body.closed) { setGift(null); setGiftMsg(body.closed); } // a bonus card outside its dates
+        else { setGift({ code, balance: body.balance, good: goodDates(body.from ?? "", body.through ?? "") }); setGiftInput(code); }
       } else { setGift(null); setGiftMsg(body.error || "We couldn't check that gift card just now. Please try again."); }
     } catch {
       setGiftMsg("We couldn't check that gift card just now. Please try again.");
@@ -1509,6 +1510,7 @@ function GiftBox({ open, onOpen, value, onChange, gift, split, delivering, msg, 
           <p className="m-0">
             <strong className="font-semibold text-gold-2">Gift card {codeEnd(gift.code)}</strong>: {cash(gift.balance)} on it.
             {split ? <> It pays {cash(split.gift)}{split.covers === "food" ? ` (the food and tax; the tip${delivering ? " and delivery" : ""} go${delivering ? "" : "es"} on your card)` : ""}{left > 0 ? `, and ${cash(left)} stays on it` : ""}.</> : null}
+            {gift.good ? ` It can be used ${gift.good}.` : ""}
           </p>
           <button type="button" onClick={onRemove} className="shrink-0 border-0 bg-transparent p-0 text-[0.84rem] text-cream underline underline-offset-2 hover:text-gold-2">Remove</button>
         </div>

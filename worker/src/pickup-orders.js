@@ -539,7 +539,7 @@ export async function handlePickup(request, env, origin, ctx) {
         if (await moveCheckout(env, h.id, ["open"], "replaced")) await releaseGift(env, h.gift, "Started the order again", now);
       }
     }
-    const g = await giftForOrder(env, body.giftCode, totals, typeof body.expectGift === "number" ? body.expectGift : undefined);
+    const g = await giftForOrder(env, body.giftCode, totals, typeof body.expectGift === "number" ? body.expectGift : undefined, live.date);
     if (g.error) return respond(g.changed ? 409 : 400, { error: g.error, gift: true, ...(g.changed ? { giftChanged: true, balance: g.balance } : {}) }, origin);
     gift = { code: g.code, ...g.split };
   }

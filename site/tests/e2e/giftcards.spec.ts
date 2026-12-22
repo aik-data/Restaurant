@@ -224,14 +224,14 @@ test("the owners' bonus offer: turned on in the kitchen app, shown on the gift c
   await signIn(page);
   await tab(page, "Gift").click();
   const offer = page.locator("section").filter({ has: page.getByRole("heading", { name: "Bonus offer" }) });
-  await offer.getByLabel("Card of at least ($)").fill("100");
-  await offer.getByLabel("Bonus card ($)").fill("20");
+  await offer.getByLabel("For every ($)").fill("100");
+  await offer.getByLabel("Bonus ($)").fill("20");
   await offer.getByRole("button", { name: "Turn it on" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Gift card bonus on" })).toBeVisible();
   await expect(offer.getByRole("button", { name: "Turn it off" })).toBeVisible();
 
   await page.goto("gift-cards");
-  await expect(page.getByText(/Bonus:.*buy a \$100 gift card or more, and get a \$20 bonus card/)).toBeVisible();
+  await expect(page.getByText(/Bonus:.*get a \$20 bonus for every \$100/)).toBeVisible();
   await expect(page.getByText("Plus a $20 bonus card for you")).toHaveCount(0); // $50 is chosen
   await page.getByRole("radio", { name: "$100" }).click();
   await expect(page.getByText("Plus a $20 bonus card for you")).toBeVisible();
@@ -253,4 +253,39 @@ test("the owners' bonus offer: turned on in the kitchen app, shown on the gift c
   await page.goto("gift-cards");
   await expect(page.getByRole("heading", { name: "Choose an amount" })).toBeVisible();
   await expect(page.getByText(/Bonus:/)).toHaveCount(0);
+});
+
+test("a bonus for the email list: set in the kitchen app with the card's dates, shown only with the email's link, refused for another address", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await tab(page, "Gift").click();
+  const offer = page.locator("section").filter({ has: page.getByRole("heading", { name: "Bonus offer" }) });
+  await offer.getByLabel("For every ($)").fill("50");
+  await offer.getByLabel("Bonus ($)").fill("10");
+  await expect(offer.getByText("$50 gets $10, $100 gets $20, $150 gets $30, on one bonus card.")).toBeVisible();
+  await offer.getByLabel("Last day of the offer").fill("2026-12-24");
+  await offer.getByLabel("First day").fill("2027-01-01");
+  await offer.getByLabel("Expires after").fill("2027-01-31");
+  await offer.getByRole("radio", { name: "Email list only" }).click();
+  await offer.getByRole("button", { name: "Turn it on" }).click();
+  await expect(offer.getByText(/On for the email list: \$10\.00 bonus for every \$50\.00/)).toBeVisible();
+  await expect(offer.getByText(/gift-cards\?offer=list/)).toBeVisible();
+
+  await page.goto("gift-cards");
+  await expect(page.getByRole("heading", { name: "Choose an amount" })).toBeVisible();
+  await expect(page.getByText("For our email list:")).toHaveCount(0);
+  await page.goto("gift-cards?offer=list");
+  await expect(page.getByText(/For our email list:.*get a \$10 bonus for every \$50/)).toBeVisible();
+  await expect(page.getByText(/can be used January 1, 2027 to January 31, 2027/)).toBeVisible();
+  await page.getByRole("radio", { name: "$100" }).click();
+  await expect(page.getByText("Plus a $20 bonus card for you")).toBeVisible();
+  await page.getByRole("radio", { name: "Me", exact: true }).click();
+  await page.getByLabel("Your name").fill("Stranger");
+  await page.getByLabel("Your email").fill("stranger@example.com");
+  await page.getByRole("button", { name: "Pay $100" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "isn't on it" })).toBeVisible();
+  await page.getByRole("button", { name: "Buy it without the bonus" }).click();
+  await expect(page.getByText("Grazie!")).toBeVisible();
+  await expect(page.getByText(/bonus card, just for you/)).toHaveCount(0);
 });

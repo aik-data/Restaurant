@@ -68,16 +68,37 @@ export function giftSplit(totals, balance, rate) {
 /** The fine print, on the gift card page and in its email (California: no expiry or fees; cash only where the law requires) */
 export const GIFT_TERMS = "No expiration date and no fees. Not redeemable for cash except as required by law. Keep the code safe: anyone who has it can use it. Lost the email? We can find your card by your name or email.";
 
-/** The owners' bonus offer (a "buy $100, get a $20 bonus card" promo): its limits */
+/** The owners' bonus offer ("for every $50, get a $10 bonus card"): its limits */
 export const BONUS_SPEND_MIN = 25;
 export const BONUS_MAX = 100;
+/** The gift card page's link in promo emails (?offer=list): it shows an offer that's only for the email list */
+export const LIST_OFFER = "list";
 
 /**
  * The bonus card a purchase gets: the offer { on, spend, bonus, until } (until: the last day,
- * "" for none), the card's amount and today's date. 0 when it doesn't qualify.
+ * "" for none), the card's amount and today's date. Every full `spend` earns `bonus`, on one
+ * bonus card: at $10 for every $50, $100 gets $20 and $120 gets $20. 0 when it doesn't qualify.
  */
 export function bonusFor(offer, amount, today) {
   if (!offer || !offer.on || !(offer.bonus > 0) || !(offer.spend > 0)) return 0;
   if (offer.until && today > offer.until) return 0;
-  return Number(amount) >= offer.spend ? offer.bonus : 0;
+  return Math.floor(Number(amount) / offer.spend) * offer.bonus;
 }
+
+const dateWords = (ymd) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** When a card with dates works: "January 1, 2027 to January 31, 2027"; "" for one without dates */
+export function goodDates(from, through) {
+  if (from && through) return `${dateWords(from)} to ${dateWords(through)}`;
+  return through ? `through ${dateWords(through)}` : from ? `from ${dateWords(from)} on` : "";
+}
+
+/** Why a card with dates (a bonus card: only free cards have them) can't be used that day; "" if it can */
+export function outsideDates(from, through, day) {
+  if (from && day < from) return `This bonus card can be used starting ${dateWords(from)}.`;
+  if (through && day > through) return `This bonus card expired on ${dateWords(through)}.`;
+  return "";
+}
+
+/** The fine print on a bonus card with a last day (a free card may expire; one that's paid for can't) */
+export const BONUS_TERMS = "A free bonus card, given with a gift card purchase. It can't be used after its expiration date and isn't redeemable for cash. The gift card you bought never expires. Keep the code safe: anyone who has it can use it.";

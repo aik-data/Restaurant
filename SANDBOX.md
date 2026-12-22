@@ -218,10 +218,15 @@ Given & bonus (and anything refunded), and Still on cards today.
 **Refresh** (top right of the kitchen app) reloads everything, including the
 tab on screen.
 
-**Bonus offer** (owners, Gift cards tab): "buy $100 or more, get a $20 bonus
-card", with an optional last day. It shows on /gift-cards and when selling at
-the counter; the bonus card is a separate card for the buyer (its own email,
-or its code on the kitchen screen).
+**Bonus offer** (owners, Gift cards tab): "a $10 bonus for every $50", every
+part of it the owners' to set. The amounts: $100 gets $20, on one bonus card,
+a separate card for the buyer (its own email, or its code on the kitchen
+screen). The last day of the offer: after it, gift cards sell without a bonus
+again. The first and last day the bonus card works: shown in capitals by its
+code, and checked online and dining in (the card that was paid for never
+expires). Who gets it: everyone (on /gift-cards and at the counter), or the
+email list only: online, one per subscriber, through the link in a promo email
+(Promos, "Gift card bonus"), with the email address that's on the list.
 
 Order confirmations (page and email) show what's still on the gift card. When a
 card scheduled for a later day goes out, the buyer gets a "your gift card was

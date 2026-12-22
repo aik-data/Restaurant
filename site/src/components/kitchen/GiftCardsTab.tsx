@@ -12,8 +12,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { IconArrowBackUp, IconChevronLeft, IconChevronRight, IconGift, IconSearch } from "@tabler/icons-react";
 import { fetchGiftCards, giftAct, SignedOut, type GiftActivityKind, type GiftCard, type GiftScreen, type GiftUse, type GiftView } from "./api";
-import { Btn, Card, Dialog, fieldClass, Label, ShowMore } from "./ui";
-import { normalizeCode } from "@/lib/giftcards.js";
+import { Btn, Card, Choice, Dialog, fieldClass, Label, ShowMore } from "./ui";
+import { bonusFor, goodDates, normalizeCode } from "@/lib/giftcards.js";
 import { addDays } from "@/lib/pickup.js";
 import { cn } from "@/lib/utils";
 
@@ -181,7 +181,8 @@ function CardView({ card, owner, busy, run, tender }: { card: GiftCard; owner: b
         </div>
         <p className="m-0 text-right"><span className="block font-display text-[2.2rem] leading-none tabular-nums">{cash(card.balance)}</span><span className="text-[0.8rem] text-ink-soft">{active ? "left" : card.refunded ? `refunded ${cash(card.refunded)}` : "voided"}</span></p>
       </div>
-      {active && card.balance > 0 && (
+      {active && card.good && <p className={cn("m-0 mt-3 text-[0.9rem]", card.closed ? "font-semibold text-tomato" : "text-ink-soft")}>{card.closed || `Works ${card.good}.`}</p>}
+      {active && card.balance > 0 && !card.closed && (
         <div className="mt-4 grid gap-3">
           <div className="grid grid-cols-2 gap-3">
             <div><Label htmlFor="gc-amount">Check amount</Label><input id="gc-amount" type="number" inputMode="decimal" min={0} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={fieldClass} placeholder="0.00" /></div>
@@ -272,6 +273,7 @@ function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boole
   const [sure, setSure] = useState(false);
   const amount = pick === "other" ? Number(other) : pick;
   const who = (comp ? toName : name).trim();
+  const extra = s.bonus && s.bonus.audience !== "list" ? bonusFor(s.bonus, amount, s.today) : 0;
   const go = async () => {
     setSure(false);
     const r = await run({ action: comp ? "comp" : "sell", amount, name, email, toName, toEmail, message, note });
@@ -294,7 +296,7 @@ function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boole
       </div>
       <div className="mt-3"><Label htmlFor="gc-message" extra="optional">Message on the email</Label><input id="gc-message" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={300} className={fieldClass} /></div>
       {comp && <div className="mt-3"><Label htmlFor="gc-why-comp">Why</Label><input id="gc-why-comp" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Sorry about the wait on Friday" className={fieldClass} /></div>}
-      {!comp && s.bonus && amount >= s.bonus.spend && <p className="m-0 mt-3 rounded-lg bg-gold/15 px-3 py-2 text-[0.9rem]">Comes with a {cash(s.bonus.bonus)} bonus card for the customer (the owners' offer).</p>}
+      {!comp && extra > 0 && <p className="m-0 mt-3 rounded-lg bg-gold/15 px-3 py-2 text-[0.9rem]">Comes with a {cash(extra)} bonus card for the customer (the owners' offer).</p>}
       <Btn kind="gold" className="mt-4" disabled={busy || !(amount >= s.min && amount <= s.max) || !who || (comp && !note.trim())} onClick={() => setSure(true)}>
         <IconGift size={18} aria-hidden="true" /> {comp ? `Give a $${amount || 0} card` : `Sold: make a $${amount || 0} card`}
       </Btn>
@@ -413,7 +415,7 @@ function AllCards({ s, q, setQ, onSearch, onOpen, onShow }: { s: GiftScreen; q: 
                   <span className="block font-mono text-[0.92rem]">{end(c.code)}{c.test && <span className="ml-2 rounded bg-gold/25 px-1.5 font-sans text-[0.72rem] font-semibold">TEST</span>}{c.status === "void" && <span className="ml-2 rounded bg-tomato/15 px-1.5 font-sans text-[0.72rem] font-semibold text-tomato">VOID</span>}</span>
                   <span className="block truncate text-[0.84rem] text-ink-soft">
                     {day(c.created_at)} · {c.to_name ? `for ${c.to_name}` : c.buyer_name || SOURCE[c.source]}
-                    {c.send_on && !c.sent_at ? ` · sends ${c.send_on}` : ""}{c.send_error ? " · email failed" : ""}
+                    {c.closed ? ` · ${c.closed.includes("expired") ? "expired" : "not started yet"}` : ""}{c.send_on && !c.sent_at ? ` · sends ${c.send_on}` : ""}{c.send_error ? " · email failed" : ""}
                   </span>
                 </span>
                 <span className="shrink-0 text-right tabular-nums"><strong>{cash(c.balance)}</strong><span className="block text-[0.8rem] text-ink-soft">of {cash(c.amount)}</span></span>
@@ -431,22 +433,47 @@ function AllCards({ s, q, setQ, onSearch, onOpen, onShow }: { s: GiftScreen; q: 
 }
 
 
-/** The owners' bonus offer: buy $X or more, get a $Y bonus card (on the gift card page and at the counter) */
+/** The owners' bonus offer: $Y for every $X (on the gift card page and at the counter, or only for the email list) */
 function BonusOffer({ s, busy, run }: { s: GiftScreen; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null> }) {
   const set = s.bonusSetting;
-  const [spend, setSpend] = useState(String(set?.spend ?? 100));
-  const [bonus, setBonus] = useState(String(set?.bonus ?? 20));
+  const [spend, setSpend] = useState(String(set?.spend ?? 50));
+  const [bonus, setBonus] = useState(String(set?.bonus ?? 10));
   const [until, setUntil] = useState(set?.until ?? "");
-  const live = !!s.bonus;
+  const [from, setFrom] = useState(set?.from ?? "");
+  const [through, setThrough] = useState(set?.through ?? "");
+  const [audience, setAudience] = useState<"all" | "list">(set?.audience ?? "all");
+  const live = s.bonus;
+  const over = !live && !!set?.on && !!set.until && set.until < s.today;
+  const x = Number(spend), y = Number(bonus);
+  const examples = x > 0 && y > 0 ? [x, x * 2, x * 3].filter((n) => n <= s.max).map((n) => `$${n} gets $${bonusFor({ on: true, spend: x, bonus: y }, n, "")}`).join(", ") : "";
+  const legend = "m-0 mt-5 mb-2 text-[0.95rem] font-semibold text-ink";
   return (
-    <Card title="Bonus offer" hint={live ? `On: buy ${cash(s.bonus!.spend)} or more, get a ${cash(s.bonus!.bonus)} bonus card${s.bonus!.until ? `, through ${s.bonus!.until}` : ""}.` : "Off. For example, at the holidays: buy $100, get a $20 bonus card for yourself."}>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <div><Label htmlFor="gc-bonus-spend">Card of at least ($)</Label><input id="gc-bonus-spend" inputMode="numeric" value={spend} onChange={(e) => setSpend(e.target.value.replace(/\D/g, "").slice(0, 3))} className={fieldClass} /></div>
-        <div><Label htmlFor="gc-bonus-amount">Bonus card ($)</Label><input id="gc-bonus-amount" inputMode="numeric" value={bonus} onChange={(e) => setBonus(e.target.value.replace(/\D/g, "").slice(0, 3))} className={fieldClass} /></div>
-        <div className="col-span-2 sm:col-span-1"><Label htmlFor="gc-bonus-until" extra="optional">Last day</Label><input id="gc-bonus-until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} className={fieldClass} /></div>
+    <Card title="Bonus offer" hint={live
+      ? `On${live.audience === "list" ? " for the email list" : ""}: ${cash(live.bonus)} bonus for every ${cash(live.spend)}${live.until ? `, through ${LONG(live.until)}` : ""}.${live.from || live.through ? ` The bonus card works ${goodDates(live.from ?? "", live.through ?? "")}.` : ""}`
+      : over ? `Ended ${LONG(set!.until)}. Gift cards are sold without a bonus.` : "Off: gift cards are sold without a bonus."}>
+      <div className="grid grid-cols-2 gap-3">
+        <div><Label htmlFor="gc-bonus-spend">For every ($)</Label><input id="gc-bonus-spend" inputMode="numeric" value={spend} onChange={(e) => setSpend(e.target.value.replace(/\D/g, "").slice(0, 3))} className={fieldClass} /></div>
+        <div><Label htmlFor="gc-bonus-amount">Bonus ($)</Label><input id="gc-bonus-amount" inputMode="numeric" value={bonus} onChange={(e) => setBonus(e.target.value.replace(/\D/g, "").slice(0, 3))} className={fieldClass} /></div>
       </div>
+      {examples && <p className="m-0 mt-2 text-[0.86rem] text-ink-soft">{examples}, on one bonus card.</p>}
+      <div className="mt-4 max-w-[16rem]"><Label htmlFor="gc-bonus-until" extra="optional">Last day of the offer</Label><input id="gc-bonus-until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} className={fieldClass} /></div>
+      <p className="m-0 mt-2 text-[0.86rem] text-ink-soft">After this day the bonus turns itself off. With no last day, it runs until you turn it off.</p>
+
+      <p className={legend}>When the bonus card can be used</p>
+      <div className="grid grid-cols-2 gap-3">
+        <div><Label htmlFor="gc-bonus-from" extra="optional">First day</Label><input id="gc-bonus-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={fieldClass} /></div>
+        <div><Label htmlFor="gc-bonus-through" extra="optional">Expires after</Label><input id="gc-bonus-through" type="date" value={through} onChange={(e) => setThrough(e.target.value)} className={fieldClass} /></div>
+      </div>
+      <p className="m-0 mt-2 text-[0.86rem] text-ink-soft">Only the free bonus card has these dates, and they show in capitals by its code. The gift card the customer pays for never expires.</p>
+
+      <p className={legend}>Who gets it</p>
+      <Choice label="Who gets the bonus" options={[{ value: "all" as const, label: "Everyone" }, { value: "list" as const, label: "Email list only" }]} value={audience} onChange={setAudience} />
+      <p className="m-0 mt-2 text-[0.86rem] text-ink-soft">{audience === "list"
+        ? "Online only, one per subscriber. It shows only to people who open the link in your promo email, and they have to buy with the email address that's on your list. Send it from Promos: choose \"Gift card bonus\"."
+        : "It shows on the gift card page, and comes with cards sold at the counter."}</p>
+      {live?.audience === "list" && s.bonusLink && <p className="m-0 mt-2 text-[0.86rem] break-all text-ink-soft">The link: <span className="select-all text-ink">{s.bonusLink}</span></p>}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Btn kind="gold" disabled={busy} onClick={() => run({ action: "bonus", on: true, spend: Number(spend), bonus: Number(bonus), until })}>{live ? "Save" : "Turn it on"}</Btn>
+        <Btn kind="gold" disabled={busy} onClick={() => run({ action: "bonus", on: true, spend: x, bonus: y, until, from, through, audience })}>{live ? "Save" : "Turn it on"}</Btn>
         {live && <Btn kind="light" disabled={busy} onClick={() => run({ action: "bonus", on: false })}>Turn it off</Btn>}
       </div>
     </Card>

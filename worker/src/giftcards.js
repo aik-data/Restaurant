@@ -30,13 +30,14 @@
  *   POST /giftcards/buy { amount, name, email, phone, toName, toEmail, message, sendOn }
  *                                             -> { pay, id } (live) or { ok, done } (test)
  *   GET  /giftcards/buy?id=                   -> { status: waiting | paid | unpaid, ... }
- *   GET  /giftcards/offer                     -> { bonus: { spend, bonus, until } | null } (the owners' bonus offer)
+ *   GET  /giftcards/offer?for=list            -> { bonus: { spend, bonus, until, from, through, list } | null } (the owners'
+ *                                                bonus offer; one for the email list only with for=list, its emails' link)
  *   GET  /kitchen/giftcards?q=                -> the Gift cards tab (kitchen.js)
  *   POST /kitchen/giftcards { action, ... }   -> lookup, use, undo, sell, comp, cashOut, void, refund, send
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, tehachapiNow } from "../../site/src/lib/pickup.js";
-import { BONUS_MAX, BONUS_SPEND_MIN, CASH_OUT_UNDER, CODE_ALPHABET, GIFT_AMOUNTS, GIFT_TERMS, bonusFor, GIFT_MAX, GIFT_MIN, SEND_DAYS_MAX, codeEnd, giftAmount, giftSplit, normalizeCode } from "../../site/src/lib/giftcards.js";
+import { BONUS_MAX, BONUS_SPEND_MIN, BONUS_TERMS, LIST_OFFER, CASH_OUT_UNDER, CODE_ALPHABET, GIFT_AMOUNTS, GIFT_TERMS, bonusFor, GIFT_MAX, GIFT_MIN, SEND_DAYS_MAX, codeEnd, giftAmount, giftSplit, goodDates, normalizeCode, outsideDates } from "../../site/src/lib/giftcards.js";
 import { database, hasDatabase, addLog, recentSends, recordSend, getSettings, setSetting, getOrder, setOrderFields, orderNumber } from "./store.js";
 import { cloverReady, createCheckout, getPayment, paymentWentThrough, giftCardItem, giftTender, ordersBetween, paidCents, refundPayment } from "./clover.js";
 import { notify, inBackground } from "./push.js";
@@ -105,10 +106,11 @@ async function insertCard(env, card, now) {
   for (let i = 0; i < 5; i++) {
     const code = newCode();
     try {
-      await db.prepare("INSERT INTO gift_cards (code, created_at, amount, balance, source, buyer_name, buyer_email, buyer_phone, to_name, to_email, message, send_on, buy_id, payment_id, clover_order_id, created_by, note, test) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)")
+      await db.prepare("INSERT INTO gift_cards (code, created_at, amount, balance, source, buyer_name, buyer_email, buyer_phone, to_name, to_email, message, send_on, buy_id, payment_id, clover_order_id, created_by, note, test, valid_from, valid_through, offer_run) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)")
         .bind(code, now.toISOString(), c(card.amount), card.source, card.buyer_name || "", card.buyer_email || "", card.buyer_phone || "", card.to_name || "", card.to_email || "", card.message || "", card.send_on || "",
-          card.buy_id || null, card.payment_id || null, card.clover_order_id || null, card.created_by || "", card.note || "", card.test ? 1 : 0).run();
+          card.buy_id || null, card.payment_id || null, card.clover_order_id || null, card.created_by || "", card.note || "", card.test ? 1 : 0, card.valid_from || "", card.valid_through || "", card.offer_run || "").run();
     } catch (err) {
+      if (/gift_cards_one_bonus/.test(err.message)) throw new Error("That subscriber already has this offer's bonus card");
       if (/UNIQUE|PRIMARY/i.test(err.message)) continue;
       throw err;
     }
@@ -152,15 +154,17 @@ export async function useForOrder(env, useId, orderId) {
 
 /**
  * Checks a gift card for an order (pickupTotals' totals): the card's split, or { error }.
- * expect (optional, dollars): what the page showed coming off the card.
+ * expect (optional, dollars): what the page showed coming off the card. day: the pickup day.
  */
-export async function giftForOrder(env, rawCode, totals, expect) {
+export async function giftForOrder(env, rawCode, totals, expect, day = dayOf(nowFor(env))) {
   const code = normalizeCode(rawCode);
   if (!code) return { error: "That gift card code isn't right. It looks like PF-XXXX-XXXX-XXXX." };
   const card = await getCard(env, code);
   if (!card || card.status !== "active") return { error: "We couldn't find that gift card. Check the code, or call us." };
   if (!!card.test !== (env.PICKUP_MODE !== "live")) return { error: "That gift card can't be used here." };
   if (!(card.balance > 0)) return { error: "That gift card has no balance left." };
+  const closed = outsideDates(card.valid_from, card.valid_through, day);
+  if (closed) return { error: closed };
   const split = giftSplit(totals, card.balance, DATA.pickup.taxRate);
   if (!split) return { error: "That gift card can't pay for this order." };
   if (typeof expect === "number" && c(expect) !== c(split.gift)) {
@@ -205,12 +209,15 @@ export async function handleGiftCards(request, env, origin, path, ctx) {
     if (!code) return respond(400, { error: "That code isn't right. It looks like PF-XXXX-XXXX-XXXX." }, origin);
     const card = await getCard(env, code);
     if (!card || card.status !== "active") return respond(404, { error: "We couldn't find that gift card. Check the code and try again." }, origin);
-    return respond(200, { balance: card.balance }, origin);
+    // A bonus card's dates, and why it doesn't work today (if it doesn't)
+    const dates = card.valid_from || card.valid_through ? { from: card.valid_from, through: card.valid_through, closed: outsideDates(card.valid_from, card.valid_through, dayOf(now)) } : {};
+    return respond(200, { balance: card.balance, ...dates }, origin);
   }
   if (path === "/giftcards/offer") {
-    // The bonus offer, if the owners have one on (the gift card page shows it)
+    // The bonus offer, if the owners have one on (the gift card page shows it); one for the email list only with its link
     const offer = await bonusOffer(env, dayOf(now));
-    return respond(200, { bonus: offer ? { spend: offer.spend, bonus: offer.bonus, until: offer.until || "" } : null }, origin);
+    const shown = offer && (!forList(offer) || new URL(request.url).searchParams.get("for") === LIST_OFFER);
+    return respond(200, { bonus: shown ? { spend: offer.spend, bonus: offer.bonus, until: offer.until || "", from: offer.from || "", through: offer.through || "", list: forList(offer) } : null }, origin);
   }
   if (path === "/giftcards/buy") {
     if (request.method === "POST") return startBuy(request, env, origin, ctx, now);
@@ -264,6 +271,13 @@ async function startBuy(request, env, origin, ctx, now) {
   }
   if (who) await recordSend(env, "giftbuy", who);
   const b = r.buy;
+  // The bonus is settled now, before paying: what the page shows is what they get, even if the offer ends meanwhile
+  const quote = await quoteBonus(env, b, body.offer === LIST_OFFER, dayOf(now));
+  if (quote.error) return respond(409, { error: quote.error, field: "email", noBonus: true }, origin);
+  if (typeof body.expectBonus === "number" && body.expectBonus !== (quote.bonus?.amount || 0)) {
+    return respond(409, { error: quote.bonus ? `The bonus offer just changed: this gift card now comes with a ${money(quote.bonus.amount)} bonus card. Please check it and try again.` : "The bonus offer has ended, so this gift card doesn't come with a bonus card. You can still buy it.", bonusChanged: true }, origin);
+  }
+  b.bonus = quote.bonus;
   const id = randomKey();
   const db = await database(env);
   await db.prepare("INSERT INTO gift_card_buys (id, created_at, amount, data) VALUES (?1, ?2, ?3, ?4)").bind(id, now.toISOString(), c(b.amount), JSON.stringify(b)).run();
@@ -310,7 +324,7 @@ async function getBuy(env, id) {
 
 /** What the page shows once the card is made: never the code (it's in the email) */
 const doneBody = (card, bonus = null) => ({
-  bonus: bonus ? bonus.amount : 0,
+  bonus: bonus ? bonus.amount : 0, ...(bonus?.valid_through || bonus?.valid_from ? { bonusGood: goodDates(bonus.valid_from, bonus.valid_through) } : {}),
   amount: card.amount, toName: card.to_name || "", toEmail: card.to_email || "", email: card.buyer_email,
   // sent: on its way (now, or already sent on its day); false while it waits for its day
   sendOn: card.send_on || "", sent: !!card.sent_at || !card.send_on || card.send_on <= dayOf(new Date()), test: card.test,
@@ -464,9 +478,9 @@ async function issueCard(env, ctx, b, paymentId, payment, now, test) {
     throw err;
   }
   await db.prepare("UPDATE gift_card_buys SET status = 'paid', code = ?2, payment_id = ?3 WHERE id = ?1").bind(b.id, card.code, paymentId).run();
-  // The owners' bonus offer: a bonus card for the buyer
+  // The owners' bonus offer: a bonus card for the buyer, as it was when they went to pay
   let bonus = null;
-  try { bonus = await bonusCard(env, card, "Website", now, test, b.id); } catch (err) { console.error(`Bonus card for ${codeEnd(card.code)} failed:`, err.message); }
+  try { bonus = await bonusCard(env, card, "Website", now, test, b.id, b.data.bonus); } catch (err) { console.error(`Bonus card for ${codeEnd(card.code)} failed:`, err.message); }
   const words = `${test ? "TEST " : ""}Gift card ${money(card.amount)} bought online by ${card.buyer_name}${card.to_name ? ` for ${card.to_name}` : ""} (${codeEnd(card.code)})${bonus ? `, with a ${money(bonus.amount)} bonus card (${codeEnd(bonus.code)})` : ""}`;
   await addLog(env, "Website", words);
   // The buyer joins the customer list, and the email list if they ticked the box (as with pickup orders)
@@ -489,17 +503,50 @@ export async function bonusOffer(env, today) {
   return o && bonusFor(o, Infinity, today) ? o : null;
 }
 
+/** Only for people on the email list, bought through the link in its emails (or for everyone) */
+const forList = (offer) => offer?.audience === "list";
+/** The gift card page's link in promo emails */
+export const bonusLink = (env) => `${site(env)}/gift-cards?offer=${LIST_OFFER}`;
+
+/** What a gift card of this amount earns, kept with the purchase: { amount, spend, bonus, from, through, run } or null */
+function bonusTerms(offer, amount, today) {
+  const total = bonusFor(offer, amount, today);
+  return total ? { amount: total, spend: offer.spend, bonus: offer.bonus, from: offer.from || "", through: offer.through || "", run: forList(offer) ? offer.run : "" } : null;
+}
+
+/**
+ * The bonus a purchase on the website will get: { bonus: terms or null }, or { error } when the
+ * offer is for the email list and this address isn't on it, or has had its bonus.
+ * viaLink: they came with the email's link (without it, a list offer isn't shown or given).
+ */
+async function quoteBonus(env, buy, viaLink, today) {
+  const offer = await bonusOffer(env, today);
+  const terms = bonusTerms(offer, buy.amount, today);
+  if (!terms || !forList(offer)) return { bonus: terms };
+  if (!viaLink) return { bonus: null };
+  const db = await database(env);
+  const email = buy.email.toLowerCase();
+  const on = await db.prepare("SELECT 1 AS x FROM contacts WHERE email = ?1 AND list = 'subscribed'").bind(email).first();
+  if (!on) return { error: "This bonus is for people on our email list, and that email address isn't on it. Use the address our email came to, or buy the gift card without the bonus." };
+  const had = await db.prepare("SELECT 1 AS x FROM gift_cards WHERE source = 'bonus' AND status = 'active' AND offer_run = ?1 AND lower(buyer_email) = ?2").bind(terms.run, email).first();
+  if (had) return { error: "That email address already got its bonus card from this offer (it's one per person). You can still buy the gift card without a bonus." };
+  return { bonus: terms };
+}
+
 /**
  * The bonus card a gift card bought earns (the owners' offer), for the buyer: made and
- * returned, or null when the offer is off or the card doesn't reach it. Emailed by the caller.
+ * returned, or null when there's none. Emailed by the caller. terms: what the purchase was
+ * promised (quoteBonus); without it (sold at the counter), the offer now, if it's for everyone.
  */
-async function bonusCard(env, card, who, now, test, buyId = null) {
-  const offer = await bonusOffer(env, dayOf(now));
-  const amount = bonusFor(offer, card.amount, dayOf(now));
-  if (!amount) return null;
+async function bonusCard(env, card, who, now, test, buyId = null, terms = undefined) {
+  if (terms === undefined) {
+    const offer = await bonusOffer(env, dayOf(now));
+    terms = forList(offer) ? null : bonusTerms(offer, card.amount, dayOf(now));
+  }
+  if (!terms) return null;
   return insertCard(env, {
-    amount, source: "bonus", buyer_name: card.buyer_name, buyer_email: card.buyer_email, buyer_phone: card.buyer_phone,
-    created_by: who, note: `Bonus with ${codeEnd(card.code)} (buy ${money(offer.spend)}, get ${money(offer.bonus)})`, test, buy_id: buyId,
+    amount: terms.amount, valid_from: terms.from, valid_through: terms.through, offer_run: terms.run, source: "bonus", buyer_name: card.buyer_name, buyer_email: card.buyer_email, buyer_phone: card.buyer_phone,
+    created_by: who, note: `Bonus with ${codeEnd(card.code)} (${money(terms.bonus)} for every ${money(terms.spend)})`, test, buy_id: buyId,
   }, now);
 }
 
@@ -513,6 +560,8 @@ export function giftSender(env) {
   return `${m[1].replace(/\s*(Pickup Orders|Pickup)\s*$/i, "") || "Perfetto"} Gift Cards <giftcards@${m[2]}>`;
 }
 const from = giftSender;
+/** "JANUARY 31, 2027" */
+const goodDay = (ymd) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }).toUpperCase();
 const inbox = (env) => String(env.CATERING_TO_EMAIL || DATA.info.orderEmail || "").split(",").map((s) => s.trim()).filter(Boolean);
 
 /**
@@ -525,6 +574,10 @@ export function cardEmail(env, card, { copy = false } = {}) {
   const to = firstName(card.to_name);
   const fromWho = firstName(card.buyer_name) || card.buyer_name;
   const isBonus = card.source === "bonus";
+  // A bonus card's dates: the expiration in capitals, beside the code (California Civil Code 1749.5: at least 10 point, on the front)
+  const from = card.valid_from ? `GOOD STARTING ${goodDay(card.valid_from)}` : "";
+  const expires = card.valid_through ? `EXPIRES ${goodDay(card.valid_through)}` : "";
+  const terms = expires ? BONUS_TERMS : GIFT_TERMS;
   const subject = (card.test ? "TEST: " : "") + (isBonus ? `Your ${money(card.amount)} Perfetto bonus card` : copy
     ? `Your Perfetto gift card for ${card.to_name}${card.sent_at || !card.send_on ? " is on its way" : ` arrives ${longDate(card.send_on)}`}`
     : forSomeone ? `${fromWho} sent you a Perfetto gift card` : `Your Perfetto gift card`);
@@ -549,12 +602,13 @@ export function cardEmail(env, card, { copy = false } = {}) {
       <tr><td style="padding:30px 32px 6px;text-align:center;">
         <p style="margin:0 0 6px;font-family:Georgia,serif;font-style:italic;font-size:22px;color:#87652A;">Perfetto</p>
         <p style="margin:0 0 18px;font-size:16px;line-height:1.55;color:#62564C;">${hello}</p>
-        <p style="margin:0;font-size:12px;letter-spacing:0.16em;text-transform:uppercase;color:#87652A;">Gift card</p>
+        <p style="margin:0;font-size:12px;letter-spacing:0.16em;text-transform:uppercase;color:#87652A;">${isBonus ? "Bonus card" : "Gift card"}</p>
         <p style="margin:2px 0 18px;font-family:Georgia,serif;font-size:56px;line-height:1.1;color:#1C1612;">${money(card.amount)}</p>
       </td></tr>
       <tr><td style="padding:0 32px 26px;text-align:center;">
         <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.16em;text-transform:uppercase;color:#62564C;">Your code</p>
         <p style="margin:0;display:inline-block;background:#0F0C0A;color:#D3AE6B;border-radius:12px;padding:14px 22px;font-family:'Courier New',Courier,monospace;font-size:24px;letter-spacing:0.08em;font-weight:bold;">${escapeHtml(card.code)}</p>
+        ${[from, expires].filter(Boolean).map((t) => `<p style="margin:12px 0 0;font-size:18px;line-height:1.3;font-weight:bold;color:#1C1612;">${t}</p>`).join("")}
       </td></tr>
       ${msg}
       <tr><td style="padding:0 32px 26px;text-align:center;">
@@ -564,8 +618,8 @@ export function cardEmail(env, card, { copy = false } = {}) {
         <strong style="color:#1C1612;">How to use it</strong><br>
         Dining in: show this email (or the code) when you pay.<br>
         Pickup orders: enter the code at checkout on our website.<br>
-        What you don't spend stays on the card.
-        <span style="display:block;margin-top:10px;font-size:12px;line-height:1.5;color:#8a7d72;">${escapeHtml(GIFT_TERMS)}</span>
+        ${expires ? "What you don't spend stays on the card until it expires." : "What you don't spend stays on the card."}
+        <span style="display:block;margin-top:10px;font-size:12px;line-height:1.5;color:#8a7d72;">${escapeHtml(terms)}</span>
       </td></tr>
       <tr><td style="padding:16px 32px 22px;background:#F5EEE3;font-size:12px;color:#62564C;text-align:center;">
         ${escapeHtml(DATA.info.name)} · ${escapeHtml(DATA.info.address)}, ${escapeHtml(DATA.info.city)} · ${escapeHtml(DATA.info.phone)}
@@ -573,9 +627,9 @@ export function cardEmail(env, card, { copy = false } = {}) {
     </table>
   </td></tr>
 </table></body></html>`;
-  const text = `${copy ? `Your copy of the gift card for ${card.to_name}.` : forSomeone ? `${card.buyer_name} sent you a Perfetto gift card.` : "Your Perfetto gift card."}\n\n` +
-    `Amount: ${money(card.amount)}\nCode: ${card.code}\n${card.message ? `\n"${card.message}"\n` : ""}\n` +
-    `Dining in: show the code when you pay. Pickup orders: enter it at checkout on ${site(env)}/pickup\nCheck your balance: ${balanceUrl(env)}\n\n${GIFT_TERMS}\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city} · ${DATA.info.phone}`;
+  const text = `${copy ? `Your copy of the gift card for ${card.to_name}.` : forSomeone ? `${card.buyer_name} sent you a Perfetto gift card.` : isBonus ? "Your Perfetto bonus card." : "Your Perfetto gift card."}\n\n` +
+    `Amount: ${money(card.amount)}\nCode: ${card.code}\n${[from, expires].filter(Boolean).map((t) => t + "\n").join("")}${card.message ? `\n"${card.message}"\n` : ""}\n` +
+    `Dining in: show the code when you pay. Pickup orders: enter it at checkout on ${site(env)}/pickup\nCheck your balance: ${balanceUrl(env)}\n\n${terms}\n\n${DATA.info.name}, ${DATA.info.address}, ${DATA.info.city} · ${DATA.info.phone}`;
   return { subject, html, text };
 }
 
@@ -654,7 +708,8 @@ function cardForTab(card, uses, role, today) {
   const owner = role === "owner";
   return {
     code: card.code, amount: card.amount, balance: card.balance, status: card.status, source: card.source, test: card.test,
-    created_at: card.created_at, cashOut: card.status === "active" && card.balance > 0 && card.balance < CASH_OUT_UNDER,
+    created_at: card.created_at, cashOut: card.status === "active" && card.balance > 0 && card.balance < CASH_OUT_UNDER && !card.valid_through,
+    good: goodDates(card.valid_from, card.valid_through), closed: outsideDates(card.valid_from, card.valid_through, today),
     ...(owner ? {
       buyer_name: card.buyer_name, buyer_email: card.buyer_email, buyer_phone: card.buyer_phone, to_name: card.to_name, to_email: card.to_email,
       message: card.message, send_on: card.send_on, sent_at: card.sent_at, send_error: card.send_error, created_by: card.created_by, note: card.note, payment_id: card.payment_id,
@@ -714,7 +769,7 @@ export async function giftCardsScreen(env, role, q, now, opts = {}) {
     tender: tenderName(await getSettings(env)),
   };
   if (role !== "owner") return out;
-  const o = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS b FROM gift_cards WHERE status = 'active' AND test = ?1").bind(env.PICKUP_MODE === "live" ? 0 : 1).first();
+  const o = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS b FROM gift_cards WHERE status = 'active' AND test = ?1 AND (valid_through = '' OR valid_through >= ?2)").bind(env.PICKUP_MODE === "live" ? 0 : 1, today).first();
   out.outstanding = { cards: Number(o?.n || 0), balance: d(o?.b || 0) };
   const term = oneLine(clean(q, 100)).toLowerCase();
   const like = `%${term}%`;
@@ -728,6 +783,7 @@ export async function giftCardsScreen(env, role, q, now, opts = {}) {
     return {
       code: card.code, amount: card.amount, balance: card.balance, status: card.status, source: card.source, test: card.test, created_at: card.created_at,
       buyer_name: card.buyer_name, to_name: card.to_name, send_on: card.send_on, sent_at: card.sent_at, send_error: card.send_error,
+      closed: outsideDates(card.valid_from, card.valid_through, today),
     };
   });
   out.q = term;
@@ -746,6 +802,7 @@ export async function giftCardsScreen(env, role, q, now, opts = {}) {
   out.activityLimit = limit;
   out.needsVoid = await needsVoid(env);
   out.bonusSetting = (await getSettings(env)).giftBonus || null;
+  out.bonusLink = bonusLink(env);
   return out;
 }
 
@@ -824,10 +881,10 @@ export async function giftTotals(env, from, to) {
   return { ...out, sold: d(sold), used: d(dineIn + online), usedDineIn: d(dineIn), usedOnline: d(online), given: d(given), refunded: d(refunded) };
 }
 
-/** What's still on cards now: the restaurant owes it in food */
+/** What's still on cards now: the restaurant owes it in food (bonus cards past their last day aren't owed) */
 export async function giftOutstanding(env) {
   if (!hasDatabase(env)) return { cards: 0, balance: 0 };
-  const o = await (await database(env)).prepare("SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS b FROM gift_cards WHERE status = 'active' AND balance > 0 AND test = ?1").bind(env.PICKUP_MODE === "live" ? 0 : 1).first();
+  const o = await (await database(env)).prepare("SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS b FROM gift_cards WHERE status = 'active' AND balance > 0 AND test = ?1 AND (valid_through = '' OR valid_through >= ?2)").bind(env.PICKUP_MODE === "live" ? 0 : 1, dayOf(nowFor(env))).first();
   return { cards: Number(o?.n || 0), balance: d(o?.b || 0) };
 }
 
@@ -849,7 +906,9 @@ const refundable = (card) => card.source === "online" && card.status === "active
  *                                   buyer's card through Clover; amount is the balance the owner saw (owners)
  *   send   { code, email? }         emails the card again (to another address if given)
  *   cloverVoided { id }             a cancelled order's Gift card payment voided on Clover by hand (owners)
- *   bonus  { on, spend, bonus, until }   the bonus offer: buy $spend or more, get a $bonus card (owners)
+ *   bonus  { on, spend, bonus, until, from, through, audience }   the bonus offer: a $bonus card for every
+ *                                   $spend, through until; the bonus card works from..through ('' for any
+ *                                   day); audience all, or list (the email list, one each) (owners)
  */
 export async function giftCardAction(env, user, a, refuse, now) {
   const { who, role } = user;
@@ -874,6 +933,8 @@ export async function giftCardAction(env, user, a, refuse, now) {
     case "use": {
       const card = await found();
       if (card.status !== "active") refuse("That gift card was voided. It can't be used.");
+      const closed = outsideDates(card.valid_from, card.valid_through, today);
+      if (closed) refuse(closed);
       const amount = c(a.amount), tip = c(a.tip);
       if (!(amount >= 0) || !(tip >= 0) || amount + tip <= 0) refuse("Enter how much to take off the card.");
       if (amount + tip > c(card.balance)) refuse(`The card only has ${money(card.balance)} on it. Take ${money(card.balance)} and the rest by another payment.`);
@@ -929,6 +990,7 @@ export async function giftCardAction(env, user, a, refuse, now) {
     case "cashOut": {
       const card = await found();
       if (card.status !== "active" || !(card.balance > 0)) refuse("That card has nothing on it to cash out.");
+      if (card.valid_through) refuse("That's a free bonus card with an expiration date: it can't be cashed out.");
       if (card.balance >= CASH_OUT_UNDER) refuse(`Only a card with less than ${money(CASH_OUT_UNDER)} on it can be cashed out.`);
       const r = await takeFromCard(env, card.code, c(card.balance), { kind: "cash-out", who, note: "Paid out in cash" }, now);
       if (!r.ok) refuse("The balance just changed. Look the card up again.");
@@ -1020,13 +1082,24 @@ export async function giftCardAction(env, user, a, refuse, now) {
         return { done: words };
       }
       const spend = giftAmount(a.spend), bonus = Math.round(Number(a.bonus));
-      if (!spend || spend < BONUS_SPEND_MIN) refuse(`The card has to be at least ${money(BONUS_SPEND_MIN)} (whole dollars).`);
+      if (!spend || spend < BONUS_SPEND_MIN) refuse(`"For every" has to be at least ${money(BONUS_SPEND_MIN)} (whole dollars).`);
       if (!(bonus >= 1 && bonus <= BONUS_MAX) || bonus !== Number(a.bonus)) refuse(`The bonus card can be ${money(1)} to ${money(BONUS_MAX)}, in whole dollars.`);
       if (bonus >= spend) refuse("The bonus has to be less than the card it comes with.");
       const until = String(a.until || "");
       if (until && (!isDate(until) || until < today)) refuse("Choose an end date that hasn't passed, or leave it empty.");
-      await setSetting(env, "giftBonus", { on: true, spend, bonus, until, by: who, at: now.toISOString() });
-      const words = `Gift card bonus on: buy ${money(spend)} or more, get a ${money(bonus)} bonus card${until ? `, until ${longDate(until)}` : ""}`;
+      // The days the bonus card itself works
+      const from = String(a.from || ""), through = String(a.through || "");
+      if (from && !isDate(from)) refuse("Choose the bonus card's first day, or leave it empty.");
+      if (through && (!isDate(through) || through < today)) refuse("Choose a last day for the bonus card that hasn't passed, or leave it empty.");
+      if (from && through && through < from) refuse("The bonus card's last day is before its first day.");
+      if (through && !until) refuse("Choose the last day of the offer too, so nobody earns a bonus card that has already expired.");
+      if (through && through < until) refuse("The bonus card would expire before the offer ends. Give it a later last day.");
+      const audience = a.audience === "list" ? "list" : "all";
+      // One bonus per subscriber each time the offer runs: changing it, or turning it off and on before its last day, is the same run
+      const was = (await getSettings(env)).giftBonus;
+      const run = was?.run && ((await bonusOffer(env, today)) || (was.until && was.until >= today)) ? was.run : now.toISOString();
+      await setSetting(env, "giftBonus", { on: true, spend, bonus, until, from, through, audience, run, by: who, at: now.toISOString() });
+      const words = `Gift card bonus on${audience === "list" ? " for the email list" : ""}: a ${money(bonus)} bonus for every ${money(spend)}${until ? `, until ${longDate(until)}` : ""}${from || through ? `; the bonus card works ${goodDates(from, through)}` : ""}`;
       await log(words);
       return { done: words };
     }

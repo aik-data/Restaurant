@@ -1,19 +1,21 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { IconCircleCheck, IconGift, IconLoader2, IconLock, IconMail, IconSearch, IconSparkles } from "@tabler/icons-react";
 import { D } from "@/lib/data";
 import { backendUrl } from "@/lib/endpoint";
-import { GIFT_AMOUNTS, GIFT_MAX, GIFT_MIN, GIFT_TERMS, giftAmount, normalizeCode } from "@/lib/giftcards.js";
+import { GIFT_AMOUNTS, GIFT_MAX, GIFT_MIN, GIFT_TERMS, LIST_OFFER, bonusFor, giftAmount, goodDates, normalizeCode } from "@/lib/giftcards.js";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { asset, cn } from "@/lib/utils";
 import { Field, Section, inputClass } from "./form-kit";
 
 /** What the Worker says once a card is made (worker/src/giftcards.js doneBody): never the code */
-type Done = { amount: number; toName: string; toEmail: string; email: string; sendOn: string; sent: boolean; test: boolean; bonus?: number };
+type Done = { amount: number; toName: string; toEmail: string; email: string; sendOn: string; sent: boolean; test: boolean; bonus?: number; bonusGood?: string };
 /** The owners' bonus offer (GET giftcards/offer) */
-type Offer = { spend: number; bonus: number; until: string } | null;
-type Problem = { text: string; field?: string } | null;
+/** list: only for people on the email list, who came with the link in its email */
+type Offer = { spend: number; bonus: number; until: string; from: string; through: string; list: boolean } | null;
+/** noBonus: they can buy it without the bonus */
+type Problem = { text: string; field?: string; noBonus?: boolean } | null;
 
 const money = (n: number) => "$" + (Number.isInteger(n) ? String(n) : n.toFixed(2));
 const money2 = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -63,17 +65,20 @@ export default function GiftCards() {
 
   const amount = choice === "other" ? giftAmount(other) : choice;
   const [offer, setOffer] = useState<Offer>(null);
-  const bonus = offer && amount && amount >= offer.spend ? offer.bonus : 0;
+  const [offerOver, setOfferOver] = useState(false); // came with the email's link, but the offer has ended
+  const bonus = offer && amount ? bonusFor({ ...offer, on: true }, amount, today()) : 0;
 
-  // The owners' bonus offer, if one is on
-  useEffect(() => {
-    const url = backendUrl("giftcards/offer");
+  // The owners' bonus offer, if one is on (one for the email list only shows with the link in its email)
+  const loadOffer = useCallback(() => {
+    const viaLink = new URLSearchParams(location.search).get("offer") === LIST_OFFER;
+    const url = backendUrl(`giftcards/offer${viaLink ? `?for=${LIST_OFFER}` : ""}`);
     if (!url) return;
     fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((b) => { if (b?.bonus) setOffer(b.bonus); })
+      .then((b) => { if (b) { setOffer(b.bonus ?? null); setOfferOver(viaLink && !b.bonus); } })
       .catch(() => {});
   }, []);
+  useEffect(() => { loadOffer(); }, [loadOffer]);
 
   // Back from Clover's payment page
   useEffect(() => {
@@ -102,8 +107,8 @@ export default function GiftCards() {
     if (view.kind !== "form") top.current?.scrollIntoView({ block: "start" });
   }, [view.kind]);
 
-  async function buy(e: FormEvent) {
-    e.preventDefault();
+  async function buy(e?: FormEvent, plain = false) {
+    e?.preventDefault();
     setProblem(null);
     if (!amount) return setProblem({ text: `Choose an amount from ${money(GIFT_MIN)} to ${money(GIFT_MAX)}, in whole dollars.`, field: "amount" });
     const url = backendUrl("giftcards/buy");
@@ -112,12 +117,13 @@ export default function GiftCards() {
     try {
       const res = await fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ amount, name, email, phone, forSomeone, toName, toEmail, message, sendOn: forSomeone && later ? sendOn : "", specials, website }),
+        body: JSON.stringify({ amount, name, email, phone, forSomeone, toName, toEmail, message, sendOn: forSomeone && later ? sendOn : "", specials, website, ...(plain ? { expectBonus: 0 } : { offer: offer?.list ? LIST_OFFER : "", expectBonus: bonus }) }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.pay) { location.href = body.pay; return; }
       if (res.ok && body.done) { setView({ kind: "done", done: body.done }); setBusy(false); return; }
-      setProblem({ text: body.error || "Something went wrong. Please try again.", field: body.field });
+      setProblem({ text: body.error || "Something went wrong. Please try again.", field: body.field, noBonus: body.noBonus === true });
+      if (body.bonusChanged) loadOffer();
     } catch {
       setProblem({ text: unreachable });
     }
@@ -161,7 +167,7 @@ export default function GiftCards() {
         ) : (
           <p>Your {money(d.amount)} gift card is on its way to {d.email}. The code is in the email.</p>
         )}
-        {!!d.bonus && <p className="flex items-start gap-2 rounded-lg bg-gold/15 px-4 py-3"><IconSparkles size={20} stroke={1.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" /> <span>Plus a {money(d.bonus)} bonus card, just for you. It's in its own email to {d.email}.</span></p>}
+        {!!d.bonus && <p className="flex items-start gap-2 rounded-lg bg-gold/15 px-4 py-3"><IconSparkles size={20} stroke={1.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" /> <span>Plus a {money(d.bonus)} bonus card, just for you. It's in its own email to {d.email}.{d.bonusGood ? ` You can use it ${d.bonusGood}.` : ""}</span></p>}
         <p className="text-ink-soft">Don't see it in a few minutes? Check your spam folder, or call us at {call}.</p>
         <p><a href={asset("gift-cards")} className="underline underline-offset-2">Buy another gift card</a></p>
       </div>
@@ -174,9 +180,14 @@ export default function GiftCards() {
           {offer && (
             <p className="mb-5 flex items-start gap-2.5 rounded-xl border border-gold/50 bg-gold/12 px-4 py-3 text-[0.98rem]">
               <IconSparkles size={20} stroke={1.5} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" />
-              <span><strong>Bonus:</strong> buy a {money(offer.spend)} gift card or more, and get a {money(offer.bonus)} bonus card for yourself{offer.until ? `, through ${longDate(offer.until)}` : ""}.</span>
+              <span>
+                <strong>{offer.list ? "For our email list:" : "Bonus:"}</strong> get a {money(offer.bonus)} bonus for every {money(offer.spend)}, on a bonus card for yourself{offer.until ? `. Buy by ${longDate(offer.until)}` : ""}.
+                {(offer.from || offer.through) && ` The bonus card can be used ${goodDates(offer.from, offer.through)}.${offer.through ? " The gift card you buy never expires." : ""}`}
+                {offer.list && " One per person: use the email address our email came to."}
+              </span>
             </p>
           )}
+          {offerOver && <p className="mb-5 rounded-xl border border-ink/15 bg-white px-4 py-3 text-[0.98rem] text-ink-soft">That bonus offer has ended. You can still buy a gift card.</p>}
           <div role="radiogroup" aria-label="Amount" className="flex flex-wrap gap-2.5">
             {GIFT_AMOUNTS.map((a) => (
               <button key={a} type="button" role="radio" aria-checked={choice === a} className={chip(choice === a)} onClick={() => { setChoice(a); setProblem(null); }}>{money(a)}</button>
@@ -248,6 +259,7 @@ export default function GiftCards() {
         </Section>
 
         {problem && <p role="alert" className="mb-4 rounded-lg bg-[#fbe9e7] px-4 py-3 text-[#7a1f1f]">{problem.text}</p>}
+        {problem?.noBonus && <button type="button" disabled={busy} onClick={() => buy(undefined, true)} className="mb-4 block cursor-pointer border-0 bg-transparent p-0 font-semibold underline underline-offset-2">Buy it without the bonus</button>}
         <button type="submit" disabled={busy} className="inline-flex h-13 items-center gap-2 rounded-full bg-ink px-7 text-[1.05rem] font-semibold text-cream transition-colors hover:bg-ink/85 disabled:opacity-60">
           {busy ? <IconLoader2 size={18} className="animate-spin" aria-hidden="true" /> : <IconLock size={18} aria-hidden="true" />}
           {amount ? `Pay ${money(amount)}` : "Pay"}
@@ -284,7 +296,7 @@ export default function GiftCards() {
 /** Check a card's balance: the code in, the balance out (nothing else about the card) */
 export function BalanceCheck() {
   const [code, setCode] = useState("");
-  const [state, setState] = useState<{ kind: "idle" } | { kind: "busy" } | { kind: "ok"; balance: number; code: string } | { kind: "err"; text: string }>({ kind: "idle" });
+  const [state, setState] = useState<{ kind: "idle" } | { kind: "busy" } | { kind: "ok"; balance: number; code: string; good: string; closed: string } | { kind: "err"; text: string }>({ kind: "idle" });
 
   async function check(e: FormEvent) {
     e.preventDefault();
@@ -296,7 +308,7 @@ export function BalanceCheck() {
     try {
       const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ code: k }) });
       const body = await res.json().catch(() => ({}));
-      if (res.ok && typeof body.balance === "number") setState({ kind: "ok", balance: body.balance, code: k });
+      if (res.ok && typeof body.balance === "number") setState({ kind: "ok", balance: body.balance, code: k, good: goodDates(body.from ?? "", body.through ?? ""), closed: body.closed ?? "" });
       else setState({ kind: "err", text: body.error || "Something went wrong. Please try again." });
     } catch {
       setState({ kind: "err", text: unreachable });
@@ -323,6 +335,7 @@ export function BalanceCheck() {
         {state.kind === "ok" && (
           <p className="m-0 text-[1.1rem]"><span className="font-display text-[2.2rem] leading-none tabular-nums">{money2(state.balance)}</span> <span className="text-ink-soft">left on {state.code.slice(0, 3)}…{state.code.slice(-4)}</span></p>
         )}
+        {state.kind === "ok" && state.good && <p className="m-0 mt-2">{state.closed || `This bonus card can be used ${state.good}.`}{state.closed && !state.closed.includes("expired") ? ` It works ${state.good}.` : ""}</p>}
         {state.kind === "err" && <p role="alert" className="m-0 rounded-lg bg-[#fbe9e7] px-4 py-3 text-[#7a1f1f]">{state.text}</p>}
       </div>
     </section>

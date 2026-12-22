@@ -12,7 +12,7 @@ import crypto from "node:crypto";
 import worker from "../../../worker/src/index.js";
 import { _clearTaxCache, checkoutLines } from "../../../worker/src/clover.js";
 import { giftNightNotes } from "../../../worker/src/giftcards.js";
-import { codeEnd, giftSplit, normalizeCode } from "../../src/lib/giftcards.js";
+import { bonusFor, codeEnd, giftSplit, normalizeCode, outsideDates } from "../../src/lib/giftcards.js";
 import { pickupTotals } from "../../src/lib/pickup.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
@@ -611,8 +611,8 @@ test("the owners' bonus offer: buy $100, get a $20 bonus card (on the page, onli
   assert.match((await gifts(owner, { action: "bonus", on: true, spend: 10, bonus: 5 }))[1].error, /at least \$25/);
   const [on, set] = await gifts(owner, { action: "bonus", on: true, spend: 100, bonus: 20, until: "2026-12-31" });
   assert.equal(on, 200, JSON.stringify(set));
-  assert.match(set.done, /buy \$100 or more, get a \$20 bonus card, until Thursday, December 31/);
-  assert.deepEqual((await call("GET", "/giftcards/offer"))[1].bonus, { spend: 100, bonus: 20, until: "2026-12-31" });
+  assert.match(set.done, /a \$20 bonus for every \$100, until Thursday, December 31/);
+  assert.deepEqual((await call("GET", "/giftcards/offer"))[1].bonus, { spend: 100, bonus: 20, until: "2026-12-31", from: "", through: "", list: false });
   // Under $100: no bonus
   const [, small] = await call("POST", "/giftcards/buy", { amount: 50, name: "Ana Ruiz", email: "ana@example.com" });
   assert.equal(small.done.bonus, 0);
@@ -629,7 +629,7 @@ test("the owners' bonus offer: buy $100, get a $20 bonus card (on the page, onli
   const [, sold] = await gifts(owner, { action: "sell", amount: 100, name: "Sam" });
   assert.equal(sold.bonusCard.amount, 20);
   assert.match(sold.done, /with a \$20 bonus card/);
-  assert.deepEqual(sold.bonus, { on: true, spend: 100, bonus: 20, until: "2026-12-31", by: "Mom", at: sold.bonus.at }, "the offer still shows");
+  assert.deepEqual(sold.bonus, { on: true, spend: 100, bonus: 20, until: "2026-12-31", from: "", through: "", audience: "all", run: sold.bonus.run, by: "Mom", at: sold.bonus.at }, "the offer still shows");
   // ...not on cards the owners give
   const [, comp] = await gifts(owner, { action: "comp", amount: 100, note: "Raffle prize", toName: "Lee" });
   assert.equal(comp.bonusCard, undefined);
@@ -641,6 +641,163 @@ test("the owners' bonus offer: buy $100, get a $20 bonus card (on the page, onli
   env.TEST_NOW = "2026-12-20T20:00:00Z";
   await gifts(owner, { action: "bonus", on: false });
   assert.equal((await call("GET", "/giftcards/offer"))[1].bonus, null);
+});
+
+test("the bonus is for every $X, as the owners set it", () => {
+  const at = (spend, bonus, amount) => bonusFor({ on: true, spend, bonus, until: "2026-12-24" }, amount, "2026-12-24");
+  assert.deepEqual([25, 49, 50, 99, 100, 120, 150, 500].map((n) => at(50, 10, n)), [0, 0, 10, 10, 20, 20, 30, 100]);
+  assert.deepEqual([50, 100, 200].map((n) => at(100, 10, n)), [0, 10, 20]);
+  assert.deepEqual([50, 100].map((n) => at(50, 5, n)), [5, 10]);
+  assert.equal(bonusFor({ on: true, spend: 50, bonus: 10, until: "2026-12-24" }, 100, "2026-12-25"), 0, "the day after the last day");
+  assert.equal(outsideDates("2027-01-01", "2027-01-31", "2026-12-31"), "This bonus card can be used starting January 1, 2027.");
+  assert.equal(outsideDates("2027-01-01", "2027-01-31", "2027-01-01") + outsideDates("2027-01-01", "2027-01-31", "2027-01-31"), "");
+  assert.equal(outsideDates("2027-01-01", "2027-01-31", "2027-02-01"), "This bonus card expired on January 31, 2027.");
+});
+
+const JANUARY = { action: "bonus", on: true, spend: 50, bonus: 10, until: "2026-12-24", from: "2027-01-01", through: "2027-01-31" };
+const codeOf = (m) => /PF-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(m.text)[0];
+const subscribe = (email, list = "subscribed") => env.DB.prepare("INSERT INTO contacts (email, name, phone, created_at, source, list) VALUES (?1, 'Ana', '', '2026-11-01', 'signup', ?2)").bind(email, list).run();
+
+test("a bonus card with dates: capitals in the email, refused before and after, not cashed out; the card paid for never expires", async () => {
+  env.PICKUP_MODE = "test";
+  const owner = await login();
+  const bad = async (change) => (await gifts(owner, { ...JANUARY, ...change }))[1].error;
+  assert.match(await bad({ through: "2026-12-31", from: "2027-01-01" }), /before its first day/);
+  assert.match(await bad({ from: "", through: "2026-12-20" }), /expire before the offer ends/);
+  assert.match(await bad({ until: "" }), /last day of the offer too/);
+  const [, set] = await gifts(owner, JANUARY);
+  assert.match(set.done, /a \$10 bonus for every \$50, until Thursday, December 24; the bonus card works January 1, 2027 to January 31, 2027/);
+  sent = [];
+  const [, bought] = await call("POST", "/giftcards/buy", { amount: 100, name: "Ana Ruiz", email: "ana@example.com", expectBonus: 20 });
+  assert.equal(bought.done.bonus, 20);
+  assert.equal(bought.done.bonusGood, "January 1, 2027 to January 31, 2027");
+  const mail = sent.find((m) => /bonus card/.test(m.subject)), paidMail = sent.find((m) => /Your Perfetto gift card$/.test(m.subject));
+  assert.match(mail.text, /GOOD STARTING JANUARY 1, 2027\nEXPIRES JANUARY 31, 2027/);
+  assert.match(mail.html, /font-size:18px[^>]*>EXPIRES JANUARY 31, 2027</);
+  assert.doesNotMatch(mail.text + mail.html, /No expiration date/);
+  assert.match(paidMail.text, /No expiration date and no fees/);
+  assert.doesNotMatch(paidMail.text, /EXPIRES/);
+  const code = codeOf(mail), paid = codeOf(paidMail);
+  const check = async (k) => (await call("POST", "/giftcards/balance", { code: k }))[1];
+  assert.match((await check(code)).closed, /starting January 1/);
+  assert.deepEqual(await check(paid), { balance: 100 });
+  assert.match((await gifts(owner, { action: "use", code, amount: 5 }))[1].error, /starting January 1/);
+  assert.equal((await gifts(owner, { action: "use", code: paid, amount: 5 }))[0], 200);
+  env.TEST_NOW = "2027-01-31T23:00:00Z"; // the last day, in Tehachapi
+  assert.equal((await check(code)).closed, "");
+  const [, used] = await gifts(owner, { action: "use", code, amount: 15 });
+  assert.equal(used.card.balance, 5);
+  assert.equal(used.card.cashOut, false);
+  assert.match((await gifts(owner, { action: "cashOut", code }))[1].error, /can't be cashed out/);
+  const before = used.outstanding.balance;
+  env.TEST_NOW = "2027-02-01T23:00:00Z";
+  assert.match((await gifts(owner, { action: "use", code, amount: 1 }))[1].error, /expired on January 31, 2027/);
+  const [, after] = await gifts(owner, { action: "lookup", code: paid });
+  assert.equal(after.outstanding.balance, before - 5, "an expired bonus isn't owed");
+  assert.equal(after.card.closed, "");
+});
+
+test("a bonus card outside its dates can't pay for an online order", async () => {
+  env.PICKUP_MODE = "test";
+  await gifts(await login(), JANUARY);
+  await call("POST", "/giftcards/buy", { amount: 500, name: "Ana Ruiz", email: "ana@example.com" });
+  const giftCode = codeOf(sent.find((m) => /bonus card/.test(m.subject)));
+  const place = () => call("POST", "/pickup", order({ giftCode }));
+  const [no, early] = await place();
+  assert.equal(no, 400, JSON.stringify(early));
+  assert.match(early.error, /starting January 1, 2027/);
+  env.TEST_NOW = "2027-01-05T23:00:00Z"; // Tuesday, January 5, 3 PM
+  const [ok, placed] = await place();
+  assert.equal(ok, 200, JSON.stringify(placed));
+  env.TEST_NOW = "2027-02-02T23:00:00Z"; // Tuesday, February 2
+  assert.match((await place())[1].error, /expired on January 31/);
+});
+
+test("a bonus for the email list only: the email's link, a subscriber's address, one each, not at the counter", async () => {
+  env.PICKUP_MODE = "test";
+  const owner = await login();
+  await subscribe("ana@example.com"); await subscribe("bo@example.com"); await subscribe("left@example.com", "unsubscribed");
+  await gifts(owner, { ...JANUARY, audience: "list" });
+  assert.equal((await call("GET", "/giftcards/offer"))[1].bonus, null, "nobody else sees it");
+  assert.equal((await call("GET", "/giftcards/offer?for=list"))[1].bonus.list, true);
+  const buy = (email, more = { offer: "list" }) => call("POST", "/giftcards/buy", { amount: 100, name: "Ana Ruiz", email, ...more }, null, { ip: email + JSON.stringify(more) });
+  assert.equal((await buy("ana@example.com", {}))[1].done.bonus, 0, "not without the link");
+  for (const email of ["stranger@example.com", "left@example.com"]) {
+    const [status, r] = await buy(email);
+    assert.equal(status, 409);
+    assert.equal(r.noBonus, true);
+    assert.match(r.error, /isn't on it/);
+  }
+  assert.equal((await buy("stranger@example.com", { expectBonus: 0 }))[1].done.bonus, 0, "they can still buy the card");
+  assert.equal((await buy("Ana@Example.com"))[1].done.bonus, 20);
+  assert.match((await buy("ana@example.com"))[1].error, /one per person/);
+  // Off and on again before its last day: still the same offer
+  await gifts(owner, { action: "bonus", on: false });
+  await gifts(owner, { ...JANUARY, bonus: 5, audience: "list" });
+  assert.match((await buy("ana@example.com", { offer: "list", expectBonus: 10 }))[1].error, /one per person/);
+  assert.equal((await buy("bo@example.com"))[1].done.bonus, 10);
+  assert.equal((await gifts(owner, { action: "sell", amount: 100, name: "Sam", email: "ana@example.com" }))[1].bonusCard, undefined);
+  // Over: back to plain gift cards, even with the link
+  env.TEST_NOW = "2026-12-25T20:00:00Z";
+  assert.equal((await call("GET", "/giftcards/offer?for=list"))[1].bonus, null);
+  const [gone, r] = await buy("bo@example.com", { offer: "list", expectBonus: 10 });
+  assert.equal(gone, 409);
+  assert.equal(r.bonusChanged, true);
+  assert.equal((await buy("bo@example.com", { offer: "list", expectBonus: 0 }))[1].done.bonus, 0);
+});
+
+test("live: the bonus promised before paying is kept if the offer ends meanwhile, and two payments at once earn a subscriber one", async () => {
+  const owner = await login();
+  await subscribe("ana@example.com");
+  await gifts(owner, { ...JANUARY, audience: "list" });
+  env.TEST_NOW = "2026-12-25T07:50:00Z"; // December 24, 11:50 PM
+  const start = async () => {
+    const [s, b] = await call("POST", "/giftcards/buy", { amount: 50, name: "Ana Ruiz", email: "ana@example.com", offer: "list", expectBonus: 10 });
+    assert.equal(s, 200, JSON.stringify(b));
+    return `sess-${clover.sessions}`;
+  };
+  const one = await start(), two = await start();
+  env.TEST_NOW = "2026-12-25T08:05:00Z"; // after midnight
+  sent = [];
+  clover.payments.P1 = { id: "P1", result: "SUCCESS", amount: 5000, order: { id: "O1" } };
+  clover.payments.P2 = { id: "P2", result: "SUCCESS", amount: 5000, order: { id: "O2" } };
+  assert.equal((await notice({ data: one, id: "P1" }))[0], 200);
+  assert.equal((await notice({ data: two, id: "P2" }))[0], 200);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(sent.filter((m) => /bonus card/.test(m.subject)).length, 1);
+  assert.equal(sent.filter((m) => /Your Perfetto gift card$/.test(m.subject)).length, 2, "both cards paid for are made");
+});
+
+test("the promo email with the gift card bonus: its button, dates and who it's for; not after the offer ends", async () => {
+  env.PICKUP_MODE = "test";
+  const owner = await login();
+  await subscribe("ana@example.com");
+  const act = (body) => call("POST", "/kitchen/action", { subject: "Holiday gift cards", message: "Last-minute gift?", audience: "all", offer: { type: "giftcard" }, ...body }, owner);
+  assert.match((await act({ action: "campaign.send", when: "now" }))[1].error, /Turn on the bonus offer first/);
+  env.TEST_NOW = "2026-12-22T17:00:00Z"; // Tuesday 9 AM
+  await gifts(owner, { ...JANUARY, audience: "list" });
+  assert.match((await act({ action: "campaign.send" }))[1].error, /ends Thursday, December 24, before this email would go out/);
+  sent = [];
+  const [t, tested] = await act({ action: "campaign.test" });
+  assert.equal(t, 200, JSON.stringify(tested));
+  const [ok, r] = await act({ action: "campaign.send", when: "now" });
+  assert.equal(ok, 200, JSON.stringify(r));
+  const mail = sent.flat().find((m) => m.to[0] === "ana@example.com");
+  assert.match(mail.text, /Get a \$10 bonus for every \$50 in gift cards you buy\.\nBuy by Thursday, December 24\./);
+  assert.match(mail.text, /can be used January 1, 2027 to January 31, 2027/);
+  assert.match(mail.text, /use this email address \(ana@example\.com\)/);
+  assert.match(mail.html, /href="https:\/\/perfettotehachapi\.com\/gift-cards\?offer=list"[^>]*>Buy a gift card/);
+  assert.doesNotMatch(mail.html, /Your code|Order pickup/);
+  assert.match(sent[0].subject, /^TEST: Holiday/);
+  assert.match(sent[0].text, /bonus for every \$50/);
+  // Waiting for room in the day's emails when the offer ends: it isn't sent
+  env.EMAILS_PER_DAY = "1";
+  await act({ action: "campaign.send", when: "now", subject: "Reminder" });
+  env.EMAILS_PER_DAY = "0";
+  env.TEST_NOW = "2026-12-25T18:00:00Z";
+  sent = [];
+  await cron();
+  assert.equal(sent.flat().filter((m) => m.subject === "Reminder").length, 0);
 });
 
 test("the nightly email's gift card check: what doesn't match Clover", async () => {

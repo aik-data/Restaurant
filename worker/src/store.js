@@ -163,6 +163,12 @@ const ADDED_COLUMNS = [
   // A gift card bought online and refunded to the buyer's card (giftcards.js "refund")
   "ALTER TABLE gift_cards ADD COLUMN refund_id TEXT",
   "ALTER TABLE gift_cards ADD COLUMN refunded INTEGER",
+  // A bonus card's dates (giftcards.js): the first and last day it works ('' for none). Cards that were paid for never have them
+  "ALTER TABLE gift_cards ADD COLUMN valid_from TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE gift_cards ADD COLUMN valid_through TEXT NOT NULL DEFAULT ''",
+  // A bonus from an offer for the email list: which run of the offer, so each subscriber gets one ('' for an offer to everyone)
+  "ALTER TABLE gift_cards ADD COLUMN offer_run TEXT NOT NULL DEFAULT ''",
+  "CREATE UNIQUE INDEX IF NOT EXISTS gift_cards_one_bonus ON gift_cards (offer_run, lower(buyer_email)) WHERE source = 'bonus' AND status = 'active' AND offer_run != ''",
 ];
 
 // Prices that moved to another slot (lib/menu-live.js menuSlots): [from, to]. Each moves
