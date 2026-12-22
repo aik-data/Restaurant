@@ -24,8 +24,8 @@ export const money = (n) => "$" + (Math.round(n * 100) % 100 !== 0
   ? n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   : Math.round(n).toLocaleString("en-US"));
 
-export function todayInTehachapi() {
-  return new Date().toLocaleDateString("en-CA", { timeZone: TIME_ZONE }); // YYYY-MM-DD
+export function todayInTehachapi(now = new Date()) {
+  return now.toLocaleDateString("en-CA", { timeZone: TIME_ZONE }); // YYYY-MM-DD
 }
 
 export function detailsTableHtml(rows) {

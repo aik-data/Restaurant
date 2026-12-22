@@ -130,13 +130,14 @@ function readOrder(raw) {
   return order;
 }
 
-function findProblem(order, est) {
+/** today: the date in Tehachapi (a fixed one in the tests, TEST_NOW) */
+function findProblem(order, est, today = todayInTehachapi()) {
   if (!order.name) return "Please enter your name.";
   if (!order.phone || order.phone.replace(/\D/g, "").length < 7) return "Please enter a phone number we can reach you at.";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(order.email)) return "Please enter a valid email address.";
   if (!order.eventType) return "Please choose an event type.";
   if (!isDate(order.date)) return "Please choose an event date.";
-  if (order.date < todayInTehachapi()) return "Please choose an event date in the future.";
+  if (order.date < today) return "Please choose an event date in the future.";
   if (est.guests < 1) return "Please enter the number of guests.";
   if (order.fulfillment === "delivery" && !order.address) return "Please enter a delivery address.";
   if (!cateringPrices()) return ""; // a request: the dishes and notes are up to them
@@ -309,14 +310,14 @@ function readEvent(raw) {
   return ev;
 }
 
-function findEventProblem(ev) {
+function findEventProblem(ev, today = todayInTehachapi()) {
   if (!ev.name) return "Please enter your name.";
   if (!ev.phone || ev.phone.replace(/\D/g, "").length < 7) return "Please enter a phone number we can reach you at.";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ev.email)) return "Please enter a valid email address.";
   if (!ev.eventType) return "Please choose the type of event.";
   if (!isDate(ev.date)) return "Please choose a preferred date.";
-  if (ev.date < todayInTehachapi()) return "Please choose a date in the future.";
-  if (ev.altDate && (!isDate(ev.altDate) || ev.altDate < todayInTehachapi())) ev.altDate = "";
+  if (ev.date < today) return "Please choose a date in the future.";
+  if (ev.altDate && (!isDate(ev.altDate) || ev.altDate < today)) ev.altDate = "";
   if (ev.guests < 1) return "Please enter the number of guests.";
   return "";
 }
@@ -452,7 +453,7 @@ async function handleRequest(request, env, origin, ctx) {
   if (parsed && parsed.kind === "event") {
     const ev = readEvent(parsed);
     if (ev.website) return respond(200, { ok: true }, origin); // spam trap
-    const problem = findEventProblem(ev);
+    const problem = findEventProblem(ev, todayInTehachapi(nowFor(env)));
     if (problem) return respond(400, { error: problem }, origin);
     if (await overLimit(env, who)) return tooMany(origin);
     const record = {
@@ -466,7 +467,7 @@ async function handleRequest(request, env, origin, ctx) {
   const order = readOrder(parsed);
   if (order.website) return respond(200, { ok: true }, origin); // spam trap filled in: pretend it worked
   const est = EST.estimate(order, DATA);
-  const problem = findProblem(order, est);
+  const problem = findProblem(order, est, todayInTehachapi(nowFor(env)));
   if (problem) return respond(400, { error: problem }, origin);
   // Dates the kitchen app marked as fully booked for catering
   const live = await liveStatus(env, nowFor(env));
