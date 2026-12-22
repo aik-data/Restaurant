@@ -274,7 +274,9 @@ async function startBuy(request, env, origin, ctx, now) {
   // The bonus is settled now, before paying: what the page shows is what they get, even if the offer ends meanwhile
   const quote = await quoteBonus(env, b, body.offer === LIST_OFFER, dayOf(now));
   if (quote.error) return respond(409, { error: quote.error, field: "email", noBonus: true }, origin);
-  if (typeof body.expectBonus === "number" && body.expectBonus !== (quote.bonus?.amount || 0)) {
+  // (A subscriber who came without the email's link gets a bonus the page didn't mention: that's fine)
+  const surprise = quote.bonus?.run && body.offer !== LIST_OFFER && !body.expectBonus;
+  if (typeof body.expectBonus === "number" && !surprise && body.expectBonus !== (quote.bonus?.amount || 0)) {
     return respond(409, { error: quote.bonus ? `The bonus offer just changed: this gift card now comes with a ${money(quote.bonus.amount)} bonus card. Please check it and try again.` : "The bonus offer has ended, so this gift card doesn't come with a bonus card. You can still buy it.", bonusChanged: true }, origin);
   }
   b.bonus = quote.bonus;
@@ -503,7 +505,7 @@ export async function bonusOffer(env, today) {
   return o && bonusFor(o, Infinity, today) ? o : null;
 }
 
-/** Only for people on the email list, bought through the link in its emails (or for everyone) */
+/** Only for people on the email list, buying online with the address that's on it (or for everyone) */
 const forList = (offer) => offer?.audience === "list";
 /** The gift card page's link in promo emails */
 export const bonusLink = (env) => `${site(env)}/gift-cards?offer=${LIST_OFFER}`;
@@ -517,19 +519,19 @@ function bonusTerms(offer, amount, today) {
 /**
  * The bonus a purchase on the website will get: { bonus: terms or null }, or { error } when the
  * offer is for the email list and this address isn't on it, or has had its bonus.
- * viaLink: they came with the email's link (without it, a list offer isn't shown or given).
+ * viaLink: they came with the email's link, so the page promised it and says why not. Without
+ * it the page doesn't mention a list offer, but a subscriber buying with their address still gets it.
  */
 async function quoteBonus(env, buy, viaLink, today) {
   const offer = await bonusOffer(env, today);
   const terms = bonusTerms(offer, buy.amount, today);
   if (!terms || !forList(offer)) return { bonus: terms };
-  if (!viaLink) return { bonus: null };
   const db = await database(env);
   const email = buy.email.toLowerCase();
   const on = await db.prepare("SELECT 1 AS x FROM contacts WHERE email = ?1 AND list = 'subscribed'").bind(email).first();
-  if (!on) return { error: "This bonus is for people on our email list, and that email address isn't on it. Use the address our email came to, or buy the gift card without the bonus." };
+  if (!on) return !viaLink ? { bonus: null } : { error: "This bonus is for people on our email list, and that email address isn't on it. Use the address our email came to, or buy the gift card without the bonus." };
   const had = await db.prepare("SELECT 1 AS x FROM gift_cards WHERE source = 'bonus' AND status = 'active' AND offer_run = ?1 AND lower(buyer_email) = ?2").bind(terms.run, email).first();
-  if (had) return { error: "That email address already got its bonus card from this offer (it's one per person). You can still buy the gift card without a bonus." };
+  if (had) return !viaLink ? { bonus: null } : { error: "That email address already got its bonus card from this offer (it's one per person). You can still buy the gift card without a bonus." };
   return { bonus: terms };
 }
 

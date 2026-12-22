@@ -713,7 +713,7 @@ test("a bonus card outside its dates can't pay for an online order", async () =>
   assert.match((await place())[1].error, /expired on January 31/);
 });
 
-test("a bonus for the email list only: the email's link, a subscriber's address, one each, not at the counter", async () => {
+test("a bonus for the email list only: a subscriber's address, with the email's link or not, one each, not at the counter", async () => {
   env.PICKUP_MODE = "test";
   const owner = await login();
   await subscribe("ana@example.com"); await subscribe("bo@example.com"); await subscribe("left@example.com", "unsubscribed");
@@ -721,7 +721,11 @@ test("a bonus for the email list only: the email's link, a subscriber's address,
   assert.equal((await call("GET", "/giftcards/offer"))[1].bonus, null, "nobody else sees it");
   assert.equal((await call("GET", "/giftcards/offer?for=list"))[1].bonus.list, true);
   const buy = (email, more = { offer: "list" }) => call("POST", "/giftcards/buy", { amount: 100, name: "Ana Ruiz", email, ...more }, null, { ip: email + JSON.stringify(more) });
-  assert.equal((await buy("ana@example.com", {}))[1].done.bonus, 0, "not without the link");
+  // Without the link the page doesn't mention it (it expects none): a subscriber still gets it, a stranger just buys the card
+  await subscribe("cy@example.com");
+  assert.equal((await buy("cy@example.com", { offer: "", expectBonus: 0 }))[1].done.bonus, 20);
+  assert.equal((await buy("cy@example.com", { offer: "", expectBonus: 0, again: 1 }))[1].done.bonus, 0, "one each");
+  assert.equal((await buy("other@example.com", { offer: "", expectBonus: 0 }))[1].done.bonus, 0);
   for (const email of ["stranger@example.com", "left@example.com"]) {
     const [status, r] = await buy(email);
     assert.equal(status, 409);

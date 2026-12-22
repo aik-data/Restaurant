@@ -463,8 +463,11 @@ export async function emailBudget(env, now) {
   const limit = Number.parseInt(env.EMAILS_PER_DAY ?? "100", 10);
   if (!(limit > 0)) return { left: 3 * BATCH, limit: 0, used: 0 };
   const t = tehachapiNow(now);
-  const hours = hoursOn(t.date, DATA.info.schedule, await liveStatus(env, now));
+  const live = await liveStatus(env, now);
+  const hours = hoursOn(t.date, DATA.info.schedule, live);
   const used = await emailsToday(env, now);
+  // The sandbox has no real orders to leave room for, and no schedule to send what's held: "Right now" is now
+  if (live.anyTime) { const left = Math.max(0, limit - used); return { left, limit, used, ...(left ? {} : { hold: "limit" }) }; }
   // While online ordering is open (and half an hour either side), order emails come first
   if (hours && t.minutes >= toMinutes(hours.open) - 30 && t.minutes <= toMinutes(hours.close) + 30) return { left: 0, hold: "dinner", limit, used };
   const left = Math.max(0, limit - EMAIL_RESERVE - used);

@@ -665,3 +665,13 @@ test("on a plan with a daily limit, promo emails wait out the dinner rush and le
   await cron();
   assert.equal(sent.length, before + 1, "sent on the next run");
 });
+
+test("the sandbox sends right now, even during dinner service: it has no schedule to send later", async () => {
+  Object.assign(env, { EMAILS_PER_DAY: "20", PICKUP_MODE: "test", TEST_NOW: "2026-12-02T02:00:00Z" }); // Tuesday 6 PM
+  const budget = () => emailBudget(env, new Date(env.TEST_NOW));
+  assert.equal((await budget()).hold, "dinner");
+  env.PICKUP_ANY_TIME = "on";
+  assert.equal((await budget()).left, 20);
+  env.PICKUP_MODE = "live";
+  assert.equal((await budget()).hold, "dinner", "never on the real site");
+});

@@ -469,7 +469,7 @@ function BonusOffer({ s, busy, run }: { s: GiftScreen; busy: boolean; run: (a: R
       <p className={legend}>Who gets it</p>
       <Choice label="Who gets the bonus" options={[{ value: "all" as const, label: "Everyone" }, { value: "list" as const, label: "Email list only" }]} value={audience} onChange={setAudience} />
       <p className="m-0 mt-2 text-[0.86rem] text-ink-soft">{audience === "list"
-        ? "Online only, one per subscriber. It shows only to people who open the link in your promo email, and they have to buy with the email address that's on your list. Send it from Promos: choose \"Gift card bonus\"."
+        ? "Online only, one per subscriber. They get it by buying with the email address that's on your list. The gift card page mentions it only to people who open the link in your promo email. Send it from Promos: choose \"Gift card bonus\"."
         : "It shows on the gift card page, and comes with cards sold at the counter."}</p>
       {live?.audience === "list" && s.bonusLink && <p className="m-0 mt-2 text-[0.86rem] break-all text-ink-soft">The link: <span className="select-all text-ink">{s.bonusLink}</span></p>}
       <div className="mt-4 flex flex-wrap gap-2">

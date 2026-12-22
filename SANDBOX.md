@@ -225,8 +225,12 @@ screen). The last day of the offer: after it, gift cards sell without a bonus
 again. The first and last day the bonus card works: shown in capitals by its
 code, and checked online and dining in (the card that was paid for never
 expires). Who gets it: everyone (on /gift-cards and at the counter), or the
-email list only: online, one per subscriber, through the link in a promo email
-(Promos, "Gift card bonus"), with the email address that's on the list.
+email list only: online, one per subscriber, by buying with the email address
+that's on the list. The page mentions it only with the link in a promo email
+(Promos, "Gift card bonus").
+
+Promo emails sent "Right now" from the sandbox go out at once, even during
+dinner service (the real site holds them until after), up to 20 emails a day.
 
 Order confirmations (page and email) show what's still on the gift card. When a
 card scheduled for a later day goes out, the buyer gets a "your gift card was
