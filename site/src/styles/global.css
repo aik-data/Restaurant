@@ -253,6 +253,14 @@
   .js .reveal-img img { --ps: 1.3; transition: --ps 2.2s var(--expo); }
   .js .reveal-img.is-in img { --ps: 1.12; }
 
+  /* The noodle on the home page (scripts/noodle.ts): one canvas under the words and photos, one over them */
+  [data-noodle-layer] canvas { position: absolute; left: 0; z-index: 1; pointer-events: none; }
+  [data-noodle-layer] canvas + canvas { z-index: 3; }
+  .has-noodle :is(main, footer) .container-site, .has-noodle .band-track { position: relative; z-index: 2; }
+  html:not(.has-noodle) [data-noodle-slurp] { display: none; }
+  @media (prefers-reduced-motion: reduce) { [data-noodle-slurp] { display: none; } }
+  @media print { [data-noodle-layer] { display: none; } }
+
   /* Underlined text link that wipes away on hover */
   .link-wipe { position: relative; padding-bottom: 4px; text-decoration: none; white-space: nowrap; }
   .link-wipe::after { content: ""; position: absolute; inset: auto 0 0 0; height: 1px; background: currentColor; transform-origin: right; transition: transform 0.6s var(--quart); }

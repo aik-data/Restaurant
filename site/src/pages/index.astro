@@ -74,10 +74,13 @@ const magnet = { padding: 40, strength: 4, max: 12 };
 >
   <Hero slides={slides} notice={notice} pickupHref={pickupExternal ? "" : pickupHref} />
 
+  <!-- One noodle runs through the whole page (src/scripts/noodle.ts); data-noodle marks the places it goes -->
+  <div data-noodle-layer aria-hidden="true" hidden><canvas></canvas><canvas></canvas></div>
+
   <!-- OUR KITCHEN -->
   <section id="story" aria-labelledby="storyTitle" class="section-y bg-night">
     <div class="container-site grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)] items-center gap-[clamp(3rem,8vw,8rem)] max-[900px]:grid-cols-1">
-      <figure class="reveal-img m-0 aspect-[4/5] rounded-[4px] max-[900px]:aspect-[4/4.4]" data-parallax="0.08">
+      <figure data-noodle="start" class="reveal-img m-0 aspect-[4/5] rounded-[4px] max-[900px]:aspect-[4/4.4]" data-parallax="0.08">
         <img src={kitchen.src} srcset={kitchen.srcset} sizes="(max-width: 900px) 100vw, 42vw" width={kitchen.width} height={kitchen.height} alt="Fresh tagliatelle held in a cook's hands" loading="lazy" decoding="async" class="size-full object-cover" />
       </figure>
       <div>
@@ -98,8 +101,24 @@ const magnet = { padding: 40, strength: 4, max: 12 };
 
   <DishBand items={band} />
 
+  <!-- ON A FORK: where the noodle gets twirled -->
+  <section aria-labelledby="forkTitle" class="section-y bg-night" data-noodle="forkSection">
+    <div class="container-site grid grid-cols-[minmax(0,6fr)_minmax(0,5fr)] items-center gap-[clamp(3rem,8vw,8rem)] max-[900px]:grid-cols-1">
+      <div class="max-[900px]:order-2">
+        <p class="eyebrow mb-6" data-reveal>Follow the noodle</p>
+        <h2 id="forkTitle" class="display-2 mb-6 max-w-[12ch]" data-words>Most of it ends up <em>on your fork.</em></h2>
+        <p class="lede" data-reveal>House-made spaghetti, linguine and fettuccine, and lasagna in layers. Every pasta comes with garlic bread and a house salad or soup.</p>
+        <div class="mt-9 flex flex-wrap items-center gap-x-8 gap-y-4" data-reveal>
+          <a class={buttonVariants({ variant: "gold" })} href="#menu">See the menu</a>
+          {info.orderOnline && <a class="link-wipe font-medium text-cream" href={pickupHref} {...(pickupExternal ? { target: "_blank", rel: "noopener" } : {})}>Order pickup online</a>}
+        </div>
+      </div>
+      <div data-noodle="fork" class="mx-auto mt-6 aspect-[1/1.02] w-full max-w-[460px] max-[900px]:max-w-[310px]" aria-hidden="true"></div>
+    </div>
+  </section>
+
   <!-- THE MENU -->
-  <section id="menu" aria-labelledby="menuTitle" class="surface-paper relative py-[clamp(110px,12vw,170px)]">
+  <section id="menu" data-noodle="menu" aria-labelledby="menuTitle" class="surface-paper relative py-[clamp(110px,12vw,170px)]">
     <div class="container-site">
       <header class="mb-11 text-center">
         <p class="eyebrow mb-5" data-reveal>The menu</p>
@@ -132,12 +151,13 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   </section>
 
   <!-- GUESTS SAY -->
-  <section aria-labelledby="reviewsTitle" class="relative overflow-hidden bg-night py-[clamp(120px,14vw,200px)] text-center">
+  <section data-noodle="reviews" aria-labelledby="reviewsTitle" class="relative overflow-hidden bg-night py-[clamp(120px,14vw,200px)] text-center">
     <div class="absolute inset-x-0 -inset-y-[12%] opacity-[0.22]" data-parallax>
       <img src={room.src} srcset={room.srcset} sizes="100vw" alt="" loading="lazy" decoding="async" class="size-full object-cover blur-[2px] saturate-[.8]" />
     </div>
     <div class="absolute inset-0 bg-[radial-gradient(70%_70%_at_50%_50%,rgb(15_12_10/.55),rgb(15_12_10/.95))]"></div>
     <div class="container-site relative z-[2]">
+      <div data-noodle="heart" class="mx-auto mb-12 h-[130px] w-[150px]" aria-hidden="true"></div>
       <p id="reviewsTitle" class="eyebrow mb-6">Guests say</p>
       <Reviews client:visible reviews={D.reviews} />
       <p class="mt-12 mb-0 flex flex-wrap items-center justify-center gap-x-7 gap-y-3 text-[0.95rem]" data-reveal>
@@ -148,9 +168,9 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   </section>
 
   <!-- GIFT CARDS -->
-  <section id="gift-cards" aria-labelledby="giftTitle" class="surface-paper relative overflow-hidden py-[clamp(100px,11vw,160px)]">
+  <section id="gift-cards" data-noodle="gift" aria-labelledby="giftTitle" class="surface-paper relative overflow-hidden py-[clamp(100px,11vw,160px)]">
     <div class="container-site grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)] items-center gap-[clamp(3rem,8vw,7rem)] max-[900px]:grid-cols-1">
-      <a href={asset("gift-cards")} class="group relative mx-auto block aspect-[1/0.9] w-full max-w-[440px] no-underline" aria-hidden="true" tabindex="-1" data-reveal>
+      <a href={asset("gift-cards")} class="group relative mx-auto block aspect-[1/0.9] w-full max-w-[440px] no-underline" aria-hidden="true" tabindex="-1" data-reveal data-noodle="envelope">
         <!-- The card coming out of its envelope, like the gift card email -->
         <span class="absolute inset-x-[4%] bottom-0 h-[50%] rounded-[6px] bg-[#7e2d1f] shadow-[0_34px_60px_-30px_rgb(80_20_10/.7)]"></span>
         <span class="absolute inset-x-[10%] top-[12%] flex aspect-[1.586] -rotate-3 flex-col items-center justify-center rounded-[16px] bg-[#1c1712] shadow-[0_18px_36px_-18px_rgb(28_22_18/.75)] transition-transform duration-700 ease-out-expo group-hover:-translate-y-4 group-hover:-rotate-1 motion-reduce:transition-none">
@@ -175,7 +195,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   </section>
 
   <!-- CATERING -->
-  <section id="catering" aria-labelledby="catTitle" class="surface-char pt-[clamp(110px,13vw,180px)]">
+  <section id="catering" data-noodle="catering" aria-labelledby="catTitle" class="surface-char pt-[clamp(110px,13vw,180px)]">
     <div class="container-site mb-[clamp(5rem,9vw,8rem)] grid grid-cols-[minmax(0,6fr)_minmax(0,5fr)] items-center gap-[clamp(3rem,8vw,8rem)] max-[900px]:grid-cols-1">
       <figure class="reveal-img m-0 aspect-[5/6] rounded-[4px] max-[900px]:aspect-[4/3.6]" data-parallax="0.08">
         <img src={catering.src} srcset={catering.srcset} sizes="(max-width: 900px) 100vw, 50vw" width={catering.width} height={catering.height} alt="Hot catering dishes in chafing trays" loading="lazy" decoding="async" class="size-full object-cover" />
@@ -196,7 +216,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
     </div>
 
     <div class="container-site">
-      <ol class="mb-[clamp(4.5rem,8vw,7rem)] grid list-none grid-cols-3 border-t border-border p-0 max-[900px]:grid-cols-1">
+      <ol data-noodle="steps" class="mb-[clamp(4.5rem,8vw,7rem)] grid list-none grid-cols-3 border-t border-border p-0 max-[900px]:grid-cols-1">
         {steps.map((s, i) => (
           <li data-reveal class:list={["pt-9 pr-9 max-[900px]:py-6 max-[900px]:pr-0", i > 0 && "border-l border-border pl-9 max-[900px]:border-t max-[900px]:border-l-0 max-[900px]:pl-0"]}>
             <span class="mb-4 block font-display text-[2.6rem] leading-none font-light text-gold-2 italic">{String(i + 1).padStart(2, "0")}</span>
@@ -305,7 +325,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
     </div>
 
     <!-- Order call to action -->
-    <div class="relative overflow-hidden py-[clamp(100px,12vw,160px)]">
+    <div data-noodle="stepsEnd" class="relative overflow-hidden py-[clamp(100px,12vw,160px)]">
       <div class="absolute inset-x-0 -inset-y-[14%]" data-parallax>
         <img src={trays.src} srcset={trays.srcset} sizes="100vw" alt="" loading="lazy" decoding="async" class="size-full object-cover" />
       </div>
@@ -334,12 +354,13 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   </section>
 
   <!-- PRIVATE EVENTS -->
-  <section id="events" aria-labelledby="eventsTitle" class="relative flex min-h-[92vh] items-end overflow-hidden py-[clamp(100px,12vw,160px)]">
+  <section id="events" data-noodle="events" aria-labelledby="eventsTitle" class="relative flex min-h-[92vh] items-end overflow-hidden py-[clamp(100px,12vw,160px)]">
     <div class="absolute inset-x-0 -inset-y-[14%]" data-parallax>
       <img src={events.src} srcset={events.srcset} sizes="100vw" alt="A long table set with candles for a private dinner" loading="lazy" decoding="async" class="size-full object-cover" />
     </div>
     <div class="absolute inset-0 bg-[linear-gradient(0deg,rgb(10_8_6/.92)_0%,rgb(10_8_6/.35)_55%,rgb(10_8_6/.55)_100%)]"></div>
     <div class="container-site relative z-[2]">
+      <div data-noodle="glass" class="absolute right-[7%] bottom-6 h-[clamp(300px,30vw,420px)] w-[clamp(210px,21vw,295px)] max-[900px]:static max-[900px]:mx-auto max-[900px]:mb-14 max-[900px]:h-[215px] max-[900px]:w-[150px]" aria-hidden="true"></div>
       <p class="eyebrow mb-6" data-reveal>Private events</p>
       <h2 id="eventsTitle" class="mb-5 text-[clamp(3rem,6.6vw,6.4rem)]" data-words>Celebrate <em>with us.</em></h2>
       <p class="lede mb-8 text-cream/85" data-reveal>Rehearsal dinners, birthdays, showers, business dinners and holiday parties. Reserve a section, or ask about having the restaurant to yourselves on Sundays and Mondays.</p>
@@ -352,7 +373,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   </section>
 
   <!-- VISIT -->
-  <section id="visit" aria-labelledby="visitTitle" class="surface-paper pt-[clamp(110px,12vw,170px)] pb-[clamp(90px,10vw,140px)]">
+  <section id="visit" data-noodle="visit" aria-labelledby="visitTitle" class="surface-paper pt-[clamp(110px,12vw,170px)] pb-[clamp(90px,10vw,140px)]">
     <div class="container-site grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-[clamp(3rem,7vw,7rem)] max-[900px]:grid-cols-1">
       <div>
         <p class="eyebrow mb-6" data-reveal>Visit</p>

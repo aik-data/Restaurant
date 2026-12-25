@@ -45,7 +45,9 @@ export function initBand() {
 
   new IntersectionObserver(([e]) => {
     visible = e.isIntersecting;
-    if (visible) anim.play();
-    else anim.pause();
+    if (!visible) return anim.pause();
+    // An endless animation can't start while it runs backwards (the page was scrolled up fast)
+    if (rate < 0) anim.playbackRate = rate = 1;
+    anim.play();
   }).observe(band);
 }
