@@ -157,3 +157,23 @@ test("catering prices on: on phones a catering package shows what's included wit
   await toggle.click();
   await expect(details).toBeHidden();
 });
+
+test("the room: each film plays once over its photo, then the photo is back", async ({ page }) => {
+  await page.goto("");
+  const room = page.locator("[data-film]").first();
+  await page.locator("#story").scrollIntoViewIfNeeded();
+  await expect(room.locator("video")).toHaveCount(1); // fetched just before it's needed
+  await room.scrollIntoViewIfNeeded();
+  await expect.poll(() => room.locator("video").evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.2);
+  await expect(room.locator("video")).toHaveCount(0);
+  await expect(room.locator("img")).toBeVisible();
+});
+
+test("the room: with reduced motion only the photos show", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("");
+  await page.locator("#room").scrollIntoViewIfNeeded();
+  await expect(page.locator("[data-film] img").first()).toBeVisible();
+  await page.waitForTimeout(800);
+  await expect(page.locator("[data-film] video")).toHaveCount(0);
+});

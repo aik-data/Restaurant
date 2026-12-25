@@ -287,7 +287,7 @@ async function startBuy(request, env, origin, ctx, now) {
   // Test mode: no payment; the card is made now, marked TEST
   if (!live) {
     const card = await issueCard(env, ctx, { id, data: b, amount: c(b.amount) }, null, null, now, true);
-    return respond(200, { ok: true, test: true, done: doneBody(card, card.bonusCard) }, origin);
+    return respond(200, { ok: true, test: true, done: doneBody(env, card, card.bonusCard) }, origin);
   }
 
   const back = `${site(env)}/gift-cards?bought=${encodeURIComponent(id)}`;
@@ -325,11 +325,11 @@ async function getBuy(env, id) {
 }
 
 /** What the page shows once the card is made: never the code (it's in the email) */
-const doneBody = (card, bonus = null) => ({
+const doneBody = (env, card, bonus = null) => ({
   bonus: bonus ? bonus.amount : 0, ...(bonus?.valid_through || bonus?.valid_from ? { bonusGood: goodDates(bonus.valid_from, bonus.valid_through) } : {}),
   amount: card.amount, toName: card.to_name || "", toEmail: card.to_email || "", email: card.buyer_email,
   // sent: on its way (now, or already sent on its day); false while it waits for its day
-  sendOn: card.send_on || "", sent: !!card.sent_at || !card.send_on || card.send_on <= dayOf(new Date()), test: card.test,
+  sendOn: card.send_on || "", sent: !!card.sent_at || !card.send_on || card.send_on <= dayOf(nowFor(env)), test: card.test,
 });
 
 const LOOK_AFTER_MS = 10_000;
@@ -402,7 +402,7 @@ async function buyStatus(env, origin, ctx, id, now) {
   }
   if (b.status === "paid" && b.code) {
     const bonus = cardRow(await (await database(env)).prepare("SELECT * FROM gift_cards WHERE buy_id = ?1 AND source = 'bonus'").bind(b.id).first());
-    return respond(200, { status: "paid", done: doneBody(await getCard(env, b.code), bonus) }, origin);
+    return respond(200, { status: "paid", done: doneBody(env, await getCard(env, b.code), bonus) }, origin);
   }
   if (b.status === "open" || b.status === "issuing") {
     if (now.getTime() - Date.parse(b.created_at) > BUY_HOLD_MINUTES * 60e3) return respond(200, { status: "unpaid" }, origin);

@@ -303,6 +303,9 @@ export const PERFETTO = {
       "Shrimp Scampi": { src: "img/scampi.jpg", pexels: 37527475 },
       "Fettuccine Alfredo": { src: "img/alfredo.jpg", pexels: 11220208 },
       "Tiramisu": { src: "img/tiramisu.jpg", pexels: 20586637 },
+      // The restaurant's own photos
+      "Spaghetti Meatball": { src: "img/spaghetti-meatball.jpg" },
+      "Homemade Cannoli": { src: "img/cannoli.jpg" },
     },
     kitchen: { src: "img/kitchen-hands.jpg", pexels: 4377175 },
     catering: { src: "img/catering.jpg", pexels: 4007053 },

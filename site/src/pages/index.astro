@@ -7,6 +7,9 @@ import Reviews from "@/components/site/Reviews";
 import TraysAccordion from "@/components/site/TraysAccordion";
 import StatusLine from "@/components/site/StatusLine.astro";
 import OrderingStatus from "@/components/site/OrderingStatus.astro";
+import Film from "@/components/site/Film.astro";
+import lightsOn from "@/assets/video/lights-on.mp4?url";
+import cheese from "@/assets/video/cheese.mp4?url";
 import Magnet from "@/components/site/Magnet.astro";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -25,7 +28,9 @@ const { info, media } = D;
 const slides = await Promise.all(media.hero.map(async (s) => ({ ...(await pic(s.src, [640, 960, 1280, 1920, 2400], 66)), alt: s.alt })));
 const kitchen = await pic(media.kitchen.src, [480, 720, 1067], 70);
 const catering = await pic(media.catering.src, [480, 720, 1067], 70);
-const room = await pic("img/hero-room.jpg", [1200], 60);
+const room = await pic("img/dining-room.jpg", [1080], 60);
+const lightsOnPhoto = await pic("img/film-lights-on.jpg", [480, 720], 74);
+const cheesePhoto = await pic("img/film-cheese.jpg", [480, 720], 74);
 const trays = await pic(media.cateringTrays.src, [960, 1600]);
 const events = await pic(media.events.src, [960, 1600, 2400]);
 
@@ -97,6 +102,25 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   </section>
 
   <DishBand items={band} />
+
+  <!-- THE ROOM: short films made from the restaurant's own photos -->
+  <section id="room" aria-labelledby="roomTitle" class="section-y bg-night">
+    <div class="container-site grid grid-cols-[minmax(0,6fr)_minmax(0,5fr)] items-center gap-[clamp(3rem,8vw,8rem)] max-[900px]:grid-cols-1">
+      <div class="relative pb-[16%] pr-[22%]">
+        <Film film={lightsOn} photo={lightsOnPhoto} sizes="(max-width: 900px) 78vw, 40vw" alt="Perfetto's dining room in the evening: red booths, dark tables and a big wall clock" />
+        <Film film={cheese} photo={cheesePhoto} sizes="(max-width: 900px) 44vw, 22vw" alt="A baked dish with browned, melted cheese and fresh parsley" class="absolute! right-0 bottom-0 w-[44%] shadow-[0_0_0_10px_var(--night)]" />
+      </div>
+      <div>
+        <p class="eyebrow mb-6" data-reveal>Our dining room</p>
+        <h2 id="roomTitle" class="display-2 mb-6 max-w-[11ch]" data-words>The lights come on <em>at 4:30.</em></h2>
+        <p class="lede" data-reveal>Red booths, the big clock on the wall, and dinner on its way. We're here Tuesday to Saturday, in Downtown Tehachapi.</p>
+        <div class="mt-9 flex flex-wrap items-center gap-x-8 gap-y-4" data-reveal>
+          <span class="contents" data-reserve-show><a class={buttonVariants({ variant: "gold" })} href={asset("reserve")}>Reserve a table</a></span>
+          <a class="link-wipe font-medium text-cream" target="_blank" rel="noopener" href={directions}>Directions <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <!-- THE MENU -->
   <section id="menu" aria-labelledby="menuTitle" class="surface-paper relative py-[clamp(110px,12vw,170px)]">

@@ -1,0 +1,20 @@
+---
+/**
+ * A short silent film in a photo's place. The photo is the film's last picture, so
+ * nothing jumps when it ends, and it is all anyone sees who has "reduce motion" or
+ * data saving on, or whose connection is too slow. Plays once (src/scripts/film.ts).
+ */
+import type { Pic } from "@/lib/images";
+
+interface Props {
+  film: string;
+  photo: Pic;
+  alt: string;
+  sizes: string;
+  class?: string;
+}
+const { film, photo, alt, sizes, class: cls } = Astro.props;
+---
+<figure class:list={["reveal-img m-0 aspect-[4/5] rounded-[4px]", cls]} data-film={film}>
+  <img src={photo.src} srcset={photo.srcset} sizes={sizes} width={photo.width} height={photo.height} alt={alt} loading="lazy" decoding="async" class="size-full object-cover [--ps:1]!" />
+</figure>
