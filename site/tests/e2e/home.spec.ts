@@ -157,3 +157,40 @@ test("catering prices on: on phones a catering package shows what's included wit
   await toggle.click();
   await expect(details).toBeHidden();
 });
+
+test("the noodle: it grows down the page, never catches a click, and slurps back up", async ({ page }, info) => {
+  await page.goto("");
+  await expect(page.locator("html")).toHaveClass(/has-noodle/);
+  // Strand pixels on the canvas behind the words, inside one of the noodle's places
+  const strand = (place: string) =>
+    page.evaluate((k) => {
+      const c = document.querySelector<HTMLCanvasElement>("[data-noodle-layer] canvas")!, a = c.getBoundingClientRect(), b = document.querySelector(`[data-noodle="${k}"]`)!.getBoundingClientRect(), d = c.width / a.width;
+      const px = c.getContext("2d")!.getImageData((b.left - a.left) * d, (b.top - a.top) * d, b.width * d, b.height * d).data;
+      let n = 0;
+      for (let i = 3; i < px.length; i += 4) if (px[i] > 200) n++;
+      return n;
+    }, place);
+  for (const place of ["fork", "heart", "glass"]) {
+    await page.locator(`[data-noodle="${place}"]`).evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
+    await expect.poll(() => strand(place)).toBeGreaterThan(1500);
+  }
+  await page.locator('[data-noodle="envelope"]').evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
+  await page.waitForTimeout(1200);
+  if (info.project.name === "desktop") {
+    await page.locator('[data-noodle="envelope"]').click(); // the bow lies over it
+    await expect(page).toHaveURL(/gift-cards/);
+    await page.goBack();
+  }
+  await page.getByRole("button", { name: /Slurp it back up/ }).click();
+  await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 10_000 }).toBe(0);
+  // Nothing sticks out sideways
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+});
+
+test("the noodle: with reduced motion it's simply there, all of it", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("");
+  await expect(page.locator("html")).toHaveClass(/has-noodle/);
+  await expect(page.locator("[data-noodle-layer] canvas").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Slurp it back up/ })).toBeHidden();
+});

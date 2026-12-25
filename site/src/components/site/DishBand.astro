@@ -9,7 +9,7 @@ interface Props {
 }
 const { items } = Astro.props;
 ---
-<div aria-hidden="true" class="overflow-hidden border-y border-border bg-night py-6" data-band>
+<div aria-hidden="true" class="overflow-hidden border-y border-border bg-night py-6" data-band data-noodle="band">
   <div class="band-track flex w-max font-display text-[clamp(2.2rem,4.6vw,4.2rem)] leading-[1.1] font-light text-cream italic">
     {[0, 1, 2].map(() => (
       <span class="inline-flex flex-none items-center gap-[2.4rem] pr-[2.4rem] whitespace-nowrap">
