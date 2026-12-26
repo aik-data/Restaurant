@@ -55,7 +55,12 @@ export default function Reviews({ reviews }: { reviews: Review[] }) {
                     className={cn(quoteType, "m-0 justify-center")}
                   />
                 ) : (
-                  <p className={cn(quoteType, "m-0")}>“{r.quote}”</p>
+                  // Laid out word by word like BlurText, so it wraps the same and the page keeps its height when they change
+                  <p className={cn(quoteType, "m-0 flex flex-wrap justify-center")}>
+                    {`“${r.quote}”`.split(" ").map((word, w, all) => (
+                      <span key={w} className="inline-block">{word}{w < all.length - 1 && "\u00A0"}</span>
+                    ))}
+                  </p>
                 )}
               </blockquote>
               <figcaption className="text-[0.8rem] tracking-[0.26em] text-gold uppercase">{r.source}</figcaption>

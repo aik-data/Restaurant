@@ -16,7 +16,9 @@ type Pt = [number, number, number?, number?];
 type Part = { pts: Pt[]; v0: number; v1: number; name?: string };
 
 const TAU = Math.PI * 2;
-const SLURP = 7.5; // seconds "Slurp it back up" takes
+// "Slurp it back up": where it slows down on the way, and for how many seconds, to watch the pasta come undone
+const STOPS = [["logo", 1.3], ["house", 1.1], ["glass", 1.3], ["envelope", 1.5], ["heart", 1.2], ["fork", 2.4], ["start", 0.8]] as const;
+const RUSH = 2300; // px per second in between
 const STEP = 6; // px between two nodes of the strand
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const ease = (x: number) => ((x = clamp(x)), x * x * (3 - 2 * x));
@@ -241,9 +243,10 @@ export function initNoodle() {
   }
 
   /** How far it should have grown at this scroll position */
-  function goal(y = window.scrollY, line = 0.74) {
+  function goal() {
+    const y = window.scrollY;
     if (y + VH >= DOC - 4) return n - 1;
-    const want = y + VH * line;
+    const want = y + VH * 0.74;
     let a = 0, b = n - 1;
     while (a < b) { const m = (a + b + 1) >> 1; if (VT[m] <= want) a = m; else b = m - 1; }
     return a;
@@ -401,12 +404,42 @@ export function initNoodle() {
 
   /* ---------- each frame, only while something moves ---------- */
   let ticking = false, before = 0, lastY = window.scrollY;
-  let slurp: { t: number; from: number } | null = null;
-  /** Even speed, with a soft start and a softer stop */
-  const glide = (q: number) => {
-    const a = 0.16, b = 0.28, v = 1 / (1 - (a + b) / 2);
-    return q < a ? (v * q * q) / (2 * a) : q < 1 - b ? v * (q - a / 2) : 1 - (v * (1 - q) ** 2) / (2 * b);
-  };
+  let slurp: { t: number; ys: number[]; ls: number[] } | null = null;
+  /** The way up, planned ahead: the page and the strand's end for every 1/60 second, evened out so nothing jolts */
+  function plan() {
+    const from = window.scrollY, ys: number[] = [], ls: number[] = [];
+    let y = from, l = L;
+    const go = (toY: number, toL: number, seconds: number) => {
+      const m = Math.max(1, Math.round(seconds * 60)), y0 = y, l0 = l;
+      for (let i = 1; i <= m; i++) { ys.push(mix(y0, toY, i / m)); ls.push(mix(l0, toL, i / m)); }
+      y = toY; l = toL;
+    };
+    const rush = (toY: number, toL: number) => go(toY, toL, clamp((y - toY) / RUSH, 0.35, 1.2));
+    const hidden = Z.indexOf(4), door = Z.lastIndexOf(4);
+    for (const [name, seconds] of STOPS) {
+      // The stretch of the strand to pull out here, last node first
+      const [a, b] = name === "house" ? [hidden - 40, door + 40] : name === "start" ? [0, 26] : (seg[name] ?? [0, 0]);
+      if (b < 1 || a > L) continue;
+      const box = R[name], middle = name === "start" ? box.y + box.h : box.y + box.h / 2;
+      const rest = clamp(middle - VH * 0.48, 0, y); // the page holds still here: a very slow drift would shiver
+      if (b < l || rest < y) rush(rest, Math.min(b, l));
+      go(rest, Math.max(0, Math.min(a, l)), seconds);
+    }
+    go(0, 0, Math.max(0.4, y / RUSH));
+    // Three running averages make a soft curve of the straight lines; the ends are held so it starts and stops gently
+    const even = (v: number[], first: number) => {
+      const half = 9, pad = half * 3;
+      let o = [...Array(pad).fill(first), ...v, ...Array(pad).fill(0)] as number[];
+      for (let k = 0; k < 3; k++) {
+        const c = o;
+        let sum = first * half + c.slice(0, half + 1).reduce((p, x) => p + x, 0);
+        o = c.map((_, i) => { const mean = sum / (half * 2 + 1); sum += (c[i + half + 1] ?? 0) - (c[i - half] ?? first); return mean; });
+      }
+      return o;
+    };
+    return { ys: even(ys, from), ls: even(ls, L) };
+  }
+  const beginSlurp = () => { slurp = { t: 0, ...plan() }; document.documentElement.classList.add("is-slurping"); wake(); };
   const stopSlurp = () => { slurp = null; dis.fill(0); vel.fill(0); document.documentElement.classList.remove("is-slurping"); };
   function wake() { if (!ticking && n) { ticking = true; before = 0; requestAnimationFrame(frame); } }
   function frame(ms: number) {
@@ -415,13 +448,14 @@ export function initNoodle() {
     let moving = false;
     if (still) { paint(); ticking = false; return; }
     if (slurp) {
-      // The page glides up evenly and the strand's end follows it, the way it grew. (Never the other way round:
-      // the strand turns and loops, so a page that follows its end stops and leaps.)
+      // Page and strand both follow the plan. (Not the page after the strand: the strand turns and loops, so a page that
+      // follows its end stops and leaps.)
       slurp.t += Math.min(0.1, gap);
-      const q = clamp(slurp.t / SLURP), y = slurp.from * (1 - glide(q));
-      window.scrollTo({ top: y, behavior: "instant" });
-      L += (goal(y, 0.6) - L) * (1 - Math.exp(-dt * 9));
-      const k = Math.floor(clamp(L, 0, n - 1)), soft = Math.min(1, slurp.t * 2) * (1 - q);
+      const at = Math.min(slurp.t * 60, slurp.ys.length - 1), i0 = Math.floor(at), i1 = Math.min(i0 + 1, slurp.ys.length - 1);
+      const q = at / (slurp.ys.length - 1);
+      window.scrollTo({ top: q >= 1 ? 0 : Math.max(0, mix(slurp.ys[i0], slurp.ys[i1], at - i0)), behavior: "instant" });
+      L = Math.max(0, mix(slurp.ls[i0], slurp.ls[i1], at - i0));
+      const k = Math.floor(clamp(L, 0, n - 1)), soft = Math.min(1, slurp.t * 2) * Math.min(1, (1 - q) * 8);
       for (let i = 0; i < 46 && k - i > 1; i++) dis[k - i] = w * 0.7 * soft * Math.sin(i * 0.3 - slurp.t * 15) * Math.exp(-i / 22);
       if (q >= 1) stopSlurp();
       moving = true;
@@ -447,7 +481,7 @@ export function initNoodle() {
     width = document.documentElement.clientWidth; height = document.documentElement.scrollHeight;
     const ok = build();
     layer.hidden = !ok;
-    if (ok) { document.documentElement.classList.add("has-noodle"); wake(); }
+    if (ok) { document.documentElement.classList.add("has-noodle"); if (slurp) beginSlurp(); wake(); }
   };
   // Phones change the window's height while you scroll: only a new width or a longer page needs a new strand
   const again = () => {
@@ -463,7 +497,7 @@ export function initNoodle() {
   window.addEventListener("scroll", wake, { passive: true });
   if (!still) {
     window.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") pluck(e.pageX, e.pageY); }, { passive: true });
-    document.querySelector("[data-noodle-slurp]")?.addEventListener("click", () => { if (!slurp) { slurp = { t: 0, from: window.scrollY }; document.documentElement.classList.add("is-slurping"); wake(); } });
+    document.querySelector("[data-noodle-slurp]")?.addEventListener("click", () => { if (!slurp) beginSlurp(); });
     // Whoever scrolls or taps meanwhile takes over
     for (const k of ["wheel", "touchstart", "pointerdown", "keydown"]) window.addEventListener(k, () => { if (slurp) stopSlurp(); }, { passive: true });
   }
