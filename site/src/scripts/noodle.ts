@@ -16,9 +16,9 @@ type Pt = [number, number, number?, number?];
 type Part = { pts: Pt[]; v0: number; v1: number; name?: string };
 
 const TAU = Math.PI * 2;
-// "Slurp it back up": where it slows down on the way, and for how many seconds, to watch the pasta come undone
-const STOPS = [["logo", 1.3], ["house", 1.1], ["glass", 1.3], ["envelope", 1.5], ["heart", 1.2], ["fork", 1.4], ["start", 0.8]] as const;
-const RUSH = 2300; // px per second in between
+// "Slurp it back up": how long it takes, and where it slows down on the way to watch the pasta come undone (seconds)
+const SLURP = 6;
+const STOPS = [["logo", 0.5], ["glass", 0.5], ["envelope", 0.6], ["heart", 0.5], ["fork", 0.9]] as const;
 const STEP = 6; // px between two nodes of the strand
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const ease = (x: number) => ((x = clamp(x)), x * x * (3 - 2 * x));
@@ -411,29 +411,31 @@ export function initNoodle() {
   let ticking = false, before = 0, lastY = window.scrollY;
   let slurp: { t: number; ys: number[]; ls: number[] } | null = null;
   /** The way up, planned ahead: the page and the strand's end for every 1/60 second, evened out so nothing jolts */
-  function plan() {
+  function plan(total: number) {
     const from = window.scrollY, ys: number[] = [], ls: number[] = [];
+    const half = 6, pad = half * 3; // the evening out below, in frames
+    // First where to go, then how long each stretch between the stops gets: longer ways take longer, and all of it fits the total
+    const way: { y: number; l: number; seconds: number; far: number }[] = [];
     let y = from, l = L;
-    const go = (toY: number, toL: number, seconds: number) => {
-      const m = Math.max(1, Math.round(seconds * 60)), y0 = y, l0 = l;
-      for (let i = 1; i <= m; i++) { ys.push(mix(y0, toY, i / m)); ls.push(mix(l0, toL, i / m)); }
-      y = toY; l = toL;
-    };
-    const rush = (toY: number, toL: number) => go(toY, toL, clamp((y - toY) / RUSH, 0.35, 1.2));
-    const hidden = Z.indexOf(4), door = Z.lastIndexOf(4);
+    const go = (toY: number, toL: number, seconds: number) => { way.push({ y: toY, l: toL, seconds, far: seconds ? 0 : Math.sqrt(y - toY + 200) }); y = toY; l = toL; };
     for (const [name, seconds] of STOPS) {
-      // The stretch of the strand to pull out here, last node first
-      const [a, b] = name === "house" ? [hidden - 40, door + 40] : name === "start" ? [0, 26] : (seg[name] ?? [0, 0]);
+      const [a, b] = seg[name] ?? [0, 0]; // the stretch of the strand to pull out here, last node first
       if (b < 1 || a > L) continue;
-      const box = R[name], middle = name === "start" ? box.y + box.h : box.y + box.h / 2;
-      const rest = clamp(middle - VH * 0.48, 0, y); // the page holds still here: a very slow drift would shiver
-      if (b < l || rest < y) rush(rest, Math.min(b, l));
+      const rest = clamp(R[name].y + R[name].h / 2 - VH * 0.48, 0, y); // the page holds still here: a very slow drift would shiver
+      if (b < l || rest < y) go(rest, Math.min(b, l), 0);
       go(rest, Math.max(0, Math.min(a, l)), seconds);
     }
-    go(0, 0, Math.max(0.4, y / RUSH));
+    go(0, 0, 0);
+    const sum = (k: "seconds" | "far") => way.reduce((t, s) => t + s[k], 0);
+    const free = Math.max(total * 0.35, total - (pad * 2) / 60 - sum("seconds")), far = sum("far");
+    y = from; l = L;
+    for (const s of way) {
+      const m = Math.max(1, Math.round((s.seconds || (free * s.far) / far) * 60));
+      for (let i = 1; i <= m; i++) { ys.push(mix(y, s.y, i / m)); ls.push(mix(l, s.l, i / m)); }
+      y = s.y; l = s.l;
+    }
     // Three running averages make a soft curve of the straight lines; the ends are held so it starts and stops gently
     const even = (v: number[], first: number) => {
-      const half = 9, pad = half * 3;
       let o = [...Array(pad).fill(first), ...v, ...Array(pad).fill(0)] as number[];
       for (let k = 0; k < 3; k++) {
         const c = o;
@@ -444,7 +446,12 @@ export function initNoodle() {
     };
     return { ys: even(ys, from), ls: even(ls, L) };
   }
-  const beginSlurp = () => { slurp = { t: 0, ...plan() }; document.documentElement.classList.add("is-slurping"); wake(); };
+  let slurpAt = 0;
+  /** again: the page changed length on the way, so a new plan for the time that's left */
+  const beginSlurp = (again = false) => {
+    if (!again) slurpAt = performance.now();
+    slurp = { t: 0, ...plan(Math.max(1.2, SLURP - (performance.now() - slurpAt) / 1000)) }; document.documentElement.classList.add("is-slurping"); wake();
+  };
   const stopSlurp = () => { slurp = null; dis.fill(0); vel.fill(0); document.documentElement.classList.remove("is-slurping"); };
   function wake() { if (!ticking && n) { ticking = true; before = 0; requestAnimationFrame(frame); } }
   function frame(ms: number) {
@@ -486,7 +493,7 @@ export function initNoodle() {
     width = document.documentElement.clientWidth; height = document.documentElement.scrollHeight;
     const ok = build();
     layer.hidden = !ok;
-    if (ok) { document.documentElement.classList.add("has-noodle"); if (slurp) beginSlurp(); wake(); }
+    if (ok) { document.documentElement.classList.add("has-noodle"); if (slurp) beginSlurp(true); wake(); }
   };
   // Phones change the window's height while you scroll: only a new width or a longer page needs a new strand
   // (and not in the middle of scrolling, unless that goes on and on)
