@@ -66,3 +66,15 @@ test("print plan: the limited menu on one side, two columns", () => {
   // Nothing to place: empty columns, no crash
   assert.deepEqual(planColumns({ blocks: [], pages: 1, samples: S }).cols, [[], []]);
 });
+
+test("print plan: too little for all the columns leaves the empty ones at the end, never a blank page in the middle", () => {
+  for (const [count, per, last] of [[2, 1, "s1"], [2, 1, null], [4, 3, "s3"], [5, 3, "s4"], [7, 3, "s6"], [8, 3, "s7"]]) {
+    const blocks = Array.from({ length: count }, (_, i) => ({ id: "s" + i, items: 3 }));
+    // The last page has the small print at its foot, so a little less room
+    const S = samples(Object.fromEntries([...blocks.map((b, i) => [b.id, 200 + 37 * (i % 3)]), ["catering", 140]]), [900, 900, 780]);
+    const { cols } = planColumns({ blocks, pages: 3, per, samples: S, last, extra: "catering" }), name = `${count} sections, ${per} columns a page: ${JSON.stringify(cols)}`;
+    assert.deepEqual(cols.flat().filter((id) => id !== "catering").sort(), blocks.map((b) => b.id).sort(), name);
+    const full = [0, 1, 2].map((p) => cols.slice(p * per, p * per + per).some((c) => c.some((id) => id !== "catering")));
+    assert.ok(full.lastIndexOf(true) === full.filter(Boolean).length - 1, name);
+  }
+});

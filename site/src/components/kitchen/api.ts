@@ -46,7 +46,8 @@ export type FullOrder = Order & { email: string; subtotal: number; tax: number; 
 export type Request = {
   id: number; created_at: string; kind: "catering" | "event"; event_date: string;
   name: string; phone: string; email?: string; guests: number; title: string; notes: string;
-  details: { rows?: [string, string][]; lines?: { label: string; amount?: number; sub?: boolean }[]; chafers?: boolean };
+  /** rows and lines: what the customer sent. time: "17:30" once there is one. by: who added it here (a phone call). priced: total is an agreed price, not the website's estimate */
+  details: { rows?: [string, string][]; lines?: { label: string; amount?: number; sub?: boolean }[]; chafers?: boolean; time?: string; by?: string; changed?: string; priced?: boolean };
   total?: number | null; quote?: string | null;
   status: "new" | "confirmed" | "invoiced" | "paid" | "declined"; status_at?: string | null;
   emailed?: boolean; confirmation_sent?: boolean;
@@ -76,6 +77,7 @@ export type Sales = {
   from: string; to: string; today: string;
   compare: { from: string; to: string };
   clover: boolean; // are the Clover keys saved?
+  sample?: boolean; // the sandbox's made-up in-store sales (worker/src/sample.js)
   pending: number; // days still to read from Clover: ask again
   error: string;
   unread: number; // days in this stretch not read from Clover yet
@@ -88,12 +90,23 @@ export type Sales = {
   /** Everything that sold, most first: kind tells food from drinks and add-ons; before: how many sold in the compared stretch */
   dishes: SoldDish[];
   /** The menu's dishes that didn't sell at all (out of stock ones left out) */
-  unsold?: { name: string; section: string; kind: DishKind; before: number }[];
+  unsold?: { name: string; section: string; kind: DishKind; before: number; beforeAmount?: number; site?: boolean }[]; // site: a dish on the website menu
   /** When in-store sales were last read from Clover */
   cloverAt?: string | null;
 };
 export type DishKind = "food" | "drink" | "addon";
-export type SoldDish = { name: string; section?: string; kind?: DishKind; store: number; online: number; amount: number; before?: number };
+/** id: the website dish it is (none for a Clover item sold under its own name) */
+export type SoldDish = { name: string; id?: string; section?: string; kind?: DishKind; store: number; online: number; amount: number; before?: number; beforeAmount?: number };
+/** One dish's last half year (worker/src/dish.js): its weeks from Monday (the last one still going), each weekday's plates, the last four weeks next to the four before */
+export type DishPage = {
+  name: string; id: string | null; today: string; section: string; kind: DishKind; price: number | null; desc: string; favorite: boolean; veg: boolean; gf: boolean;
+  clover: boolean; sample: boolean;
+  weeks: { from: string; to: string; store: number; online: number; amount: number }[];
+  nights: { day: number; nights: number; sold: number }[];
+  late: { from: string; to: string; qty: number; amount: number; before: number; beforeAmount: number };
+  first: string; best: { date: string; qty: number } | null;
+  with: { orders: number; list: { name: string; orders: number }[] } | null; // what online customers order with it
+};
 export type History = {
   from: string; to: string; q: string; orders: FullOrder[]; more: boolean;
   days: (Totals & { date: string })[];
@@ -109,6 +122,9 @@ export type Slots = {
   date: string; open: boolean; reason: string; message: string; busy: boolean; readyText: string;
   asap: { time: string; label: string } | null; slots: { time: string; label: string; full: boolean }[];
 };
+/** A way of printing something, kept under a name: setup is read by lib/print-paper.js cleanSetup */
+export type SavedPrint = { id: string; name: string; setup: { kind: string } & Record<string, unknown> };
+
 export type State = {
   who: string;
   role: Role;
@@ -128,6 +144,10 @@ export type State = {
   soups?: { list: string[]; tonight: string };
   /** Owners only: the specials saved to pick from, the one run last first (worker/src/specials.js) */
   specials?: SavedSpecial[];
+  /** Owners only: the specials planned for a later night, the soonest first (saved: its id on that list) */
+  planned?: { saved: string; name: string; from: string; until: string }[];
+  /** Owners only: the print setups they saved, the newest first (Menu > Print, worker/src/prints.js) */
+  prints?: SavedPrint[];
   done?: string; // after a change: what was saved, in words
   ownerPin?: boolean; // owners only: is an owner PIN set, so the staff PIN opens only the kitchen view?
   staffPinChanged?: boolean;
@@ -340,10 +360,25 @@ export const fetchState = (token: string) => call<State>("GET", "kitchen/state",
 export const act = (token: string, action: Record<string, unknown>) => call<State>("POST", "kitchen/action", action, token);
 export const fetchHistory = (token: string, from: string, to: string, q: string) =>
   call<History>("GET", `kitchen/history?${new URLSearchParams({ from, to, q })}`, undefined, token);
-/** refresh: the owners pressed Refresh, so the days shown are read from Clover again */
-export const fetchSales = (token: string, from: string, to: string, refresh = false) =>
-  call<Sales>("GET", `kitchen/sales?${new URLSearchParams({ from, to, ...(refresh ? { refresh: "1" } : {}) })}`, undefined, token);
+/** refresh: the owners pressed Refresh, so the days shown are read from Clover again; day: one day of the week only (0 Sunday to 6) */
+export const fetchSales = (token: string, from: string, to: string, refresh = false, day: number | null = null) =>
+  call<Sales>("GET", `kitchen/sales?${new URLSearchParams({ from, to, ...(refresh ? { refresh: "1" } : {}), ...(day == null ? {} : { day: String(day) }) })}`, undefined, token);
+/** A line of the activity log; kind: what it's about (lib/changes.js) */
+export type Change = { id: number; at: string; who: string; action: string; kind: string };
+/** The activity log, the latest first, a page at a time; next: what to ask for (before) to go further back, 0 at the end; people: everyone in it */
+export type ChangeLog = { list: Change[]; next: number; people: string[] };
+export const fetchLog = (token: string, { before = 0, kind = "", who = "", q = "" }: { before?: number; kind?: string; who?: string; q?: string }) =>
+  call<ChangeLog>("GET", `kitchen/log?${new URLSearchParams({ before: String(before), kind, who, q })}`, undefined, token);
+/** How each saved special sold the nights it ran, the last 26 weeks, not tonight (worker/src/dish.js); sample: made-up sales (the sandbox) */
+export type SpecialsRecord = { sample: boolean; list: { id: string; nights: number; sold: number; last: { date: string; qty: number }; best: { date: string; qty: number } }[] };
+export const fetchSpecials = (token: string) => call<SpecialsRecord>("GET", "kitchen/specials", undefined, token);
+export const fetchDish = (token: string, name: string) => call<DishPage>("GET", `kitchen/dish?${new URLSearchParams({ name })}`, undefined, token);
 
+/** One night, as insights: dollars; days without sales aren't in the list */
+export type InsightDay = { date: string; store: number; online: number; catering: number; checks: number; tips: number; hours: Record<string, number> };
+/** Every night's sales for 400 days (worker/src/insights.js); at: when this was read */
+export type Insights = { today: string; at: string; clover: boolean; sample: boolean; error: string; days: InsightDay[] };
+export const fetchInsights = (token: string) => call<Insights>("GET", "kitchen/insights", undefined, token);
 export const fetchPromos = (token: string, q = "", status: CodeStatus = "all", from = "all") =>
   call<Promos>("GET", `kitchen/promos?${new URLSearchParams({ q, status, from })}`, undefined, token);
 export const fetchCustomers = (token: string, q: string, filter: string) =>
@@ -381,8 +416,8 @@ export type MenuScreen = {
   ignored: string[];
   /** The gluten-free option: its name and the slot its Clover price is linked to (null: none) */
   glutenFree: { name: string; slot: string } | null;
-  /** The limited menu: on (the pickup page has only the dishes on it), since when and who switched it */
-  limitedMenu: { on: boolean; at: string; who: string };
+  /** The limited menu: on (the pickup page has only the dishes on it) since when and who switched it, or planned (from: its first day); until: its last day ("": until they switch back) */
+  limitedMenu: { on: boolean; at: string; who: string; from: string; until: string };
   clover: CloverItem[];
   done?: string;
 };
@@ -467,6 +502,8 @@ export type GiftCard = {
   buyer_name?: string; buyer_email?: string; buyer_phone?: string; to_name?: string; to_email?: string; message?: string;
   send_on?: string; sent_at?: string | null; send_error?: string | null; created_by?: string; note?: string; payment_id?: string | null;
   good?: string; closed?: string; // a bonus card with dates: when it works, and why it can't be used today ("" if it can)
+  from?: string; through?: string; // owners: those dates themselves
+  last_used?: string; // in the owners' list: when it was last spent from
   refundable?: boolean; refunded?: number; // owners: can go back to the buyer's card; what was
   uses?: GiftUse[];
 };
@@ -477,21 +514,26 @@ export type GiftScreen = {
   tonight: GiftUse[];
   amounts: number[]; min: number; max: number; cashOutUnder: number;
   outstanding?: { cards: number; balance: number }; // owners
-  cards?: GiftCard[]; q?: string; // owners: the latest cards, or the ones found
-  spentCount?: number; all?: boolean; // owners: used-up and voided cards (shown only with all)
+  cards?: GiftCard[]; q?: string; // owners: the group's cards, or the ones found
+  latest?: GiftCard[]; // owners: the last few made
+  groups?: Record<GiftGroup, { cards: number; balance: number }>; show?: GiftGroup; // owners: how many cards each group has, and the one listed
+  months?: { month: string; sold: number; used: number }[]; // owners: the last 12 months, this one last
   activity?: GiftUse[]; activityMore?: boolean; activityKind?: GiftActivityKind; activityLimit?: number; // owners: every card's history
   needsVoid?: { id: number; number: string; name: string; amount: number; end: string; cloverOrder: string | null; at: string }[]; // owners: cancelled orders' Gift card payments to void on Clover
-  done?: string; card?: GiftCard; bonusCard?: { code: string; amount: number }; // after an action
+  done?: string; card?: GiftCard; bonusCard?: { code: string; amount: number; from: string; through: string }; // after an action
   bonus?: GiftBonus | null; // the bonus offer, while it's on
   bonusSetting?: GiftBonus | null; // owners: the offer as set
+  bonusResults?: { since: string; cards: number; given: number; used: number; sold: number; soldAmount: number } | null; // owners: since the offer began
   bonusEmails?: { sent: number; queued: number; last: string }; // owners: promo emails about the offer as set: gone out, still waiting
   bonusLink?: string; // owners: the gift card page's link for an offer that's only for the email list
 };
 /** The bonus offer: `bonus` dollars for every `spend`, through `until`; the bonus card works from..through ("" for any day) */
 export type GiftBonus = { on: boolean; spend: number; bonus: number; until: string; from?: string; through?: string; audience?: "all" | "list"; run?: string };
 export type GiftActivityKind = "all" | "sold" | "given" | "used" | "back" | "cashout" | "void";
-/** What the Gift cards tab is showing: the day, used-up cards too, the activity filter and how much of it */
-export type GiftView = { date?: string; all?: boolean; kind?: GiftActivityKind; limit?: number };
+/** The owners' cards: with money left, never used, with an email still to go out, or used up (voided and expired too) */
+export type GiftGroup = "open" | "unused" | "mail" | "spent";
+/** What the Gift cards tab is showing: the day, the group of cards, the activity filter and how much of it */
+export type GiftView = { date?: string; show?: GiftGroup; kind?: GiftActivityKind; limit?: number };
 export const fetchGiftCards = (token: string, q = "", view: GiftView = {}) =>
-  call<GiftScreen>("GET", `kitchen/giftcards?${new URLSearchParams({ q, date: view.date || "", all: view.all ? "1" : "", kind: view.kind || "", limit: String(view.limit || "") })}`, undefined, token);
+  call<GiftScreen>("GET", `kitchen/giftcards?${new URLSearchParams({ q, date: view.date || "", show: view.show || "", kind: view.kind || "", limit: String(view.limit || "") })}`, undefined, token);
 export const giftAct = (token: string, action: Record<string, unknown>, view: GiftView = {}) => call<GiftScreen>("POST", "kitchen/giftcards", { ...action, view }, token);

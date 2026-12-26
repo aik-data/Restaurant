@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import worker from "../../../worker/src/index.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { saveCloverItems } from "../../../worker/src/store.js";
+import { CHANGE_KINDS, changeKind } from "../../src/lib/changes.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 import { CLOVER_PRICES } from "../clover-prices.mjs";
 
@@ -419,6 +420,54 @@ test("the kitchen view: orders without prices or email, upcoming catering withou
   assert.ok(full.log.length > 0);
 });
 
+test("catering from a phone call: the owners add a job, change it (the kitchen sees the new date and guests), and nobody is emailed", async () => {
+  env.OWNER_PIN = OWNER;
+  const [, o] = await signIn(OWNER), [, k] = await signIn("246810");
+  const job = { action: "request.add", kind: "catering", date: "2026-12-19", time: "17:30", guests: 24, title: "Office lunch", name: "Pat Hill", phone: "661-555-0133", email: "", total: "640", notes: "Two trays of lasagna" };
+  let [code, st] = await act(o.token, job);
+  assert.equal(code, 200);
+  assert.equal(st.done, "Added catering for Pat Hill: Sat, Dec 19 at 5:30 PM, 24 guests");
+  const pat = st.requests.find((r) => r.name === "Pat Hill");
+  assert.deepEqual([pat.status, pat.total, pat.details.by, pat.details.priced, pat.emailed, pat.confirmation_sent], ["confirmed", 640, "Rosa", true, true, true]);
+  // Not sure yet: it waits with the new ones. A private event, with no price
+  [, st] = await act(o.token, { action: "request.add", kind: "event", status: "new", date: "2027-01-16", guests: "40", name: "Ana Cruz", email: "ANA@example.com" });
+  const ana = st.requests.find((r) => r.name === "Ana Cruz");
+  assert.deepEqual([ana.status, ana.title, ana.total, ana.email, ana.details.time], ["new", "Private event", null, "ana@example.com", ""]);
+
+  // What it needs
+  for (const [bad, words] of [
+    [{ date: "" }, /Choose the date/], [{ date: "2026-11-30" }, /passed/], [{ date: "2029-01-01" }, /two years/], [{ time: "noon" }, /time/], [{ guests: "a few" }, /how many guests/], [{ guests: 0 }, /how many guests/],
+    [{ name: " " }, /name/], [{ phone: "" }, /reach them/], [{ phone: "12" }, /too short/], [{ email: "pat" }, /email address/], [{ total: "lots" }, /price/], [{ total: "-5" }, /price/],
+  ]) {
+    [code, st] = await act(o.token, { ...job, ...bad });
+    assert.equal(code, 400, JSON.stringify(bad));
+    assert.match(st.error, words);
+  }
+
+  // One from the website, moved a day with more guests at an agreed price: the lines they sent say so too
+  await call("POST", "/", { eventType: "Holiday party", date: "2026-12-19", time: "17:00", guests: "20", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", dishes: ["Tuscan Pasta"], website: "" }, null, "5.5.5.5");
+  const mail = sent.length;
+  assert.ok(sent.every((m) => /Sam Reyes|request/i.test(m.subject)), "only the website's request is emailed");
+  [, st] = await call("GET", "/kitchen/state", null, o.token);
+  const sam = st.requests.find((r) => r.name === "Sam Reyes");
+  assert.equal(sam.details.time, "17:00");
+  const edit = { action: "request.edit", id: sam.id, date: "2026-12-20", time: "18:00", guests: 30, title: sam.title, name: sam.name, phone: sam.phone, email: sam.email, total: "720.50", notes: "" };
+  [, st] = await act(o.token, edit);
+  assert.equal(st.done, "Changed Sam Reyes's catering (Sat, Dec 19): now Sun, Dec 20, 6:00 PM, 30 guests, $720.50");
+  const [, kitchen] = await call("GET", "/kitchen/state", null, k.token);
+  const seen = kitchen.requests.find((r) => r.name === "Sam Reyes");
+  assert.deepEqual([seen.event_date, seen.guests, seen.details.time], ["2026-12-20", 30, "18:00"]);
+  const rows = Object.fromEntries(seen.details.rows);
+  assert.deepEqual([rows.Date, rows.Guests, rows["Dishes they'd like"]], ["Sunday, December 20, 2026 at 6:00 PM", "30", "Tuscan Pasta"]);
+  assert.doesNotMatch(JSON.stringify(kitchen.requests), /720|640|total|priced/, "the kitchen sees no prices");
+  assert.match((await act(o.token, edit))[1].done, /Nothing to change/);
+  assert.equal((await act(o.token, { ...edit, id: 99 }))[0], 400);
+  // Its own past date can stay, so the price or notes of one that's over can still be fixed
+  env.TEST_NOW = "2026-12-22T20:00:00Z";
+  assert.equal((await act(o.token, { ...edit, total: "750" }))[0], 200);
+  assert.equal((await act(o.token, { ...edit, date: "2026-12-21" }))[0], 400);
+  assert.equal(sent.length, mail, "nobody is emailed");
+});
 test("kitchen staff can mark ready and picked up, pause, set busy mode and mark sold out tonight; nothing else", async () => {
   env.OWNER_PIN = OWNER;
   await call("POST", "/pickup", order());
@@ -448,7 +497,11 @@ test("kitchen staff can mark ready and picked up, pause, set busy mode and mark 
     { action: "blackout.add", date: "2026-12-24" },
     { action: "slotLimit", value: 2 },
     { action: "staffPin", pin: "1234" },
+    { action: "print.save", name: "Dining room", setup: { kind: "menu" } },
+    { action: "print.remove", id: "x" },
     { action: "request.status", id: 1, status: "confirmed" },
+    { action: "request.add", date: "2026-12-19", guests: 20, name: "Sam", phone: "661-555-0101" },
+    { action: "request.edit", id: 1, date: "2026-12-19", guests: 20, name: "Sam", phone: "661-555-0101" },
   ]) {
     [code, body] = await act(k.token, a);
     assert.equal(code, 403, a.action);
@@ -460,6 +513,30 @@ test("kitchen staff can mark ready and picked up, pause, set busy mode and mark 
   await act(o.token, { action: "order.status", id, status: "cancelled" });
   assert.equal((await act(k.token, { action: "order.status", id, status: "ready" }))[0], 403);
   assert.equal((await call("GET", "/kitchen/history", null, o.token))[0], 200);
+});
+
+test("print setups: kept for every device by the owners, 20 at most, and only the owners see them", async () => {
+  env.OWNER_PIN = OWNER;
+  const [, o] = await signIn(OWNER);
+  const [, k] = await signIn("246810");
+  let [code, st] = await act(o.token, { action: "print.save", name: "  Dining room  ", setup: { kind: "menu", paper: "legal", nonsense: 1 } });
+  assert.equal(code, 200);
+  assert.equal(st.prints.length, 1);
+  assert.equal(st.prints[0].name, "Dining room");
+  assert.equal(st.prints[0].setup.paper, "legal");
+  assert.equal(st.log[0].action, "Saved the print setup “Dining room”");
+  assert.equal(changeKind(st.log[0].action), "menu");
+  assert.equal((await call("GET", "/kitchen/state", null, k.token))[1].prints, undefined);
+  assert.equal((await act(o.token, { action: "print.save", name: " ", setup: { kind: "menu" } }))[0], 400);
+  assert.equal((await act(o.token, { action: "print.save", name: "x", setup: { kind: "pizza" } }))[0], 400);
+  for (let i = 1; i < 20; i++) assert.equal((await act(o.token, { action: "print.save", name: `Setup ${i}`, setup: { kind: "sign" } }))[0], 200);
+  [code, st] = await act(o.token, { action: "print.save", name: "One more", setup: { kind: "sign" } });
+  assert.equal(code, 400);
+  assert.match(st.error, /20 print setups/);
+  const [, now] = await call("GET", "/kitchen/state", null, o.token);
+  [code, st] = await act(o.token, { action: "print.remove", id: now.prints.find((p) => p.name === "Dining room").id });
+  assert.equal(st.prints.length, 19);
+  assert.equal(st.log[0].action, "Removed the print setup “Dining room”");
 });
 
 test("out of stock: off the pickup page and the menu page until it's back; the kitchen can't bring it back", async () => {
@@ -695,6 +772,110 @@ test("at most 6 specials a night: the 7th waits until one comes off", async () =
   [code, st] = await act(token, { action: "special", name: names[6], ref: "item:S6" });
   assert.equal(code, 200, JSON.stringify(st));
   assert.deepEqual((await status()).specials.map((x) => x.name), [...names.slice(1, 6), "Gnocchi"]);
+});
+
+test("a special planned for a later night: nobody sees it before then, and it starts by itself", async () => {
+  const token = await login();
+  await specials();
+  let [code, st] = await act(token, { action: "special", name: "Osso Buco", desc: "Braised veal shank", ref: "item:OSSO", from: "2026-12-04", until: "2026-12-05" });
+  assert.equal(code, 200, JSON.stringify(st));
+  assert.equal(st.done, "Planned Osso Buco for Fri, Dec 4 through Sat, Dec 5: $32 from Clover");
+  const osso = st.specials[0].id;
+  assert.deepEqual(st.planned, [{ saved: osso, name: "Osso Buco", from: "2026-12-04", until: "2026-12-05" }]);
+  assert.deepEqual([st.live.specials, (await status()).specials], [[], []], "not tonight, and the website doesn't hear about it");
+  // Another tonight leaves it planned; a change on the list goes to the planned one too
+  [, st] = await act(token, { action: "special", name: "Veal Saltimbocca", ref: "item:SALT" });
+  const veal = st.live.specials[0].saved;
+  [, st] = await act(token, { action: "special.keep", saved: osso, name: "Osso Buco", desc: "With saffron risotto", ref: "item:OSSO" });
+  assert.equal(st.done, "Saved Osso Buco on the specials list, and the one planned for Fri, Dec 4");
+  // One that's running can't be planned as well; nights are from tonight to 60 days ahead, the last after the first
+  [code, st] = await act(token, { action: "special.pick", id: veal, from: "2026-12-04" });
+  assert.equal(code, 400);
+  assert.equal(st.error, "Veal Saltimbocca is running tonight. Give it a later last day, or plan it once it's done.");
+  for (const [from, until, why] of [["2026-11-30", "", /first night from tonight/], ["2027-02-01", "", /first night/], ["2026-12-05", "2026-12-04", /last day from Sat, Dec 5/]]) {
+    [code, st] = await act(token, { action: "special.pick", id: osso, from, until });
+    assert.equal(code, 400, from);
+    assert.match(st.error, why);
+  }
+  // Moved to another night, then off the plan, then planned again
+  [, st] = await act(token, { action: "special.pick", id: osso, from: "2026-12-03" });
+  assert.equal(st.done, "Planned Osso Buco for Thu, Dec 3: $32 from Clover");
+  [, st] = await act(token, { action: "special.off", id: osso });
+  assert.equal(st.done, "Took Osso Buco off the plan (it was on Thu, Dec 3)");
+  assert.deepEqual([st.planned, st.live.specials.length], [[], 1]);
+  await act(token, { action: "special.pick", id: osso, from: "2026-12-04", until: "2026-12-05" });
+  await act(token, { action: "special", clear: true });
+
+  // Friday: it's on, as last saved. Sunday: it's off
+  env.TEST_NOW = "2026-12-04T23:00:00Z";
+  assert.deepEqual((await status()).specials.map((x) => [x.name, x.desc, x.price]), [["Osso Buco", "With saffron risotto", 32]]);
+  [, st] = await act(await login(), { action: "special.until", id: osso, until: "2026-12-04" });
+  assert.deepEqual([st.planned, st.live.specials[0].until], [[], "2026-12-04"]);
+  env.TEST_NOW = "2026-12-05T23:00:00Z";
+  assert.deepEqual((await status()).specials, []);
+  // Planned for tomorrow, then wanted tonight; taken off the list, its plan goes too
+  [, st] = await act(await login(), { action: "special.pick", id: osso, from: "2026-12-06" });
+  [, st] = await act(await login(), { action: "special.pick", id: osso });
+  assert.equal(st.done, "Running Osso Buco tonight: $32 from Clover");
+  assert.deepEqual([st.planned, st.live.specials.length], [[], 1]);
+  await act(await login(), { action: "special.pick", id: veal, from: "2026-12-08" });
+  [, st] = await act(await login(), { action: "special.forget", id: veal });
+  assert.equal(st.done, "Took Veal Saltimbocca off the specials list (and off the plan for Tue, Dec 8)");
+  assert.deepEqual(st.planned, []);
+});
+
+test("a night takes at most 6 specials, planned ones too", async () => {
+  const token = await login();
+  await saveCloverItems(env, Array.from({ length: 7 }, (_, i) => cloverItem("S" + i, "Special " + i, 2500)));
+  for (let i = 0; i < 6; i++) assert.equal((await act(token, { action: "special", name: "Dish " + i, ref: "item:S" + i, from: i < 3 ? "2026-12-04" : "2026-12-01", until: "2026-12-05" }))[0], 200);
+  const one = (nights) => act(token, { action: "special", name: "Dish 6", ref: "item:S6", ...nights });
+  assert.match((await one({ until: "2026-12-04" }))[1].error, /^6 specials are set for Fri, Dec 4 already\./);
+  assert.equal((await one({ until: "2026-12-03" }))[0], 200, "through Thursday, before it's full");
+});
+
+test("who changed what: about one thing, by one person, with some words, all the way back a page at a time; sign-ins only when asked for", async () => {
+  env.OWNER_PIN = OWNER;
+  const [, { token }] = await signIn(OWNER);
+  const log = (query = "") => call("GET", "/kitchen/log" + query, null, token);
+  for (let i = 0; i < 50; i++) await act(token, { action: "pause", value: i % 2 === 0 });
+  await act(token, { action: "notice", text: "Closed 100% of Monday" });
+  await env.DB.prepare("INSERT INTO log (at, who, action) VALUES ('2026-12-01T01:00:00Z', 'Clover', 'Deposit of $200 paid by Sam Reyes for their catering (Sat, Dec 12)')").run();
+  const [code, first] = await log();
+  assert.equal(code, 200, JSON.stringify(first));
+  assert.deepEqual([first.list.length, first.list[0].kind, first.list[1].kind, first.list[2].kind], [40, "catering", "settings", "orders"]);
+  const [, rest] = await log("?before=" + first.next);
+  assert.deepEqual([rest.list.length, rest.next], [12, 0], "the first sign-in isn't a change");
+  assert.ok(rest.list.every((x) => x.id < first.next));
+  assert.deepEqual([first.people.length, first.people[0]], [2, "Clover"], "the latest first");
+  assert.deepEqual((await log("?kind=signin"))[1].list.map((x) => x.action), ["Signed in to the kitchen app (owner)"]);
+  assert.deepEqual((await log("?who=Clover"))[1].list.map((x) => x.kind), ["catering"]);
+  assert.equal((await log("?q=" + encodeURIComponent("100%")))[1].list.length, 1, "a % in the words is just a %");
+  assert.equal((await log("?q=sam"))[1].list.length, 1);
+  assert.equal((await log("?q=" + encodeURIComponent("DEPOSIT of $200 paid by Sam Reyes for their catering (Sat")))[1].list.length, 1, "a long search, in any letters");
+  assert.equal((await call("GET", "/kitchen/log", null, (await signIn("246810"))[1].token))[0], 403);
+});
+
+test("what each line of the activity log is about", () => {
+  const lines = {
+    menu: ["Marked Bolognese Lasagna sold out for tonight", "Put Tiramisu back on the menu", "Marked Caesar Salad out of stock: off the menu and pickup pages until it's back", "Running Osso Buco tonight: $32 from Clover",
+      "Planned Osso Buco for Fri, Dec 4: $32 from Clover", "Saved Osso Buco through Fri, Dec 4: $30 from Clover", "Took Osso Buco off the plan (it was on Fri, Dec 4)", "Took Osso Buco off tonight's specials", "Set tonight's soup: Minestrone",
+      "Switched online pickup to the limited menu (2 dishes)", "Refreshed the menu from Clover (15 items)", "Linked Chicken Marsala to Clover's Chix Marsala ($24)", "Saved the Shrimp add-on: 4 dishes", "Saved the salad dressings: 5 offered, with 2 dishes and the house salad side"],
+    orders: ["Marked P-1001 ready", "Marked P-1001 cancelled and refunded $83.33", "Paused online orders for tonight", "Set pickup times to at least 45 minutes out tonight", "Limited pickup orders to 4 per 15 minutes", "Turned on delivery by DoorDash for online orders",
+      "Booked P-1002's delivery on DoorDash ($7.50)", "Booked the Uber delivery for P-1002 ($7.50)", "Changed P-1002's DoorDash delivery ($8)", "Set delivery fees: $6 up to 3 mi", "Deliveries are booked by hand on DoorDash's website"],
+    reservations: ["Added reservation R-1001: Maria Lopez, 4 guests, Fri, Dec 4 at 6:00 PM", "Confirmed Maria's request for 10 guests (R-1002, Fri, Dec 4 at 6:00 PM). No email: call them", "Turned on online reservations", "Allowed 3 parties to start at the same time",
+      "Let guests book up to 8 online", "Set Fri, Dec 4 to 6 tables for reservations", "Maria Lopez cancelled reservation R-1001 (Fri, Dec 4 at 6:00 PM, 4 guests) online"],
+    catering: ["Added catering for Sam Reyes: Sat, Dec 19, 25 guests", "Added a private event for Sam Reyes: Sat, Dec 19, 25 guests", "Changed Sam Reyes's event (Sat, Dec 19): now 30 guests", "Marked the catering request from Sam Reyes (Sat, Dec 19) confirmed",
+      "Marked the event inquiry from Sam Reyes (Sat, Dec 19) declined", "Marked catering fully booked on Sat, Dec 19", "Opened Sat, Dec 19 for catering again", "Made a payment link for the $200 deposit from Sam Reyes (catering, Sat, Dec 19)", "Deposit of $200 paid by Sam Reyes for their catering (Sat, Dec 19)"],
+    gifts: ["Sold a $50 gift card at the counter (…4KQ7) to Maria", "Took $20 off gift card (…4KQ7) for Check 12; $30 left", "TEST Gift card $50 bought online by Ana (…4KQ7)", "Turned off the gift card bonus", 'Added a "Gift card" item to Clover (non-revenue, price entered at the register)', "Emailed gift card (…4KQ7) to maria@example.com"],
+    emails: ['Sent "Lasagna night" to 40 people', 'Sent a test of "Lasagna night" to the restaurant\'s inbox', 'Scheduled "Gift cards for the holidays" for Friday, December 4 at 10 AM, to 40 people', "Made promo code PF12-34 for Maria: $5 off, good through December 20 (given in person)", "Turned off the welcome code for joining the email list",
+      "Set the thank-you offer: $5 off, good for 14 days, sent 24 hours after a first order"],
+    hours: ["Closed Thu, Dec 24 to Fri, Dec 25 (Christmas)", "Set special hours on Thu, Dec 31: 4:30 PM to 9:00 PM", "Removed the closure on Thu, Dec 24", "Set online pickup hours: Tue – Sat, pickup from 4:30 PM, orders until 8:00 PM (last pickups 8:30 PM)"],
+    staff: ["Added Luis to the timesheet at $20 an hour", "Changed Luis's hourly rate from $20 to $21, starting with Dec 1 – 15", "Added Luis's shift on Tue, Dec 1 (4:00 PM – 9:00 PM)", "Gave Luis a new PIN", "Emailed the Nov 16 – 30 hours to books@example.com", "Set the accountant's email to books@example.com"],
+    settings: ['Set the home page notice: "Catering and gift cards for the holidays"', "Turned off the nightly sales email", "Sent today's sales email to the restaurant's inbox", "Changed the staff PIN (kitchen devices sign in again with the new one)", 'Added a "Perfetto card" tender to Clover'],
+    signin: ["Signed in to the kitchen app (owner)", "Signed in to the kitchen app (kitchen view)", "Unlocked the owner settings on the kitchen tablet"],
+  };
+  for (const [kind, all] of Object.entries(lines)) for (const line of all) assert.equal(changeKind(line), kind, line);
+  assert.deepEqual(Object.keys(lines).sort(), CHANGE_KINDS.map((k) => k.value).sort());
 });
 
 test("a special can run several days: tonight through its last day, then it comes off by itself; the website never sees the last day", async () => {

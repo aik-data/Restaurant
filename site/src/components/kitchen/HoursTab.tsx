@@ -10,7 +10,7 @@ import { addDays, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cn } from "@/lib/utils";
 import type { State } from "./api";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, Choice, fieldClass, Label, shortDate } from "./ui";
+import { Btn, Card, Choice, fieldClass, Label, shortDate, pairs } from "./ui";
 import { ask } from "./confirm";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -25,8 +25,8 @@ function daysText(days: number[]) {
 export default function HoursTab({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
   const { schedule, live, today } = state;
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(300px,1fr)_minmax(0,2fr)] xl:items-start">
-      <div className="grid gap-4">
+    <div className="grid gap-4 room-xl:grid-cols-[minmax(300px,1fr)_minmax(0,2fr)] room-xl:items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
         <Card title="Regular hours">
           <p className="m-0 text-[1rem] text-ink">{daysText(schedule.days)}, {hours(schedule.open, schedule.close)}</p>
         </Card>
@@ -94,7 +94,7 @@ function PickupHours({ state, run, busy }: { state: State; run: Run; busy: boole
   };
   return (
     <Card title="Online pickup orders" hint="When customers can order online. Orders can be placed any time on these days, for pickup that evening.">
-      <form onSubmit={save} className="grid gap-4" noValidate>
+      <form onSubmit={save} className="grid grid-cols-[minmax(0,1fr)] gap-4" noValidate>
         <fieldset className="m-0 border-0 p-0">
           <legend className="mb-2 text-[0.92rem] font-medium text-ink">Days</legend>
           <div className="flex flex-wrap gap-2">
@@ -106,7 +106,7 @@ function PickupHours({ state, run, busy }: { state: State; run: Run; busy: boole
             ))}
           </div>
         </fieldset>
-        <div className="grid grid-cols-2 gap-3">
+        <div className={pairs}>
           <div>
             <Label htmlFor="ph-start">First pickup</Label>
             <select id="ph-start" className={fieldClass} value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })}>{options(f.start)}</select>
@@ -149,10 +149,10 @@ function AddClosure({ today, closures, run, busy }: { today: string; closures: S
     if (ok) setF(blank);
   }
   return (
-    <form onSubmit={add} className="grid gap-4 rounded-lg border border-ink/12 p-4" noValidate>
+    <form onSubmit={add} className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-lg border border-ink/12 p-4" noValidate>
       <p className="m-0 font-semibold text-ink">Add a day</p>
       <Choice label="Type" value={f.type} onChange={(type) => setF({ ...f, type })} options={[{ value: "closed", label: "Closed" }, { value: "hours", label: "Different hours" }]} />
-      <div className="grid grid-cols-2 gap-3">
+      <div className={pairs}>
         <div>
           <Label htmlFor="c-start">{f.type === "closed" ? "First day" : "Date"}</Label>
           <input id="c-start" type="date" min={today} max={addDays(today, 365)} className={fieldClass} value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} />

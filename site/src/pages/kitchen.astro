@@ -44,12 +44,34 @@ import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
       .k-point { animation: k-point 2.6s ease-out; }
       @keyframes k-point { 0%, 60% { box-shadow: 0 0 0 4px var(--gold); } 100% { box-shadow: 0 0 0 4px transparent; } }
       @media (prefers-reduced-motion: reduce) { .k-point { animation-timing-function: step-end; } }
+      /* The insight screens: a warm glow behind the dark ones; lines that draw, bars that grow, words that rise in; a gift card just made catches the light */
+      .k-hero { background-image: radial-gradient(60rem 30rem at 85% -10%, rgb(211 174 107 / .2), transparent 65%), radial-gradient(40rem 30rem at 0% 115%, rgb(184 60 36 / .22), transparent 65%); }
+      @media (prefers-reduced-motion: no-preference) {
+        .k-draw { stroke-dasharray: 1; animation: k-draw 1.4s ease-out; }
+        .k-grow { transform-origin: left; animation: k-grow .7s cubic-bezier(.2, .8, .2, 1); }
+        .k-rise { animation: k-rise .5s cubic-bezier(.2, .8, .2, 1); }
+        .k-live { animation: k-live 2s ease-in-out infinite; }
+        .k-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 38%, rgb(255 255 255 / .34) 50%, transparent 62%); transform: translateX(-100%); animation: k-sheen 1.2s .25s ease-out; }
+        .k-ring { transform-box: fill-box; transform-origin: center; animation: k-ring 2.2s ease-out infinite; }
+      }
+      @media (prefers-reduced-motion: reduce) { .k-ring { display: none; } }
+      @keyframes k-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+      @keyframes k-grow { from { transform: scaleX(0); } }
+      @keyframes k-rise { from { opacity: 0; transform: translateY(18px); } }
+      @keyframes k-live { 50% { opacity: .35; } }
+      @keyframes k-sheen { to { transform: translateX(100%); } }
+      @keyframes k-ring { from { transform: scale(1); opacity: .9; } to { transform: scale(3); opacity: 0; } }
       html[data-page="kitchen"] body { font-size: 1rem; line-height: 1.5; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; }
-      /* Printing a ticket: only the ticket goes on paper */
+      /* Printing: only the ticket (print.tsx) or the finished pages (paper/output.ts, which also says how big the paper is) */
+      #print-pages { display: none; }
       @media print {
         @page { margin: 6mm; }
-        html[data-page="kitchen"] body * { visibility: hidden; }
-        #print-ticket { display: block !important; visibility: visible; position: absolute; inset: 0 auto auto 0; margin: 0; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; color: #000; white-space: pre; }
+        body:has(> #print-ticket, > #print-pages) > :not(#print-ticket, #print-pages) { display: none !important; }
+        html[data-page="kitchen"], html[data-page="kitchen"] body { background: #fff !important; margin: 0; min-height: 0; }
+        #print-ticket { display: block !important; margin: 0; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; color: #000; white-space: pre; }
+        #print-pages { display: block; }
+        #print-pages > .pf-page { break-after: page; }
+        #print-pages > .pf-page:last-child { break-after: auto; }
       }
     </style>
   </head>

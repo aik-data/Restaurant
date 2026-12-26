@@ -18,7 +18,9 @@ import { CustomerHistory } from "./CustomerHistory";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, Label, shortDate, Toggle, ShowMore, SubTabs, useSection } from "./ui";
 import { ask } from "./confirm";
+import { PromoIdeas, PromoPreview, type Idea } from "./PromoPreview";
 import { goodDates } from "@/lib/giftcards.js";
+import { tehachapiNow } from "@/lib/pickup.js";
 
 type View = "emails" | "offer" | "codes" | "people";
 const VIEWS: { value: View; label: string }[] = [
@@ -104,7 +106,7 @@ export default function PromosTab({ token, today, openDays, run, busy, onSignedO
   return (
     <DeliveryOn.Provider value={deliveryOn}>
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-3 sm:flex">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-3 room-sm:flex">
         <SubTabs label="Show" options={VIEWS} value={view} onChange={setView} />
         {loading && <IconLoader2 className="animate-spin text-ink-soft" size={20} aria-label="Loading" />}
       </div>
@@ -146,7 +148,7 @@ function OfferFields({ id, o, set, openDays, allowNone = true, bonus }: { id: st
   ];
   const free = o.type === "delivery";
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div>
         <p className="m-0 mb-1.5 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">{allowNone ? "Personal code" : "Discount"}</p>
         <Choice label={allowNone ? "Personal code" : "Discount"} options={kinds} value={o.type} onChange={(type) => set({
@@ -168,7 +170,7 @@ function OfferFields({ id, o, set, openDays, allowNone = true, bonus }: { id: st
       )}
       {o.type !== "none" && o.type !== "giftcard" && (
         <>
-          <div className={cn("grid gap-3 max-[520px]:grid-cols-1", free ? "grid-cols-2" : "grid-cols-3")}>
+          <div className={cn("grid grid-cols-[minmax(0,1fr)] gap-3", free ? "room-sm:grid-cols-2" : "room-sm:grid-cols-3")}>
             {!free && (
               <div>
                 <Label htmlFor={`${id}-value`}>{o.type === "percent" ? "Percent off" : "Dollars off"}</Label>
@@ -187,7 +189,7 @@ function OfferFields({ id, o, set, openDays, allowNone = true, bonus }: { id: st
             </div>
           </div>
           {o.type === "percent" && (
-            <div className="max-w-[260px] max-[520px]:max-w-none">
+            <div className="room-sm:max-w-[260px]">
               <Label htmlFor={`${id}-max`}>Most off ($)</Label>
               <input id={`${id}-max`} className={fieldClass} inputMode="decimal" value={o.max ?? ""} onChange={(e) => set({ ...o, max: e.target.value.replace(/[^\d.]/g, "") })} placeholder="No limit" />
               <p className="m-0 mt-1.5 text-[0.84rem] text-ink-soft">
@@ -230,8 +232,21 @@ const toOffer = (o: OfferDraft, openDays: number[]): Offer | null =>
 type Draft = { subject: string; message: string; audience: string; when: "closed" | "now"; offer: OfferDraft };
 const blankDraft = (openDays: number[]): Draft => ({ subject: "", message: "", audience: "all", when: "closed", offer: { type: "dollars", value: "5", min: "30", validDays: "14", days: openDays } });
 
-function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; today: string; openDays: number[]; run: Run; busy: boolean; seeCodes: (from: string) => void }) {
+/** An email started somewhere else in the app (the specials), for the composer to open with */
+let started: { subject: string; message: string; now: boolean } | null = null;
+/** Starts an email with these words, sent right now or on the next closed day; false when the one being written stays */
+export async function startEmail(email: { subject: string; message: string; now: boolean }) {
+  let was: Partial<Draft> | null = null;
+  try { was = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); } catch { /* nothing saved */ }
+  if ((was?.subject?.trim() || was?.message?.trim()) && !(await ask({ title: "Replace the email you're writing?", body: was.subject?.trim() ? `“${was.subject.trim()}” hasn't been sent.` : "It hasn't been sent.", yes: "Yes, replace it", no: "Keep mine" }))) return false;
+  started = email;
+  return true;
+}
+
+function EmailsView({ data, today, openDays, run, busy, seeCodes }: { data: Promos; today: string; openDays: number[]; run: Run; busy: boolean; seeCodes: (from: string) => void }) {
+  useEffect(() => { started = null; }, []);
   const [d, setD] = useState<Draft>(() => {
+    if (started) return { ...blankDraft(openDays), subject: started.subject.slice(0, 120), message: started.message, when: started.now ? "now" : "closed", offer: { ...blankDraft(openDays).offer, type: "none" } };
     try {
       const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
       if (saved && typeof saved.subject === "string") return { ...blankDraft(openDays), ...saved, when: "closed" };
@@ -284,6 +299,11 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
       try { localStorage.removeItem(DRAFT_KEY); } catch { /* private mode */ }
     }
   }
+  const use = async (i: Idea) => {
+    if ((d.subject.trim() || d.message.trim()) && !(await ask({ title: "Replace what you've written?", body: `“${i.title}” fills in the subject, message and offer.`, yes: "Yes, replace it", no: "Keep mine" }))) return;
+    setErr("");
+    setD({ subject: i.subject, message: i.message, audience: i.audience in data.audiences ? i.audience : "all", when: d.when, offer: { ...blankDraft(openDays).offer, ...i.offer } });
+  };
   const reuse = (c: Campaign) => {
     setD({
       subject: c.subject, message: c.message, audience: c.audience in data.audiences ? c.audience : "all", when: "closed",
@@ -293,9 +313,11 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
   };
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 room-xl:grid-cols-2">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <PromoIdeas openDays={openDays} onPick={use} />
       <Card title="New promo email" hint="Goes to people on your email list. With a personal code, each person gets their own: it works once, only with their email address, so it's no use if it's shared.">
-        <form onSubmit={send} className="grid gap-4" noValidate>
+        <form onSubmit={send} className="grid grid-cols-[minmax(0,1fr)] gap-4" noValidate>
           <div>
             <Label htmlFor="pe-subject" extra={`${d.subject.length}/120`}>Subject</Label>
             <input id="pe-subject" className={fieldClass} maxLength={120} value={d.subject} onChange={(e) => setD({ ...d, subject: e.target.value })} placeholder="e.g. Our holiday lasagna is back" />
@@ -308,7 +330,7 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
           <OfferFields id="pe" o={d.offer} set={(offer) => setD({ ...d, offer })} openDays={openDays} bonus={data.giftBonus} />
           <fieldset className="m-0 border-0 p-0">
             <legend className="mb-1.5 p-0 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">Who it goes to</legend>
-            <div className="grid gap-1.5">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
               {Object.entries(data.audiences).map(([key, a]) => (
                 <label key={key} className={cn("flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-lg border px-3.5 text-[0.95rem]", d.audience === key ? "border-ink bg-paper-2" : "border-ink/15")}>
                   <span className="flex items-center gap-3">
@@ -337,9 +359,11 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
           <p className="m-0 text-[0.84rem] text-ink-soft">The test goes to the restaurant's inbox, with a sample code that doesn't work.</p>
         </form>
       </Card>
+      </div>
 
-      <div className="grid gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
         <SendingNote data={data} />
+        <PromoPreview subject={d.subject} message={d.message} offer={offer} today={d.when === "now" || today0 ? today : tehachapiNow(new Date(data.nextClosed.at)).date} />
 
         <Card title="Sent and scheduled">
           {data.campaigns.length === 0 ? (
@@ -347,7 +371,7 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
           ) : (
             <ShowMore items={data.campaigns} first={5}>
               {(shown) => (
-                <ul className="m-0 grid list-none gap-0 p-0">
+                <ul className="m-0 grid grid-cols-[minmax(0,1fr)] list-none gap-0 p-0">
                   {shown.map((c) => <CampaignRow key={c.id} c={c} run={run} busy={busy} onReuse={() => reuse(c)} onCodes={() => seeCodes(`c${c.id}`)} />)}
                 </ul>
               )}
@@ -388,7 +412,7 @@ function CampaignRow({ c, run, busy, onReuse, onCodes }: { c: Campaign; run: Run
         <IconChevronDown size={20} className={cn("mt-1 shrink-0 text-ink-soft transition-transform", open && "rotate-180")} aria-hidden="true" />
       </button>
       {open && (
-        <div className="mt-3 grid gap-3">
+        <div className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-3">
           {c.offer && <p className="m-0 text-[0.9rem] text-ink">{offerText(c.offer)}.</p>}
           <p className="m-0 rounded-lg bg-paper-2 px-3.5 py-3 text-[0.92rem] leading-relaxed whitespace-pre-wrap text-ink">{c.message}</p>
           <p className="m-0 text-[0.84rem] text-ink-soft">By {c.created_by}, {when(c.created_at)}{c.skipped ? ` · ${c.skipped} skipped (unsubscribed or stopped)` : ""}</p>
@@ -409,7 +433,7 @@ function CampaignRow({ c, run, busy, onReuse, onCodes }: { c: Campaign; run: Run
 
 function OfferView({ data, run, busy, seeCodes }: { data: Promos; run: Run; busy: boolean; seeCodes: (from: string) => void }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 room-xl:grid-cols-2">
       <WelcomeCard data={data} run={run} busy={busy} onCodes={() => seeCodes("welcome")} />
       <ThanksCard data={data} run={run} busy={busy} onCodes={() => seeCodes("thanks")} />
     </div>
@@ -421,7 +445,7 @@ function OfferStats({ s, onCodes, label }: { s: Promos["thanks"]; onCodes: () =>
   return (
     <div className="mt-5 border-t border-ink/10 pt-4">
       <h3 className="m-0 mb-2 text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">How it's doing</h3>
-      <dl className="m-0 grid grid-cols-3 gap-3">
+      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(5.2rem,1fr))] gap-3">
         <Stat label={s.queued ? `Sent (${s.queued} waiting)` : "Sent"} value={s.sent} />
         <Stat label="Used" value={s.used} />
         <Stat label="In orders" value={cash(s.revenue)} />
@@ -446,8 +470,8 @@ function WelcomeCard({ data, run, busy, onCodes }: { data: Promos; run: Run; bus
           ? { title: "Turn on the welcome code?", body: "From now on, everyone who joins the email list is emailed a code by itself.", yes: "Yes, turn it on" }
           : { title: "Turn off the welcome code?", body: "People who join the email list won't get a code. Codes already sent still work.", yes: "Yes, turn it off" })) save(v);
       }} />
-      <form onSubmit={(e) => { e.preventDefault(); save(o.on); }} className="mt-4 grid gap-4" noValidate aria-label="Welcome code">
-        <div className="grid grid-cols-3 gap-3 max-[520px]:grid-cols-1">
+      <form onSubmit={(e) => { e.preventDefault(); save(o.on); }} className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-4" noValidate aria-label="Welcome code">
+        <div className="grid gap-3 room-sm:grid-cols-3">
           <div><Label htmlFor="wo-amount">Dollars off</Label><input id="wo-amount" className={fieldClass} inputMode="decimal" value={f.amount} onChange={num("amount")} /></div>
           <div><Label htmlFor="wo-min">Order minimum ($)</Label><input id="wo-min" className={fieldClass} inputMode="decimal" value={f.min} onChange={num("min")} /></div>
           <div><Label htmlFor="wo-days">Good for (days)</Label><input id="wo-days" className={fieldClass} inputMode="numeric" value={f.days} onChange={num("days")} /></div>
@@ -475,7 +499,7 @@ function ThanksCard({ data, run, busy, onCodes }: { data: Promos; run: Run; busy
           ? { title: "Turn on the thank-you code?", body: "From now on, customers are emailed a code by itself after their first online order.", yes: "Yes, turn it on" }
           : { title: "Turn off the thank-you code?", body: "No more thank-you codes go out. Codes already sent still work.", yes: "Yes, turn it off" })) save(v);
       }} />
-      <form onSubmit={(e) => { e.preventDefault(); save(o.on); }} className="mt-4 grid gap-4" noValidate aria-label="Thank-you code">
+      <form onSubmit={(e) => { e.preventDefault(); save(o.on); }} className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-4" noValidate aria-label="Thank-you code">
         <div className="grid grid-cols-2 gap-3">
           <div><Label htmlFor="to-amount">Dollars off</Label><input id="to-amount" className={fieldClass} inputMode="decimal" value={f.amount} onChange={num("amount")} /></div>
           <div><Label htmlFor="to-min">Order minimum ($)</Label><input id="to-min" className={fieldClass} inputMode="decimal" value={f.min} onChange={num("min")} /></div>
@@ -492,9 +516,9 @@ function ThanksCard({ data, run, busy, onCodes }: { data: Promos; run: Run; busy
 
 function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="rounded-lg bg-paper-2 px-3.5 py-3">
-      <dt className="text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">{label}</dt>
-      <dd className="m-0 mt-1 font-display text-[1.6rem] leading-none text-ink tabular-nums">{value}</dd>
+    <div className="min-w-0 rounded-lg bg-paper-2 px-[min(0.875rem,3vw)] py-3">
+      <dt className="text-[min(0.8rem,3.6vw)] font-semibold tracking-[0.08em] break-words text-ink-soft uppercase">{label}</dt>
+      <dd className="m-0 mt-1 font-display text-[min(1.6rem,7.6vw)] leading-none text-ink tabular-nums">{value}</dd>
     </div>
   );
 }
@@ -579,7 +603,7 @@ function CodesView({ data, today, q, setQ, status, setStatus, from, setFrom, run
         <IconSearch size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
         <input id="codes-q" className={cn(fieldClass, "pl-10")} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Code, name or email" autoComplete="off" />
       </div>
-      <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+      <div className="mb-3 grid gap-3 room-sm:grid-cols-[1fr_auto] room-sm:items-end">
         <div role="radiogroup" aria-label="Which codes" className="flex flex-wrap gap-2">
           {STATUS_FILTERS.map((f) => (
             <button key={f.value} type="button" role="radio" aria-checked={status === f.value} onClick={() => setStatus(f.value)}
@@ -589,7 +613,7 @@ function CodesView({ data, today, q, setQ, status, setStatus, from, setFrom, run
             </button>
           ))}
         </div>
-        <div className="sm:w-60">
+        <div className="room-sm:w-60">
           <Label htmlFor="codes-from">From</Label>
           <select id="codes-from" className={fieldClass} value={from} onChange={(e) => setFrom(e.target.value)}>
             <option value="all">Everywhere</option>
@@ -679,7 +703,7 @@ function CustomersView({ token, today, openDays, run, busy, onSignedOut }: { tok
   return (
     <>
       {n && (
-        <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <dl className="m-0 grid grid-cols-2 gap-3 room-sm:grid-cols-4">
           <Stat label="People" value={n.people} />
           <Stat label="Ordered online" value={n.customers} />
           <Stat label="On the list" value={n.subscribed} />
@@ -743,7 +767,7 @@ function CustomerRow({ c, open, onToggle, token, today, openDays, run, busy, onS
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full cursor-pointer items-start justify-between gap-3 py-3 text-left">
         <span className="min-w-0">
           <span className="block font-semibold text-ink">{c.name || c.email}</span>
-          <span className="block truncate text-[0.9rem] text-ink-soft">{c.email}{c.phone ? ` · ${c.phone}` : ""}</span>
+          <span className="block text-[0.9rem] break-words text-ink-soft">{c.email}{c.phone ? <> · <span className="whitespace-nowrap">{c.phone}</span></> : ""}</span>
           <span className="block text-[0.9rem] text-ink-soft">
             {c.orders ? `${c.orders} order${c.orders === 1 ? "" : "s"} · ${cash(c.spent)} · last ${shortDate(c.last_order!)}` : "No online orders yet"}
             {c.reservations > 0 && ` · ${c.reservations} reservation${c.reservations === 1 ? "" : "s"}${c.visits ? ` (${c.visits} seated)` : ""}`}
@@ -754,7 +778,7 @@ function CustomerRow({ c, open, onToggle, token, today, openDays, run, busy, onS
         </span>
       </button>
       {open && (
-        <div className="mb-4 grid gap-4 rounded-lg bg-paper-2 p-4">
+        <div className="mb-4 grid grid-cols-[minmax(0,1fr)] gap-4 rounded-lg bg-paper-2 p-4">
           <p className="m-0 text-[0.92rem] text-ink">
             <strong>{listText[c.list]}</strong>{c.list_at ? ` since ${dayOf(c.list_at)}` : ""}.{" "}
             {c.list === "unsubscribed" ? "Gets no offers or promo emails." : c.list === "subscribed" ? "Gets your promo emails." : "Gets the thank-you code after a first order, not your promo emails."}
@@ -839,10 +863,10 @@ function GiftForm({ c, openDays, run, busy }: { c?: Customer; openDays: number[]
     if (await run({ action: "code.gift", ...who, offer, note, send: email && canEmail })) { setOpen(false); setNote(""); setTo(""); setName(""); }
   }
   return (
-    <form onSubmit={make} className="grid gap-4 rounded-lg bg-white p-4" noValidate aria-label={c ? undefined : "A code for any email"}>
+    <form onSubmit={make} className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-lg bg-white p-4" noValidate aria-label={c ? undefined : "A code for any email"}>
       <h3 className="m-0 text-[1rem] font-semibold text-ink">{c ? `A code for ${c.name || c.email}` : "A code for any email"}</h3>
       {!c && (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 room-sm:grid-cols-2">
           <div>
             <Label htmlFor={`${id}-email`}>Their email</Label>
             <input id={`${id}-email`} type="email" inputMode="email" autoComplete="off" className={fieldClass} value={to} maxLength={200}
@@ -852,7 +876,7 @@ function GiftForm({ c, openDays, run, busy }: { c?: Customer; openDays: number[]
             <Label htmlFor={`${id}-name`}>Their name (optional)</Label>
             <input id={`${id}-name`} autoComplete="off" className={fieldClass} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
           </div>
-          {problem && <p id={`${id}-problem`} role="alert" className="m-0 text-[0.9rem] text-tomato sm:col-span-2">{problem}</p>}
+          {problem && <p id={`${id}-problem`} role="alert" className="m-0 text-[0.9rem] text-tomato room-sm:col-span-2">{problem}</p>}
         </div>
       )}
       <OfferFields id={id} o={o} set={setO} openDays={openDays} allowNone={false} />

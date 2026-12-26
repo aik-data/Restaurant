@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { asset } from "@/lib/utils";
 import { pushKey, pushSubscribe, pushTest, pushUnsubscribe } from "./api";
+import { applyText, type TextSize } from "./room";
 
 const AWAKE_KEY = "perfetto-kitchen-awake";
 const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -160,11 +161,8 @@ export function usePush(token: string, done: (text: string) => void) {
 
 /* ---------- the size of the words, on this device ---------- */
 
-export type TextSize = "normal" | "large" | "largest";
 export const TEXT_SIZES: { value: TextSize; label: string }[] = [{ value: "normal", label: "Normal" }, { value: "large", label: "Large" }, { value: "largest", label: "Largest" }];
 const TEXT_KEY = "perfetto-kitchen-text";
-/** Everything in the app is sized from the page's own size (kitchen.astro), so this makes all of it bigger */
-const applyText = (s: TextSize) => { if (typeof document !== "undefined") document.documentElement.dataset.text = s; };
 const savedText = (): TextSize => { const v = read(TEXT_KEY); return v === "large" || v === "largest" ? v : "normal"; };
 if (typeof document !== "undefined") applyText(savedText());
 

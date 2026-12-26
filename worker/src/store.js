@@ -321,6 +321,24 @@ export async function recentLog(env, limit = 30) {
   return results;
 }
 
+/**
+ * The activity log, newest first: before this line (its id; 0: from the top), by one person ("": anyone),
+ * with these words in it. (A search is instr, not LIKE: D1 refuses a LIKE pattern over 50 bytes.)
+ */
+export async function logLines(env, { before = 0, who = "", q = "", limit }) {
+  const d = await db(env);
+  const { results } = await d.prepare(`SELECT id, at, who, action FROM log
+    WHERE (?1 = 0 OR id < ?1) AND (?2 = '' OR who = ?2) AND (?3 = '' OR instr(lower(action), lower(?3)) OR instr(lower(who), lower(?3)))
+    ORDER BY id DESC LIMIT ?4`).bind(before, who, q, limit).all();
+  return results;
+}
+/** Everyone in the activity log, the latest first */
+export async function logPeople(env) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT who, MAX(id) AS last FROM log GROUP BY who ORDER BY last DESC LIMIT 30").all();
+  return results.map((r) => r.who);
+}
+
 export const orderNumber = (id) => "P-" + (1000 + id);
 
 function readOrderRow(r) {
@@ -584,7 +602,8 @@ export async function usedPayments(env, ids) {
   const list = [...new Set(ids)].filter(Boolean);
   if (!list.length) return new Set();
   const d = await db(env);
-  const { results } = await d.prepare(`SELECT payment_id FROM orders WHERE payment_id IN (${list.map((_, i) => `?${i + 1}`).join(", ")})`).bind(...list).all();
+  // One list, not a parameter each: D1 takes 100 at most, and a busy night has more payments than that
+  const { results } = await d.prepare("SELECT payment_id FROM orders WHERE payment_id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(list)).all();
   return new Set(results.map((r) => r.payment_id));
 }
 
@@ -728,6 +747,20 @@ export async function insertRequest(env, r) {
     console.error("Couldn't save the request for the kitchen app:", err.message);
     return null;
   }
+}
+
+/** A job the owners add themselves (a phone call). There's no email behind this one, so a failure shows. */
+export async function addRequest(env, r) {
+  const d = await db(env);
+  await d.prepare(
+    "INSERT INTO requests (created_at, kind, event_date, name, phone, email, guests, title, details, notes, total, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+  ).bind(nowIso(), r.kind, r.event_date, r.name, r.phone, r.email, r.guests, r.title, JSON.stringify(r.details), r.notes, r.total, r.status).run();
+}
+
+export async function changeRequest(env, id, r) {
+  const d = await db(env);
+  await d.prepare("UPDATE requests SET event_date = ?2, name = ?3, phone = ?4, email = ?5, guests = ?6, title = ?7, details = ?8, notes = ?9, total = ?10 WHERE id = ?1")
+    .bind(id, r.event_date, r.name, r.phone, r.email, r.guests, r.title, JSON.stringify(r.details), r.notes, r.total).run();
 }
 
 /**

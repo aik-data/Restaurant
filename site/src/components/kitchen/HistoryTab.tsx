@@ -1,50 +1,37 @@
 /*
- * The Sales tab. The dates chosen at the top apply to everything below:
- *   - the whole restaurant, in store and online (SalesOverview, /kitchen/sales)
+ * The Sales tab. The dates chosen at the top apply to the overview and the online orders:
+ *   - the whole restaurant, in store and online (SalesOverview, /kitchen/sales); which dishes
+ *     sold is in Menu, What's selling, opened from here for the same dates
+ *   - the year: every night on a calendar, by how busy it was (YearView)
+ *   - busy times: each hour of each day of the week (BusyTimes)
  *   - online orders: totals (food, tax, tips), each day's orders, a search by
  *     name, phone, email or order number, and a spreadsheet file (CSV) of the
  *     orders for the books. Cancelled orders are listed but not counted.
  *     From the backend's /kitchen/history.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { IconChevronDown, IconDownload, IconLoader2, IconSearch } from "@tabler/icons-react";
-import { addDays, optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
+import { optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import DeliveryCosts from "./DeliveryCosts";
 import { fetchHistory, SignedOut, type History, type FullOrder as Order } from "./api";
+import BusyTimes from "./BusyTimes";
+import { DateRange, useDates, type Picked, type Stretch } from "./DateRange";
 import SalesOverview from "./SalesOverview";
-import { Btn, fieldClass, Label, shortDate, ShowMore, SubTabs, useSection } from "./ui";
+import { lookAt } from "./Selling";
+import YearView from "./YearView";
+import { Btn, fieldClass, shortDate, ShowMore, SubTabs, useSection } from "./ui";
 import { AllergyFlag, EmailFlags, PayFlags } from "./Tonight";
 
-type Range = { id: string; label: string; from: string; to: string };
+const DATES: readonly Stretch[] = ["today", "7", "month", "lastmonth", "year"];
 
-function ranges(today: string): Range[] {
-  const [y, m] = today.split("-").map(Number);
-  const first = (yy: number, mm: number) => `${yy}-${String(mm).padStart(2, "0")}-01`;
-  const lastMonth = m === 1 ? [y - 1, 12] : [y, m - 1];
-  return [
-    { id: "today", label: "Today", from: today, to: today },
-    { id: "7", label: "Last 7 days", from: addDays(today, -6), to: today },
-    { id: "month", label: "This month", from: first(y, m), to: today },
-    { id: "lastmonth", label: "Last month", from: first(lastMonth[0], lastMonth[1]), to: addDays(first(y, m), -1) },
-    { id: "year", label: "This year", from: `${y}-01-01`, to: today },
-  ];
-}
-
-export default function HistoryTab({ token, today, onSignedOut }: { token: string; today: string; onSignedOut: (why: string) => void }) {
-  const presets = useMemo(() => ranges(today), [today]);
-  const [range, setRange] = useState({ from: today, to: today });
-  // Left open overnight: "Today" moves on with the day
-  const day = useRef(today);
-  useEffect(() => {
-    const was = day.current;
-    day.current = today;
-    if (was !== today) setRange((r) => (r.from === was && r.to === was ? { from: today, to: today } : r));
-  }, [today]);
-  const [section, setSection] = useSection("history", ["overview", "orders"] as const, "overview");
-  // The from and to dates show once "Pick dates" is tapped
-  const [picking, setPicking] = useState(false);
+export default function HistoryTab({ token, today, onSignedOut, onStory, onDish, go }: {
+  token: string; today: string; onSignedOut: (why?: string) => void; onStory: (date: string) => void; onDish: (name: string) => void; go: (tab: string, section?: string) => void;
+}) {
+  const [picked, setPicked] = useState<Picked>("today");
+  const range = useDates(picked, today);
+  const [section, setSection] = useSection("history", ["overview", "year", "busy", "orders"] as const, "overview");
   const [q, setQ] = useState("");
   const [query, setQuery] = useState(""); // what was last searched, a moment after typing stops
   const [data, setData] = useState<History | null>(null);
@@ -72,7 +59,6 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
     return () => { alive = false; };
   }, [token, range.from, range.to, query, onSignedOut]);
 
-  const preset = presets.find((p) => p.from === range.from && p.to === range.to)?.id ?? "custom";
   const byDay = useMemo(() => {
     const m = new Map<string, Order[]>();
     for (const o of data?.orders ?? []) m.set(o.pickup_date, [...(m.get(o.pickup_date) ?? []), o]);
@@ -83,37 +69,14 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
   const t = data?.totals;
 
   return (
-    <div className="grid gap-4">
-      <SubTabs label="Sales" value={section} onChange={setSection} options={[{ value: "overview", label: "Overview" }, { value: "orders", label: "Online orders" }]} />
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <SubTabs label="Sales" value={section} onChange={setSection} options={[{ value: "overview", label: "Overview" }, { value: "year", label: "The year" }, { value: "busy", label: "Busy times" }, { value: "orders", label: "Online orders" }]} />
 
-      <div>
-        <div role="radiogroup" aria-label="Dates" className="flex flex-wrap gap-2">
-          {[...presets, { id: "custom", label: "Pick dates", from: range.from, to: range.to }].map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              role="radio"
-              aria-checked={picking ? p.id === "custom" : preset === p.id}
-              onClick={() => { setPicking(p.id === "custom"); if (p.id !== "custom") setRange({ from: p.from, to: p.to }); }}
-              className={cn("min-h-12 cursor-pointer rounded-xl border border-ink/20 bg-white px-4 text-[1rem] font-semibold text-ink transition-colors max-sm:flex-1 max-sm:px-2 max-sm:whitespace-nowrap", (picking ? p.id === "custom" : preset === p.id) && "border-ink bg-ink text-cream")}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-        {picking && <div className="mt-4 grid max-w-[30rem] grid-cols-2 gap-3">
-          <div>
-            <Label htmlFor="h-from">From</Label>
-            <input id="h-from" type="date" max={today} className={fieldClass} value={range.from} onChange={(e) => e.target.value && setRange((r) => ({ ...r, from: e.target.value }))} />
-          </div>
-          <div>
-            <Label htmlFor="h-to">To</Label>
-            <input id="h-to" type="date" max={today} className={fieldClass} value={range.to} onChange={(e) => e.target.value && setRange((r) => ({ ...r, to: e.target.value }))} />
-          </div>
-        </div>}
-      </div>
+      {section === "year" ? <YearView token={token} onSignedOut={onSignedOut} onStory={onStory} /> : section === "busy" ? <BusyTimes token={token} onSignedOut={onSignedOut} /> : <>
+      <DateRange id="h" today={today} options={DATES} value={picked} onChange={setPicked} />
 
-      {section === "overview" ? <SalesOverview token={token} from={range.from} to={range.to} onSignedOut={onSignedOut} /> : (<>
+      {section === "overview" ? <SalesOverview token={token} from={range.from} to={range.to} onSignedOut={onSignedOut} onDish={onDish}
+        onSelling={() => { lookAt(picked === "lastmonth" ? range : picked); go("menu", "working"); }} /> : (<>
       <div className="flex items-end justify-between gap-3 px-1">
         <h2 className="m-0 font-sans text-[1.3rem] font-semibold text-ink">Online orders</h2>
         {loading && <IconLoader2 className="mb-2 animate-spin text-ink-soft" size={20} aria-label="Loading" />}
@@ -128,7 +91,7 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
 
       {data && t && (
         <>
-          <section aria-label="Online totals" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          <section aria-label="Online totals" className="grid grid-cols-2 gap-3 room-md:grid-cols-3 room-xl:grid-cols-6">
             <Stat label="Orders" value={String(t.orders)} />
             <Stat label="Total taken" value={cash(t.total)} big />
             <Stat label="Food" value={cash(t.subtotal)} />
@@ -151,7 +114,7 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
           {dayList.length ? (
             <ShowMore items={dayList} first={10}>
               {(list) => (
-                <ol className="m-0 grid list-none gap-3 p-0">
+                <ol className="m-0 grid grid-cols-[minmax(0,1fr)] list-none gap-3 p-0">
                   {list.map((d) => <Day key={d} date={d} orders={byDay.get(d)!} totals={data.days.find((x) => x.date === d)} />)}
                 </ol>
               )}
@@ -164,6 +127,7 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
         </>
       )}
       </>)}
+      </>}
     </div>
   );
 }
@@ -172,7 +136,7 @@ function Stat({ label, value, big }: { label: string; value: string; big?: boole
   return (
     <div className={cn("rounded-xl bg-white px-4 py-3.5 border border-ink/10 shadow-[var(--k-shadow)]", big && "bg-ink text-cream")}>
       <p className={cn("m-0 text-[0.8rem] font-semibold", big ? "text-gold-2" : "text-ink-soft")}>{label}</p>
-      <p className={cn("m-0 mt-1 font-display text-[1.7rem] leading-none tabular-nums", big ? "text-cream" : "text-ink")}>{value}</p>
+      <p className={cn("m-0 mt-1 font-display text-[min(1.7rem,7.6vw)] leading-none tabular-nums", big ? "text-cream" : "text-ink")}>{value}</p>
     </div>
   );
 }

@@ -123,6 +123,31 @@ export function timeline(list, first, last) {
   return out;
 }
 
+/**
+ * Where each party goes on the evening's board: a row for every table reservations may hold, and each
+ * party on as many rows as it holds tables, for its seated time (rows next to each other when it can).
+ * There's no table map, so a row isn't one table in the room. A party past the limit (the one added
+ * over it, when there is one) is on an extra row under it; a request for the night (it holds nothing
+ * yet) goes where it would fit.
+ * Returns { rows, parties: [{ r, rows: [0, 1] }] }.
+ */
+export function boardRows(list, limit) {
+  const busy = [], end = (r) => startOf(r) + r.minutes;
+  const free = (i, r) => !(busy[i] || []).some((x) => startOf(x) < end(r) && startOf(r) < end(x));
+  const byStart = (a, b) => startOf(a) - startOf(b) || b.tables - a.tables || a.id - b.id;
+  const parties = [...list.filter(holds).sort((a, b) => !!a.over - !!b.over || byStart(a, b)), ...list.filter((r) => r.status === "requested").sort(byStart)].map((r) => {
+    let rows = [];
+    for (let i = 0; i + r.tables <= limit && !rows.length; i++) {
+      const together = Array.from({ length: r.tables }, (_, k) => i + k);
+      if (together.every((k) => free(k, r))) rows = together;
+    }
+    if (!rows.length) for (let i = 0; rows.length < r.tables; i++) if (free(i, r)) rows.push(i);
+    for (const i of rows) (busy[i] ||= []).push(r);
+    return { r, rows };
+  });
+  return { rows: Math.max(limit, busy.length), parties };
+}
+
 /** Can guests book this date online now? "" if so, or why not */
 export function closedReason(date, settings, schedule, live, now = new Date()) {
   const t = tehachapiNow(now);

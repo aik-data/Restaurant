@@ -16,7 +16,9 @@
  * price of its Clover item, slot "option:gluten-free"). deleted: the owners deleted it: on no
  * page and not in the Menu tab's list, kept (with its other changes) so it can be put back.
  * limited: on the limited menu, which the owners switch on for the pickup page when the
- * kitchen can only make some dishes (the "limitedMenu" setting: { on, at, who }), and print.
+ * kitchen can only make some dishes, and print. The "limitedMenu" setting: { on: true, at, who,
+ * from?, until? } (from: the first day, when it's planned for later; until: the last day, through
+ * closing, after which the full menu is back by itself; none: on until the owners switch back).
  *   "addon:<id>"      an add-on in menu-data.js: { name?, dishes? } (dishes: the dish ids it goes with,
  *                     once the owners chose; until then menu-data.js's)
  *   "newaddon:<ref>"  an add-on made from a Clover item (White Sauce): { name, dishes }; its price is the item's
@@ -35,10 +37,10 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { bareName, builtInAddOns, builtInDressings, builtInGlutenFree, builtInUpgrades, GLUTEN_FREE_SLOT, menuSlots, SIDES, slug } from "../../site/src/lib/menu-live.js";
-import { pickupMenu } from "../../site/src/lib/pickup.js";
+import { addDays, pickupMenu, tehachapiNow } from "../../site/src/lib/pickup.js";
 import { cloverMenu } from "./clover.js";
 import { addLog, cloverItems, getSettings, hasDatabase, menuEdits, menuLinks, saveCloverItems, setMenuEdit, setMenuLink, setSetting } from "./store.js";
-import { clean, money, oneLine } from "./shared.js";
+import { clean, isDate, money, nowFor, oneLine } from "./shared.js";
 
 const SLOTS = menuSlots(DATA);
 const SLOT_BY_ID = new Map(SLOTS.map((s) => [s.slot, s]));
@@ -233,6 +235,16 @@ export async function syncMenu(env, now = new Date()) {
   return { ...sync, ...changes, linked };
 }
 
+/** How far ahead the limited menu can be planned, in days */
+const MAX_LIMITED_DAYS = 60;
+/** The limited menu: on today, or planned (on: false, from: its first day); null when it's neither, or its last day has passed */
+export function limitedFrom(settings, today) {
+  const l = settings.limitedMenu;
+  if (!l?.on || (l.until && l.until < today)) return null;
+  return { on: !(l.from > today), at: l.at || "", who: l.who || "", from: l.from || "", until: l.until || "" };
+}
+const dayWords = (ymd) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+
 /** How many dishes on the limited menu can be ordered for pickup (with a price, on the pickup page) */
 const limitedCount = (overlay) => pickupMenu(DATA, { menu: overlay, limited: true }).reduce((n, sec) => n + sec.items.length, 0);
 
@@ -254,8 +266,9 @@ export async function menuScreen(env) {
     // Gluten-free: what it's called and its price's slot (the dishes that can be are each dish's gf)
     glutenFree: GLUTEN_FREE ? { name: GLUTEN_FREE.name, slot: GLUTEN_FREE_SLOT } : null,
     ignored: [...edits.keys()].filter((k) => k.startsWith("ignore:")).map((k) => k.slice(7)),
-    // The limited menu: on (the pickup page has only the dishes on it) since when, and who switched it
-    limitedMenu: s.limitedMenu?.on ? { on: true, at: s.limitedMenu.at || "", who: s.limitedMenu.who || "" } : { on: false, at: "", who: "" },
+    // The limited menu: on (the pickup page has only the dishes on it) since when and who switched it, or
+    // planned (from: its first day); until: its last day ("": until the owners switch back)
+    limitedMenu: limitedFrom(s, tehachapiNow(nowFor(env)).date) || { on: false, at: "", who: "", from: "", until: "" },
     clover,
   };
 }
@@ -474,7 +487,8 @@ export async function menuChange(env, who, a, refuse) {
       // The dishes on the limited menu, all at once (ids: every dish that's on it)
       const want = new Set(dishList(a.ids, edits));
       const s = await getSettings(env);
-      if (s.limitedMenu?.on && !want.size) refuse("The limited menu is on, so keep at least one dish on it, or switch back to the full menu first.");
+      const set = limitedFrom(s, tehachapiNow(nowFor(env)).date);
+      if (set && !want.size) refuse(set.on ? "The limited menu is on, so keep at least one dish on it, or switch back to the full menu first." : `The limited menu is planned for ${dayWords(set.from)}, so keep at least one dish on it, or take it off the plan first.`);
       await setFlagFor(env, edits, "limited", want);
       words = want.size ? `Saved the limited menu: ${want.size} dish${want.size === 1 ? "" : "es"}` : "Emptied the limited menu";
       break;
@@ -515,17 +529,28 @@ export async function menuChange(env, who, a, refuse) {
       break;
     }
     case "limitedMenu": {
-      // The pickup page with only the dishes on the limited menu (and tonight's special), until switched back
-      const s = await getSettings(env);
+      // The pickup page with only the dishes on the limited menu (and tonight's specials): from tonight or a
+      // day to come (from), through its last day (until; none: until switched back)
+      const now = nowFor(env), today = tehachapiNow(now).date, last = addDays(today, MAX_LIMITED_DAYS);
+      const was = limitedFrom(await getSettings(env), today);
       if (a.on === true) {
         const n = limitedCount(await saveOverlay(env));
         if (!n) refuse("No dish that can be ordered online is on the limited menu yet. Choose the dishes first.");
-        await setSetting(env, "limitedMenu", { on: true, at: new Date().toISOString(), who });
-        words = `Switched online pickup to the limited menu (${n} dish${n === 1 ? "" : "es"})`;
+        const day = (v, first, what) => {
+          if (v == null || v === "") return "";
+          if (!isDate(String(v)) || v < first || v > last) refuse(`Pick a ${what} from ${first > today ? dayWords(first) : "today"} to ${dayWords(last)}.`);
+          return String(v);
+        };
+        const from = day(a.from, today, "first day") || today, until = day(a.until, from, "last day"), later = from > today;
+        await setSetting(env, "limitedMenu", { on: true, ...(later ? { from } : {}), ...(until ? { until } : {}), ...(was?.on && !later ? { at: was.at, who: was.who } : { at: now.toISOString(), who }) });
+        const days = until > from ? ` through ${dayWords(until)}` : "";
+        words = later ? `Planned the limited menu for ${dayWords(from)}${days || (until ? "" : " on")} (${n} dish${n === 1 ? "" : "es"})${was?.on ? ", with the full menu until then" : ""}`
+          : was?.on ? `The limited menu is on ${days ? days.trim() : until ? "for tonight only" : "until you switch back"}`
+          : `Switched online pickup to the limited menu${days || (until ? " for tonight" : "")} (${n} dish${n === 1 ? "" : "es"})`;
       } else {
-        if (!s.limitedMenu?.on) refuse("Online pickup already has the full menu.");
+        if (!was) refuse("Online pickup already has the full menu.");
         await setSetting(env, "limitedMenu", null);
-        words = "Switched online pickup back to the full menu";
+        words = was.on ? "Switched online pickup back to the full menu" : `Took the limited menu off the plan (it was for ${dayWords(was.from)}${was.until > was.from ? ` through ${dayWords(was.until)}` : ""})`;
       }
       break;
     }

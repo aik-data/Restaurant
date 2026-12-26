@@ -67,6 +67,10 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await openTab(page, "Reservations");
   await expect(page.getByRole("button", { name: "Add reservation" })).toBeVisible();
   await check();
+  await page.getByRole("button", { name: "Door list" }).click();
+  await expect(page.getByRole("dialog", { name: "Door list" })).toBeVisible();
+  await check();
+  await page.getByRole("button", { name: /^Close/ }).click();
   // A phone booking the kitchen adds: new to the owners (their reservation log, below)
   const pass = await page.evaluate(() => JSON.parse(localStorage.getItem("perfetto-kitchen-pass") || "{}").token as string);
   const added = await fetch(WORKER + "/kitchen/reservations", {
@@ -90,8 +94,8 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await expect(nav("Home")).toBeVisible();
   await page.waitForTimeout(400);
   await check();
-  for (const tab of ["Orders", "Menu", "Hours", "Settings"]) {
-    await openTab(page, tab);
+  for (const [tab, section] of [["Orders"], ["Catering"], ["Menu"], ["Menu", "Specials"], ["Menu", "Limited menu"], ["Menu", "Print"], ["Gift"], ["Gift", "All cards"], ["Gift", "Bonus offer"], ["Hours"], ["Settings"]]) {
+    await openTab(page, tab, section);
     await page.waitForTimeout(300);
     await check();
   }

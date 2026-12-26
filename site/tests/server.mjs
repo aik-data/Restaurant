@@ -20,7 +20,7 @@
  *          GET /__clover/pay/<session>: "Pay" sends the Worker Clover's signed payment
  *          notice and returns to the website; "Cancel" returns without paying.
  *          GET /__clover lists what the Worker asked Clover for (checkouts, prints, refunds).
- *          POST /__clover/menu {"price": {"Chicken Marsala": 2900}, "remove": ["Tiramisu"]} changes the fake Clover menu.
+ *          POST /__clover/menu {"price": {"Chicken Marsala": 2900}, "remove": ["Tiramisu"], "add": {"House Wine Glass": 800}} changes the fake Clover menu.
  */
 import http from "node:http";
 import crypto from "node:crypto";
@@ -294,6 +294,7 @@ http
       doordash.deliveries.clear();
       env.DB = fakeD1();
       delete env.TEST_NOW;
+      delete env.SAMPLE_SALES;
       env.PICKUP_MODE = "test";
       PERFETTO.cateringPrices = CATERING_PRICES;
       clover = freshClover();
@@ -323,6 +324,7 @@ http
       const change = JSON.parse(body || "{}");
       for (const it of clover.menu.items) if (change.price && it.name in change.price) it.price = change.price[it.name];
       clover.menu.items = clover.menu.items.filter((it) => !(change.remove || []).includes(it.name));
+      for (const [name, price] of Object.entries(change.add || {})) clover.menu.items.push({ id: "I-" + name.toUpperCase().replace(/\W+/g, "-"), name, price, priceType: "FIXED", categories: { elements: [{ name: "Drinks" }] } });
       res.writeHead(204);
       return res.end();
     }
@@ -343,6 +345,12 @@ http
         <p>Before tax: $${total}</p>
         <form method="post" action="/__clover/paid/${pay[2]}"><button>Pay</button></form>
         <form method="post" action="/__clover/cancel/${pay[2]}"><button>Cancel</button></form></main></html>`);
+    }
+    if (req.url === "/__sample") {
+      // { on }: the sandbox's made-up in-store sales (worker/src/sample.js), until the next reset
+      if (JSON.parse(body || "{}").on) env.SAMPLE_SALES = "on"; else delete env.SAMPLE_SALES;
+      res.writeHead(204);
+      return res.end();
     }
     if (req.url === "/__now") {
       env.TEST_NOW = JSON.parse(body || "{}").now;

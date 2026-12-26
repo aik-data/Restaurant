@@ -2,18 +2,19 @@
  * Building blocks for the Perfetto Kitchen app: big, plain controls that are
  * easy to hit on a phone in a busy kitchen.
  */
-import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { IconChevronDown, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
+import { fits, onRoom } from "./room";
 
 /** A white card; media: a picture across its top, edge to edge, above the title */
 export function Card({ title, hint, children, className, action, media }: { title?: string; hint?: ReactNode; children: ReactNode; className?: string; action?: ReactNode; media?: ReactNode }) {
   return (
-    <section className={cn("rounded-2xl bg-white p-5 md:p-6 border border-ink/10 shadow-[var(--k-shadow)]", className)}>
-      {media && <div className="-mx-5 -mt-5 mb-4 overflow-hidden rounded-t-2xl md:-mx-6 md:-mt-6">{media}</div>}
+    <section className={cn("rounded-2xl bg-white p-5 room-md:p-6 border border-ink/10 shadow-[var(--k-shadow)]", className)}>
+      {media && <div className="-mx-5 -mt-5 mb-4 overflow-hidden rounded-t-2xl room-md:-mx-6 room-md:-mt-6">{media}</div>}
       {(title || action) && (
-        <div className="mb-3 flex items-start justify-between gap-4">
-          {title && <h2 className="m-0 font-sans text-[1.16rem] leading-snug font-semibold tracking-normal text-ink">{title}</h2>}
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          {title && <h2 className="m-0 min-w-0 flex-[1_1_8rem] font-sans text-[1.16rem] leading-snug font-semibold tracking-normal text-ink">{title}</h2>}
           {action}
         </div>
       )}
@@ -64,7 +65,7 @@ export function Choice<T extends string | number>({ label, options, value, onCha
           disabled={disabled}
           onClick={() => onChange(o.value)}
           className={cn(
-            "min-h-12 flex-1 cursor-pointer rounded-xl border border-ink/20 bg-white px-4 text-[1rem] font-medium whitespace-nowrap text-ink transition-colors disabled:cursor-wait",
+            "min-h-12 flex-1 cursor-pointer rounded-xl border border-ink/20 bg-white px-[min(1rem,4vw)] text-[min(1rem,5.2vw)] font-medium whitespace-nowrap text-ink transition-colors disabled:cursor-wait",
             value === o.value && "border-ink bg-ink text-cream"
           )}
         >
@@ -114,14 +115,12 @@ export const shortDate = (ymd: string) =>
 export const longDate = (ymd: string) =>
   new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 
-/** Whether the screen is at least `px` wide, following it as it changes (a computer's window, a tablet turned) */
+/** Two fields side by side where they fit, or one over the other */
+export const pairs = "grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3";
+
+/** Whether there's room for what a screen `px` wide holds, following it as it changes (a computer's window, a tablet turned, bigger words) */
 export function useWide(px: number) {
-  const q = `(min-width: ${px}px)`;
-  return useSyncExternalStore(
-    (on) => { const m = window.matchMedia(q); m.addEventListener("change", on); return () => m.removeEventListener("change", on); },
-    () => window.matchMedia(q).matches,
-    () => false
-  );
+  return useSyncExternalStore(onRoom, () => fits(px), () => false);
 }
 
 /** A box over the page (Escape, the X or a tap outside closes it) */
@@ -132,8 +131,9 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);
+  useEffect(holdPage, []);
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] lg:pl-[19rem]" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto overscroll-contain bg-ink/55 px-4 py-6 backdrop-blur-[2px] room-lg:pl-[19rem]" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label={title} className={cn("w-full rounded-2xl", wide ? "max-w-[640px]" : "max-w-[520px]", "bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)]")}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <h2 className="m-0 font-sans text-[1.2rem] font-semibold text-ink">{title}</h2>
@@ -143,6 +143,57 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
       </div>
     </div>
   );
+}
+
+let held = 0, before = "";
+/**
+ * The page behind holds still (can't be scrolled) while something is open over it; the result lets it go.
+ * Counted, so it scrolls again once the last one has closed, whichever order they close in.
+ */
+export function holdPage() {
+  if (!held++) { before = document.body.style.overflow; document.body.style.overflow = "hidden"; }
+  let mine = true;
+  return () => { if (mine && !--held) document.body.style.overflow = before; mine = false; };
+}
+
+/**
+ * A page over the whole screen (a dish, a night's story, the boards): the page behind it holds still,
+ * Tab stays inside, Escape closes it, and closing puts the focus back where it was.
+ * open: false while it isn't over the screen, for one that's always drawn.
+ */
+export function useOverlay(box: RefObject<HTMLElement | null>, onClose: () => void, open = true) {
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => {
+      const me = box.current;
+      // A question or a window open over it (or in it) takes the keys
+      if (!me || [...document.querySelectorAll('[role="alertdialog"],[role="dialog"]')].some((d) => d !== me && me.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+      if (e.key === "Escape") onClose();
+      if (e.key !== "Tab") return;
+      const all = [...me.querySelectorAll<HTMLElement>('a[href],button:not(:disabled),input,select,summary,[tabindex="0"]')].filter((x) => x.getClientRects().length > 0);
+      const i = all.indexOf(document.activeElement as HTMLElement);
+      if (e.shiftKey ? i <= 0 : i === -1 || i === all.length - 1) { e.preventDefault(); all[e.shiftKey ? all.length - 1 : 0]?.focus(); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [box, onClose, open]);
+  useEffect(() => {
+    if (!open) return;
+    const was = document.activeElement as HTMLElement | null, letGo = holdPage();
+    box.current?.focus();
+    return () => { letGo(); was?.focus?.({ preventScroll: true }); };
+  }, [box, open]);
+}
+
+/** Keeps the screen on while a board is up (where the device allows it); asked for again when the app comes back to the front */
+export function useStayOn() {
+  useEffect(() => {
+    let lock: WakeLockSentinel | null = null, open = true;
+    const stay = () => { if (document.visibilityState === "visible") navigator.wakeLock?.request("screen").then((l) => { if (open) lock = l; else l.release(); }).catch(() => {}); };
+    stay();
+    document.addEventListener("visibilitychange", stay);
+    return () => { open = false; document.removeEventListener("visibilitychange", stay); lock?.release().catch(() => {}); };
+  }, []);
 }
 
 /**
@@ -175,9 +226,34 @@ export function readHash() {
   const [tab = "", section = ""] = path.split("/");
   return { tab, section: section || new URLSearchParams(query || "").get("view") || "" };
 }
+let here = location.hash;
+/** Sections that open over the screen: once closed, the phone's Back arrow doesn't open them again */
+const OVER = /\/(add|setup|door|board)$/;
 export function writeHash(tab: string, section = "") {
-  history.replaceState(null, "", `#${tab}${section ? "/" + section : ""}`);
+  const to = `#${tab}${section ? "/" + section : ""}`;
+  // A step the phone's Back arrow can undo
+  if (to !== location.hash) history[OVER.test(location.hash) ? "replaceState" : "pushState"](null, "", to);
+  here = to;
   window.dispatchEvent(new Event(GO));
+}
+/**
+ * The phone's Back arrow, or a link to a screen while the app is open. Something open over the
+ * screen closes, and the screen stays; otherwise move shows the tab in the address.
+ */
+export function onBack(move: (tab: string) => void) {
+  const on = () => {
+    const over = [...document.querySelectorAll('[role="alertdialog"],[role="dialog"]')].some((d) => d.getClientRects().length);
+    if (over && !OVER.test(here)) {
+      history.pushState(null, "", here || location.pathname);
+      (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      return;
+    }
+    here = location.hash;
+    move(readHash().tab);
+    window.dispatchEvent(new Event(GO));
+  };
+  window.addEventListener("popstate", on);
+  return () => window.removeEventListener("popstate", on);
 }
 
 /** The section of a tab that's showing, kept in the address. A section it doesn't have shows the first one */
@@ -196,18 +272,18 @@ export function useSection<T extends string>(tab: string, sections: readonly T[]
 }
 
 /** The sections of a tab: every one in view, never scrolled off the side */
-export function SubTabs<T extends string>({ label, options, value, onChange }: { label: string; options: { value: T; label: string; count?: number }[]; value: T; onChange: (v: T) => void }) {
+export function SubTabs<T extends string>({ label, options, value, onChange }: { label: string; options: { value: T; label: string }[]; value: T; onChange: (v: T) => void }) {
   return (
-    <div role="radiogroup" aria-label={label} className={cn("grid gap-1 rounded-2xl bg-paper-2 p-1.5 sm:flex sm:w-fit", options.length === 3 ? "grid-cols-3" : "grid-cols-2")}>
+    <div role="radiogroup" aria-label={label} className={cn("grid gap-1 rounded-2xl bg-paper-2 p-1.5 room-sm:flex room-sm:w-fit", options.length === 3 ? "grid-cols-3" : "grid-cols-2", options.length % 2 && options.length > 3 && "*:last:col-span-2")}>
       {options.map((o) => (
         <button
           key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}
           className={cn(
-            "min-h-12 cursor-pointer rounded-xl px-3 text-[1rem] leading-tight font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-3 focus-visible:outline-gold-ink sm:px-5",
+            "min-h-12 cursor-pointer rounded-xl px-3 text-[1rem] leading-tight font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-3 focus-visible:outline-gold-ink room-sm:px-5",
             value === o.value && "bg-white text-ink shadow-[0_1px_3px_rgb(28_22_18/.18)]"
           )}
         >
-          {o.label}{o.count ? <span className="ml-1.5 text-ink-soft tabular-nums">{o.count}</span> : null}
+          {o.label}
         </button>
       ))}
     </div>
@@ -218,12 +294,17 @@ export function SubTabs<T extends string>({ label, options, value, onChange }: {
  * Points out a card on the screen just opened: scrolls to the heading with these words (once it has
  * loaded, up to 6 seconds) and rings its card for a moment.
  */
-export function pointOut(title: string) {
+export const pointOut = (title: string) => ring(() => {
+  const h = [...document.querySelectorAll<HTMLElement>("main h2")].find((x) => x.textContent?.trim() === title);
+  return h && (h.closest<HTMLElement>("section") ?? h);
+});
+/** The same, for whatever this selector finds */
+export const pointAt = (selector: string) => ring(() => document.querySelector<HTMLElement>(selector));
+function ring(find: () => HTMLElement | null | undefined) {
   const until = Date.now() + 6000;
   const look = () => {
-    const h = [...document.querySelectorAll<HTMLElement>("main h2")].find((x) => x.textContent?.trim() === title);
-    if (!h) { if (Date.now() < until) window.setTimeout(look, 120); return; }
-    const card = h.closest<HTMLElement>("section") ?? h;
+    const card = find();
+    if (!card) { if (Date.now() < until) window.setTimeout(look, 120); return; }
     card.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     card.classList.remove("k-point");
     void card.offsetWidth; // so it plays again
