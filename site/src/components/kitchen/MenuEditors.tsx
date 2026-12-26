@@ -57,7 +57,7 @@ function Shell({ id, title, sub, inline, onClose, onSubmit, err, footer, childre
           ) : (
             <SheetTitle id={id + "-title"} className="m-0 font-sans text-[1.12rem] leading-snug font-semibold text-ink">{title}</SheetTitle>
           )}
-          {sub && <p className="m-0 text-[0.86rem] text-ink-soft">{sub}</p>}
+          {sub && <p className="m-0 text-[0.9rem] text-ink-soft">{sub}</p>}
         </div>
         <button type="button" onClick={onClose} className="-mt-1 -mr-2 grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper" aria-label="Close">
           <IconX size={20} stroke={1.8} />
@@ -75,7 +75,7 @@ function Shell({ id, title, sub, inline, onClose, onSubmit, err, footer, childre
 export function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <h3 className="m-0 mb-1.5 font-sans text-[0.76rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">{title}</h3>
+      <h3 className="m-0 mb-1.5 font-sans text-[0.8rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">{title}</h3>
       {children}
     </section>
   );
@@ -258,7 +258,7 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
             <div className="divide-y divide-ink/10">
               <Toggle label="On the menu page" detail={w.menu ? "Shows on the menu on the home page, and on the printed menu." : "Not on the menu page or the printed menu."} on={w.menu} onChange={(v) => setW({ ...w, menu: v })} />
               {alcohol ? (
-                <p className="m-0 py-2 text-[0.86rem] text-ink-soft">Wine and beer aren't sold online, so this is never on the pickup page.</p>
+                <p className="m-0 py-2 text-[0.9rem] text-ink-soft">Wine and beer aren't sold online, so this is never on the pickup page.</p>
               ) : (
                 <Toggle
                   label="On the pickup page"
@@ -676,7 +676,7 @@ function DishPicker({ id, rows, sections, value, onChange, wine }: { id: string;
           <details key={s.id} open={opened.has(s.id)} className="group rounded-lg border border-ink/15">
             <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-3 text-[0.95rem] [&::-webkit-details-marker]:hidden">
               <span className="font-semibold text-ink">{s.title}</span>
-              <span className="flex items-center gap-2 text-[0.88rem] text-ink-soft tabular-nums">
+              <span className="flex items-center gap-2 text-[0.9rem] text-ink-soft tabular-nums">
                 {n} of {list.length}
                 <IconChevronDown size={16} stroke={2} aria-hidden="true" className="transition-transform group-open:rotate-180" />
               </span>

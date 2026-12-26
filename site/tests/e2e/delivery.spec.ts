@@ -4,7 +4,7 @@
  * code, and the kitchen app following the driver (DoorDash's notices, its own checks, cancelling).
  */
 import type { Page } from "@playwright/test";
-import { test, expect, resetEmails, sentEmails, setNow, status, TUESDAY_3PM, WORKER } from "./helpers";
+import { TUESDAY_3PM, WORKER, expect, openTab, resetEmails, sentEmails, setNow, status, test } from "./helpers";
 
 const SITE = "http://localhost:8788";
 const ADDRESS = "100 West Tehachapi Boulevard, Tehachapi, CA 93561";
@@ -38,6 +38,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Your name").fill("Mom");
   await page.getByLabel("PIN", { exact: true }).fill("975310");
   await page.getByRole("button", { name: "Sign in" }).click();
+  await openTab(page, "Orders"); // the owners start on Home
   await expect(page.getByText("Taking online orders")).toBeVisible();
 }
 
@@ -65,7 +66,7 @@ test("delivery: the owners turn it on, the customer sees DoorDash's price for th
 
   // The owners' switch, and where DoorDash should send its notices
   await signIn(page);
-  await tab(page, "Settings").click();
+  await openTab(page, "Settings", "Delivery");
   await page.getByRole("switch", { name: /Offer delivery on the pickup page/ }).click();
   await expect(page.getByRole("status").filter({ hasText: "Turned on delivery by DoorDash" })).toBeVisible();
   await expect(page.getByText("Live delivery updates")).toBeVisible();
@@ -200,8 +201,8 @@ test("owners: a promo email can give free delivery (only once delivery is on), f
   await setNow(page);
   await signIn(page);
   const promos = async () => {
-    await tab(page, "Promos").click();
-    await expect(page.getByRole("heading", { name: "Promotions" })).toBeVisible();
+    await openTab(page, "Promos");
+    await expect(page.getByRole("radiogroup", { name: "Show" })).toBeVisible();
   };
   await promos();
   const codeKind = page.getByRole("radiogroup", { name: "Personal code" });

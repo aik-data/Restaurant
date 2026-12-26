@@ -112,7 +112,7 @@ function readText(iso: string, today: string) {
 function CloverRead({ data, refreshing, disabled, onRefresh }: { data: Sales; refreshing: boolean; disabled: boolean; onRefresh: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1">
-      <p className="m-0 text-[0.88rem] text-ink-soft" aria-live="polite">
+      <p className="m-0 text-[0.9rem] text-ink-soft" aria-live="polite">
         {refreshing ? "Getting the latest from Clover…" : data.cloverAt ? `In-store sales from Clover, read ${readText(data.cloverAt, data.today)}. Online orders are always up to date.` : "Online orders are always up to date."}
       </p>
       <button type="button" onClick={onRefresh} disabled={disabled}
@@ -127,7 +127,7 @@ function CloverRead({ data, refreshing, disabled, onRefresh }: { data: Sales; re
 /** Where reading Clover's days is up to, or why it can't */
 function Reading({ data, loading }: { data: Sales; loading: boolean }) {
   if (!data.clover) {
-    return <p className="m-0 px-1 text-[0.88rem] text-ink-soft">These are online orders only: in-store sales show once the Clover keys are saved (Settings, Check the Clover connection).</p>;
+    return <p className="m-0 px-1 text-[0.9rem] text-ink-soft">These are online orders only: in-store sales show once the Clover keys are saved (Settings, Check the Clover connection).</p>;
   }
   if (data.error) return <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{data.error}{data.unread > 0 && ` ${plural(data.unread, "day")} of in-store sales aren't counted below.`}</p>;
   if (data.pending > 0 || data.unread > 0) {
@@ -138,7 +138,7 @@ function Reading({ data, loading }: { data: Sales; loading: boolean }) {
       </p>
     );
   }
-  if (data.partialDays > 0) return <p className="m-0 px-1 text-[0.88rem] text-ink-soft">Clover had more sales on {plural(data.partialDays, "day")} than the app can add up, so those days are short.</p>;
+  if (data.partialDays > 0) return <p className="m-0 px-1 text-[0.9rem] text-ink-soft">Clover had more sales on {plural(data.partialDays, "day")} than the app can add up, so those days are short.</p>;
   return null;
 }
 
@@ -161,8 +161,8 @@ function Change({ now, before, vs, upIsGood = true, dark }: { now: number; befor
 
 function Tile({ label, value, children }: { label: string; value: string; children?: ReactNode }) {
   return (
-    <div className="rounded-xl bg-white px-4 py-3.5 shadow-[0_1px_0_rgb(28_22_18/.06),0_14px_30px_-24px_rgb(28_22_18/.5)]">
-      <p className="m-0 text-[0.76rem] font-semibold tracking-[0.12em] text-ink-soft uppercase">{label}</p>
+    <div className="rounded-2xl bg-white px-4 py-4 border border-ink/10 shadow-[var(--k-shadow)]">
+      <p className="m-0 text-[0.8rem] font-semibold text-ink-soft">{label}</p>
       <p className="m-0 mt-1 text-[1.55rem] leading-none font-semibold text-ink">{value}</p>
       {children}
     </div>
@@ -181,16 +181,16 @@ function Totals({ now, before, vs, clover }: { now: SalesTotals; before: SalesTo
   if (parts.length) parts[parts.length - 1].share = 100 - parts.slice(0, -1).reduce((n, p) => n + p.share, 0);
   return (
     <section aria-label="Sales totals" className="grid gap-3 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-      <div className="rounded-xl bg-ink px-5 py-4 text-cream">
-        <p className="m-0 text-[0.76rem] font-semibold tracking-[0.12em] text-gold uppercase">Sales</p>
-        <p className="m-0 mt-1 text-[2.6rem] leading-none font-semibold">{usd(now.sales)}</p>
+      <div className="rounded-2xl bg-ink px-5 py-5 text-cream md:px-6">
+        <p className="m-0 text-[1rem] font-semibold text-gold-2">Sales</p>
+        <p className="m-0 mt-1 text-[3rem] leading-none font-semibold tabular-nums">{usd(now.sales)}</p>
         <Change now={now.sales} before={before.sales} vs={vs} dark />
         {(clover || catering > 0) && total > 0 && (
           <div className="mt-4">
             <div className="flex h-7 gap-[2px] overflow-hidden" role="img" aria-label={parts.map((p) => `${p.name} ${usd(p.amount)} (${p.share}%)`).join(", ")}>
               {parts.map((p) => <div key={p.name} className="flex items-center rounded-[4px] pl-2 text-[0.8rem] font-semibold text-white" style={{ width: `${p.share}%`, background: p.color }}>{p.share >= 14 ? p.share + "%" : ""}</div>)}
             </div>
-            <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[0.86rem] text-cream/85">
+            <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[0.9rem] text-cream/85">
               {clover && <Key color={STORE}>In store {usd(now.store.sales)}</Key>}
               <Key color={ONLINE}>Online {usd(now.online.sales)}</Key>
               {catering > 0 && <Key color={CATERING}>Catering {usd(catering)}</Key>}
@@ -207,11 +207,14 @@ function Totals({ now, before, vs, clover }: { now: SalesTotals; before: SalesTo
         <Tile label="Taken in" value={usd(now.taken)}><Change now={now.taken} before={before.taken} vs={vs} /></Tile>
       </div>
       {now.delivery?.orders ? <div className="xl:col-span-2"><DeliveryCosts t={now.delivery} /></div> : null}
-      <p className="m-0 px-1 text-[0.84rem] leading-snug text-ink-soft xl:col-span-2">
+      <details className="px-1 xl:col-span-2">
+        <summary className="inline-block min-h-11 cursor-pointer py-2 text-[0.96rem] font-semibold text-gold-ink underline underline-offset-3">What do these numbers mean?</summary>
+        <p className="m-0 mt-1 max-w-[75ch] text-[0.98rem] leading-relaxed text-ink-soft">
         Sales are food and drink before tax and tips{now.online.discounts > 0 ? `, after ${cash(now.online.discounts)} in promo codes` : ""}. Checks are checks paid at the restaurant plus online orders. Taken in is sales, tax and tips{now.delivery?.orders ? ", and what customers paid for delivery" : ""}, less refunds.
         {clover ? " In store is everything Clover took at the restaurant (cards and cash), leaving out the website's orders." : ""}
         {catering > 0 ? " Catering is deposits and payments made through payment links from the Catering tab, on the day they were paid; they aren't counted as checks." : ""} Cancelled and test orders aren't counted.
       </p>
+      </details>
     </section>
   );
 }
@@ -222,7 +225,7 @@ function GiftKpis({ g, vs }: { g: NonNullable<Sales["gifts"]>; vs: string }) {
   if (!now.sold && !now.used && !now.given && !now.refunded && !outstanding.balance && !before.sold && !before.used) return null;
   return (
     <section aria-labelledby="sales-gifts" className="mt-3 grid gap-3">
-      <h3 id="sales-gifts" className="m-0 px-1 text-[0.76rem] font-semibold tracking-[0.12em] text-gold-ink uppercase">Gift cards</h3>
+      <h3 id="sales-gifts" className="m-0 px-1 text-[0.8rem] font-semibold tracking-[0.12em] text-gold-ink uppercase">Gift cards</h3>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="Sold" value={usd(now.sold)}>
           <p className="m-0 text-[0.8rem] text-ink-soft">{now.soldCount} {now.soldCount === 1 ? "card" : "cards"}</p>
@@ -314,14 +317,14 @@ function DayChart({ data }: { data: Sales }) {
   const labelAt = new Set([0, Math.floor((list.length - 1) / 2), list.length - 1]);
   return (
     <Card title={title}>
-      <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-[0.86rem] text-ink-soft">
+      <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-[0.9rem] text-ink-soft">
         <Key color={STORE}>In store</Key>
         <Key color={ONLINE}>Online</Key>
         {withCatering && <Key color={CATERING}>Catering</Key>}
       </div>
       {/* The readout: the day picked (the latest at first) */}
       <div aria-live="polite" className="mb-3 min-h-[3.2rem] rounded-lg bg-paper px-3.5 py-2">
-        <p className="m-0 text-[0.86rem] text-ink-soft">{b.long}{b.unread ? " · still reading Clover" : ""}</p>
+        <p className="m-0 text-[0.9rem] text-ink-soft">{b.long}{b.unread ? " · still reading Clover" : ""}</p>
         <p className="m-0 flex flex-wrap items-baseline gap-x-4 text-[0.92rem] text-ink">
           <strong className="text-[1.15rem] font-semibold">{cash(b.store + b.online + b.catering)}</strong>
           <Key color={STORE} line>In store {cash(b.store)}</Key>
@@ -339,7 +342,7 @@ function DayChart({ data }: { data: Sales }) {
       >
         {steps.map((v) => (
           <div key={v} aria-hidden="true" className="absolute right-0 left-11 border-t border-[#ece5da]" style={{ bottom: `${(v / top) * 100}%` }}>
-            <span className="absolute top-0 -left-11 w-10 -translate-y-1/2 pr-1.5 text-right text-[0.72rem] text-ink-soft tabular-nums">{axisUsd(v)}</span>
+            <span className="absolute top-0 -left-11 w-10 -translate-y-1/2 pr-1.5 text-right text-[0.8rem] text-ink-soft tabular-nums">{axisUsd(v)}</span>
           </div>
         ))}
         <div className="absolute inset-y-0 right-0 left-11 flex items-stretch">
@@ -363,13 +366,13 @@ function DayChart({ data }: { data: Sales }) {
           })}
         </div>
       </div>
-      <div aria-hidden="true" className="relative mt-1.5 ml-11 h-4 text-[0.72rem] text-ink-soft">
+      <div aria-hidden="true" className="relative mt-1.5 ml-11 h-4 text-[0.8rem] text-ink-soft">
         {list.map((x, i) => labelAt.has(i) && (
           <span key={x.key} className={cn("absolute top-0 whitespace-nowrap", i === 0 ? "left-0" : i === list.length - 1 ? "right-0" : "-translate-x-1/2")} style={i > 0 && i < list.length - 1 ? { left: `${((i + 0.5) / list.length) * 100}%` } : undefined}>{x.label}</span>
         ))}
       </div>
       <Numbers summary={`See the numbers for ${unit === "day" ? "each day" : unit === "week" ? "each week" : "each month"}`}>
-        <table className="w-full text-[0.88rem]">
+        <table className="w-full text-[0.9rem]">
           <thead><tr className="text-left text-ink-soft"><th className="py-1 font-medium">{unit === "day" ? "Day" : unit === "week" ? "Week of" : "Month"}</th><th className="py-1 text-right font-medium">In store</th><th className="py-1 text-right font-medium">Online</th>{withCatering && <th className="py-1 text-right font-medium">Catering</th>}<th className="py-1 text-right font-medium">Checks</th></tr></thead>
           <tbody>
             {[...list].reverse().map((x) => (
@@ -385,7 +388,7 @@ function DayChart({ data }: { data: Sales }) {
 function Numbers({ summary, children }: { summary: string; children: ReactNode }) {
   return (
     <details className="mt-3 text-ink">
-      <summary className="min-h-9 cursor-pointer py-1 text-[0.86rem] text-ink-soft underline underline-offset-2">{summary}</summary>
+      <summary className="min-h-9 cursor-pointer py-1 text-[0.9rem] text-ink-soft underline underline-offset-2">{summary}</summary>
       <div className="mt-1 max-h-80 overflow-y-auto">{children}</div>
     </details>
   );
@@ -480,13 +483,13 @@ function Columns({ title, items, note }: { title: string; items: Col[]; note: (c
           </button>
         ))}
       </div>
-      <div aria-hidden="true" className="mt-1 flex text-[0.68rem] text-ink-soft">
+      <div aria-hidden="true" className="mt-1 flex text-[0.8rem] text-ink-soft">
         {items.map((x, i) => (
           <span key={x.key} className="min-w-0 flex-1 overflow-visible text-center whitespace-nowrap">{items.length <= 8 || i % 2 === 0 ? x.label : ""}</span>
         ))}
       </div>
       <Numbers summary={`See the numbers: ${title.toLowerCase()}`}>
-        <table className="w-full text-[0.88rem]">
+        <table className="w-full text-[0.9rem]">
           <tbody>{items.map((x) => <tr key={x.key} className="border-t border-ink/10 first:border-t-0"><td className="py-1">{x.long}</td><td className="py-1 text-right tabular-nums">{cash(x.value)}</td></tr>)}</tbody>
         </table>
       </Numbers>
@@ -551,7 +554,7 @@ function WhatSells({ data, vs }: { data: Sales; vs: string }) {
         )}
       </div>
       {data.clover && sold.length > 0 && (
-        <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-[0.86rem] text-ink-soft">
+        <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-[0.9rem] text-ink-soft">
           <Key color={STORE}>In store</Key>
           <Key color={ONLINE}>Online</Key>
         </div>
@@ -563,7 +566,7 @@ function WhatSells({ data, vs }: { data: Sales; vs: string }) {
               <div className="flex items-baseline justify-between gap-3 text-[0.95rem]">
                 <span className="min-w-0 text-ink">
                   <span className="inline-block w-7 text-ink-soft tabular-nums">{i + 1}.</span>{d.name}
-                  {d.section && !section && <span className="text-[0.82rem] text-ink-soft"> · {d.section}</span>}
+                  {d.section && !section && <span className="text-[0.84rem] text-ink-soft"> · {d.section}</span>}
                 </span>
                 <span className="shrink-0 text-ink tabular-nums">{d.qty} <span className="text-[0.84rem] text-ink-soft">· {usd(d.amount)}</span></span>
               </div>
@@ -589,7 +592,7 @@ function WhatSells({ data, vs }: { data: Sales; vs: string }) {
           <ul className="m-0 mt-2 grid list-none gap-1.5 p-0 text-[0.92rem]">
             {less.map((d) => (
               <li key={d.name} className="flex justify-between gap-3">
-                <span className="min-w-0 text-ink">{d.name}{d.section && !section && <span className="text-[0.82rem] text-ink-soft"> · {d.section}</span>}</span>
+                <span className="min-w-0 text-ink">{d.name}{d.section && !section && <span className="text-[0.84rem] text-ink-soft"> · {d.section}</span>}</span>
                 <span className="shrink-0 text-ink-soft tabular-nums">{d.qty} <span className="text-tomato">(was {d.before})</span></span>
               </li>
             ))}
@@ -602,7 +605,7 @@ function WhatSells({ data, vs }: { data: Sales; vs: string }) {
           <p className="m-0 mt-0.5 text-[0.84rem] text-ink-soft">Nobody ordered these in these dates, in store or online.</p>
           <ul aria-label="Not ordered" className="m-0 mt-2 flex list-none flex-wrap gap-1.5 p-0">
             {(allUnsold ? unsold : unsold.slice(0, 18)).map((d) => (
-              <li key={d.name} className="rounded-full bg-paper-2 px-3 py-1 text-[0.86rem] text-ink">
+              <li key={d.name} className="rounded-full bg-paper-2 px-3 py-1 text-[0.9rem] text-ink">
                 {d.name}{d.before > 0 && <span className="text-ink-soft"> · {d.before} on {vs}</span>}
               </li>
             ))}

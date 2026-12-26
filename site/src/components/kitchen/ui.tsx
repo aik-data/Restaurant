@@ -2,22 +2,22 @@
  * Building blocks for the Perfetto Kitchen app: big, plain controls that are
  * easy to hit on a phone in a busy kitchen.
  */
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { IconChevronDown, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 
 /** A white card; media: a picture across its top, edge to edge, above the title */
 export function Card({ title, hint, children, className, action, media }: { title?: string; hint?: ReactNode; children: ReactNode; className?: string; action?: ReactNode; media?: ReactNode }) {
   return (
-    <section className={cn("rounded-xl bg-white p-5 shadow-[0_1px_0_rgb(28_22_18/.06),0_14px_30px_-24px_rgb(28_22_18/.5)]", className)}>
-      {media && <div className="-mx-5 -mt-5 mb-4 overflow-hidden rounded-t-xl">{media}</div>}
+    <section className={cn("rounded-2xl bg-white p-5 md:p-6 border border-ink/10 shadow-[var(--k-shadow)]", className)}>
+      {media && <div className="-mx-5 -mt-5 mb-4 overflow-hidden rounded-t-2xl md:-mx-6 md:-mt-6">{media}</div>}
       {(title || action) && (
         <div className="mb-3 flex items-start justify-between gap-4">
-          {title && <h2 className="m-0 font-sans text-[1.06rem] leading-snug font-semibold tracking-normal text-ink">{title}</h2>}
+          {title && <h2 className="m-0 font-sans text-[1.16rem] leading-snug font-semibold tracking-normal text-ink">{title}</h2>}
           {action}
         </div>
       )}
-      {hint && <p className="mt-[-4px] mb-4 text-[0.9rem] leading-snug text-ink-soft">{hint}</p>}
+      {hint && <p className="mt-[-4px] mb-4 max-w-[62ch] text-[0.94rem] leading-snug text-ink-soft">{hint}</p>}
       {children}
     </section>
   );
@@ -36,7 +36,7 @@ export function Toggle({ label, detail, on, onChange, disabled, tone = "gold" }:
     >
       <span className="min-w-0">
         <span className="block text-[1rem] font-medium text-ink">{label}</span>
-        {detail && <span className="block text-[0.86rem] leading-snug text-ink-soft">{detail}</span>}
+        {detail && <span className="block text-[0.9rem] leading-snug text-ink-soft">{detail}</span>}
       </span>
       <span
         aria-hidden="true"
@@ -64,7 +64,7 @@ export function Choice<T extends string | number>({ label, options, value, onCha
           disabled={disabled}
           onClick={() => onChange(o.value)}
           className={cn(
-            "min-h-11 flex-1 cursor-pointer rounded-full border border-ink/20 bg-white px-4 text-[0.95rem] font-medium whitespace-nowrap text-ink transition-colors disabled:cursor-wait",
+            "min-h-12 flex-1 cursor-pointer rounded-xl border border-ink/20 bg-white px-4 text-[1rem] font-medium whitespace-nowrap text-ink transition-colors disabled:cursor-wait",
             value === o.value && "border-ink bg-ink text-cream"
           )}
         >
@@ -81,7 +81,7 @@ export function Btn({ children, kind = "dark", className, ...rest }: React.Compo
       type="button"
       {...rest}
       className={cn(
-        "inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full px-5 text-[0.95rem] font-semibold transition-colors disabled:cursor-wait disabled:opacity-60",
+        "inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl px-5 text-[1rem] font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-gold-ink disabled:cursor-wait disabled:opacity-60",
         kind === "dark" && "bg-ink text-cream hover:bg-ink/90",
         kind === "gold" && "bg-gold text-[#1A120B] hover:bg-gold-2",
         kind === "light" && "border border-ink/20 bg-white text-ink hover:border-ink",
@@ -96,12 +96,12 @@ export function Btn({ children, kind = "dark", className, ...rest }: React.Compo
 }
 
 export const fieldClass =
-  "h-12 w-full rounded-lg border border-ink/20 bg-white px-3.5 text-[16px] text-ink outline-none placeholder:text-ink-soft/60 focus:border-ink focus:ring-4 focus:ring-gold/30";
+  "h-12 w-full rounded-xl border border-ink/25 bg-white px-3.5 text-[max(16px,1rem)] text-ink outline-none placeholder:text-ink-soft/60 focus:border-ink focus:ring-4 focus:ring-gold/30";
 
 export function Label({ htmlFor, children, extra }: { htmlFor: string; children: ReactNode; extra?: ReactNode }) {
   return (
     <div className="mb-1.5 flex items-baseline justify-between gap-3 text-[0.8rem] text-ink-soft">
-      <label htmlFor={htmlFor} className="font-semibold tracking-[0.08em] uppercase">{children}</label>
+      <label htmlFor={htmlFor} className="text-[0.94rem] font-semibold text-ink">{children}</label>
       {extra && <span aria-hidden="true">{extra}</span>}
     </div>
   );
@@ -132,7 +132,7 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] lg:pl-60" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] lg:pl-[19rem]" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label={title} className={cn("w-full rounded-2xl", wide ? "max-w-[640px]" : "max-w-[520px]", "bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)]")}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <h2 className="m-0 font-sans text-[1.2rem] font-semibold text-ink">{title}</h2>
@@ -163,4 +163,70 @@ export function ShowMore<T>({ items, first, children, className }: { items: T[];
       )}
     </>
   );
+}
+
+/* ---------- getting around: a tab's sections, in the address as #menu/specials ---------- */
+
+const GO = "kitchen-go";
+/** The tab and section in the address: "#menu/specials" (and older links, "#reservations" or "#promos?view=codes") */
+export function readHash() {
+  const [path, query] = location.hash.slice(1).split("?");
+  const [tab = "", section = ""] = path.split("/");
+  return { tab, section: section || new URLSearchParams(query || "").get("view") || "" };
+}
+export function writeHash(tab: string, section = "") {
+  history.replaceState(null, "", `#${tab}${section ? "/" + section : ""}`);
+  window.dispatchEvent(new Event(GO));
+}
+
+/** The section of a tab that's showing, kept in the address. A section it doesn't have shows the first one */
+export function useSection<T extends string>(tab: string, sections: readonly T[], first: T): [T, (s: T) => void] {
+  const read = useCallback((): T | null => {
+    const h = readHash();
+    return h.tab !== tab ? null : sections.includes(h.section as T) ? (h.section as T) : first;
+  }, [tab, first]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [section, setSection] = useState<T>(() => read() ?? first);
+  useEffect(() => {
+    const on = () => { const s = read(); if (s) setSection(s); };
+    window.addEventListener(GO, on);
+    return () => window.removeEventListener(GO, on);
+  }, [read]);
+  return [section, useCallback((s: T) => { writeHash(tab, s); window.scrollTo({ top: 0 }); }, [tab])];
+}
+
+/** The sections of a tab: every one in view, never scrolled off the side */
+export function SubTabs<T extends string>({ label, options, value, onChange }: { label: string; options: { value: T; label: string; count?: number }[]; value: T; onChange: (v: T) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label} className={cn("grid gap-1 rounded-2xl bg-paper-2 p-1.5 sm:flex sm:w-fit", options.length === 3 ? "grid-cols-3" : "grid-cols-2")}>
+      {options.map((o) => (
+        <button
+          key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}
+          className={cn(
+            "min-h-12 cursor-pointer rounded-xl px-3 text-[1rem] leading-tight font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-3 focus-visible:outline-gold-ink sm:px-5",
+            value === o.value && "bg-white text-ink shadow-[0_1px_3px_rgb(28_22_18/.18)]"
+          )}
+        >
+          {o.label}{o.count ? <span className="ml-1.5 text-ink-soft tabular-nums">{o.count}</span> : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Points out a card on the screen just opened: scrolls to the heading with these words (once it has
+ * loaded, up to 6 seconds) and rings its card for a moment.
+ */
+export function pointOut(title: string) {
+  const until = Date.now() + 6000;
+  const look = () => {
+    const h = [...document.querySelectorAll<HTMLElement>("main h2")].find((x) => x.textContent?.trim() === title);
+    if (!h) { if (Date.now() < until) window.setTimeout(look, 120); return; }
+    const card = h.closest<HTMLElement>("section") ?? h;
+    card.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    card.classList.remove("k-point");
+    void card.offsetWidth; // so it plays again
+    card.classList.add("k-point");
+  };
+  window.setTimeout(look, 60);
 }

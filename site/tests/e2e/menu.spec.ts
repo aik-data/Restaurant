@@ -12,7 +12,7 @@
  * are kept here too.
  */
 import type { Page } from "@playwright/test";
-import { test, expect, resetEmails, setNow, WORKER } from "./helpers";
+import { WORKER, expect, openSection, openTab, resetEmails, setNow, test } from "./helpers";
 
 const OWNER = "975310";
 const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -24,6 +24,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Your name").fill("Mom");
   await page.getByLabel("PIN", { exact: true }).fill(OWNER);
   await page.getByRole("button", { name: "Sign in" }).click();
+  await openTab(page, "Orders"); // the owners start on Home
   await expect(page.getByText("Taking online orders")).toBeVisible();
 }
 
@@ -31,7 +32,7 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Menu").click();
+  await openTab(page, "Menu", "Clover");
 
   const prices = card(page, "Prices from Clover");
   await expect(prices).toContainText("Not read from Clover yet.");
@@ -40,16 +41,17 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await expect(prices.getByRole("switch")).toHaveCount(0); // no switch: Clover's prices are always the ones
 
   // Exact names linked themselves, with Clover's price; a near name is linked by hand from the suggestions, in the dish's editor
+  await openSection(page, "Dishes");
   const menu = card(page, "Menu");
   const editor = page.locator("[data-dish-editor]");
   await expect(menu.getByRole("listitem").filter({ hasText: "Chicken Marsala" }).first()).toContainText("$28");
   await menu.getByRole("button", { name: /^Chicken Marsala/ }).click();
   await expect(editor.getByText("$28 from Clover (Chicken Marsala)")).toBeVisible();
   if (info.project.name === "desktop") {
-    // On a computer the editor opens beside the list, in place of the cards on the right, with the dish marked in the list
+    // On a computer the editor opens beside the list, in place of the card on the right, with the dish marked in the list
     await expect(menu.getByRole("button", { name: /^Chicken Marsala/ })).toHaveAttribute("aria-current", "true");
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(prices).toBeHidden();
+    await expect(card(page, "Print and sold out")).toHaveCount(0);
   }
   await editor.getByRole("button", { name: "Never mind" }).click();
   await expect(editor).toHaveCount(0);
@@ -69,6 +71,7 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await expect(cacc).not.toContainText("Not linked");
 
   // A Clover item that isn't on the website yet
+  await openSection(page, "Clover");
   const extra = card(page, "In Clover, not on the website");
   const garlic = extra.getByRole("listitem").filter({ hasText: "Garlic Bread" });
   await garlic.getByRole("button", { name: "Put on the website" }).click();
@@ -79,6 +82,7 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await extra.getByRole("listitem").filter({ hasText: "Kids Spaghetti" }).getByRole("button", { name: "Not for the website" }).click();
   await saved(page, "Marked Kids Spaghetti as not for the website");
 
+  await openSection(page, "Dishes");
   // Which page each dish is on: Garlic Bread on the pickup page only, Pesto Pasta on the menu page only
   const garlicRow = menu.getByRole("listitem").filter({ hasText: "Garlic Bread" });
   await expect(garlicRow).toContainText("From Clover");
@@ -104,10 +108,10 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await expect(editor).toHaveCount(0);
   const casa = menu.getByRole("listitem").filter({ hasText: "Insalata della Casa" });
   await expect(casa.getByLabel("Insalata della Casa", { exact: true })).toHaveValue("out");
-  await expect(menu).toContainText("Out of stock: Insalata della Casa");
+  await expect(card(page, "Print and sold out")).toContainText("Out of stock: Insalata della Casa");
   await casa.getByLabel("Insalata della Casa", { exact: true }).selectOption("in");
   await saved(page, /Insalata della Casa/);
-  await expect(menu.getByRole("link", { name: "Print menu" })).toHaveAttribute("href", /print-menu$/);
+  await expect(page.getByRole("link", { name: "Print menu" })).toHaveAttribute("href", /print-menu$/);
 
   // The pickup page charges Clover's prices and has the new dish
   await page.goto("pickup");
@@ -165,9 +169,11 @@ test("one section at a time, and add-ons made from Clover items, switched on per
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Menu").click();
+  await openTab(page, "Menu");
+  await openSection(page, "Clover");
   await card(page, "Prices from Clover").getByRole("button", { name: "Refresh from Clover" }).click();
   await saved(page, "Refreshed the menu from Clover (15 items)");
+  await openSection(page, "Dishes");
   const menu = card(page, "Menu");
   const editor = page.locator("[data-dish-editor]");
   const sections = menu.getByRole("radiogroup", { name: "Section" });
@@ -185,6 +191,7 @@ test("one section at a time, and add-ons made from Clover items, switched on per
   await expect(menu.getByRole("button", { name: /^Coffee/ })).toHaveCount(0);
 
   // An item in Clover's Add On category goes on as an add-on, not a dish
+  await openSection(page, "Clover");
   const extra = card(page, "In Clover, not on the website");
   await extra.getByRole("listitem").filter({ hasText: "Extra Cheese" }).getByRole("button", { name: "Put on the website" }).click();
   await expect(editor.getByRole("radio", { name: "An add-on" })).toHaveAttribute("aria-checked", "true");
@@ -194,6 +201,8 @@ test("one section at a time, and add-ons made from Clover items, switched on per
   await editor.getByLabel("Bolognese Lasagna").check();
   await editor.getByRole("button", { name: "Make it an add-on" }).click();
   await saved(page, "Made Extra Cheese an add-on ($4, from Clover): with 1 dish");
+  await openSection(page, "Dishes");
+  await sections.getByRole("radio", { name: /^Add-ons/ }).click();
   await expect(menu.getByRole("button", { name: /^Extra Cheese\s*From Clover\s*\+\$4 · with 1 dish/ })).toBeVisible();
   // ...or from the Add-ons section
   await menu.getByRole("button", { name: "New add-on from Clover" }).click();
@@ -252,9 +261,11 @@ test("salad dressings: kept in the Menu tab, chosen with a house salad and with 
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Menu").click();
+  await openTab(page, "Menu");
+  await openSection(page, "Clover");
   await card(page, "Prices from Clover").getByRole("button", { name: "Refresh from Clover" }).click();
   await saved(page, "Refreshed the menu from Clover (15 items)");
+  await openSection(page, "Dishes");
   const menu = card(page, "Menu");
   const editor = page.locator("[data-dish-editor]");
   const sections = menu.getByRole("radiogroup", { name: "Section" });
@@ -332,9 +343,11 @@ test("the Caesar salad upgrade: priced from Clover, offered in place of the hous
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Menu").click();
+  await openTab(page, "Menu");
+  await openSection(page, "Clover");
   await card(page, "Prices from Clover").getByRole("button", { name: "Refresh from Clover" }).click();
   await saved(page, "Refreshed the menu from Clover (15 items)");
+  await openSection(page, "Dishes");
   const menu = card(page, "Menu");
   const editor = page.locator("[data-dish-editor]");
   const sections = menu.getByRole("radiogroup", { name: "Section" });
@@ -364,7 +377,7 @@ test("the Caesar salad upgrade: priced from Clover, offered in place of the hous
 
   // Back on
   await page.goto("kitchen");
-  await tab(page, "Menu").click();
+  await openTab(page, "Menu");
   await sections.getByRole("radio", { name: /^Add-ons/ }).click();
   await row.click();
   await offer.click();
@@ -405,9 +418,11 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Menu").click();
+  await openTab(page, "Menu");
+  await openSection(page, "Clover");
   await page.getByRole("button", { name: "Refresh from Clover" }).click();
   await saved(page, "Refreshed the menu from Clover (15 items)");
+  await openSection(page, "Specials");
 
   // The specials list starts with the specials moved off the menu; one without its Clover item opens to be finished
   const special = card(page, "Tonight's specials");
@@ -447,6 +462,7 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
   await special.getByRole("button", { name: "Done" }).click();
 
   // The limited menu: choose its dishes, switch online pickup to it, print it
+  await openSection(page, "Limited menu");
   const limited = card(page, "Limited menu");
   await expect(limited).toContainText("Off: online pickup has the full menu.");
   await expect(limited.getByRole("button", { name: "Switch to the limited menu" })).toBeDisabled();
@@ -463,8 +479,9 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
   await limited.getByRole("button", { name: "Switch to the limited menu" }).click();
   await saved(page, "Switched online pickup to the limited menu (2 dishes)");
   await expect(limited).toContainText("On: online pickup has only the limited menu (2 dishes).");
+  await openSection(page, "Dishes");
   await expect(card(page, "Menu").getByRole("listitem").filter({ hasText: "Tiramisu" })).toContainText("Limited");
-  await tab(page, "Orders").click();
+  await openTab(page, "Orders");
   await expect(page.getByText("Limited menu:", { exact: false })).toBeVisible();
 
   // The pickup page: only those dishes and tonight's special, and it says why
@@ -485,7 +502,7 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
 
   // Back to the full menu
   await page.goto("kitchen");
-  await tab(page, "Menu").click();
+  await openTab(page, "Menu", "Limited menu");
   await card(page, "Limited menu").getByRole("button", { name: "Back to the full menu" }).click();
   await saved(page, "Switched online pickup back to the full menu");
   await page.goto("pickup");

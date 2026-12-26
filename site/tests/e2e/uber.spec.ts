@@ -4,7 +4,7 @@
  * kitchen app follows it, and cancelling the order cancels Uber's delivery.
  */
 import type { Page } from "@playwright/test";
-import { test, expect, resetEmails, setNow, WORKER } from "./helpers";
+import { WORKER, expect, openTab, resetEmails, setNow, test } from "./helpers";
 
 const ADDRESS = "100 West Tehachapi Boulevard, Tehachapi, CA 93561";
 const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -15,6 +15,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Your name").fill("Mom");
   await page.getByLabel("PIN", { exact: true }).fill("975310");
   await page.getByRole("button", { name: "Sign in" }).click();
+  await openTab(page, "Orders"); // the owners start on Home
   await expect(page.getByText("Taking online orders")).toBeVisible();
 }
 
@@ -22,7 +23,7 @@ test("Uber Direct: the owners choose it, the customer sees Uber's price, the ord
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Settings").click();
+  await openTab(page, "Settings", "Delivery");
   await page.getByRole("switch", { name: /Offer delivery on the pickup page/ }).click();
   await saved(page, "Turned on delivery by DoorDash");
   await page.getByRole("radio", { name: /Automatically \(Uber Direct\)/ }).click();
@@ -77,7 +78,7 @@ test("Uber Direct: the owners choose it, the customer sees Uber's price, the ord
   expect(book.body.pickup_ready_dt).toBe("2026-12-02T01:15:00.000Z"); // the driver comes at 5:15 PM, for 5:30 at the door
 
   // The kitchen app (still signed in) follows it, and cancelling the order cancels Uber's delivery
-  await page.goto("kitchen");
+  await page.goto("kitchen#tonight");
   const card = page.getByRole("listitem").filter({ hasText: "P-1001" }).first();
   await expect(card).toContainText("Uber delivery");
   await expect(card).toContainText("Looking for a driver");

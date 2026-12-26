@@ -6,7 +6,7 @@
  * period to their accountant with the spreadsheet attached.
  */
 import { readFile } from "node:fs/promises";
-import { test, expect, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
+import { WORKER, expect, openTab, resetEmails, sentEmails, setNow, test } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const STAFF = "246810";
@@ -25,6 +25,7 @@ async function signIn(page: Page, pin = OWNER) {
   await page.getByLabel("Your name").fill(pin === OWNER ? "Mom" : "Luis");
   await page.getByLabel("PIN", { exact: true }).fill(pin);
   await page.getByRole("button", { name: "Sign in" }).click();
+  if (pin === OWNER) await openTab(page, "Orders");
   await expect(tab(page, "Orders")).toBeVisible();
 }
 
@@ -55,15 +56,16 @@ test("the owners add employees with their own PINs; staff get the Timesheet tab,
   await setNow(page);
   // No employees yet: the kitchen's Timesheet tab says who adds them
   await signIn(page, STAFF);
-  await tab(page, "Timesheet").click();
+  await openTab(page, "Timesheet");
   await expect(page.getByText("Nobody is on the timesheet yet")).toBeVisible();
   await expect(page.getByText("The owners add each employee and their own 4-digit PIN in the owner view's Employees tab.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Clock in" })).toHaveCount(0);
 
   // The owners: Employees, and no Timesheet tab (clocking in and out is the kitchen's)
   await signIn(page);
-  await expect(nav(page).getByRole("button")).toHaveText([/^Orders/, /Reservations/, "Sales", /^Catering/, /Gift cards/, /^Employees/, "Menu", "Hours", "Promos", "Settings"]);
-  await tab(page, "Employees").click();
+  await expect(nav(page).getByRole("button", { name: /^Orders/ })).toBeVisible();
+  await expect(tab(page, "Timesheet")).toHaveCount(0);
+  await openTab(page, "Employees");
   await expect(page.getByText("No employees yet.")).toBeVisible();
 
   await page.getByRole("button", { name: "Add an employee" }).click();
@@ -107,15 +109,16 @@ test("the owners add employees with their own PINs; staff get the Timesheet tab,
   await people.getByRole("button", { name: "Show Luis G.'s PIN" }).click();
   await expect(people.getByText("7305")).toBeVisible();
 
-  // Opened straight on the Employees tab, a phone's tab bar shows it (the bar scrolls sideways there)
+  // Opened straight on the Employees tab: marked in the tabs (on a phone it's under More)
   await page.goto("kitchen#employees");
   await expect(page.getByRole("heading", { name: "Hours" })).toBeVisible();
-  await expect(tab(page, "Employees")).toBeInViewport({ ratio: 1 });
+  await expect(nav(page).locator("[aria-current=page]")).toHaveText((page.viewportSize()?.width ?? 0) < 1024 ? /More/ : /^Employees/);
+  await expect(nav(page).locator("[aria-current=page]")).toBeInViewport({ ratio: 1 });
 
   // The kitchen staff: Timesheet, but no Employees tab
   await signIn(page, STAFF);
   await expect(nav(page).getByRole("button")).toHaveText([/^Orders/, /Reservations/, /^Catering/, /Gift cards/, /^Timesheet/]);
-  await tab(page, "Timesheet").click();
+  await openTab(page, "Timesheet");
   await expect(page.getByRole("button", { name: "Clock in" })).toBeVisible();
   await expect(page.getByText("Nobody is clocked in right now.")).toBeVisible();
 });
@@ -125,7 +128,7 @@ test("staff clock in and out with their PIN, to the minute; the owners see the d
   await setNow(page, "2026-12-01T23:58:30Z"); // Tuesday 3:58 PM (and 30 seconds)
   await addEmployees([["Maria Lopez", "4821"], ["Luis Garcia", "7305"]]);
   await signIn(page, STAFF);
-  await tab(page, "Timesheet").click();
+  await openTab(page, "Timesheet");
 
   // Clock in on the keypad
   await page.getByRole("button", { name: "Clock in" }).click();
@@ -164,7 +167,7 @@ test("staff clock in and out with their PIN, to the minute; the owners see the d
 
   // The owners' report
   await signIn(page);
-  await tab(page, "Employees").click();
+  await openTab(page, "Employees");
   await expect(page.getByRole("heading", { name: "Dec 1–15, 2026" })).toBeVisible();
   const maria = page.getByRole("region", { name: "Maria Lopez" });
   await expect(maria).toContainText("5.23 h");
@@ -181,7 +184,7 @@ test("a forgotten clock-out: the employee can still clock in, and the owners fix
   await setNow(page, pst(2, "18:30")); // the next evening
 
   await signIn(page, STAFF);
-  await tab(page, "Timesheet").click();
+  await openTab(page, "Timesheet");
   await expect(page.getByText("Nobody is clocked in right now.")).toBeVisible(); // a forgotten clock-out isn't "on the clock"
   await page.getByRole("button", { name: "Clock in" }).click();
   await page.keyboard.type("1597");
@@ -191,8 +194,11 @@ test("a forgotten clock-out: the employee can still clock in, and the owners fix
   await done.getByRole("button", { name: "Done" }).click();
 
   await signIn(page);
-  await expect(nav(page).getByRole("button", { name: /^Employees\s*1 to fix$/ })).toBeVisible();
-  await tab(page, "Employees").click();
+  // On the tab (on a phone, counted on More), and in what needs them on Home
+  await expect(nav(page).getByRole("button", { name: (page.viewportSize()?.width ?? 0) < 1024 ? /^More\s*1 new$/ : /^Employees\s*1 to fix$/ })).toBeVisible();
+  await openTab(page, "Home");
+  await expect(page.getByText("Someone forgot to clock out", { exact: true })).toBeVisible();
+  await openTab(page, "Employees");
   await expect(page.getByText("Ana Rossi clocked in Tue, Dec 1 at 4:00 PM and didn't clock out.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Ana Rossi" })).toContainText("4:00 PM – no clock-out");
   await page.getByRole("button", { name: "Fix Ana Rossi's shift on Tue, Dec 1" }).click();
@@ -223,7 +229,7 @@ test("the owners email a pay period to their accountant, with the spreadsheet at
   await punch(pst(1, "21:12"), "out", "4821");
   await setNow(page, pst(16, "10:00")); // the 16th: a new pay period
   await signIn(page);
-  await tab(page, "Employees").click();
+  await openTab(page, "Employees");
   await expect(page.getByRole("heading", { name: "Dec 16–31, 2026" })).toBeVisible();
   await expect(page.getByText("No hours in this pay period yet.")).toBeVisible();
   await expect(page.getByRole("button", { name: "The pay period after" })).toBeDisabled();
@@ -286,7 +292,7 @@ test("hourly rates: set in each employee's Change dialog; pay in the summary, fo
   await punch(pst(1, "21:12"), "out", "4821"); // 5 h 14 min
   await setNow(page, pst(2, "10:00"));
   await signIn(page);
-  await tab(page, "Employees").click();
+  await openTab(page, "Employees");
   const pay = page.locator("dl > div").filter({ has: page.getByText("Pay", { exact: true }) });
   await expect(pay).toContainText("—");
   await expect(pay).toContainText("no hourly rates yet");
@@ -386,7 +392,7 @@ test("my hours: an employee taps My hours and their PIN, and sees their own shif
   await punch(pst(2, "16:05"), "in", "7305");
   await setNow(page, pst(2, "17:30"));
   await signIn(page, STAFF);
-  await tab(page, "Timesheet").click();
+  await openTab(page, "Timesheet");
 
   await page.getByRole("button", { name: "My hours" }).click();
   const pad = page.getByRole("dialog", { name: "My hours" });
@@ -418,14 +424,13 @@ test("my hours: an employee taps My hours and their PIN, and sees their own shif
   await page.keyboard.press("Escape");
   await expect(his).toHaveCount(0);
 
-  // The owner view unlocked from the Timesheet tab goes to Employees (there's no Timesheet tab there)
+  // The owner view unlocked from the Timesheet tab opens on Home
   await page.getByRole("button", { name: "Owner" }).click();
   const unlock = page.getByRole("dialog", { name: "Owner view" });
   await unlock.getByLabel("Your name").fill("Mom");
   await unlock.getByLabel("Owner PIN").fill(OWNER);
   await unlock.getByRole("button", { name: "Unlock" }).click();
-  await expect(page.getByRole("heading", { name: "Dec 1–15, 2026" })).toBeVisible();
-  await expect(tab(page, "Employees")).toHaveAttribute("aria-current", "page");
+  await expect(tab(page, "Home")).toHaveAttribute("aria-current", "page");
   // Locked again: back on the Timesheet tab
   await page.getByRole("button", { name: "Lock", exact: true }).click();
   await expect(page.getByRole("button", { name: "My hours" })).toBeVisible();

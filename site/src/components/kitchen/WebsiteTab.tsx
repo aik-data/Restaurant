@@ -6,12 +6,12 @@
  * sandbox) the choice to book automatically and a test DoorDash delivery quote.
  */
 import { useEffect, useState, type FormEvent } from "react";
-import { IconAlertTriangle, IconArrowRight, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconLock, IconLogout, IconPlus, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowRight, IconChevronLeft, IconChevronRight, IconCreditCard, IconHistory, IconKey, IconSpeakerphone, IconTruckDelivery, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconLock, IconLogout, IconPlus, IconX, type Icon } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { AddressInput } from "@/components/ui/address-input";
 import { addressSuggestions, checkClover, courierQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type State } from "./api";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, fieldClass, Label, shortDate, Toggle, ShowMore } from "./ui";
+import { Btn, Card, fieldClass, Label, shortDate, Toggle, ShowMore, useSection, useWide } from "./ui";
 
 const LINKS = [
   { value: "", label: "No link" },
@@ -27,56 +27,113 @@ const MAX = 90;
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+const SECTIONS = ["notice", "delivery", "access", "payments", "log"] as const;
+type Section = (typeof SECTIONS)[number];
+
+/**
+ * Settings as a list, each with how it's set now. A phone: the list, then the one tapped with
+ * a way back. A computer: the list stays on the left.
+ */
 export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut, token, onSignedOut }: {
   state: State; run: Run; busy: boolean; who: string; unlocked: boolean; onSignOut: () => void; token: string; onSignedOut: (why: string) => void;
 }) {
+  const beside = useWide(1024);
+  const [at, setAt] = useSection<Section | "list">("website", ["list", ...SECTIONS], "list");
+  const section: Section | null = at === "list" ? (beside ? "notice" : null) : at;
+  const list: { id: Section; Icon: Icon; title: string; now: string }[] = [
+    { id: "notice", Icon: IconSpeakerphone, title: "Website notice", now: state.live.notice ? `“${state.live.notice.text}”` : "Nothing showing" },
+    { id: "delivery", Icon: IconTruckDelivery, title: "Delivery", now: state.deliveryOn ? "On" : "Off: pickup only" },
+    { id: "access", Icon: IconKey, title: "Sign-in and staff PIN", now: `You're ${who}` },
+    { id: "payments", Icon: IconCreditCard, title: "Payments and sales email", now: state.live.pickupMode === "live" ? "Taking cards" : "Test mode: no cards charged" },
+    { id: "log", Icon: IconHistory, title: "Recent changes", now: state.log[0] ? `${state.log[0].who}: ${state.log[0].action}` : "Nothing yet" },
+  ];
   return (
-    // A computer: the cards in two columns, each kept whole
-    <div className="grid gap-4 xl:block xl:columns-2 xl:gap-4 xl:*:mb-4 xl:*:break-inside-avoid">
-      <Notice state={state} run={run} busy={busy} />
-      <StaffAccess state={state} run={run} busy={busy} />
-      <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
-      {state.nightly && <Nightly n={state.nightly} run={run} busy={busy} />}
-      <DeliverySettings state={state} run={run} busy={busy} />
-      {state.uber && <CourierQuote by="Uber" token={token} onSignedOut={onSignedOut} />}
-      {state.doordash && <CourierQuote by="DoorDash" token={token} onSignedOut={onSignedOut} />}
-
-      <Card title="Recent changes" hint="Every change made in this app, newest first.">
-        {state.log.length ? (
-          <ShowMore items={state.log} first={8}>
-            {(shown) => (
-              <ol className="m-0 list-none divide-y divide-ink/10 p-0">
-                {shown.map((l, i) => (
-                  <li key={i} className="py-2.5">
-                    <p className="m-0 text-[0.95rem] text-ink">{l.action}</p>
-                    <p className="m-0 text-[0.8rem] text-ink-soft">{l.who} · {when(l.at)}</p>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </ShowMore>
-        ) : (
-          <p className="m-0 text-ink-soft">Nothing yet.</p>
-        )}
-      </Card>
-
-      {unlocked ? (
-        <Card title="Owner view">
-          <p className="mt-0 mb-4 text-[0.95rem] text-ink">Unlocked by <strong>{who}</strong> on this tablet. It locks by itself after 10 minutes without a tap.</p>
-          <Btn kind="dark" onClick={onSignOut}><IconLock size={18} stroke={1.6} /> Lock now</Btn>
-        </Card>
-      ) : (
-      <Card title="This phone">
-        <p className="mt-0 mb-4 text-[0.95rem] text-ink">Signed in as <strong>{who}</strong> (owner). Your name goes next to each change you make.</p>
-        <details className="mb-4 rounded-lg bg-paper px-4 py-3 text-[0.92rem] text-ink">
-          <summary className="flex cursor-pointer items-center gap-2 font-semibold"><IconDeviceMobile size={18} stroke={1.6} aria-hidden="true" /> Put this app on the home screen</summary>
-          <p className="mt-3 mb-1"><strong>iPhone (Safari):</strong> tap the Share button, then “Add to Home Screen”.</p>
-          <p className="m-0"><strong>Android (Chrome):</strong> tap ⋮ at the top right, then “Add to Home screen” or “Install app”.</p>
-        </details>
-        <Btn kind="light" onClick={() => { if (confirm("Sign out of the kitchen app on this phone?")) onSignOut(); }}><IconLogout size={18} stroke={1.6} /> Sign out</Btn>
-      </Card>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(260px,340px)_minmax(0,760px)] lg:items-start lg:gap-6">
+      {(beside || !section) && (
+        <ul aria-label="Settings" className="m-0 grid min-w-0 list-none grid-cols-[minmax(0,1fr)] gap-2.5 p-0">
+          {list.map(({ id, Icon: I, title, now }) => (
+            <li key={id}>
+              <button type="button" onClick={() => setAt(id)} aria-current={section === id || undefined}
+                className={cn("flex min-h-[4.6rem] w-full cursor-pointer items-center gap-4 rounded-2xl border border-ink/10 bg-white px-4 py-3 text-left shadow-[var(--k-shadow)] hover:border-ink/40 focus-visible:outline-3 focus-visible:outline-gold-ink", section === id && "border-ink bg-gold/20 hover:border-ink")}>
+                <I size={27} stroke={1.6} className="shrink-0 text-gold-ink" aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[1.08rem] leading-tight font-semibold text-ink">{title}</span>
+                  <span className="mt-0.5 block truncate text-[0.94rem] text-ink-soft">{now}</span>
+                </span>
+                <IconChevronRight size={20} className="shrink-0 text-ink-soft" aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {section && (
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+          {!beside && <Btn kind="light" className="justify-self-start" onClick={() => setAt("list")}><IconChevronLeft size={20} aria-hidden="true" /> All settings</Btn>}
+          {section === "notice" && <Notice state={state} run={run} busy={busy} />}
+          {section === "delivery" && <>
+            <DeliverySettings state={state} run={run} busy={busy} />
+            {state.uber && <CourierQuote by="Uber" token={token} onSignedOut={onSignedOut} />}
+            {state.doordash && <CourierQuote by="DoorDash" token={token} onSignedOut={onSignedOut} />}
+          </>}
+          {section === "access" && <>
+            <ThisDevice who={who} unlocked={unlocked} onSignOut={onSignOut} />
+            <StaffAccess state={state} run={run} busy={busy} />
+          </>}
+          {section === "payments" && <>
+            <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
+            {state.nightly && <Nightly n={state.nightly} run={run} busy={busy} />}
+          </>}
+          {section === "log" && <Changes log={state.log} />}
+        </div>
       )}
     </div>
+  );
+}
+
+/** Who changed what */
+function Changes({ log }: { log: State["log"] }) {
+  return (
+    <Card title="Recent changes" hint="Every change made in this app, newest first.">
+      {log.length ? (
+        <ShowMore items={log} first={12}>
+          {(shown) => (
+            <ol className="m-0 list-none divide-y divide-ink/10 p-0">
+              {shown.map((l, i) => (
+                <li key={i} className="py-3">
+                  <p className="m-0 text-[1rem] text-ink">{l.action}</p>
+                  <p className="m-0 text-[0.9rem] text-ink-soft">{l.who} · {when(l.at)}</p>
+                </li>
+              ))}
+            </ol>
+          )}
+        </ShowMore>
+      ) : (
+        <p className="m-0 text-ink-soft">Nothing yet.</p>
+      )}
+    </Card>
+  );
+}
+
+/** Who's signed in here: signing out, or on the kitchen tablet, locking the owner view */
+function ThisDevice({ who, unlocked, onSignOut }: { who: string; unlocked: boolean; onSignOut: () => void }) {
+  if (unlocked) {
+    return (
+      <Card title="Owner view">
+        <p className="mt-0 mb-4 text-ink">Unlocked by <strong>{who}</strong> on this tablet. It locks by itself after 10 minutes without a tap.</p>
+        <Btn kind="dark" onClick={onSignOut}><IconLock size={18} stroke={1.6} /> Lock now</Btn>
+      </Card>
+    );
+  }
+  return (
+    <Card title="This phone">
+      <p className="mt-0 mb-4 text-ink">Signed in as <strong>{who}</strong> (owner). Your name goes next to each change you make.</p>
+      <details className="mb-4 rounded-xl bg-paper px-4 py-3 text-[0.98rem] text-ink">
+        <summary className="flex cursor-pointer items-center gap-2 font-semibold"><IconDeviceMobile size={20} stroke={1.6} aria-hidden="true" /> Put this app on the home screen</summary>
+        <p className="mt-3 mb-1"><strong>iPhone (Safari):</strong> tap the Share button, then “Add to Home Screen”.</p>
+        <p className="m-0"><strong>Android (Chrome):</strong> tap ⋮ at the top right, then “Add to Home screen” or “Install app”.</p>
+      </details>
+      <Btn kind="light" onClick={() => { if (confirm("Sign out of the kitchen app on this phone?")) onSignOut(); }}><IconLogout size={18} stroke={1.6} /> Sign out</Btn>
+    </Card>
   );
 }
 
@@ -186,7 +243,7 @@ function DeliverySettings({ state, run, busy }: { state: State; run: Run; busy: 
           {modes.map(([v, label, note]) => (
             <label key={v} className="flex cursor-pointer items-start gap-2.5 py-1.5 text-[0.95rem] text-ink">
               <input type="radio" name="delivery-mode" className="mt-1 size-4 accent-ink" checked={(state.deliveryMode || "manual") === v} disabled={busy} onChange={() => run({ action: "delivery.mode", mode: v })} />
-              <span><span className="font-medium">{label}</span><span className="block text-[0.85rem] text-ink-soft">{note}</span></span>
+              <span><span className="font-medium">{label}</span><span className="block text-[0.9rem] text-ink-soft">{note}</span></span>
             </label>
           ))}
         </fieldset>
@@ -269,7 +326,7 @@ function DeliveryFees({ fees, link, run, busy }: { fees: DeliveryFee[]; link: st
       <div className="mt-3">
         <Label htmlFor="dfee-link">DoorDash's booking page (optional)</Label>
         <input id="dfee-link" type="url" className={cn(fieldClass, "w-full")} placeholder="https://www.doordash.com/merchant/orders#request-delivery" value={ownLink} onChange={(e) => setOwnLink(e.target.value)} />
-        <p className="mt-1 mb-0 text-[0.85rem] text-ink-soft">The Open DoorDash button goes here. Paste the address from DoorDash's Request a delivery page if your store has its own.</p>
+        <p className="mt-1 mb-0 text-[0.9rem] text-ink-soft">The Open DoorDash button goes here. Paste the address from DoorDash's Request a delivery page if your store has its own.</p>
       </div>
       <Btn kind="dark" type="submit" className="mt-3" disabled={busy || !changed}>Save delivery fees</Btn>
     </form>
@@ -385,7 +442,7 @@ function StaffAccess({ state, run, busy }: { state: State; run: Run; busy: boole
         </div>
         <Btn type="submit" kind="dark" disabled={busy || pin.trim().length < 4}>Change staff PIN</Btn>
       </form>
-      <p className="mt-3 mb-0 text-[0.86rem] text-ink-soft">Change it when someone leaves. Every kitchen device signs out and needs the new PIN.{state.staffPinChanged ? "" : " (Right now it's the one set in Cloudflare.)"}</p>
+      <p className="mt-3 mb-0 text-[0.9rem] text-ink-soft">Change it when someone leaves. Every kitchen device signs out and needs the new PIN.{state.staffPinChanged ? "" : " (Right now it's the one set in Cloudflare.)"}</p>
     </Card>
   );
 }
@@ -408,9 +465,9 @@ function Notice({ state, run, busy }: { state: State; run: Run; busy: boolean })
   return (
     <Card title="Home page notice" hint="The short line above the big headline on the home page. Good for holidays, closures or a catering push.">
       <div className="mb-5 rounded-lg bg-night px-4 py-5" aria-label="Preview">
-        <p className="m-0 mb-2 text-[0.7rem] font-semibold tracking-[0.18em] text-cream/55 uppercase">{n ? "Showing now" : "Nothing showing"}{changed && f.text ? " · preview of your changes" : ""}</p>
+        <p className="m-0 mb-2 text-[0.8rem] font-semibold tracking-[0.18em] text-cream/55 uppercase">{n ? "Showing now" : "Nothing showing"}{changed && f.text ? " · preview of your changes" : ""}</p>
         {f.text.trim() ? (
-          <span className="inline-flex items-center gap-2.5 rounded-full border border-gold/45 bg-night/55 py-1.5 pr-4 pl-3 text-[0.86rem] text-cream">
+          <span className="inline-flex items-center gap-2.5 rounded-full border border-gold/45 bg-night/55 py-1.5 pr-4 pl-3 text-[0.9rem] text-cream">
             <span className="size-1.5 rounded-full bg-gold" aria-hidden="true" />{f.text.trim()}{f.href && <IconArrowRight size={14} className="text-gold-2" aria-hidden="true" />}
           </span>
         ) : (

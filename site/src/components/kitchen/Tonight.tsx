@@ -2,18 +2,18 @@
  * Orders: is online ordering on, how busy is the kitchen, and tonight's
  * orders in pickup-time order, with Ready, Picked up and the kitchen ticket.
  * Ready and Picked up are just for the kitchen; customers aren't emailed.
- * Kitchen staff (role "kitchen") see no prices or sales, can't cancel, and
- * mark dishes "sold out tonight" here; the owners see it all. Both set
+ * Kitchen staff (role "kitchen") see no prices or sales and can't cancel; the
+ * owners see it all. Both mark dishes "sold out tonight" here, and set
  * tonight's soup here, from the soups made before or a new one. The owners
  * also see a note here when reservations come in (the Reservations tab's log).
  */
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { IconAlertTriangle, IconCalendarUser, IconCheck, IconCopy, IconExternalLink, IconLogout, IconPhone, IconPrinter, IconReceipt, IconSearch, IconTruckDelivery, IconX } from "@tabler/icons-react";
 import { optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Delivery, Order, State } from "./api";
-import type { Run } from "./KitchenApp";
+import { TextSizes, type Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, Toggle } from "./ui";
 import { usePush, useWakeLock } from "./device";
 import soupPhoto from "@/assets/img/soup-of-the-day.webp";
@@ -47,47 +47,36 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, o
     : { text: "Closed today", tone: "text-ink-soft", dot: "bg-ink/30" };
 
   return (
-    // A computer: tonight's orders on the left; the status, busy, how soon and this phone on the right
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(340px,380px)] xl:grid-rows-[auto_auto_auto_auto_1fr] xl:items-start">
+    // The status across the top, then tonight's orders; on a computer the soup, sold out and the rest sit on the right
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(360px,400px)] xl:items-start">
       {news.length > 0 && (
         <button
           type="button" onClick={onReservations}
-          className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-gold-ink/35 bg-[#FBF3E2] px-4 py-3.5 text-left text-ink hover:border-gold-ink xl:col-start-2"
+          className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-gold-ink/35 bg-[#FBF3E2] px-4 py-3.5 text-left text-ink hover:border-gold-ink xl:col-span-2"
         >
           <IconCalendarUser size={24} stroke={1.7} className="shrink-0 text-gold-ink" aria-hidden="true" />
           <span className="min-w-0 flex-1">
             <span className="block font-semibold">{newCount === 1 ? "1 new reservation" : `${newCount} new reservations`}</span>
-            <span className="block text-[0.88rem] text-ink-soft">{newCount === 1 ? news[0].text : `Latest: ${news[0].text}`}</span>
+            <span className="block text-[0.9rem] text-ink-soft">{newCount === 1 ? news[0].text : `Latest: ${news[0].text}`}</span>
           </span>
           <span className="shrink-0 text-[0.9rem] font-semibold text-gold-ink">See {newCount === 1 ? "it" : "them"}</span>
         </button>
       )}
-      <Card className="xl:col-start-2">
-        <p className={cn("m-0 flex items-center gap-2.5 text-[1.15rem] font-semibold", headline.tone)}>
-          <span className={cn("size-2.5 rounded-full", headline.dot)} aria-hidden="true" />
+      <Card className="xl:col-span-2">
+        <h2 className="sr-only">Online orders</h2>
+        <div className="grid items-center gap-x-8 gap-y-3 md:grid-cols-[minmax(0,1fr)_minmax(0,25rem)]">
+        <div>
+        <p className={cn("m-0 flex items-center gap-3 text-[1.3rem] leading-tight font-semibold", headline.tone)}>
+          <span className={cn("size-3.5 shrink-0 rounded-full", headline.dot)} aria-hidden="true" />
           {headline.text}
         </p>
-        <p className="mt-1 mb-0 text-[0.92rem] text-ink-soft">
+        <p className="mt-1.5 mb-0 text-[1rem] text-ink-soft">
           {slots.open
             ? `"As soon as possible" orders are ready around ${slots.asap?.label}. Last pickup: ${(slots.slots[slots.slots.length - 1] ?? slots.asap)?.label}.`
             : slots.message}
         </p>
-        {live.pickupMode === "test" && (
-          <p className="mt-3 mb-0 rounded-lg bg-gold/18 px-3.5 py-2.5 text-[0.88rem] text-ink">
-            <strong>Test mode:</strong> online payment isn't connected yet, so no cards are charged and every order is marked TEST.
-          </p>
-        )}
-        {live.limited && (
-          <p className="mt-3 mb-0 rounded-lg bg-gold/18 px-3.5 py-2.5 text-[0.88rem] text-ink">
-            <strong>Limited menu:</strong> online pickup has only the dishes on the limited menu (and tonight's special).{owner ? " Switch back to the full menu on the Menu tab." : ""}
-          </p>
-        )}
-        {owner && soldOut.length > 0 && (
-          <p className="mt-3 mb-0 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.9rem] text-ink">
-            <strong className="text-tomato">Sold out:</strong> {soldOut.join(", ")}. Change this on the Menu tab.
-          </p>
-        )}
-        <div className="mt-3 border-t border-ink/10 pt-2">
+        </div>
+        <div className="border-t border-ink/10 pt-2 md:border-t-0 md:border-l md:pt-0 md:pl-8">
           <Toggle
             label="Pause online orders tonight"
             detail={live.paused ? "Customers are asked to call instead. Turns back on by itself tomorrow." : "Stops new online orders if the kitchen gets slammed."}
@@ -97,10 +86,26 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, o
             onChange={(v) => run({ action: "pause", value: v })}
           />
         </div>
+        </div>
+        {live.pickupMode === "test" && (
+          <p className="mt-3 mb-0 rounded-lg bg-gold/18 px-3.5 py-2.5 text-[0.9rem] text-ink">
+            <strong>Test mode:</strong> online payment isn't connected yet, so no cards are charged and every order is marked TEST.
+          </p>
+        )}
+        {live.limited && (
+          <p className="mt-3 mb-0 rounded-lg bg-gold/18 px-3.5 py-2.5 text-[0.9rem] text-ink">
+            <strong>Limited menu:</strong> online pickup has only the dishes on the limited menu (and tonight's special).{owner ? " Switch back to the full menu on the Menu tab." : ""}
+          </p>
+        )}
+        {owner && soldOut.length > 0 && (
+          <p className="mt-3 mb-0 rounded-lg bg-tomato/10 px-3.5 py-2.5 text-[0.9rem] text-ink">
+            <strong className="text-tomato">Sold out:</strong> {soldOut.join(", ")}. Change this on the Menu tab.
+          </p>
+        )}
       </Card>
 
       {state.rush && !live.busyMinutes && rushSeen !== state.rush.checks && (
-        <section aria-label="Busy in the restaurant" className="rounded-xl border border-gold-ink/30 bg-[#FBF3E2] px-5 py-4 xl:col-start-2">
+        <section aria-label="Busy in the restaurant" className="rounded-xl border border-gold-ink/30 bg-[#FBF3E2] px-5 py-4 xl:col-span-2">
           <p className="m-0 font-semibold text-ink">Busy in the restaurant</p>
           <p className="mt-1 mb-3 text-[0.95rem] text-ink">{state.rush.checks} checks rung up in Clover in the last {state.rush.minutes} minutes. Give online orders more time tonight?</p>
           <div className="flex flex-wrap gap-2">
@@ -111,10 +116,10 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, o
         </section>
       )}
 
-      <section aria-labelledby="orders-title" className="@container xl:col-start-1 xl:row-span-5 xl:row-start-1">
-        <div className="mt-2 mb-3 flex items-end justify-between gap-3 px-1">
-          <h2 id="orders-title" className="m-0 font-display text-[1.8rem] text-ink">Tonight's orders</h2>
-          <p className="m-0 text-[0.86rem] text-ink-soft tabular-nums">{state.orders.length}{owner ? ` · ${cash(sales)}` : ` order${state.orders.length === 1 ? "" : "s"}`}</p>
+      <section aria-labelledby="orders-title" className="@container min-w-0">
+        <div className="mb-3 flex items-end justify-between gap-3 px-1">
+          <h2 id="orders-title" className="m-0 font-sans text-[1.3rem] font-semibold text-ink">Tonight's orders</h2>
+          <p className="m-0 text-[1rem] text-ink-soft tabular-nums">{state.orders.length}{owner ? ` · ${cash(sales)}` : ` order${state.orders.length === 1 ? "" : "s"}`}</p>
         </div>
         <div className="mb-3 flex gap-2">
           <Choice label="Show" value={view} onChange={setView} options={[{ value: "todo", label: `To do (${todo.length})` }, { value: "done", label: `Done (${done.length})` }]} />
@@ -129,7 +134,9 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, o
           </p>
         )}
       </section>
-      <div className="grid items-start gap-4 min-[900px]:grid-cols-2 xl:col-start-2 xl:grid-cols-1">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 min-[800px]:grid-cols-2 xl:grid-cols-[minmax(0,1fr)]">
+        <SoupTonight state={state} run={run} busy={busy} />
+        <SoldOutTonight state={state} run={run} busy={busy} />
         <Card title="How soon can orders be ready?" hint={`"As soon as possible" orders and the first pickup time are this far from now. Goes back to normal tomorrow.`}>
           <Choice
             label="Ready in"
@@ -151,10 +158,8 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, o
             </>
           )}
         </Card>
-        <SoupTonight state={state} run={run} busy={busy} />
-        {!owner && <SoldOutTonight state={state} run={run} busy={busy} />}
+        <ThisPhone token={token} who={owner ? "" : state.who} onSignOut={onSignOut} onDone={onDone} />
       </div>
-      <ThisPhone token={token} who={owner ? "" : state.who} onSignOut={onSignOut} onDone={onDone} className="xl:col-start-2" />
     </div>
   );
 }
@@ -164,8 +169,9 @@ export default function Tonight({ state, run, busy, onPrint, token, onSignOut, o
  * a tap on one made before, or a new one, which is kept on the list for next time.
  * Picked again each day. A photo of a bowl of soup across the top of the card, so
  * it's easy to spot on the screen (the same photo whatever the soup).
+ * bare: just what's inside the card, for the pop-up on the owners' Home.
  */
-function SoupTonight({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
+export function SoupTonight({ state, run, busy, bare }: { state: State; run: Run; busy: boolean; bare?: boolean }) {
   const { list, tonight } = state.soups ?? { list: [], tonight: "" };
   const [name, setName] = useState("");
   const [editing, setEditing] = useState(false);
@@ -176,8 +182,9 @@ function SoupTonight({ state, run, busy }: { state: State; run: Run; busy: boole
     e.preventDefault();
     if (name.trim() && (await run({ action: "soup", name }))) setName("");
   }
+  const Box = bare ? Bare : Card;
   return (
-    <Card
+    <Box
       media={
         // Stock photo (Pexels photo 1703272, free to use under the Pexels license), cut to a band
         <img src={soupPhoto.src} width={soupPhoto.width} height={soupPhoto.height} alt="" loading="lazy" decoding="async" className="block h-28 w-full object-cover object-[35%_55%] sm:h-32" />
@@ -188,7 +195,7 @@ function SoupTonight({ state, run, busy }: { state: State; run: Run; busy: boole
       {tonight ? (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-gold/15 px-3.5 py-2.5">
           <p className="m-0 text-[1rem] text-ink">Tonight: <strong className="font-semibold">{tonight}</strong></p>
-          <Btn kind="ghost" className="min-h-10 px-3 text-[0.86rem]" disabled={busy} onClick={() => run({ action: "soup.clear" })}>Take it off</Btn>
+          <Btn kind="ghost" className="min-h-10 px-3 text-[0.9rem]" disabled={busy} onClick={() => run({ action: "soup.clear" })}>Take it off</Btn>
         </div>
       ) : (
         <p className="mt-0 mb-4 text-[0.95rem] text-ink">Not set for tonight, so the pickup page just says soup.</p>
@@ -214,9 +221,9 @@ function SoupTonight({ state, run, busy }: { state: State; run: Run; busy: boole
           </ul>
           <div className="mb-3 flex flex-wrap gap-x-4">
             {!editing && list.length > FEW && (
-              <Btn kind="ghost" className="min-h-9 px-0 text-[0.86rem] underline underline-offset-2" onClick={() => setAll((a) => !a)}>{all ? "Fewer" : `All ${list.length} soups`}</Btn>
+              <Btn kind="ghost" className="min-h-9 px-0 text-[0.9rem] underline underline-offset-2" onClick={() => setAll((a) => !a)}>{all ? "Fewer" : `All ${list.length} soups`}</Btn>
             )}
-            <Btn kind="ghost" className="min-h-9 px-0 text-[0.86rem] underline underline-offset-2" onClick={() => setEditing((v) => !v)}>{editing ? "Done" : "Edit the list"}</Btn>
+            <Btn kind="ghost" className="min-h-9 px-0 text-[0.9rem] underline underline-offset-2" onClick={() => setEditing((v) => !v)}>{editing ? "Done" : "Edit the list"}</Btn>
           </div>
         </>
       )}
@@ -224,21 +231,27 @@ function SoupTonight({ state, run, busy }: { state: State; run: Run; busy: boole
         <input className={cn(fieldClass, "min-w-0 flex-1")} aria-label="New soup" placeholder={list.length ? "Or a new one, e.g. Minestrone" : "e.g. Minestrone"} maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
         <Btn type="submit" kind="dark" className="shrink-0" disabled={busy || !name.trim()}>Set</Btn>
       </form>
-    </Card>
+    </Box>
   );
 }
 
+/** In place of a Card, inside a pop-up that has its own title */
+function Bare({ hint, children }: { title?: string; media?: ReactNode; hint?: ReactNode; children: ReactNode }) {
+  return <div>{hint && <p className="m-0 mb-4 text-ink-soft">{hint}</p>}{children}</div>;
+}
+
 /**
- * Kitchen staff: mark a dish sold out for the rest of tonight (back by itself
+ * Mark a dish sold out for the rest of tonight (back by itself
  * tomorrow morning). Dishes the owners marked out of stock aren't on the
  * pickup menu at all, so they aren't here; only the owners put those back.
  */
-function SoldOutTonight({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
-  const [open, setOpen] = useState(false);
+export function SoldOutTonight({ state, run, busy, bare }: { state: State; run: Run; busy: boolean; bare?: boolean }) {
+  const [open, setOpen] = useState(!!bare);
   const [q, setQ] = useState("");
   const all = state.menu.flatMap((s) => s.items);
   const soldOut = all.filter((d) => d.soldOut);
   const match = (name: string) => name.toLowerCase().includes(q.trim().toLowerCase());
+  const Box = bare ? Bare : Card;
   const row = (d: (typeof all)[number]) => (
     <li key={d.id}>
       <Toggle
@@ -252,13 +265,13 @@ function SoldOutTonight({ state, run, busy }: { state: State; run: Run; busy: bo
     </li>
   );
   return (
-    <Card title="Sold out tonight" hint="Ran out of something? Mark it sold out on online orders for the rest of tonight. It's back by itself tomorrow morning.">
+    <Box title="Sold out tonight" hint="Ran out of something? Mark it sold out on online orders for the rest of tonight. It's back by itself tomorrow morning.">
       {soldOut.length > 0 ? (
         <ul className="m-0 mb-3 list-none divide-y divide-ink/10 rounded-lg bg-tomato/8 px-3.5 py-0">{soldOut.map(row)}</ul>
       ) : (
         <p className="mt-0 mb-3 text-[0.95rem] text-ink">Everything is available.</p>
       )}
-      <Btn kind="light" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{open ? "Done" : "Mark a dish sold out"}</Btn>
+      {!bare && <Btn kind="light" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{open ? "Done" : "Mark a dish sold out"}</Btn>}
       {open && (
         <div className="mt-3">
           <div className="relative mb-1">
@@ -270,14 +283,14 @@ function SoldOutTonight({ state, run, busy }: { state: State; run: Run; busy: bo
             if (!items.length) return null;
             return (
               <div key={s.id} className="mt-3">
-                <h3 className="m-0 font-sans text-[0.76rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">{s.title}</h3>
+                <h3 className="m-0 font-sans text-[0.8rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">{s.title}</h3>
                 <ul className="m-0 list-none divide-y divide-ink/10 p-0">{items.map(row)}</ul>
               </div>
             );
           })}
         </div>
       )}
-    </Card>
+    </Box>
   );
 }
 
@@ -318,7 +331,7 @@ function ThisPhone({ token, who, onSignOut, onDone, className }: { token: string
           ) : (
             <div className="py-2">
               <p className="m-0 text-[1rem] font-medium text-ink">Notifications</p>
-              <p className="m-0 text-[0.86rem] leading-snug text-ink-soft">{pushText[push.state]}</p>
+              <p className="m-0 text-[0.9rem] leading-snug text-ink-soft">{pushText[push.state]}</p>
             </div>
           )}
           {push.state === "on" && (
@@ -326,6 +339,7 @@ function ThisPhone({ token, who, onSignOut, onDone, className }: { token: string
           )}
           {push.error && <p role="alert" className="mt-2 mb-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.9rem] text-tomato">{push.error}</p>}
         </div>
+        <TextSizes className="mt-1 border-0 border-t border-ink/10 !p-0 !pt-4 rounded-none" />
         {who && (
           <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-ink/10 pt-4">
             <p className="m-0 text-[0.95rem] text-ink">Signed in as <strong>{who}</strong> (kitchen)</p>
@@ -437,7 +451,7 @@ function DeliveryBox({ d, o, owner, run, busy }: { d: Delivery; o: Order; owner:
             <Btn kind="dark" disabled={busy} className="mt-2" onClick={() => run({ action: "delivery.book", id: o.id })}>
               {d.status === "needs_ok" ? "Book anyway" : `Book with ${by}`}
             </Btn>
-          ) : <p className="mt-1.5 mb-0 text-[0.86rem] text-ink-soft">The owners can book it from their kitchen app.</p>}
+          ) : <p className="mt-1.5 mb-0 text-[0.9rem] text-ink-soft">The owners can book it from their kitchen app.</p>}
         </div>
       )}
     </div>
@@ -455,7 +469,7 @@ function CopyLine({ label, value }: { label: string; value: string }) {
     <div className="flex items-center gap-2 border-b border-ink/8 py-0.5 last:border-0">
       <dt className="w-[6.5rem] shrink-0 text-[0.84rem] text-ink-soft">{label}</dt>
       <dd className="m-0 min-w-0 flex-1 truncate font-medium">{value}</dd>
-      <button type="button" onClick={copy} className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full px-2.5 text-[0.85rem] text-ink-soft hover:bg-ink/8 hover:text-ink" aria-label={`Copy the ${label.toLowerCase()}`}>
+      <button type="button" onClick={copy} className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full px-2.5 text-[0.9rem] text-ink-soft hover:bg-ink/8 hover:text-ink" aria-label={`Copy the ${label.toLowerCase()}`}>
         {copied ? <IconCheck size={16} aria-hidden="true" /> : <IconCopy size={16} stroke={1.6} aria-hidden="true" />} {copied ? "Copied" : "Copy"}
       </button>
     </div>
@@ -494,7 +508,7 @@ function ManualDelivery({ d, o, owner, run, busy, link }: { d: Delivery; o: Orde
           <input type="url" className={cn(fieldClass, "h-11")} value={track} onChange={(e) => setTrack(e.target.value)} placeholder="https://..." />
         </label>
       </div>
-      <p className="m-0 text-[0.82rem] text-ink-soft">The tracking link is emailed to {first}.</p>
+      <p className="m-0 text-[0.84rem] text-ink-soft">The tracking link is emailed to {first}.</p>
       <div className="flex flex-wrap gap-2">
         <Btn kind="dark" type="submit" disabled={busy}>{d.status === "booked" ? "Save" : "Booked"}</Btn>
         <Btn kind="ghost" onClick={() => setForm(false)}>Not yet</Btn>
@@ -546,8 +560,8 @@ function ManualDelivery({ d, o, owner, run, busy, link }: { d: Delivery; o: Orde
           </p>
           {form ? bookedForm : o.status !== "picked_up" && (
             <div className="mt-1 flex flex-wrap gap-x-3">
-              <button type="button" className="min-h-10 text-[0.88rem] text-ink-soft underline underline-offset-2 hover:text-ink" onClick={open}>{d.trackingUrl ? "Change" : "Add the tracking link"}</button>
-              <button type="button" disabled={busy} className="min-h-10 text-[0.88rem] text-ink-soft underline underline-offset-2 hover:text-ink" onClick={() => { if (confirm(`Did DoorDash cancel ${o.number}'s delivery? It goes back to be booked again.`)) run({ action: "delivery.manual", id: o.id, step: "cancelled" }); }}>DoorDash cancelled it</button>
+              <button type="button" className="min-h-10 text-[0.9rem] text-ink-soft underline underline-offset-2 hover:text-ink" onClick={open}>{d.trackingUrl ? "Change" : "Add the tracking link"}</button>
+              <button type="button" disabled={busy} className="min-h-10 text-[0.9rem] text-ink-soft underline underline-offset-2 hover:text-ink" onClick={() => { if (confirm(`Did DoorDash cancel ${o.number}'s delivery? It goes back to be booked again.`)) run({ action: "delivery.manual", id: o.id, step: "cancelled" }); }}>DoorDash cancelled it</button>
             </div>
           )}
         </div>
@@ -561,18 +575,18 @@ function OrderCard({ o, owner, run, busy, onPrint, link }: { o: Order; owner: bo
   const st = STATUS[o.status];
   const set = (status: Order["status"]) => run({ action: "order.status", id: o.id, status });
   return (
-    <li className={cn("rounded-xl bg-white p-5 shadow-[0_14px_30px_-24px_rgb(28_22_18/.5)]", o.status === "new" && "ring-2 ring-tomato/40")}>
+    <li className={cn("rounded-xl bg-white p-5 border border-ink/10 shadow-[var(--k-shadow)]", o.status === "new" && "ring-2 ring-tomato/40")}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="m-0 font-display text-[2rem] leading-none text-ink tabular-nums">
-            {o.asap && <span className="mr-2 inline-block rounded-md bg-tomato px-2 py-1 align-[0.3em] font-sans text-[0.72rem] font-semibold tracking-[0.08em] text-white">ASAP</span>}
+            {o.asap && <span className="mr-2 inline-block rounded-md bg-tomato px-2 py-1 align-[0.3em] font-sans text-[0.8rem] font-semibold tracking-[0.08em] text-white">ASAP</span>}
             {o.asap ? "~" : ""}{timeLabel(toMinutes(o.pickup_time))}
           </p>
-          <p className="m-0 mt-1 text-[0.86rem] text-ink-soft">{o.number}{o.delivery && <span className="ml-2 font-semibold text-[#1F5FA8]">DELIVERY</span>}{o.test && <span className="ml-2 font-semibold text-gold-ink">TEST</span>}</p>
+          <p className="m-0 mt-1 text-[0.9rem] text-ink-soft">{o.number}{o.delivery && <span className="ml-2 font-semibold text-[#1F5FA8]">DELIVERY</span>}{o.test && <span className="ml-2 font-semibold text-gold-ink">TEST</span>}</p>
         </div>
         <span className={cn("rounded-full px-3 py-1 text-[0.8rem] font-semibold", st.cls)}>{st.label}</span>
       </div>
-      <p className="mt-3 mb-0 text-[1.05rem] font-semibold text-ink">{o.name}</p>
+      <p className="mt-3 mb-0 text-[1.2rem] font-semibold text-ink">{o.name}</p>
       <a href={"tel:" + o.phone.replace(/[^\d+]/g, "")} className="inline-flex min-h-9 items-center gap-1.5 text-[0.95rem] text-ink-soft underline-offset-2 hover:underline">
         <IconPhone size={16} stroke={1.6} aria-hidden="true" /> {o.phone}
       </a>
@@ -582,7 +596,7 @@ function OrderCard({ o, owner, run, busy, onPrint, link }: { o: Order; owner: bo
         : <DeliveryBox d={o.delivery} o={o} owner={owner} run={run} busy={busy} />)}
       <ul className="m-0 mt-3 list-none border-t border-ink/10 p-0 pt-2">
         {o.items.map((l, i) => (
-          <li key={i} className="flex justify-between gap-3 py-1 text-[1rem]">
+          <li key={i} className="flex justify-between gap-3 py-1 text-[1.08rem]">
             <span>
               <strong className="tabular-nums">{l.qty} ×</strong> {l.name}
               {optionsText(l) && <span className="block pl-[1.9em] text-[0.92rem] font-medium text-tomato">{optionsText(l)}</span>}
@@ -600,14 +614,14 @@ function OrderCard({ o, owner, run, busy, onPrint, link }: { o: Order; owner: bo
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2">
-        {o.status === "new" && <Btn kind="gold" disabled={busy} onClick={() => set("ready")} className="flex-1">Ready</Btn>}
-        {o.status === "ready" && <Btn kind="dark" disabled={busy} onClick={() => set("picked_up")} className="flex-1">{o.delivery ? "Driver took it" : "Picked up"}</Btn>}
+        {o.status === "new" && <Btn kind="gold" disabled={busy} onClick={() => set("ready")} className="min-h-14 flex-1 text-[1.12rem]">Ready</Btn>}
+        {o.status === "ready" && <Btn kind="dark" disabled={busy} onClick={() => set("picked_up")} className="min-h-14 flex-1 text-[1.12rem]">{o.delivery ? "Driver took it" : "Picked up"}</Btn>}
         {(o.status === "picked_up" || (owner && o.status === "cancelled")) && <Btn kind="light" disabled={busy} onClick={() => set(o.status === "cancelled" ? "new" : "ready")}>Undo</Btn>}
         <Btn kind="light" aria-expanded={ticket} onClick={() => setTicket((t) => !t)}><IconReceipt size={18} stroke={1.6} /> Ticket</Btn>
       </div>
       {ticket && (
         <div className="mt-3">
-          <pre className="m-0 overflow-x-auto rounded-lg bg-paper p-3.5 font-mono text-[0.78rem] leading-relaxed text-ink">{o.ticket.join("\n")}</pre>
+          <pre className="m-0 overflow-x-auto rounded-lg bg-paper p-3.5 font-mono text-[0.8rem] leading-relaxed text-ink">{o.ticket.join("\n")}</pre>
           <div className="mt-2 flex flex-wrap justify-between gap-2">
             <Btn kind="light" onClick={() => onPrint(o.ticket)}><IconPrinter size={18} stroke={1.6} /> Print</Btn>
             {owner && o.status !== "cancelled" && o.status !== "picked_up" && (

@@ -12,7 +12,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { IconArrowBackUp, IconChevronLeft, IconChevronRight, IconGift, IconSearch } from "@tabler/icons-react";
 import { fetchGiftCards, giftAct, SignedOut, type GiftActivityKind, type GiftCard, type GiftScreen, type GiftUse, type GiftView } from "./api";
-import { Btn, Card, Choice, Dialog, fieldClass, Label, ShowMore } from "./ui";
+import { Btn, Card, Choice, Dialog, fieldClass, Label, ShowMore, SubTabs, useSection } from "./ui";
 import { bonusFor, goodDates, normalizeCode } from "@/lib/giftcards.js";
 import { addDays } from "@/lib/pickup.js";
 import { cn } from "@/lib/utils";
@@ -29,6 +29,7 @@ const SOURCE = { online: "Bought online", counter: "Sold at the counter", comp: 
 
 export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) {
   const [s, setS] = useState<GiftScreen | null>(null);
+  const [section, setSection] = useSection("gifts", ["use", "all", "bonus"] as const, "use");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
@@ -100,13 +101,21 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
   if (!s) return <p className="mt-16 text-center text-ink-soft">{err || "Loading gift cards…"}</p>;
 
   return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      {owner && <SubTabs label="Gift cards" value={section} onChange={setSection} options={[{ value: "use", label: "Use or sell" }, { value: "all", label: "All cards" }, { value: "bonus", label: "Bonus offer" }]} />}
+      {owner && section === "all" ? (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:items-start">
+          <AllCards s={s} q={q} setQ={setQ} onSearch={() => load(q, view)} onOpen={open} onShow={show} />
+          <Activity s={s} busy={busy} onOpen={open} onShow={show} />
+        </div>
+      ) : owner && section === "bonus" ? <div className="max-w-[720px]"><BonusOffer s={s} busy={busy} run={run} /></div> : (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:items-start">
       <div className="grid gap-4">
         <Card title="Look up a gift card" hint="Type the code from the customer's email. The card opens over the page.">
           <form onSubmit={lookup} className="flex gap-2">
             <label htmlFor="gc-code" className="sr-only">Gift card code</label>
             <input id="gc-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="PF-XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false} className={cn(fieldClass, "font-mono tracking-[0.06em]")} />
-            <Btn type="submit" disabled={busy}><IconSearch size={18} aria-hidden="true" /> Look up</Btn>
+            <Btn type="submit" className="shrink-0 whitespace-nowrap" disabled={busy}><IconSearch size={18} aria-hidden="true" /> Look up</Btn>
           </form>
         </Card>
         {owner && <SellCard s={s} owner={owner} busy={busy} run={run} onMade={(c, b) => { setMade(c); setMadeBonus(b ?? null); }} />}
@@ -121,7 +130,6 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
             </>)}
           </Card>
         )}
-        {owner && <Activity s={s} busy={busy} onOpen={open} onShow={show} />}
       </div>
       <div className="grid gap-4">
         {owner && !!s.needsVoid?.length && (
@@ -137,9 +145,9 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
           </Card>
         )}
         <DayCard s={s} owner={owner} busy={busy} run={run} onOpen={open} onShow={show} />
-        {owner && <BonusOffer s={s} busy={busy} run={run} />}
-        {owner && <AllCards s={s} q={q} setQ={setQ} onSearch={() => load(q, view)} onOpen={open} onShow={show} />}
       </div>
+    </div>
+      )}
       {popup && (
         <Dialog title={popCard ? `Gift card ${end(popCard.code)}` : "Gift card"} onClose={closePopup}>
           {popCard ? <CardView card={popCard} owner={owner} busy={busy} run={run} tender={s.tender || TENDER} /> : <p className="m-0 text-ink-soft">Loading…</p>}
@@ -193,12 +201,12 @@ function CardView({ card, owner, busy, run, tender }: { card: GiftCard; owner: b
             <Btn kind="gold" disabled={busy || a + t <= 0 || a + t > card.balance} onClick={() => use(a, t)}>Take {cash(a + t)} off the card</Btn>
             <Btn kind="light" disabled={busy} onClick={() => use(card.balance, 0)}>Use all {cash(card.balance)}</Btn>
           </div>
-          {a + t > card.balance && <p className="m-0 text-[0.88rem] text-tomato">The card only has {cash(card.balance)}. Use all of it and take the rest by another payment.</p>}
+          {a + t > card.balance && <p className="m-0 text-[0.9rem] text-tomato">The card only has {cash(card.balance)}. Use all of it and take the rest by another payment.</p>}
           <p className="m-0 text-[0.84rem] text-ink-soft">Then close the check on Clover with <strong className="font-semibold text-ink">{tender}</strong> for the same amount.</p>
         </div>
       )}
       {card.uses && card.uses.length > 0 && (
-        <ul className="m-0 mt-4 list-none border-t border-ink/10 p-0 pt-2 text-[0.88rem]">
+        <ul className="m-0 mt-4 list-none border-t border-ink/10 p-0 pt-2 text-[0.9rem]">
           {card.uses.map((u) => (
             <li key={u.id} className={cn("flex items-center justify-between gap-3 py-1.5", u.undone && "text-ink-soft line-through")}>
               <span>{day(u.at)} {clock(u.at)} · {u.label}{u.note ? ` · ${u.note}` : ""}{u.who ? ` · ${u.who}` : ""}</span>
@@ -212,7 +220,7 @@ function CardView({ card, owner, busy, run, tender }: { card: GiftCard; owner: b
       )}
       {owner && (
         <div className="mt-4 grid gap-3 border-t border-ink/10 pt-4">
-          {card.buyer_name || card.buyer_email ? <p className="m-0 text-[0.86rem] text-ink-soft">Bought by {card.buyer_name || "—"}{card.buyer_email ? ` (${card.buyer_email})` : ""}{card.to_email ? `; for ${card.to_name} (${card.to_email})` : ""}{card.send_on ? `; sends ${card.send_on}` : ""}{card.sent_at ? `; emailed ${day(card.sent_at)}` : ""}{card.send_error ? `; email failed: ${card.send_error}` : ""}{card.note ? `; ${card.note}` : ""}</p> : null}
+          {card.buyer_name || card.buyer_email ? <p className="m-0 text-[0.9rem] text-ink-soft">Bought by {card.buyer_name || "—"}{card.buyer_email ? ` (${card.buyer_email})` : ""}{card.to_email ? `; for ${card.to_name} (${card.to_email})` : ""}{card.send_on ? `; sends ${card.send_on}` : ""}{card.sent_at ? `; emailed ${day(card.sent_at)}` : ""}{card.send_error ? `; email failed: ${card.send_error}` : ""}{card.note ? `; ${card.note}` : ""}</p> : null}
           {active && card.cashOut && <Btn kind="light" disabled={busy} onClick={() => run({ action: "cashOut", code: card.code })}>Cash out {cash(card.balance)}</Btn>}
           {active && (
             <div className="flex gap-2">
@@ -282,7 +290,7 @@ function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boole
   const chip = (on: boolean) => cn("min-h-11 rounded-full border px-4 font-semibold tabular-nums", on ? "border-ink bg-ink text-cream" : "border-ink/20 bg-white text-ink");
   return (
     <Card title={comp ? "Give a gift card" : "Sell a gift card"} hint={comp ? "From the owners: no payment. Say why; it goes in the log." : "Ring up the \"Gift card\" item on Clover first and take the payment. Then make the card here."}
-      action={owner ? <Btn kind="ghost" className="min-h-8 px-2 text-[0.85rem]" onClick={() => setComp(!comp)}>{comp ? "Sell one instead" : "Give one instead"}</Btn> : undefined}>
+      action={owner ? <Btn kind="ghost" className="min-h-8 px-2 text-[0.9rem]" onClick={() => setComp(!comp)}>{comp ? "Sell one instead" : "Give one instead"}</Btn> : undefined}>
       <div className="flex flex-wrap gap-2">
         {s.amounts.map((a) => <button key={a} type="button" className={chip(pick === a)} onClick={() => setPick(a)}>${a}</button>)}
         <button type="button" className={chip(pick === "other")} onClick={() => setPick("other")}>Other</button>
@@ -300,7 +308,7 @@ function SellCard({ s, owner, busy, run, onMade }: { s: GiftScreen; owner: boole
       <Btn kind="gold" className="mt-4" disabled={busy || !(amount >= s.min && amount <= s.max) || !who || (comp && !note.trim())} onClick={() => setSure(true)}>
         <IconGift size={18} aria-hidden="true" /> {comp ? `Give a $${amount || 0} card` : `Sold: make a $${amount || 0} card`}
       </Btn>
-      {!who && <p className="m-0 mt-2 text-[0.85rem] text-ink-soft">Type {comp ? "their" : "the customer's"} name first.</p>}
+      {!who && <p className="m-0 mt-2 text-[0.9rem] text-ink-soft">Type {comp ? "their" : "the customer's"} name first.</p>}
       {sure && (
         <Dialog title={comp ? `Give a ${cash(amount)} gift card?` : `Make a ${cash(amount)} gift card?`} onClose={() => setSure(false)}>
           <p className="m-0">
@@ -352,7 +360,7 @@ function DayCard({ s, owner, busy, run, onOpen, onShow }: { s: GiftScreen; owner
       action={owner ? (
         <span className="flex items-center gap-1">
           <Btn kind="ghost" className="min-h-9 px-2" aria-label="The day before" onClick={() => go(-1)}><IconChevronLeft size={18} aria-hidden="true" /></Btn>
-          {!isToday && <Btn kind="ghost" className="min-h-9 px-2 text-[0.85rem]" onClick={() => onShow({ date: "" })}>Today</Btn>}
+          {!isToday && <Btn kind="ghost" className="min-h-9 px-2 text-[0.9rem]" onClick={() => onShow({ date: "" })}>Today</Btn>}
           <Btn kind="ghost" className="min-h-9 px-2" aria-label="The day after" disabled={isToday} onClick={() => go(1)}><IconChevronRight size={18} aria-hidden="true" /></Btn>
         </span>
       ) : undefined}
@@ -361,7 +369,7 @@ function DayCard({ s, owner, busy, run, onOpen, onShow }: { s: GiftScreen; owner
         {rows.filter(([, v], i) => i === 0 || v).map(([k, v]) => (<Fragment key={k}><dt className={cn(k.startsWith("  ") ? "pl-4 text-ink-soft" : "")}>{k.trim()}</dt><dd className="m-0 text-right tabular-nums">{cash(v)}</dd></Fragment>))}
       </dl>
       {s.tonight.length > 0
-        ? <ShowMore key={s.day} items={s.tonight} first={10}>{(list) => <ul className="m-0 mt-4 list-none border-t border-ink/10 p-0 pt-2 text-[0.88rem]">{list.map((u) => <UseRow key={u.id} u={u} busy={busy} run={run} onOpen={onOpen} />)}</ul>}</ShowMore>
+        ? <ShowMore key={s.day} items={s.tonight} first={10}>{(list) => <ul className="m-0 mt-4 list-none border-t border-ink/10 p-0 pt-2 text-[0.9rem]">{list.map((u) => <UseRow key={u.id} u={u} busy={busy} run={run} onOpen={onOpen} />)}</ul>}</ShowMore>
         : <p className="m-0 mt-4 border-t border-ink/10 pt-3 text-[0.9rem] text-ink-soft">Nothing on gift cards {isToday ? "yet today" : "that day"}.</p>}
     </Card>
   );
@@ -381,11 +389,11 @@ function Activity({ s, busy, onOpen, onShow }: { s: GiftScreen; busy: boolean; o
       <div role="radiogroup" aria-label="Show" className="mb-3 flex flex-wrap gap-1.5">
         {KIND_FILTERS.map((f) => (
           <button key={f.value} type="button" role="radio" aria-checked={kind === f.value} onClick={() => onShow({ kind: f.value, limit: 0 })}
-            className={cn("min-h-9 cursor-pointer rounded-full border px-3 text-[0.85rem] font-semibold", kind === f.value ? "border-ink bg-ink text-cream" : "border-ink/20 bg-white text-ink")}>{f.label}</button>
+            className={cn("min-h-9 cursor-pointer rounded-full border px-3 text-[0.9rem] font-semibold", kind === f.value ? "border-ink bg-ink text-cream" : "border-ink/20 bg-white text-ink")}>{f.label}</button>
         ))}
       </div>
       {list.length
-        ? <ul className="m-0 list-none p-0 text-[0.88rem]">{list.map((u) => <UseRow key={u.id} u={u} onOpen={onOpen} withDay />)}</ul>
+        ? <ul className="m-0 list-none p-0 text-[0.9rem]">{list.map((u) => <UseRow key={u.id} u={u} onOpen={onOpen} withDay />)}</ul>
         : <p className="m-0 text-ink-soft">Nothing here yet.</p>}
       {s.activityMore && <Btn kind="light" className="mt-3" disabled={busy} onClick={() => onShow({ limit: (s.activityLimit || 25) + 25 })}>Show more</Btn>}
     </Card>
@@ -412,7 +420,7 @@ function AllCards({ s, q, setQ, onSearch, onOpen, onShow }: { s: GiftScreen; q: 
             <li key={c.code} className="border-t border-ink/10 first:border-t-0">
               <button type="button" onClick={() => onOpen(c.code)} className="flex w-full cursor-pointer items-center justify-between gap-3 bg-transparent py-2.5 text-left">
                 <span className="min-w-0">
-                  <span className="block font-mono text-[0.92rem]">{end(c.code)}{c.test && <span className="ml-2 rounded bg-gold/25 px-1.5 font-sans text-[0.72rem] font-semibold">TEST</span>}{c.status === "void" && <span className="ml-2 rounded bg-tomato/15 px-1.5 font-sans text-[0.72rem] font-semibold text-tomato">VOID</span>}</span>
+                  <span className="block font-mono text-[0.92rem]">{end(c.code)}{c.test && <span className="ml-2 rounded bg-gold/25 px-1.5 font-sans text-[0.8rem] font-semibold">TEST</span>}{c.status === "void" && <span className="ml-2 rounded bg-tomato/15 px-1.5 font-sans text-[0.8rem] font-semibold text-tomato">VOID</span>}</span>
                   <span className="block truncate text-[0.84rem] text-ink-soft">
                     {day(c.created_at)} · {c.to_name ? `for ${c.to_name}` : c.buyer_name || SOURCE[c.source]}
                     {c.closed ? ` · ${c.closed.includes("expired") ? "expired" : "not started yet"}` : ""}{c.send_on && !c.sent_at ? ` · sends ${c.send_on}` : ""}{c.send_error ? " · email failed" : ""}
@@ -455,23 +463,23 @@ function BonusOffer({ s, busy, run }: { s: GiftScreen; busy: boolean; run: (a: R
         <div><Label htmlFor="gc-bonus-spend">For every ($)</Label><input id="gc-bonus-spend" inputMode="numeric" value={spend} onChange={(e) => setSpend(e.target.value.replace(/\D/g, "").slice(0, 3))} className={fieldClass} /></div>
         <div><Label htmlFor="gc-bonus-amount">Bonus ($)</Label><input id="gc-bonus-amount" inputMode="numeric" value={bonus} onChange={(e) => setBonus(e.target.value.replace(/\D/g, "").slice(0, 3))} className={fieldClass} /></div>
       </div>
-      {examples && <p className="m-0 mt-2 text-[0.86rem] text-ink-soft">{examples}, on one bonus card.</p>}
+      {examples && <p className="m-0 mt-2 text-[0.9rem] text-ink-soft">{examples}, on one bonus card.</p>}
       <div className="mt-4 max-w-[16rem]"><Label htmlFor="gc-bonus-until" extra="optional">Last day of the offer</Label><input id="gc-bonus-until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} className={fieldClass} /></div>
-      <p className="m-0 mt-2 text-[0.86rem] text-ink-soft">After this day the bonus turns itself off. With no last day, it runs until you turn it off.</p>
+      <p className="m-0 mt-2 text-[0.9rem] text-ink-soft">After this day the bonus turns itself off. With no last day, it runs until you turn it off.</p>
 
       <p className={legend}>When the bonus card can be used</p>
       <div className="grid grid-cols-2 gap-3">
         <div><Label htmlFor="gc-bonus-from" extra="optional">First day</Label><input id="gc-bonus-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={fieldClass} /></div>
         <div><Label htmlFor="gc-bonus-through" extra="optional">Expires after</Label><input id="gc-bonus-through" type="date" value={through} onChange={(e) => setThrough(e.target.value)} className={fieldClass} /></div>
       </div>
-      <p className="m-0 mt-2 text-[0.86rem] text-ink-soft">Only the free bonus card has these dates, and they show in capitals by its code. The gift card the customer pays for never expires.</p>
+      <p className="m-0 mt-2 text-[0.9rem] text-ink-soft">Only the free bonus card has these dates, and they show in capitals by its code. The gift card the customer pays for never expires.</p>
 
       <p className={legend}>Who gets it</p>
       <Choice label="Who gets the bonus" options={[{ value: "all" as const, label: "Everyone" }, { value: "list" as const, label: "Email list only" }]} value={audience} onChange={setAudience} />
-      <p className="m-0 mt-2 text-[0.86rem] text-ink-soft">{audience === "list"
+      <p className="m-0 mt-2 text-[0.9rem] text-ink-soft">{audience === "list"
         ? "Online only, one per subscriber. They get it by buying with the email address that's on your list. The gift card page mentions it only to people who open the link in your promo email. Send it from Promos: choose \"Gift card bonus\"."
         : "It shows on the gift card page, and comes with cards sold at the counter."}</p>
-      {live?.audience === "list" && s.bonusLink && <p className="m-0 mt-2 text-[0.86rem] break-all text-ink-soft">The link: <span className="select-all text-ink">{s.bonusLink}</span></p>}
+      {live?.audience === "list" && s.bonusLink && <p className="m-0 mt-2 text-[0.9rem] break-all text-ink-soft">The link: <span className="select-all text-ink">{s.bonusLink}</span></p>}
       <div className="mt-4 flex flex-wrap gap-2">
         <Btn kind="gold" disabled={busy} onClick={() => run({ action: "bonus", on: true, spend: x, bonus: y, until, from, through, audience })}>{live ? "Save" : "Turn it on"}</Btn>
         {live && <Btn kind="light" disabled={busy} onClick={() => run({ action: "bonus", on: false })}>Turn it off</Btn>}

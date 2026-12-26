@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import DeliveryCosts from "./DeliveryCosts";
 import { fetchHistory, SignedOut, type History, type FullOrder as Order } from "./api";
 import SalesOverview from "./SalesOverview";
-import { Btn, Card, fieldClass, Label, shortDate, ShowMore } from "./ui";
+import { Btn, fieldClass, Label, shortDate, ShowMore, SubTabs, useSection } from "./ui";
 import { AllergyFlag, EmailFlags, PayFlags } from "./Tonight";
 
 type Range = { id: string; label: string; from: string; to: string };
@@ -35,6 +35,9 @@ function ranges(today: string): Range[] {
 export default function HistoryTab({ token, today, onSignedOut }: { token: string; today: string; onSignedOut: (why: string) => void }) {
   const presets = useMemo(() => ranges(today), [today]);
   const [range, setRange] = useState({ from: presets[1].from, to: presets[1].to });
+  const [section, setSection] = useSection("history", ["overview", "orders"] as const, "overview");
+  // The from and to dates show once "Pick dates" is tapped
+  const [picking, setPicking] = useState(false);
   const [q, setQ] = useState("");
   const [query, setQuery] = useState(""); // what was last searched, a moment after typing stops
   const [data, setData] = useState<History | null>(null);
@@ -74,26 +77,24 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
 
   return (
     <div className="grid gap-4">
-      <div className="mt-2 flex items-end justify-between gap-3 px-1">
-        <h2 className="m-0 font-display text-[1.8rem] text-ink">Sales</h2>
-      </div>
+      <SubTabs label="Sales" value={section} onChange={setSection} options={[{ value: "overview", label: "Overview" }, { value: "orders", label: "Online orders" }]} />
 
-      <Card>
+      <div>
         <div role="radiogroup" aria-label="Dates" className="flex flex-wrap gap-2">
           {[...presets, { id: "custom", label: "Pick dates", from: range.from, to: range.to }].map((p) => (
             <button
               key={p.id}
               type="button"
               role="radio"
-              aria-checked={preset === p.id}
-              onClick={() => p.id !== "custom" && setRange({ from: p.from, to: p.to })}
-              className={cn("min-h-11 cursor-pointer rounded-full border border-ink/20 bg-white px-4 text-[0.92rem] font-medium text-ink transition-colors", preset === p.id && "border-ink bg-ink text-cream")}
+              aria-checked={picking ? p.id === "custom" : preset === p.id}
+              onClick={() => { setPicking(p.id === "custom"); if (p.id !== "custom") setRange({ from: p.from, to: p.to }); }}
+              className={cn("min-h-12 cursor-pointer rounded-xl border border-ink/20 bg-white px-4 text-[1rem] font-semibold text-ink transition-colors max-sm:flex-1 max-sm:px-2 max-sm:whitespace-nowrap", (picking ? p.id === "custom" : preset === p.id) && "border-ink bg-ink text-cream")}
             >
               {p.label}
             </button>
           ))}
         </div>
-        <div className="mt-4 grid grid-cols-2 gap-3">
+        {picking && <div className="mt-4 grid max-w-[30rem] grid-cols-2 gap-3">
           <div>
             <Label htmlFor="h-from">From</Label>
             <input id="h-from" type="date" max={today} className={fieldClass} value={range.from} onChange={(e) => e.target.value && setRange((r) => ({ ...r, from: e.target.value }))} />
@@ -102,13 +103,12 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
             <Label htmlFor="h-to">To</Label>
             <input id="h-to" type="date" max={today} className={fieldClass} value={range.to} onChange={(e) => e.target.value && setRange((r) => ({ ...r, to: e.target.value }))} />
           </div>
-        </div>
-      </Card>
+        </div>}
+      </div>
 
-      <SalesOverview token={token} from={range.from} to={range.to} onSignedOut={onSignedOut} />
-
-      <div className="mt-4 flex items-end justify-between gap-3 px-1">
-        <h2 className="m-0 font-display text-[1.6rem] text-ink">Online orders</h2>
+      {section === "overview" ? <SalesOverview token={token} from={range.from} to={range.to} onSignedOut={onSignedOut} /> : (<>
+      <div className="flex items-end justify-between gap-3 px-1">
+        <h2 className="m-0 font-sans text-[1.3rem] font-semibold text-ink">Online orders</h2>
         {loading && <IconLoader2 className="mb-2 animate-spin text-ink-soft" size={20} aria-label="Loading" />}
       </div>
       <div className="relative">
@@ -130,7 +130,7 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
             <Stat label="Average order" value={t.orders ? cash(Math.round((t.total / t.orders) * 100) / 100) : "—"} />
           </section>
           <DeliveryCosts t={data.delivery} />
-          <p className="m-0 px-1 text-[0.86rem] text-ink-soft">
+          <p className="m-0 px-1 text-[0.9rem] text-ink-soft">
             {shortDate(data.from)}{data.from !== data.to ? ` to ${shortDate(data.to)}` : ""}{data.q ? `, matching "${data.q}"` : ""}.
             {t.cancelled > 0 && ` ${t.cancelled} cancelled order${t.cancelled === 1 ? " isn't" : "s aren't"} counted.`}
             {t.test > 0 && ` Includes ${t.test === t.orders ? "only " : ""}${t.test} test order${t.test === 1 ? "" : "s"} (no card charged).`}
@@ -156,14 +156,15 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
           )}
         </>
       )}
+      </>)}
     </div>
   );
 }
 
 function Stat({ label, value, big }: { label: string; value: string; big?: boolean }) {
   return (
-    <div className={cn("rounded-xl bg-white px-4 py-3.5 shadow-[0_1px_0_rgb(28_22_18/.06),0_14px_30px_-24px_rgb(28_22_18/.5)]", big && "bg-ink text-cream")}>
-      <p className={cn("m-0 text-[0.76rem] font-semibold tracking-[0.12em] uppercase", big ? "text-gold" : "text-ink-soft")}>{label}</p>
+    <div className={cn("rounded-xl bg-white px-4 py-3.5 border border-ink/10 shadow-[var(--k-shadow)]", big && "bg-ink text-cream")}>
+      <p className={cn("m-0 text-[0.8rem] font-semibold", big ? "text-gold-2" : "text-ink-soft")}>{label}</p>
       <p className={cn("m-0 mt-1 font-display text-[1.7rem] leading-none tabular-nums", big ? "text-cream" : "text-ink")}>{value}</p>
     </div>
   );
@@ -172,11 +173,11 @@ function Stat({ label, value, big }: { label: string; value: string; big?: boole
 function Day({ date, orders, totals }: { date: string; orders: Order[]; totals?: { orders: number; total: number } }) {
   const [open, setOpen] = useState(false);
   return (
-    <li className="rounded-xl bg-white shadow-[0_1px_0_rgb(28_22_18/.06),0_14px_30px_-24px_rgb(28_22_18/.5)]">
+    <li className="rounded-xl bg-white border border-ink/10 shadow-[var(--k-shadow)]">
       <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-h-16 w-full cursor-pointer items-center justify-between gap-3 px-5 text-left">
         <span>
           <span className="block text-[1.02rem] font-semibold text-ink">{shortDate(date)}</span>
-          <span className="block text-[0.86rem] text-ink-soft">{totals ? `${totals.orders} order${totals.orders === 1 ? "" : "s"}` : "Cancelled only"}</span>
+          <span className="block text-[0.9rem] text-ink-soft">{totals ? `${totals.orders} order${totals.orders === 1 ? "" : "s"}` : "Cancelled only"}</span>
         </span>
         <span className="flex items-center gap-2">
           <strong className="text-[1.02rem] text-ink tabular-nums">{cash(totals?.total ?? 0)}</strong>
@@ -214,13 +215,13 @@ function PastOrder({ o }: { o: Order }) {
           <li key={i}>{l.qty} × {l.name}{optionsText(l) && <span className="text-ink-soft"> ({optionsText(l)})</span>}</li>
         ))}
       </ul>
-      {o.notes && <p className="mt-1 mb-0 text-[0.88rem] text-ink-soft">Note: {o.notes}</p>}
+      {o.notes && <p className="mt-1 mb-0 text-[0.9rem] text-ink-soft">Note: {o.notes}</p>}
       <EmailFlags emailed={o.emailed} confirmation={o.confirmation_sent} />
       <PayFlags o={o} />
-      <button type="button" aria-expanded={ticket} onClick={() => setTicket((t) => !t)} className="mt-1 min-h-9 cursor-pointer text-[0.86rem] text-ink-soft underline underline-offset-2">
+      <button type="button" aria-expanded={ticket} onClick={() => setTicket((t) => !t)} className="mt-1 min-h-9 cursor-pointer text-[0.9rem] text-ink-soft underline underline-offset-2">
         {ticket ? "Hide ticket" : "Ticket"}
       </button>
-      {ticket && <pre className="m-0 mt-1 overflow-x-auto rounded-lg bg-paper p-3 font-mono text-[0.76rem] leading-relaxed text-ink">{o.ticket.join("\n")}</pre>}
+      {ticket && <pre className="m-0 mt-1 overflow-x-auto rounded-lg bg-paper p-3 font-mono text-[0.8rem] leading-relaxed text-ink">{o.ticket.join("\n")}</pre>}
     </li>
   );
 }
