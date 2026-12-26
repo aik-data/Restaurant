@@ -54,7 +54,7 @@ export type Bar = { label: string; value: number; text?: string; strong?: boolea
 export function Bars({ bars }: { bars: Bar[] }) {
   const max = Math.max(...bars.map((b) => b.value), 1);
   return (
-    <ul className="m-0 grid list-none gap-2 p-0">
+    <ul className="m-0 grid grid-cols-[minmax(0,1fr)] list-none gap-2 p-0">
       {bars.map((b) => (
         <li key={b.label} className="grid grid-cols-[minmax(4.5rem,8.5rem)_minmax(0,1fr)_auto] items-center gap-3 text-[1rem]">
           <span className={cn("leading-tight", b.strong ? "font-semibold text-ink" : "text-ink-soft")}>{b.label}</span>

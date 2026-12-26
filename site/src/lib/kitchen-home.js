@@ -78,6 +78,12 @@ export function comingUp(state, reservations, nowMinutes) {
   return [...orders, ...tables].sort((a, b) => a.minutes - b.minutes || a.name.localeCompare(b.name));
 }
 
+/** The next catering job or private event still to come (declined ones left out): { request, more: how many after it }, or null */
+export function nextCatering(state) {
+  const ahead = state.requests.filter((r) => r.status !== "declined" && r.event_date >= state.today).sort((a, b) => a.event_date.localeCompare(b.event_date) || a.id - b.id);
+  return ahead.length ? { request: ahead[0], more: ahead.length - 1 } : null;
+}
+
 /* ---------- the kitchen board ---------- */
 
 /** How long an order has left: { tone: "calm" | "soon" | "late", text: "in 25 min" }. Soon: under 15 minutes to go */

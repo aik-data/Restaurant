@@ -1,8 +1,9 @@
 /*
- * Made-up in-store sales for the sandbox (SAMPLE_SALES = "on" in wrangler.toml, [env.staging.vars] only).
+ * Made-up sales for the sandbox (SAMPLE_SALES = "on" in wrangler.toml, [env.staging.vars] only).
  * ------------------------------------------------------------
- * The sandbox's Clover key reads the menu, not payments, so it has no in-store sales. These stand in
- * for them, in the shape sales.js saves for a real day, so every screen built on sales can be tried.
+ * The sandbox's Clover key reads the menu, not payments, so it has no in-store sales, and its online
+ * orders are tests, which don't count. These stand in for both, in the shapes sales.js reads (a saved
+ * day from Clover, and an online order), so every screen built on sales can be tried.
  * They're worked out from the date each time (the same day always gives the same numbers) and never
  * saved, and every answer built on them says `sample: true`, so the app can say so on the screen.
  */
@@ -38,6 +39,48 @@ const DISHES = DATA.menu.filter((s) => !["add-ons", "dressings"].includes(s.id))
   drift: chance("d" + it.name) > 0.86 ? 1.1 : chance("d" + it.name) < 0.12 ? -0.65 : 0,
 })));
 
+// The owners' specials: one runs each weekend (Friday and Saturday), and another some Saturdays, so each comes around every few weeks
+const SPECIALS = (DATA.specials || []).map((s) => ({ name: s.name, key: "name:" + normName(s.name), cents: Math.round(23 + chance("p" + s.name) * 9) * 100, pull: 0.7 + chance("w" + s.name) * 0.9 }));
+const specialsOn = (date) => {
+  const week = Math.floor(Date.parse(date) / 6048e5), day = weekday(date);
+  if (!SPECIALS.length || day < 5) return [];
+  return [SPECIALS[(week * 4) % SPECIALS.length], ...(day === 6 && week % 2 ? [SPECIALS[(week * 4 + 7) % SPECIALS.length]] : [])];
+};
+
+// What online orders are made of: no drinks. A dish comes up as often as it sells (one of 512 places each)
+const WEB = (() => {
+  const list = DATA.menu.filter((s) => s.id !== "drinks").flatMap((s) => s.items.map((it) => ({ it, d: DISHES.find((x) => x.name === it.name) }))).filter((x) => x.d);
+  const all = list.reduce((n, x) => n + x.d.weight, 0);
+  let sum = 0;
+  const ends = list.map((x) => (sum += x.d.weight / all) * 512);
+  return Array.from({ length: 512 }, (_, i) => list[Math.max(0, ends.findIndex((e) => i < e))]);
+})();
+
+/** Made-up online orders, like store.js onlineSalesRows: a few a night, one to three dishes each, up to this moment tonight */
+export function sampleOrders(from, to, now) {
+  const t = tehachapiNow(now), out = [];
+  for (let d = from; d <= to && d <= t.date; d = addDays(d, 1)) {
+    const base = NIGHT[weekday(d)];
+    if (!base || SHUT.has(d.slice(5))) continue;
+    const day = seed(d + " online"), r = (n) => stir(day ^ Math.imul(n + 1, 2654435761));
+    for (let i = 0, count = Math.round((base / 480) * (0.6 + r(0) * 0.9)); i < count; i++) {
+      const minute = 16 * 60 + 30 + Math.floor(r(i * 9 + 1) * 16) * 15;
+      if (d === t.date && minute > t.minutes) continue;
+      const items = new Map();
+      for (let k = 0, plates = 1 + Math.floor(r(i * 9 + 2) * 3); k < plates; k++) {
+        const x = WEB[Math.floor(r(i * 9 + 3 + k) * 512)], qty = r(i * 9 + 6 + k) > 0.8 ? 2 : 1;
+        if (!items.has(x)) items.set(x, { id: x.it.id, name: x.it.name, qty, amount: (qty * x.d.cents) / 100 });
+      }
+      const subtotal = [...items.values()].reduce((n, l) => n + l.amount, 0), tax = Math.round(subtotal * 8.25) / 100, tip = Math.round(subtotal * 12) / 100;
+      out.push({
+        pickup_date: d, pickup_time: `${Math.floor(minute / 60)}:${String(minute % 60).padStart(2, "0")}`, items: [...items.values()],
+        subtotal, discount: 0, tax, tip, total: Math.round((subtotal + tax + tip) * 100) / 100, delivery: null,
+      });
+    }
+  }
+  return out;
+}
+
 /** One night's in-store totals, in cents, like sales.js blankDay; share: how much of it has happened (0 to 1 for each hour) */
 function sampleDay(date, today, done, withDishes) {
   const base = NIGHT[weekday(date)];
@@ -66,13 +109,16 @@ function sampleDay(date, today, done, withDishes) {
       const qty = Math.round((sales / 1750) * (weights[i] / pot));
       if (qty > 0) dishes[d.key] = [d.name, qty, qty * d.cents];
     });
+    for (const s of specialsOn(date)) {
+      const qty = Math.round((sales / 36000) * s.pull * (0.75 + stir(day ^ seed(s.name)) * 0.6));
+      if (qty > 0) dishes[s.key] = [s.name, qty, qty * s.cents];
+    }
   }
   const tax = Math.round(sales * 0.0825), tips = Math.round(sales * (0.165 + r("t") * 0.05));
   const cash = Math.round((sales + tax + tips) * (0.1 + r("k") * 0.08)), cashChecks = Math.round(checks * 0.14);
   return {
     v: 1, payments: checks, checks, sales, tax, tips, refunds: 0, hours, dishes, giftSold: [0, 0],
     tenders: { Card: [checks - cashChecks, sales + tax + tips - cash], Cash: [cashChecks, cash] },
-    labor: { cents: Math.round(sales * (0.21 + r("l") * 0.07)), minutes: Math.round((sales / 100 / 95) * 60) },
   };
 }
 

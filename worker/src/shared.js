@@ -28,6 +28,14 @@ export function todayInTehachapi(now = new Date()) {
   return now.toLocaleDateString("en-CA", { timeZone: TIME_ZONE }); // YYYY-MM-DD
 }
 
+/** "2026-12-19" -> "Saturday, December 19, 2026" */
+export function formatDate(ymd) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
+    weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC",
+  });
+}
+
 export function detailsTableHtml(rows) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:15px;margin:0 0 20px;">` +
     rows.map(([k, v]) => `<tr><td style="padding:4px 12px 4px 0;color:#6b5e57;white-space:nowrap;vertical-align:top;">${escapeHtml(k)}</td><td style="padding:4px 0;">${escapeHtml(v)}</td></tr>`).join("") +

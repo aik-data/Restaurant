@@ -321,6 +321,21 @@ export async function recentLog(env, limit = 30) {
   return results;
 }
 
+/** The activity log, newest first: before this line (its id; 0: from the top), by one person ("": anyone), with these words in it */
+export async function logLines(env, { before = 0, who = "", q = "", limit }) {
+  const d = await db(env);
+  const { results } = await d.prepare(`SELECT id, at, who, action FROM log
+    WHERE (?1 = 0 OR id < ?1) AND (?2 = '' OR who = ?2) AND (action LIKE ?3 ESCAPE '\\' OR who LIKE ?3 ESCAPE '\\')
+    ORDER BY id DESC LIMIT ?4`).bind(before, who, `%${q.replace(/[\\%_]/g, "\\$&")}%`, limit).all();
+  return results;
+}
+/** Everyone in the activity log, the latest first */
+export async function logPeople(env) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT who, MAX(id) AS last FROM log GROUP BY who ORDER BY last DESC LIMIT 30").all();
+  return results.map((r) => r.who);
+}
+
 export const orderNumber = (id) => "P-" + (1000 + id);
 
 function readOrderRow(r) {
@@ -728,6 +743,20 @@ export async function insertRequest(env, r) {
     console.error("Couldn't save the request for the kitchen app:", err.message);
     return null;
   }
+}
+
+/** A job the owners add themselves (a phone call). There's no email behind this one, so a failure shows. */
+export async function addRequest(env, r) {
+  const d = await db(env);
+  await d.prepare(
+    "INSERT INTO requests (created_at, kind, event_date, name, phone, email, guests, title, details, notes, total, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+  ).bind(nowIso(), r.kind, r.event_date, r.name, r.phone, r.email, r.guests, r.title, JSON.stringify(r.details), r.notes, r.total, r.status).run();
+}
+
+export async function changeRequest(env, id, r) {
+  const d = await db(env);
+  await d.prepare("UPDATE requests SET event_date = ?2, name = ?3, phone = ?4, email = ?5, guests = ?6, title = ?7, details = ?8, notes = ?9, total = ?10 WHERE id = ?1")
+    .bind(id, r.event_date, r.name, r.phone, r.email, r.guests, r.title, JSON.stringify(r.details), r.notes, r.total).run();
 }
 
 /**

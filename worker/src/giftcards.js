@@ -715,7 +715,7 @@ function cardForTab(card, uses, role, today) {
     ...(owner ? {
       buyer_name: card.buyer_name, buyer_email: card.buyer_email, buyer_phone: card.buyer_phone, to_name: card.to_name, to_email: card.to_email,
       message: card.message, send_on: card.send_on, sent_at: card.sent_at, send_error: card.send_error, created_by: card.created_by, note: card.note, payment_id: card.payment_id,
-      refundable: refundable(card), refunded: card.refunded ? d(card.refunded) : 0,
+      refundable: refundable(card), refunded: card.refunded ? d(card.refunded) : 0, from: card.valid_from, through: card.valid_through,
     } : { to_name: card.to_name }),
     uses: uses.filter((u) => owner || u.date === today).map((u) => ({
       id: u.id, at: u.at, date: u.date, kind: u.kind, label: KINDS[u.kind] || u.kind, amount: u.amount, tip: u.tip, who: u.who, note: u.note, order_id: u.order_id,
@@ -729,11 +729,40 @@ const ACTIVITY = {
   all: null, sold: ["bought"], given: ["comp"], used: ["dine-in", "online"], back: ["refund", "undo"], cashout: ["cash-out"], void: ["void", "refunded"],
 };
 
+/** The owners' cards in groups: what each lists (?1: today). A bonus card past its last day has nothing to spend. */
+const OPEN = "(g.status = 'active' AND g.balance > 0 AND (g.valid_through = '' OR g.valid_through >= ?1))";
+const GROUPS = {
+  open: OPEN, // money left on it
+  unused: `(${OPEN} AND g.balance = g.amount)`, // never used
+  mail: "(g.status = 'active' AND g.to_email != '' AND g.sent_at IS NULL AND (g.send_on > ?1 OR g.send_error IS NOT NULL))", // its email is for a later day, or didn't go out
+  spent: `(NOT ${OPEN})`, // used up, voided or expired
+};
+
+/** Gift cards sold and used in each of the last 12 months, this one last: { month: "2026-12", sold, used } in dollars */
+async function giftMonths(db, today, test) {
+  const [y, m] = today.split("-").map(Number);
+  const months = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(y, m - 12 + i, 1)).toISOString().slice(0, 7));
+  const { results } = await db.prepare(
+    "SELECT substr(u.date, 1, 7) AS month, SUM(CASE WHEN u.kind = 'bought' THEN u.amount ELSE 0 END) AS sold, SUM(CASE WHEN u.kind = 'dine-in' THEN u.tip - u.amount WHEN u.kind != 'bought' THEN -u.amount ELSE 0 END) AS used " +
+    "FROM gift_card_uses u JOIN gift_cards g ON g.code = u.code WHERE u.date >= ?1 AND g.test = ?2 AND u.kind IN ('bought', 'dine-in', 'online', 'refund') AND (u.kind != 'dine-in' OR u.undone_at IS NULL) GROUP BY 1"
+  ).bind(`${months[0]}-01`, test).all();
+  const at = new Map(results.map((r) => [r.month, r]));
+  return months.map((month) => ({ month, sold: d(at.get(month)?.sold || 0), used: d(at.get(month)?.used || 0) }));
+}
+
+/** How the bonus offer has done since it began: bonus cards given, what's been spent of them, and gift cards sold; null with no offer */
+async function bonusResults(db, offer, test) {
+  if (!offer?.run) return null;
+  const b = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS given, COALESCE(SUM(CASE WHEN status = 'active' THEN amount - balance ELSE 0 END), 0) AS used FROM gift_cards WHERE source = 'bonus' AND test = ?1 AND created_at >= ?2").bind(test, offer.run).first();
+  const s = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS sold FROM gift_cards WHERE source IN ('online', 'counter') AND test = ?1 AND created_at >= ?2").bind(test, offer.run).first();
+  return { since: dayOf(new Date(offer.run)), cards: Number(b.n), given: d(b.given), used: d(b.used), sold: Number(s.n), soldAmount: d(s.sold) };
+}
+
 /**
  * The Gift cards tab: a day's uses and totals (today, or an earlier day for the owners);
- * for the owners, the cards (search: q; used-up and voided ones only with all), what's
- * outstanding, and every card's activity (filter kind, the latest limit of it).
- * opts: { date, all, kind, limit }
+ * for the owners, the cards (one of GROUPS, or a search: q), what's outstanding, the last 12
+ * months, and every card's activity (filter kind, the latest limit of it).
+ * opts: { date, show, kind, limit }
  */
 export async function giftCardsScreen(env, role, q, now, opts = {}) {
   const db = await database(env);
@@ -771,27 +800,34 @@ export async function giftCardsScreen(env, role, q, now, opts = {}) {
     tender: tenderName(await getSettings(env)),
   };
   if (role !== "owner") return out;
-  const o = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS b FROM gift_cards WHERE status = 'active' AND test = ?1 AND (valid_through = '' OR valid_through >= ?2)").bind(env.PICKUP_MODE === "live" ? 0 : 1, today).first();
-  out.outstanding = { cards: Number(o?.n || 0), balance: d(o?.b || 0) };
+  const test = env.PICKUP_MODE === "live" ? 0 : 1;
+  const names = Object.keys(GROUPS);
+  const o = await db.prepare(`SELECT ${names.map((k) => `COUNT(CASE WHEN ${GROUPS[k]} THEN 1 END) AS ${k}_n, COALESCE(SUM(CASE WHEN ${GROUPS[k]} THEN g.balance ELSE 0 END), 0) AS ${k}_b`).join(", ")} FROM gift_cards g WHERE g.test = ?2`).bind(today, test).first();
+  out.groups = Object.fromEntries(names.map((k) => [k, { cards: Number(o[`${k}_n`]), balance: d(o[`${k}_b`]) }]));
+  out.outstanding = out.groups.open;
+  out.show = Object.hasOwn(GROUPS, opts.show) ? opts.show : "open";
   const term = oneLine(clean(q, 100)).toLowerCase();
   const like = `%${term}%`;
   const code = normalizeCode(term);
+  // Each card, and when it was last spent from
+  const cards = "SELECT g.*, (SELECT MAX(u.at) FROM gift_card_uses u WHERE u.code = g.code AND u.kind IN ('dine-in', 'online') AND u.undone_at IS NULL) AS last_used FROM gift_cards g WHERE";
   const { results } = term
-    ? await db.prepare("SELECT * FROM gift_cards WHERE code = ?1 OR code LIKE ?2 OR lower(buyer_name) LIKE ?3 OR lower(buyer_email) LIKE ?3 OR lower(to_name) LIKE ?3 OR lower(to_email) LIKE ?3 ORDER BY created_at DESC LIMIT 50")
+    ? await db.prepare(`${cards} g.code = ?1 OR g.code LIKE ?2 OR lower(g.buyer_name) LIKE ?3 OR lower(g.buyer_email) LIKE ?3 OR lower(g.to_name) LIKE ?3 OR lower(g.to_email) LIKE ?3 ORDER BY g.created_at DESC LIMIT 50`)
       .bind(code, `%${term.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(-4)}`, like).all()
-    : await db.prepare("SELECT * FROM gift_cards WHERE ?1 = 1 OR (status = 'active' AND balance > 0) ORDER BY created_at DESC LIMIT 300").bind(opts.all ? 1 : 0).all();
-  out.cards = results.map((r) => {
+    : await db.prepare(`${cards} ${GROUPS[out.show]} ORDER BY g.created_at DESC LIMIT 300`).bind(today).all();
+  const listed = (r) => {
     const card = cardRow(r);
     return {
       code: card.code, amount: card.amount, balance: card.balance, status: card.status, source: card.source, test: card.test, created_at: card.created_at,
       buyer_name: card.buyer_name, to_name: card.to_name, send_on: card.send_on, sent_at: card.sent_at, send_error: card.send_error,
-      closed: outsideDates(card.valid_from, card.valid_through, today),
+      closed: outsideDates(card.valid_from, card.valid_through, today), last_used: r.last_used || "",
     };
-  });
+  };
+  out.cards = results.map(listed);
+  // The last ones made, to find again beside the form that makes them
+  out.latest = (await db.prepare(`${cards} g.source != 'bonus' ORDER BY g.created_at DESC LIMIT 5`).all()).results.map(listed);
   out.q = term;
-  const spent = await db.prepare("SELECT COUNT(*) AS n FROM gift_cards WHERE status != 'active' OR balance <= 0").first();
-  out.spentCount = Number(spent?.n || 0);
-  out.all = !!opts.all;
+  out.months = await giftMonths(db, today, test);
   // Every card's activity, newest first: sold, given, used, put back, cashed out, voided
   const kind = Object.hasOwn(ACTIVITY, opts.kind) ? opts.kind : "all";
   const kinds = ACTIVITY[kind];
@@ -804,6 +840,7 @@ export async function giftCardsScreen(env, role, q, now, opts = {}) {
   out.activityLimit = limit;
   out.needsVoid = await needsVoid(env);
   out.bonusSetting = (await getSettings(env)).giftBonus || null;
+  out.bonusResults = await bonusResults(db, out.bonusSetting, test);
   out.bonusEmails = await bonusEmails(env, out.bonusSetting);
   out.bonusLink = bonusLink(env);
   return out;
@@ -887,7 +924,7 @@ export async function giftTotals(env, from, to) {
 /** What's still on cards now: the restaurant owes it in food (bonus cards past their last day aren't owed) */
 export async function giftOutstanding(env) {
   if (!hasDatabase(env)) return { cards: 0, balance: 0 };
-  const o = await (await database(env)).prepare("SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS b FROM gift_cards WHERE status = 'active' AND balance > 0 AND test = ?1 AND (valid_through = '' OR valid_through >= ?2)").bind(env.PICKUP_MODE === "live" ? 0 : 1, dayOf(nowFor(env))).first();
+  const o = await (await database(env)).prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(g.balance), 0) AS b FROM gift_cards g WHERE ${OPEN} AND g.test = ?2`).bind(dayOf(nowFor(env)), env.PICKUP_MODE === "live" ? 0 : 1).first();
   return { cards: Number(o?.n || 0), balance: d(o?.b || 0) };
 }
 
@@ -992,8 +1029,8 @@ export async function giftCardAction(env, user, a, refuse, now) {
       const emailed = card.to_email || card.buyer_email;
       const failed = !!emailed && !!(await getCard(env, card.code)).send_error; // sendCardEmails notes it on the card
       const mailWords = !emailed ? "" : failed ? ` The email didn't go out: give them the code, or open the card and tap "Email it".` : !bonusSent ? ` Emailed to ${emailed}, but the bonus card's email didn't go out. Its code: ${bonus.code}` : ` Emailed to ${emailed}.`;
-      const out = await show(card, `${words}.${mailWords}${a.action === "sell" ? ` Make sure it was rung up on Clover as the "Gift card" item.` : ""}${bonus && !bonus.buyer_email ? ` Give the customer the bonus card's code too: ${bonus.code}` : ""}`);
-      return bonus ? { ...out, bonusCard: { code: bonus.code, amount: bonus.amount } } : out;
+      const out = await show(card, `${words}.${mailWords}${a.action === "sell" ? ` Make sure it was rung up on Clover as the "Gift card" item.` : ""}`);
+      return bonus ? { ...out, bonusCard: { code: bonus.code, amount: bonus.amount, from: bonus.valid_from, through: bonus.valid_through } } : out;
     }
     case "cashOut": {
       const card = await found();

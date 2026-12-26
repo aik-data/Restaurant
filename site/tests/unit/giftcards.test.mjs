@@ -555,9 +555,12 @@ test("kitchen: only the owners sell, give, cash out (under $10) and void cards",
   // The cards list leaves out used-up and voided cards unless asked
   const [, screen] = await call("GET", "/kitchen/giftcards?q=", null, owner);
   assert.equal(screen.cards.length, 0);
-  assert.equal(screen.spentCount, 2);
-  assert.deepEqual(screen.outstanding, { cards: 1, balance: 0 });
-  assert.equal((await call("GET", "/kitchen/giftcards?all=1", null, owner))[1].cards.length, 2);
+  assert.equal(screen.show, "open");
+  assert.deepEqual(screen.groups, { open: { cards: 0, balance: 0 }, unused: { cards: 0, balance: 0 }, mail: { cards: 0, balance: 0 }, spent: { cards: 2, balance: 0 } });
+  assert.deepEqual(screen.outstanding, { cards: 0, balance: 0 });
+  const [, spent] = await call("GET", "/kitchen/giftcards?show=spent", null, owner);
+  assert.equal(spent.cards.length, 2);
+  assert.ok(spent.cards.find((x) => x.source === "comp").last_used, "when it was last spent from");
   // All activity: every card's history, newest first, by kind
   assert.deepEqual(screen.activity.map((u) => u.kind), ["void", "cash-out", "dine-in", "comp", "bought"]);
   const [, voids] = await call("GET", "/kitchen/giftcards?kind=void", null, owner);
@@ -569,6 +572,35 @@ test("kitchen: only the owners sell, give, cash out (under $10) and void cards",
   assert.equal((await call("GET", "/kitchen/giftcards?date=2026-11-30", null, staff))[1].day, before.today, "staff see today");
   const [, staffScreen] = await call("GET", "/kitchen/giftcards", null, staff);
   assert.equal(staffScreen.cards, undefined);
+  assert.equal(staffScreen.months, undefined);
+});
+
+test("kitchen: the owners' cards in groups, the last 12 months, and how the bonus offer did", async () => {
+  env.PICKUP_MODE = "test";
+  const owner = await login();
+  await gifts(owner, { action: "bonus", on: true, spend: 50, bonus: 10 });
+  const [, a] = await gifts(owner, { action: "sell", amount: 100, name: "Ana Ruiz" });
+  await gifts(owner, { action: "comp", amount: 25, toName: "Bill", note: "Long wait" });
+  await call("POST", "/giftcards/buy", { amount: 50, name: "Ana Ruiz", email: "ana@example.com", forSomeone: true, toName: "Lee", toEmail: "lee@example.com", sendOn: "2026-12-24", expectBonus: 10 });
+  const [, tip] = await gifts(owner, { action: "use", code: a.card.code, amount: 30, tip: 6 });
+  const [, undone] = await gifts(owner, { action: "use", code: a.card.code, amount: 10 });
+  await gifts(owner, { action: "undo", id: undone.tonight.find((u) => u.kind === "dine-in" && u.amount === -10).id });
+  await gifts(owner, { action: "use", code: a.bonusCard.code, amount: 5 });
+  const at = async (show) => (await call("GET", `/kitchen/giftcards?show=${show}`, null, owner))[1];
+  const s = await at("open");
+  // On cards: 64 of Ana's 100, 15 of her 20 bonus, Bill's 25, Lee's 50 and the 10 bonus with it
+  assert.deepEqual(s.groups, { open: { cards: 5, balance: 164 }, unused: { cards: 3, balance: 85 }, mail: { cards: 1, balance: 50 }, spent: { cards: 0, balance: 0 } });
+  assert.deepEqual((await at("mail")).cards.map((c) => c.to_name), ["Lee"]);
+  assert.deepEqual((await at("unused")).cards.map((c) => c.amount).sort((x, y) => x - y), [10, 25, 50]);
+  assert.equal((await at("nonsense")).show, "open");
+  assert.equal(s.months.length, 12);
+  assert.equal(s.months[0].month, "2026-01");
+  assert.deepEqual(s.months.at(-1), { month: "2026-12", sold: 150, used: 41 }, "sold, without what's given; used with the tip, without what was undone");
+  assert.deepEqual(s.bonusResults, { since: "2026-12-01", cards: 2, given: 30, used: 5, sold: 2, soldAmount: 150 });
+  assert.equal(tip.card.balance, 64);
+  // Once the bonus is reset there's nothing to count
+  await gifts(owner, { action: "bonus.reset" });
+  assert.equal((await at("open")).bonusResults, null);
 });
 
 test("live: the owners opening Gift cards sets up Clover's Gift card item: made non-revenue, or an existing one switched to non-revenue", async () => {

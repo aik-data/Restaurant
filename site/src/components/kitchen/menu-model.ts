@@ -6,6 +6,9 @@
  */
 import type { AddedDish, CloverItem, MenuAddOn, MenuDish, MenuScreen, MenuSlot, Stock, StockDish } from "./api";
 
+/** A dish's id to open in the editor once Dishes shows (from its own page, DishPage.tsx); read once, then cleared */
+export const hand = { edit: "" };
+
 export type Say = (kind: "ok" | "err", text: string) => void;
 /** Sends a menu change: "" when it worked, else what went wrong (quiet: no toast for that, the caller shows it) */
 export type Act = (action: Record<string, unknown>, quiet?: boolean) => Promise<string>;
@@ -93,8 +96,8 @@ export const DRESSINGS = "dressings";
 /**
  * What the editor is open on: a dish in menu-data.js, a dish added from Clover,
  * a Clover item going on the website (as a dish or an add-on), an add-on, a
- * side to trade up to (the Caesar salad upgrade), the salad dressings, the
- * dishes on the limited menu, or the gluten-free upcharge and its dishes
+ * side to trade up to (the Caesar salad upgrade), the salad dressings, or the
+ * gluten-free upcharge and its dishes
  */
 export type Editing =
   | { kind: "dish"; id: string }
@@ -103,8 +106,7 @@ export type Editing =
   | { kind: "addon"; id: string }
   | { kind: "upgrade"; id: string }
   | { kind: "dressings" }
-  | { kind: "limited" }
   | { kind: "glutenFree" };
 export const keyOf = (e: Editing) =>
-  e.kind === "dressings" || e.kind === "limited" || e.kind === "glutenFree" ? e.kind : e.kind + ":" + (e.kind === "new" || e.kind === "added" ? e.ref : e.id) + (e.kind === "new" ? ":" + e.as : "");
+  e.kind === "dressings" || e.kind === "glutenFree" ? e.kind : e.kind + ":" + (e.kind === "new" || e.kind === "added" ? e.ref : e.id) + (e.kind === "new" ? ":" + e.as : "");
 

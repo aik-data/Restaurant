@@ -64,7 +64,7 @@ function Box({ q, onAnswer }: { q: Asked; onAnswer: (yes: boolean) => void }) {
     return () => { window.removeEventListener("keydown", onKey, true); if (before?.isConnected) before.focus(); };
   }, [stay]);
   return (
-    <div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto bg-ink/60 px-4 py-6 lg:pl-[19rem]" onClick={(e) => { if (!stay && e.target === e.currentTarget) onAnswer(false); }}>
+    <div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto bg-ink/60 px-4 py-6 room-lg:pl-[19rem]" onClick={(e) => { if (!stay && e.target === e.currentTarget) onAnswer(false); }}>
       <div
         ref={box} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby={q.body ? "ask-body" : undefined}
         className={cn("w-full max-w-[480px] rounded-2xl bg-white p-6 shadow-[0_30px_60px_-20px_rgb(0_0_0/.6)] outline-none", stay && "border-t-8 border-tomato")}

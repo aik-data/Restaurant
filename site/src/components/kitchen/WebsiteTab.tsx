@@ -3,18 +3,20 @@
  * page headline; reservations (ReservationSettings.tsx); delivery by DoorDash: on or off, the fees by
  * distance (booked by hand on DoorDash's website), and where DoorDash keys are saved (only the
  * sandbox) the choice to book automatically and a test DoorDash delivery quote; card payments
- * (Clover) and the nightly sales email; the staff PIN; and who changed what (activity log).
+ * (Clover) and the nightly sales email; the staff PIN; and who changed what (Changes.tsx).
  */
 import { useEffect, useState, type FormEvent } from "react";
 import { IconAlertTriangle, IconCalendarUser, IconArrowRight, IconChevronLeft, IconChevronRight, IconCreditCard, IconHistory, IconKey, IconSpeakerphone, IconTruckDelivery, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconPlus, IconX, type Icon } from "@tabler/icons-react";
+import { changeKind } from "@/lib/changes.js";
 import { cn } from "@/lib/utils";
 import { AddressInput } from "@/components/ui/address-input";
 import { addressSuggestions, checkClover, courierQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type State } from "./api";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, fieldClass, Label, shortDate, Toggle, ShowMore, useSection, useWide } from "./ui";
+import { Btn, Card, fieldClass, Label, shortDate, Toggle, useSection, useWide } from "./ui";
 import { ask, copyText } from "./confirm";
 import DeviceSettings from "./DeviceSettings";
 import ReservationSettings from "./ReservationSettings";
+import Changes from "./Changes";
 
 const LINKS = [
   { value: "", label: "No link" },
@@ -27,8 +29,6 @@ const LINKS = [
   { value: "#visit", label: "Hours & directions" },
 ];
 const MAX = 90;
-const when = (iso: string) =>
-  new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 const SECTIONS = ["device", "notice", "reservations", "delivery", "payments", "access", "log"] as const;
 type Section = (typeof SECTIONS)[number];
@@ -44,6 +44,7 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
   const beside = useWide(1024);
   const [at, setAt] = useSection<Section | "list">("website", ["list", ...SECTIONS], "list");
   const section: Section | null = at === "list" ? (beside ? "device" : null) : at;
+  const last = state.log.find((l) => changeKind(l.action) !== "signin");
   const list: { id: Section; Icon: Icon; title: string; now: string }[] = [
     { id: "device", Icon: IconDeviceMobile, title: "This device", now: "Notifications, text size, sign out" },
     { id: "notice", Icon: IconSpeakerphone, title: "Website notice", now: state.live.notice ? `“${state.live.notice.text}”` : "Nothing showing" },
@@ -51,10 +52,10 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
     { id: "delivery", Icon: IconTruckDelivery, title: "Delivery", now: state.deliveryOn ? "On" : "Off: pickup only" },
     { id: "payments", Icon: IconCreditCard, title: "Payments and sales email", now: state.live.pickupMode === "live" ? "Taking cards" : "Test mode: no cards charged" },
     { id: "access", Icon: IconKey, title: "Staff PIN", now: "The PIN for the kitchen tablet" },
-    { id: "log", Icon: IconHistory, title: "Recent changes", now: state.log[0] ? `${state.log[0].who}: ${state.log[0].action}` : "Nothing yet" },
+    { id: "log", Icon: IconHistory, title: "Recent changes", now: last ? `${last.who}: ${last.action}` : "Who changed what" },
   ];
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(260px,340px)_minmax(0,760px)] lg:items-start lg:gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 room-lg:grid-cols-[minmax(260px,340px)_minmax(0,760px)] room-lg:items-start room-lg:gap-6">
       {(beside || !section) && (
         <ul aria-label="Settings" className="m-0 grid min-w-0 list-none grid-cols-[minmax(0,1fr)] gap-2.5 p-0">
           {list.map(({ id, Icon: I, title, now }) => (
@@ -64,7 +65,7 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
                 <I size={27} stroke={1.6} className="shrink-0 text-gold-ink" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
                   <span className="block text-[1.08rem] leading-tight font-semibold text-ink">{title}</span>
-                  <span className="mt-0.5 block truncate text-[0.94rem] text-ink-soft">{now}</span>
+                  <span className="mt-0.5 line-clamp-2 text-[0.94rem] leading-snug break-words text-ink-soft">{now}</span>
                 </span>
                 <IconChevronRight size={20} className="shrink-0 text-ink-soft" aria-hidden="true" />
               </button>
@@ -88,34 +89,10 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
             <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
             {state.nightly && <Nightly n={state.nightly} run={run} busy={busy} />}
           </>}
-          {section === "log" && <Changes log={state.log} />}
+          {section === "log" && <Changes token={token} today={state.today} onSignedOut={onSignedOut} />}
         </div>
       )}
     </div>
-  );
-}
-
-/** Who changed what */
-function Changes({ log }: { log: State["log"] }) {
-  return (
-    <Card title="Recent changes" hint="Every change made in this app, newest first.">
-      {log.length ? (
-        <ShowMore items={log} first={12}>
-          {(shown) => (
-            <ol className="m-0 list-none divide-y divide-ink/10 p-0">
-              {shown.map((l, i) => (
-                <li key={i} className="py-3">
-                  <p className="m-0 text-[1rem] text-ink">{l.action}</p>
-                  <p className="m-0 text-[0.9rem] text-ink-soft">{l.who} · {when(l.at)}</p>
-                </li>
-              ))}
-            </ol>
-          )}
-        </ShowMore>
-      ) : (
-        <p className="m-0 text-ink-soft">Nothing yet.</p>
-      )}
-    </Card>
   );
 }
 
@@ -285,7 +262,7 @@ function DeliveryFees({ fees, link, run, busy }: { fees: DeliveryFee[]; link: st
     <form onSubmit={save} className="mt-4 border-t border-ink/10 pt-3" aria-label="Delivery fees">
       <p className="m-0 font-semibold text-ink">Delivery fee by distance</p>
       <p className="mt-1 mb-2 text-[0.9rem] text-ink-soft">Miles from the restaurant in a straight line, the way DoorDash's booking page shows them. Set each fee a little above what DoorDash charges you for that distance.</p>
-      <ul className="m-0 grid list-none gap-2 p-0">
+      <ul className="m-0 grid grid-cols-[minmax(0,1fr)] list-none gap-2 p-0">
         {rows.map((r, i) => (
           <li key={i} className="flex flex-wrap items-center gap-2 text-[0.95rem] text-ink">
             <label htmlFor={`dfee-mi-${i}`}>Up to</label>
@@ -324,9 +301,9 @@ function CopyRow({ label, value }: { label: string; value: string }) {
     if (await copyText(`the ${label.toLowerCase()}`, value)) { setCopied(true); window.setTimeout(() => setCopied(false), 2500); }
   };
   return (
-    <div className="mt-1.5 flex items-center gap-2">
+    <div className="mt-1.5 flex flex-wrap items-center gap-2">
       <span className="w-16 shrink-0 text-ink-soft">{label}</span>
-      <code className="min-w-0 flex-1 truncate rounded-md bg-paper-2 px-2 py-1.5 font-mono text-[0.84rem] text-ink">{value}</code>
+      <code className="min-w-0 flex-[1_1_9rem] truncate rounded-md bg-paper-2 px-2 py-1.5 font-mono text-[0.84rem] text-ink">{value}</code>
       <Btn kind="light" onClick={copy} aria-label={`Copy the ${label.toLowerCase()}`}>
         {copied ? <IconCheck size={17} aria-hidden="true" /> : <IconCopy size={17} stroke={1.6} aria-hidden="true" />} {copied ? "Copied" : "Copy"}
       </Btn>
@@ -362,7 +339,7 @@ function CourierQuote({ by, token, onSignedOut }: { by: "DoorDash" | "Uber"; tok
   }
   return (
     <Card title={`Test ${by === "Uber" ? "an Uber" : "a DoorDash"} delivery`} hint={`Asks ${by} whether a driver can bring an order from the restaurant to this address, what it costs and when it gets there. Nothing is booked and nothing is charged.`}>
-      <form onSubmit={ask} className="grid gap-3" noValidate>
+      <form onSubmit={ask} className="grid grid-cols-[minmax(0,1fr)] gap-3" noValidate>
         <div>
           <Label htmlFor={`${id}-address`}>Delivery address</Label>
           <AddressInput id={`${id}-address`} className={fieldClass} value={f.address} onValueChange={(address) => setF((v) => ({ ...v, address }))} find={findAddresses} placeholder="Start typing: street, city" autoComplete="off" />
@@ -457,7 +434,7 @@ function Notice({ state, run, busy }: { state: State; run: Run; busy: boolean })
           <span className="text-[0.9rem] text-cream/55 italic">No notice on the home page.</span>
         )}
       </div>
-      <form onSubmit={save} className="grid gap-4" noValidate>
+      <form onSubmit={save} className="grid grid-cols-[minmax(0,1fr)] gap-4" noValidate>
         <div>
           <Label htmlFor="n-text" extra={<span className={cn(f.text.length > MAX - 10 && "text-tomato")}>{f.text.length}/{MAX}</span>}>Notice</Label>
           <input id="n-text" className={fieldClass} maxLength={MAX} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} placeholder="e.g. Closed Christmas Day · Open Christmas Eve until 6" />
