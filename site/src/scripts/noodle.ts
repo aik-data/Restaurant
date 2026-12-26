@@ -1,15 +1,17 @@
 /*
  * One strand of spaghetti that runs through the home page: out of the cook's hands, onto a fork, a heart
  * over the guests' words, a bow on the gift card, along the three catering steps, a glass of wine at the
- * private events, down the Tehachapi hills and once around the logo. It grows as you scroll.
+ * private events, into the storefront's chimney and out of its front door, down the Tehachapi hills and once around the logo. It grows as you scroll.
  *
  * build() lays it through the page's own boxes (data-noodle="..."), so it fits any screen and follows the
  * page when the menu gets longer. It's drawn on two canvases that scroll with the page: one behind the
  * words and photos (.container-site sits above it, see global.css) and one in front, for the bow. Nothing
  * runs while nothing moves. With "reduce motion" the whole strand is simply there.
  */
+import { houseSpots } from "./house";
+
 type Box = { x: number; y: number; w: number; h: number };
-/** x, y, layer (0 behind the words, 1 in front, 2 front of the nest, 3 back of the nest), softness 0-1 */
+/** x, y, layer (0 behind the words, 1 in front, 2 front of the nest, 3 back of the nest, 4 out of sight), softness 0-1 */
 type Pt = [number, number, number?, number?];
 type Part = { pts: Pt[]; v0: number; v1: number; name?: string };
 
@@ -40,7 +42,7 @@ export function initNoodle() {
     for (let e: HTMLElement | null = el; e; e = e.offsetParent as HTMLElement | null) { x += e.offsetLeft; y += e.offsetTop; }
     return { x, y, w: el.offsetWidth, h: el.offsetHeight };
   };
-  const names = ["start", "band", "fork", "forkSection", "menu", "reviews", "heart", "gift", "envelope", "catering", "steps", "stepsEnd", "events", "glass", "visit", "hills", "logo"] as const;
+  const names = ["start", "band", "fork", "forkSection", "menu", "reviews", "heart", "gift", "envelope", "catering", "steps", "stepsEnd", "events", "glass", "house", "visit", "hills", "logo"] as const;
   type Name = (typeof names)[number];
 
   let W = 0, VH = 0, DOC = 0, D = 1, w = 14, n = 0, small = false;
@@ -170,8 +172,12 @@ export function initNoodle() {
     // Beside the map, down the hills and once around the logo
     const h = R.hills;
     const foot = Math.min(R.logo.y + R.logo.h * 1.1, DOC - VH * 0.3);
+    // Into the storefront: down the chimney, out of the front door
+    const { chimney: c, door: d, ih } = houseSpots(R.house.w, R.house.h), hy = R.house.y;
+    run([[right, end("glass") + (small ? 50 : 60), 0, 1], ...(small ? [[right, hy + c.y * 0.62, 0, 1] as Pt] : []), [mix(c.x, right, small ? 0.62 : 0.45), hy + c.y - (small ? 74 : 120), 0, 1], [c.x + 10, hy + c.y - (small ? 56 : 92), 0, 0.8], [c.x, hy + c.y - 24, 0, 0.3], [c.x, hy + c.y + 4, 4, 0]]);
+    run([[d.x, hy + d.y - 6, 0, 0], [d.x + ih * 0.01, hy + d.y + ih * 0.035, 0, 0.3], [d.x + ih * 0.14, hy + d.y + ih * 0.085, 0, 0.8], [mix(d.x, right, 0.6), hy + R.house.h - 26, 0, 1]]);
     draw("logo",
-      [[right, end("glass") + (small ? 50 : 90)], [right, R.visit.y], [right, mix(R.visit.y, end("visit"), 0.6)], [right - 4, h.y + h.h * 0.3], [W * 0.84, h.y + h.h * 0.66], [W * 0.66, h.y + h.h * 0.74], [W * 0.46, h.y + h.h * 0.7], [Math.max(W * 0.3, R.logo.x + R.logo.w * 0.9), h.y + h.h * 0.86]],
+      [[right, R.visit.y + 90], [right, mix(R.visit.y, end("visit"), 0.6)], [right - 4, h.y + h.h * 0.3], [W * 0.84, h.y + h.h * 0.66], [W * 0.66, h.y + h.h * 0.74], [W * 0.46, h.y + h.h * 0.7], [Math.max(W * 0.3, R.logo.x + R.logo.w * 0.9), h.y + h.h * 0.86]],
       ringPts(R.logo), Math.min(R.logo.y - 20, foot - 120), foot);
 
     // A smooth curve through all points, softened like cooked pasta, then evenly spaced nodes
@@ -247,7 +253,7 @@ export function initNoodle() {
   /* ---------- drawing ---------- */
   function line(c: CanvasRenderingContext2D, a: number, b: number, o: number, over: number) {
     c.beginPath();
-    if (a > 0) { c.moveTo(mix(PX[a], PX[a - 1], over) - o, mix(PY[a], PY[a - 1], over) - o * 1.15); c.lineTo(PX[a] - o, PY[a] - o * 1.15); }
+    if (a > 0 && Z[a - 1] < 4) { c.moveTo(mix(PX[a], PX[a - 1], over) - o, mix(PY[a], PY[a - 1], over) - o * 1.15); c.lineTo(PX[a] - o, PY[a] - o * 1.15); }
     else c.moveTo(PX[a] - o, PY[a] - o * 1.15);
     for (let i = a + 1; i <= b; i++) c.lineTo(PX[i] - o, PY[i] - o * 1.15);
   }
@@ -359,7 +365,7 @@ export function initNoodle() {
     if (seeFork && k > 0.06) nest(B, k, (w * 0.62) / f.w, [[0, "rgba(40,22,6,.7)"], [0.17, "rgba(40,22,6,.16)"], [0.32, "rgba(40,22,6,0)"], [0.62, "rgba(40,22,6,0)"], [0.82, "rgba(40,22,6,.24)"], [1, "rgba(40,22,6,.8)"]]);
     frontUsed = false;
     for (const c of seen) if (c[2] < 2) { strand(c[2] ? F : B, c[0], cut(c[1]), LIGHT); if (c[2]) frontUsed = true; }
-    if (N > 1 && Y[N] > lo && Y[N] < hi && (N < n - 1 || !still)) { tip(Z[N] === 1 ? F : B, N); if (Z[N] === 1) frontUsed = true; }
+    if (N > 1 && Z[N] < 4 && Y[N] > lo && Y[N] < hi && (N < n - 1 || !still)) { tip(Z[N] === 1 ? F : B, N); if (Z[N] === 1) frontUsed = true; }
     if (seeFork) basil(B);
   }
 
@@ -398,12 +404,12 @@ export function initNoodle() {
   let slurp: { t: number; from: number } | null = null;
   function wake() { if (!ticking && n) { ticking = true; before = 0; requestAnimationFrame(frame); } }
   function frame(ms: number) {
-    const dt = before ? Math.min(0.05, (ms - before) / 1000) : 0.016;
+    const gap = before ? (ms - before) / 1000 : 0.016, dt = Math.min(0.05, gap);
     before = ms;
     let moving = false;
     if (still) { paint(); ticking = false; return; }
     if (slurp) {
-      slurp.t += dt;
+      slurp.t += Math.min(0.25, gap); // in real time on a slow device too
       const q = clamp(slurp.t / 2.6);
       L = slurp.from * (1 - q ** 1.7);
       const k = Math.max(2, Math.floor(L));
