@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import type { State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, Label, shortDate } from "./ui";
+import { ask } from "./confirm";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const hours = (open: string, close: string) => `${timeLabel(toMinutes(open))} – ${timeLabel(toMinutes(close))}`;
@@ -54,7 +55,7 @@ export default function HoursTab({ state, run, busy }: { state: State; run: Run;
           <p className="mt-0 mb-5 text-ink-soft">No holidays or special hours coming up.</p>
         )}
         <AddClosure today={today} closures={live.closures} run={run} busy={busy} />
-        <p className="mt-5 mb-0 flex gap-2.5 rounded-lg bg-paper px-3.5 py-3 text-[0.88rem] leading-snug text-ink">
+        <p className="mt-5 mb-0 flex gap-2.5 rounded-lg bg-paper px-3.5 py-3 text-[0.9rem] leading-snug text-ink">
           <IconBrandGoogle size={18} stroke={1.6} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>Also add holiday hours on your Google Business Profile, so Google Maps and Search show the same thing.</span>
         </p>
@@ -140,6 +141,10 @@ function AddClosure({ today, closures, run, busy }: { today: string; closures: S
     const end = (f.type === "closed" && f.end) || f.start;
     const clash = closures.find((c) => c.start <= end && f.start <= (c.end || c.start));
     if (clash) return setErr(`${clash.end ? `${shortDate(clash.start)} to ${shortDate(clash.end)} is` : `${shortDate(clash.start)} is`} already on the list${clash.type === "hours" ? " with special hours" : " as closed"}. Remove it first, then add the new one.`);
+    if (f.type === "closed" && !(await ask({
+      title: f.end && f.end !== f.start ? `Close ${shortDate(f.start)} to ${shortDate(f.end)}?` : `Close on ${shortDate(f.start)}?`,
+      body: "The website says closed, and nobody can order or book online. You can take it off the list later.", yes: "Yes, close",
+    }))) return;
     const ok = await run({ action: "closure.add", type: f.type, start: f.start, end: f.type === "closed" ? f.end : "", open: f.open, close: f.close, note: f.note });
     if (ok) setF(blank);
   }

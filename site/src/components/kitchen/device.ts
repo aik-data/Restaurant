@@ -157,3 +157,31 @@ export function usePush(token: string, done: (text: string) => void) {
 
   return { state, error, working, turnOn, turnOff, test };
 }
+
+/* ---------- the size of the words, on this device ---------- */
+
+export type TextSize = "normal" | "large" | "largest";
+export const TEXT_SIZES: { value: TextSize; label: string }[] = [{ value: "normal", label: "Normal" }, { value: "large", label: "Large" }, { value: "largest", label: "Largest" }];
+const TEXT_KEY = "perfetto-kitchen-text";
+/** Everything in the app is sized from the page's own size (kitchen.astro), so this makes all of it bigger */
+const applyText = (s: TextSize) => { if (typeof document !== "undefined") document.documentElement.dataset.text = s; };
+const savedText = (): TextSize => { const v = read(TEXT_KEY); return v === "large" || v === "largest" ? v : "normal"; };
+if (typeof document !== "undefined") applyText(savedText());
+
+export function useTextSize(): [TextSize, (s: TextSize) => void] {
+  const [size, setSize] = useState<TextSize>(savedText);
+  return [size, useCallback((s: TextSize) => { write(TEXT_KEY, s); applyText(s); setSize(s); }, [])];
+}
+
+/* ---------- who signs in on this device ---------- */
+
+const NAMES_KEY = "perfetto-kitchen-names";
+/** The last few names used on this device, newest first, to tap instead of typing */
+export function rememberedNames(): string[] {
+  try {
+    const list = JSON.parse(read(NAMES_KEY) || "[]");
+    return Array.isArray(list) ? list.filter((n) => typeof n === "string" && n).slice(0, 5) : [];
+  } catch { return []; }
+}
+export const rememberName = (name: string) =>
+  write(NAMES_KEY, JSON.stringify([name, ...rememberedNames().filter((n) => n.toLowerCase() !== name.toLowerCase())].slice(0, 5)));

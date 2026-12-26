@@ -27,7 +27,7 @@ const TONE: Record<GuestTag["tone"], string> = {
 };
 
 function Pill({ tone, children }: { tone: GuestTag["tone"]; children: ReactNode }) {
-  return <li className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[0.76rem] font-semibold", TONE[tone])}>{children}</li>;
+  return <li className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[0.8rem] font-semibold", TONE[tone])}>{children}</li>;
 }
 const PILLS = "m-0 flex list-none flex-wrap gap-1.5 p-0";
 
@@ -47,9 +47,9 @@ export function GuestBadges({ g, className }: { g?: GuestBadge | null; className
 function Tile({ label, value, sub, bad }: { label: string; value: ReactNode; sub?: string; bad?: boolean }) {
   return (
     <div className="rounded-lg bg-white px-3 py-2.5">
-      <dt className="text-[0.72rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">{label}</dt>
+      <dt className="text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">{label}</dt>
       <dd className={cn("m-0 mt-1 font-display text-[1.35rem] leading-none tabular-nums", bad ? "text-tomato-ink" : "text-ink")}>{value}</dd>
-      {sub && <p className="m-0 mt-1 text-[0.78rem] text-ink-soft">{sub}</p>}
+      {sub && <p className="m-0 mt-1 text-[0.8rem] text-ink-soft">{sub}</p>}
     </div>
   );
 }
@@ -57,7 +57,7 @@ function Tile({ label, value, sub, bad }: { label: string; value: ReactNode; sub
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 py-1">
-      <dt className="text-[0.86rem] text-ink-soft">{label}</dt>
+      <dt className="text-[0.9rem] text-ink-soft">{label}</dt>
       <dd className="m-0 text-[0.9rem] text-ink">{children}</dd>
     </div>
   );

@@ -4,7 +4,7 @@
  * code, and the kitchen app following the driver (DoorDash's notices, its own checks, cancelling).
  */
 import type { Page } from "@playwright/test";
-import { test, expect, resetEmails, sentEmails, setNow, status, TUESDAY_3PM, WORKER } from "./helpers";
+import { TUESDAY_3PM, WORKER, expect, openTab, resetEmails, sentEmails, setNow, status, test, sure } from "./helpers";
 
 const SITE = "http://localhost:8788";
 const ADDRESS = "100 West Tehachapi Boulevard, Tehachapi, CA 93561";
@@ -38,6 +38,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Your name").fill("Mom");
   await page.getByLabel("PIN", { exact: true }).fill("975310");
   await page.getByRole("button", { name: "Sign in" }).click();
+  await openTab(page, "Orders"); // the owners start on Home
   await expect(page.getByText("Taking online orders")).toBeVisible();
 }
 
@@ -65,8 +66,9 @@ test("delivery: the owners turn it on, the customer sees DoorDash's price for th
 
   // The owners' switch, and where DoorDash should send its notices
   await signIn(page);
-  await tab(page, "Settings").click();
+  await openTab(page, "Settings", "Delivery");
   await page.getByRole("switch", { name: /Offer delivery on the pickup page/ }).click();
+  await sure(page, "Turn on delivery?");
   await expect(page.getByRole("status").filter({ hasText: "Turned on delivery by DoorDash" })).toBeVisible();
   await expect(page.getByText("Live delivery updates")).toBeVisible();
   await expect(page.locator("code").filter({ hasText: "/api/doordash/webhook" })).toHaveText(`${SITE}/api/doordash/webhook`);
@@ -187,9 +189,9 @@ test("the kitchen app follows the driver: DoorDash's notices and its own checks;
   // Cancelled (brought back to the list first, as the owners can): DoorDash is asked to cancel it
   await card.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("radio", { name: /^To do/ }).click();
-  page.once("dialog", (d) => d.accept());
   await card.getByRole("button", { name: "Ticket" }).click();
   await card.getByRole("button", { name: "Cancel order" }).click();
+  await sure(page, "Cancel order P-1001?");
   await expect(page.getByRole("status").filter({ hasText: /cancelled the DoorDash delivery/ })).toBeVisible();
   const asked = await (await fetch(WORKER + "/__doordash")).json();
   expect(asked.some((c: { method: string; path: string }) => c.method === "PUT" && c.path === `/drive/v2/deliveries/${id}/cancel`)).toBe(true);
@@ -200,8 +202,8 @@ test("owners: a promo email can give free delivery (only once delivery is on), f
   await setNow(page);
   await signIn(page);
   const promos = async () => {
-    await tab(page, "Promos").click();
-    await expect(page.getByRole("heading", { name: "Promotions" })).toBeVisible();
+    await openTab(page, "Promos");
+    await expect(page.getByRole("radiogroup", { name: "Show" })).toBeVisible();
   };
   await promos();
   const codeKind = page.getByRole("radiogroup", { name: "Personal code" });
@@ -220,6 +222,7 @@ test("owners: a promo email can give free delivery (only once delivery is on), f
   await page.getByLabel("Subject").fill("Free delivery this week");
   await page.getByLabel("Message").fill("We deliver now!");
   await page.getByRole("button", { name: "Send me a test" }).click();
+  await sure(page, "Send yourself a test?");
   await expect(page.getByRole("status").filter({ hasText: /Sent a test of "Free delivery this week"/ })).toBeVisible();
   const mail = (await sentEmails()).find((m) => m.subject.includes("Free delivery this week"))!;
   expect(mail.text).toContain("Free delivery on an order of $40 or more");
@@ -233,5 +236,6 @@ test("owners: a promo email can give free delivery (only once delivery is on), f
   await form.getByRole("radio", { name: "Free delivery" }).click();
   await form.getByLabel("Their email").fill("maria@example.com");
   await form.getByRole("button", { name: "Make the code" }).click();
+  await sure(page, /^Make this code/);
   await expect(page.getByRole("status").filter({ hasText: /Made promo code PF-\w{4}-\w{4} for maria@example.com: Free delivery on an order of \$50 or more/ })).toBeVisible();
 });

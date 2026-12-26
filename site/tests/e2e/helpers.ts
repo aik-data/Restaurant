@@ -81,3 +81,42 @@ export async function placePickupOrder(extra: Record<string, unknown> = {}) {
   });
   return r.json();
 }
+
+/**
+ * Opens a tab of the kitchen app as a person would, and a section of it. On a phone the owners' tabs
+ * that aren't along the bottom are under More.
+ */
+export async function openTab(page: Page, name: string, section?: string) {
+  const nav = page.getByRole("navigation", { name: "Kitchen app" });
+  await expect(nav).toBeVisible();
+  const label = new RegExp(`(^| )${name}`);
+  const there = nav.getByRole("button", { name: label });
+  const more = nav.getByRole("button", { name: /^More/ });
+  await expect(there.or(more).first()).toBeVisible(); // the tabs change when the owner view opens or locks
+  if (await there.count()) await there.click();
+  else {
+    await more.click();
+    await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: label }).first().click();
+  }
+  if (!section) return;
+  if (name === "Settings") {
+    const all = page.getByRole("button", { name: "All settings" });
+    if (await all.count()) await all.click();
+    await page.getByRole("list", { name: "Settings" }).getByRole("button", { name: new RegExp("^" + section) }).click();
+  } else await openSection(page, section);
+}
+/** A section of the tab that's open: "Specials" on Menu */
+export const openSection = (page: Page, section: string) => page.getByRole("main").getByRole("radio", { name: new RegExp("^" + section) }).click();
+
+/** Answers yes to the app's "are you sure?" pop-up, after checking its title */
+export async function sure(page: Page, title: string | RegExp) {
+  const box = page.getByRole("alertdialog");
+  await expect(box.getByRole("heading")).toHaveText(title);
+  await box.getByRole("button").last().click();
+  await expect(box).toHaveCount(0);
+}
+/** Orders: opens one of its tiles ("Soup of the day", "Sold out tonight", "Ready time") */
+export async function openTile(page: Page, title: string) {
+  await page.getByRole("button", { name: "Change: " + title }).click();
+  return page.getByRole("dialog");
+}

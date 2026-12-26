@@ -158,15 +158,15 @@ function PeriodCard({ s, onPick }: { s: EmployeesScreen; onPick: (p: string) => 
       <div className="flex items-center gap-2">
         <button type="button" onClick={() => onPick(p.prev)} aria-label="The pay period before" className={arrow}><IconChevronLeft size={20} aria-hidden="true" /></button>
         <div className="min-w-0 flex-1 text-center">
-          <p className="m-0 text-[0.75rem] font-semibold tracking-[0.12em] text-gold-ink uppercase">Pay period</p>
+          <p className="m-0 text-[0.8rem] font-semibold tracking-[0.12em] text-gold-ink uppercase">Pay period</p>
           <h2 className="m-0 font-display text-[1.7rem] leading-tight font-normal text-ink">{p.label}</h2>
-          <p className="m-0 text-[0.86rem] text-ink-soft">{p.current ? "This pay period, so far" : p.over ? "Over" : "Hasn't started"}</p>
+          <p className="m-0 text-[0.9rem] text-ink-soft">{p.current ? "This pay period, so far" : p.over ? "Over" : "Hasn't started"}</p>
         </div>
         <button type="button" onClick={() => onPick(p.next)} disabled={p.next > s.today} aria-label="The pay period after" className={arrow}><IconChevronRight size={20} aria-hidden="true" /></button>
       </div>
       {!p.current && (
         <p className="m-0 mt-2 text-center">
-          <button type="button" onClick={() => onPick("")} className="cursor-pointer text-[0.88rem] font-medium text-gold-ink underline underline-offset-2">Back to this pay period</button>
+          <button type="button" onClick={() => onPick("")} className="cursor-pointer text-[0.9rem] font-medium text-gold-ink underline underline-offset-2">Back to this pay period</button>
         </p>
       )}
       <dl className="m-0 mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -182,7 +182,7 @@ function PeriodCard({ s, onPick }: { s: EmployeesScreen; onPick: (p: string) => 
 function Stat({ label, value, sub, warn }: { label: string; value: string; sub?: string; warn?: boolean }) {
   return (
     <div className={cn("rounded-xl bg-paper px-3.5 py-3", warn && "bg-tomato/10")}>
-      <dt className={cn("text-[0.72rem] font-semibold tracking-[0.1em] text-ink-soft uppercase", warn && "text-tomato-ink")}>{label}</dt>
+      <dt className={cn("text-[0.8rem] font-semibold tracking-[0.1em] text-ink-soft uppercase", warn && "text-tomato-ink")}>{label}</dt>
       {/* A long amount ("$12,345.67") a size smaller, so it fits a phone's half-width tile */}
       <dd className={cn("m-0 leading-tight font-semibold text-ink tabular-nums", value.length > 8 ? "text-[1.22rem]" : "text-[1.5rem]", warn && "text-tomato-ink")}>{value}</dd>
       {sub && <dd className="m-0 text-[0.8rem] text-ink-soft">{sub}</dd>}
@@ -227,14 +227,14 @@ function PersonHours({ p, onEdit, onAdd, onRate }: { p: ReportPerson; onEdit: (s
             </span>
             <span className="col-start-2 row-span-2 row-start-1 pt-1.5 text-right leading-tight tabular-nums sm:col-start-3 sm:row-span-1">
               <span className="block font-semibold text-ink">{decimalHours(d.minutes)} h</span>
-              <span className="block text-[0.78rem] text-ink-soft">{decimalHours(d.running)} so far</span>
-              {d.long && <span className="mt-1 inline-block rounded bg-gold/25 px-1.5 text-[0.72rem] font-semibold text-ink">over 8 h</span>}
+              <span className="block text-[0.8rem] text-ink-soft">{decimalHours(d.running)} so far</span>
+              {d.long && <span className="mt-1 inline-block rounded bg-gold/25 px-1.5 text-[0.8rem] font-semibold text-ink">over 8 h</span>}
             </span>
           </li>
         ))}
       </ul>
       {p.active && (
-        <button type="button" onClick={onAdd} className="mt-1 inline-flex min-h-9 cursor-pointer items-center gap-1 text-[0.88rem] font-medium text-gold-ink hover:underline">
+        <button type="button" onClick={onAdd} className="mt-1 inline-flex min-h-9 cursor-pointer items-center gap-1 text-[0.9rem] font-medium text-gold-ink hover:underline">
           <IconPlus size={15} aria-hidden="true" /> Add a shift for {firstName(p.name)}
         </button>
       )}
@@ -258,7 +258,7 @@ function ShiftLine({ sh, name, day, onEdit }: { sh: ShiftView; name: string; day
       <span className="min-w-0 flex-1 tabular-nums">
         {sh.inLabel} – {end}
         {sh.state === "now" && <span className="text-ink-soft"> · {durationText(sh.soFar)} so far</span>}
-        {sh.edited && <span className="block text-[0.76rem] text-ink-soft">{sh.source === "added" ? "Added" : "Changed"} by {sh.edited.by}</span>}
+        {sh.edited && <span className="block text-[0.8rem] text-ink-soft">{sh.source === "added" ? "Added" : "Changed"} by {sh.edited.by}</span>}
       </span>
       <IconPencil size={16} stroke={1.6} aria-hidden="true" className="shrink-0 opacity-60" />
     </button>
@@ -318,12 +318,12 @@ function Accountant({ s, busy, act, onSend }: { s: EmployeesScreen; busy: boolea
         </Btn>
       </div>
       {s.sent && (
-        <p className="m-0 mt-3 text-[0.86rem] text-ink-soft">
+        <p className="m-0 mt-3 text-[0.9rem] text-ink-soft">
           Emailed to {s.sent.to} on {sentAt(s.sent.at)} by {s.sent.by}.
           {s.sent.changedSince && <strong className="mt-1 block font-semibold text-tomato">Hours or pay changed since then: send it again.</strong>}
         </p>
       )}
-      {!s.emailReady && <p className="m-0 mt-3 text-[0.86rem] text-ink-soft">Email isn't set up yet, so it can't be sent from here. The spreadsheet still downloads.</p>}
+      {!s.emailReady && <p className="m-0 mt-3 text-[0.9rem] text-ink-soft">Email isn't set up yet, so it can't be sent from here. The spreadsheet still downloads.</p>}
     </Card>
   );
 }
@@ -462,7 +462,7 @@ function PersonDialog({ form, list, today, busy, act, onClose }: { form: PersonF
             />
             <Btn kind="light" onClick={() => setPin(makePin(taken))}>Make one up</Btn>
           </div>
-          <p id="emp-pin-hint" className="m-0 mt-1.5 text-[0.86rem] text-ink-soft">They type it to clock in and out. Each employee has their own.</p>
+          <p id="emp-pin-hint" className="m-0 mt-1.5 text-[0.9rem] text-ink-soft">They type it to clock in and out. Each employee has their own.</p>
         </div>
         <div>
           <Label htmlFor="emp-rate">Hourly rate</Label>
@@ -474,7 +474,7 @@ function PersonDialog({ form, list, today, busy, act, onClose }: { form: PersonF
               autoFocus={form.mode === "edit" && !!form.rate}
             />
           </div>
-          <p id="emp-rate-hint" className="m-0 mt-1.5 text-[0.86rem] text-ink-soft">In dollars. Their hours × this rate show as pay in the report and in your accountant's email. Leave it empty for none.</p>
+          <p id="emp-rate-hint" className="m-0 mt-1.5 text-[0.9rem] text-ink-soft">In dollars. Their hours × this rate show as pay in the report and in your accountant's email. Leave it empty for none.</p>
         </div>
         {ask && (
           <fieldset className="m-0 grid gap-2.5 rounded-lg border border-ink/15 px-3.5 pt-2 pb-3.5">
@@ -483,14 +483,14 @@ function PersonDialog({ form, list, today, busy, act, onClose }: { form: PersonF
               <input type="radio" name="rate-for" value="period" checked={rateFor === "period"} onChange={() => setRateFor("period")} className="mt-1 size-[1.05rem] shrink-0 accent-[var(--ink)]" />
               <span className="text-[0.95rem] text-ink">
                 Hours from {shortDate(now.start)} on
-                <span className="block text-[0.85rem] text-ink-soft">This pay period ({now.label}) and after. Earlier pay periods {before}.</span>
+                <span className="block text-[0.9rem] text-ink-soft">This pay period ({now.label}) and after. Earlier pay periods {before}.</span>
               </span>
             </label>
             <label className="flex cursor-pointer items-start gap-2.5">
               <input type="radio" name="rate-for" value="all" checked={rateFor === "all"} onChange={() => setRateFor("all")} className="mt-1 size-[1.05rem] shrink-0 accent-[var(--ink)]" />
               <span className="text-[0.95rem] text-ink">
                 Every pay period
-                <span className="block text-[0.85rem] text-ink-soft">Earlier ones too. Choose this to fix a rate that was wrong.</span>
+                <span className="block text-[0.9rem] text-ink-soft">Earlier ones too. Choose this to fix a rate that was wrong.</span>
               </span>
             </label>
           </fieldset>

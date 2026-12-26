@@ -149,7 +149,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
                       : item.gone ? <span className="text-tomato">{item.name} isn't in Clover anymore.</span>
                       : <span className="text-ink-soft">{item.name} in Clover has no set price, so type the special's price.</span>}
                   </p>
-                  <Btn kind="ghost" className="min-h-9 px-2 text-[0.86rem] underline underline-offset-2" onClick={() => setPicking(true)}>Change the Clover item</Btn>
+                  <Btn kind="ghost" className="min-h-9 px-2 text-[0.9rem] underline underline-offset-2" onClick={() => setPicking(true)}>Change the Clover item</Btn>
                 </div>
                 {typed && (
                   <div className="max-w-44">
@@ -193,7 +193,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
           <div className="max-w-64">
             <Label htmlFor="sp-until">Last day</Label>
             <input id="sp-until" type="date" className={fieldClass} min={today} max={lastDay} value={f.until} onChange={(e) => setF({ ...f, until: e.target.value })} aria-describedby="sp-until-text" />
-            <p id="sp-until-text" className="m-0 mt-1.5 text-[0.86rem] text-ink-soft">{runText(f.until || today, today)}{!isTonight && ", once you run it"}. It comes off by itself after the last day.</p>
+            <p id="sp-until-text" className="m-0 mt-1.5 text-[0.9rem] text-ink-soft">{runText(f.until || today, today)}{!isTonight && ", once you run it"}. It comes off by itself after the last day.</p>
           </div>
 
           {err && <p role="alert" className="m-0 text-[0.92rem] text-tomato">{err}</p>}
@@ -209,7 +209,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
             <Btn kind="ghost" onClick={() => setMode(null)}>Never mind</Btn>
           </div>
           {mode === "saved" && f.id && (
-            <Btn kind="ghost" className="min-h-9 justify-self-start px-0 text-[0.86rem] text-tomato underline underline-offset-2 hover:text-tomato" disabled={busy}
+            <Btn kind="ghost" className="min-h-9 justify-self-start px-0 text-[0.9rem] text-tomato underline underline-offset-2 hover:text-tomato" disabled={busy}
               onClick={async () => { if (await run({ action: "special.forget", id: f.id })) setMode(null); }}>
               Take it off the list
             </Btn>
@@ -233,7 +233,7 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
                   </p>
                   {sp.desc && <p className="m-0 mt-1 text-[0.92rem] text-ink-soft">{sp.desc}</p>}
                   {(sp.sides || sp.addOns.length > 0) && (
-                    <p className="m-0 mt-1 text-[0.88rem] text-ink-soft">
+                    <p className="m-0 mt-1 text-[0.9rem] text-ink-soft">
                       {[sp.sides ? `Comes with ${SIDES}` : "", addOnNames(sp.addOns).length ? `add ${orList(addOnNames(sp.addOns))}` : ""].filter(Boolean).join(" · ").replace(/^a/, "A")}
                     </p>
                   )}
@@ -287,11 +287,11 @@ function Special({ state, run, busy, menu }: { state: State; run: Run; busy: boo
           </ul>
           <div className="mb-3 flex flex-wrap gap-x-4">
             {!editingList && list.length > FEW && (
-              <Btn kind="ghost" className="min-h-9 px-0 text-[0.86rem] underline underline-offset-2" onClick={() => setAll((a) => !a)}>{all ? "Fewer" : `All ${list.length} specials`}</Btn>
+              <Btn kind="ghost" className="min-h-9 px-0 text-[0.9rem] underline underline-offset-2" onClick={() => setAll((a) => !a)}>{all ? "Fewer" : `All ${list.length} specials`}</Btn>
             )}
-            <Btn kind="ghost" className="min-h-9 px-0 text-[0.86rem] underline underline-offset-2" onClick={() => setEditingList((v) => !v)}>{editingList ? "Done" : "Edit the list"}</Btn>
+            <Btn kind="ghost" className="min-h-9 px-0 text-[0.9rem] underline underline-offset-2" onClick={() => setEditingList((v) => !v)}>{editingList ? "Done" : "Edit the list"}</Btn>
           </div>
-          {editingList && <p className="mt-0 mb-3 text-[0.86rem] text-ink-soft">Tap a special to change it or take it off the list.</p>}
+          {editingList && <p className="mt-0 mb-3 text-[0.9rem] text-ink-soft">Tap a special to change it or take it off the list.</p>}
         </>
       )}
       <Btn kind={tonight.length ? "light" : "dark"} onClick={() => open("new", BLANK)}>
@@ -326,7 +326,7 @@ function LastDay({ sp, today, lastDay, run, busy }: { sp: Tonight; today: string
         </div>
         {changed && <Btn kind="dark" disabled={busy} onClick={save} aria-label={`Save ${sp.name}'s last day`}>Save</Btn>}
       </div>
-      <p id={`${id}-text`} className="m-0 mt-1.5 text-[0.86rem] text-ink-soft">{runText(saved, today)}{saved > today ? ". It comes off by itself after that." : ". Set a later day to keep it running."}</p>
+      <p id={`${id}-text`} className="m-0 mt-1.5 text-[0.9rem] text-ink-soft">{runText(saved, today)}{saved > today ? ". It comes off by itself after that." : ". Set a later day to keep it running."}</p>
       {err && <p role="alert" className="m-0 mt-1 text-[0.9rem] text-tomato">{err}</p>}
     </div>
   );

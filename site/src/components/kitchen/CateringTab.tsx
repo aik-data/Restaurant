@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import type { PayLink, Request, State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, shortDate, ShowMore } from "./ui";
+import { ask, copyText } from "./confirm";
 
 const STATUS: Record<Request["status"], { label: string; cls: string }> = {
   new: { label: "New", cls: "bg-tomato text-white" },
@@ -45,10 +46,10 @@ export default function CateringTab({ state, run, busy }: { state: State; run: R
   const shown = view === "open" ? open : done;
   const fresh = open.filter((r) => r.status === "new").length;
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(340px,380px)] xl:items-start">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(340px,380px)] xl:items-start">
       <section aria-labelledby="requests-title">
-        <div className="mt-2 mb-3 flex items-end justify-between gap-3 px-1">
-          <h2 id="requests-title" className="m-0 font-display text-[1.8rem] text-ink">Catering & events</h2>
+        <div className="mb-3 flex items-end justify-between gap-3 px-1">
+          <h2 id="requests-title" className="m-0 font-sans text-[1.3rem] font-semibold text-ink">Catering & events</h2>
           {fresh > 0 && <p className="m-0 text-[0.9rem] font-semibold text-tomato">{fresh} new</p>}
         </div>
         <div className="mb-3 flex gap-2">
@@ -80,8 +81,8 @@ function KitchenCatering({ state }: { state: State }) {
   const list = state.requests;
   return (
     <section aria-labelledby="requests-title">
-      <div className="mt-2 mb-3 px-1">
-        <h2 id="requests-title" className="m-0 font-display text-[1.8rem] text-ink">Upcoming catering</h2>
+      <div className="mb-3 px-1">
+        <h2 id="requests-title" className="m-0 font-sans text-[1.3rem] font-semibold text-ink">Upcoming catering</h2>
         <p className="m-0 mt-1 text-[0.9rem] text-ink-soft">Catering orders and private events coming up, soonest first. "New" ones aren't confirmed with the customer yet.</p>
       </div>
       {list.length ? (
@@ -102,12 +103,12 @@ function RequestCard({ r, today, run, busy, kitchen = false, cloverPay = false }
   const set = (status: Request["status"]) => run?.({ action: "request.status", id: r.id, status });
   const past = r.event_date < today;
   return (
-    <li className={cn("rounded-xl bg-white p-5 shadow-[0_14px_30px_-24px_rgb(28_22_18/.5)]", r.status === "new" && "ring-2 ring-tomato/40")}>
+    <li className={cn("rounded-xl bg-white p-5 border border-ink/10 shadow-[var(--k-shadow)]", r.status === "new" && "ring-2 ring-tomato/40")}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="m-0 text-[0.78rem] font-semibold tracking-[0.12em] text-gold-ink uppercase">{r.kind === "event" ? "Private event" : "Catering"}</p>
+          <p className="m-0 text-[0.8rem] font-semibold tracking-[0.12em] text-gold-ink uppercase">{r.kind === "event" ? "Private event" : "Catering"}</p>
           <p className="m-0 mt-0.5 font-display text-[1.7rem] leading-tight text-ink">{shortDate(r.event_date)}</p>
-          <p className={cn("m-0 text-[0.88rem]", past ? "text-tomato" : "text-ink-soft")}>{fromToday(today, r.event_date)} · {r.guests} guests</p>
+          <p className={cn("m-0 text-[0.9rem]", past ? "text-tomato" : "text-ink-soft")}>{fromToday(today, r.event_date)} · {r.guests} guests</p>
         </div>
         <span className={cn("shrink-0 rounded-full px-3 py-1 text-[0.8rem] font-semibold", st.cls)}>{st.label}</span>
       </div>
@@ -156,13 +157,13 @@ function RequestCard({ r, today, run, busy, kitchen = false, cloverPay = false }
           {r.details.lines && r.details.lines.length > 0 && (
             <ul className="m-0 mt-3 list-none border-t border-ink/10 p-0 pt-2">
               {r.details.lines.map((l, i) => l.sub
-                ? <li key={i} className="pl-4 text-[0.86rem] text-ink-soft">{l.label}</li>
+                ? <li key={i} className="pl-4 text-[0.9rem] text-ink-soft">{l.label}</li>
                 : <li key={i} className="flex justify-between gap-3 pt-1.5"><span>{l.label}</span>{l.amount != null && <span className="tabular-nums">{cash(l.amount)}</span>}</li>)}
             </ul>
           )}
           {r.details.chafers && <p className="mt-2 mb-0">Chafing dishes requested.</p>}
           {r.notes && <p className="mt-3 mb-0 whitespace-pre-wrap"><strong>Notes:</strong> {r.notes}</p>}
-          {!kitchen && <p className="mt-3 mb-0 text-[0.82rem] text-ink-soft">Sent {new Date(r.created_at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
+          {!kitchen && <p className="mt-3 mb-0 text-[0.84rem] text-ink-soft">Sent {new Date(r.created_at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
         </div>
       )}
 
@@ -172,7 +173,7 @@ function RequestCard({ r, today, run, busy, kitchen = false, cloverPay = false }
       <div className="mt-4 flex flex-wrap gap-2">
         {next && <Btn kind={r.status === "new" ? "gold" : "dark"} disabled={busy} onClick={() => set(next.to)} className="flex-1">{next.label}</Btn>}
         {r.status !== "declined" && r.status !== "paid" && (
-          <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Mark ${r.name}'s ${r.kind === "event" ? "event inquiry" : "catering request"} declined? Nobody is emailed; let them know yourself.${(r.links || []).some((l) => l.status === "open") ? " Its unpaid payment links stop working." : ""}`)) set("declined"); }}>Decline</Btn>
+          <Btn kind="danger" disabled={busy} onClick={async () => { if (await ask({ title: `Decline ${r.name}'s ${r.kind === "event" ? "event inquiry" : "catering request"}?`, body: `Nobody is emailed; let them know yourself.${(r.links || []).some((l) => l.status === "open") ? " Its unpaid payment links stop working." : ""}`, yes: "Yes, decline it", danger: true })) set("declined"); }}>Decline</Btn>
         )}
         {r.status !== "new" && (
           <Btn kind="light" disabled={busy} onClick={() => set(r.status === "paid" ? "invoiced" : r.status === "declined" ? "new" : r.status === "invoiced" ? "confirmed" : "new")}>Undo</Btn>
@@ -197,12 +198,11 @@ function PayLinks({ r, run, busy, ready }: { r: Request; run: Run; busy: boolean
   const who = r.kind === "event" ? "event" : "catering";
   const pick = (k: PayLink["kind"]) => { setKind(k); if (k === "full" && left > 0) setAmount(left.toFixed(2)); else if (k === "deposit") setAmount(""); };
   async function copy(l: PayLink) {
-    try { await navigator.clipboard.writeText(l.url); setCopied(l.id); window.setTimeout(() => setCopied(""), 2500); }
-    catch { window.prompt("Copy this link:", l.url); }
+    if (await copyText("this link", l.url)) { setCopied(l.id); window.setTimeout(() => setCopied(""), 2500); }
   }
   return (
     <section aria-label={`Payment links for ${r.name}`} className="mt-4 border-t border-ink/10 pt-3">
-      <p className="m-0 flex items-center gap-1.5 text-[0.78rem] font-semibold tracking-[0.12em] text-ink-soft uppercase"><IconLink size={15} stroke={1.75} aria-hidden="true" /> Payment links</p>
+      <p className="m-0 flex items-center gap-1.5 text-[0.8rem] font-semibold tracking-[0.12em] text-ink-soft uppercase"><IconLink size={15} stroke={1.75} aria-hidden="true" /> Payment links</p>
       {links.length > 0 && (
         <ul className="m-0 mt-2 grid list-none gap-2 p-0">
           {links.map((l) => (
@@ -221,11 +221,11 @@ function PayLinks({ r, run, busy, ready }: { r: Request; run: Run; busy: boolean
                       {copied === l.id ? <IconCheck size={17} aria-hidden="true" /> : <IconCopy size={17} stroke={1.6} aria-hidden="true" />} {copied === l.id ? "Copied" : "Copy link"}
                     </Btn>
                     {r.email && (
-                      <Btn kind="light" disabled={busy} onClick={() => { if (confirm(`Email this ${cash(l.amount)} payment link to ${r.email}?`)) run({ action: "request.payLink.email", link: l.id }); }} className="min-h-10 px-4">
+                      <Btn kind="light" disabled={busy} onClick={async () => { if (await ask({ title: `Email this ${cash(l.amount)} payment link?`, body: <>It goes to <strong className="break-all">{r.email}</strong> right away.</>, yes: "Yes, email it" })) run({ action: "request.payLink.email", link: l.id }); }} className="min-h-10 px-4">
                         <IconMail size={17} stroke={1.6} aria-hidden="true" /> {l.emailed_at ? "Email it again" : "Email it to them"}
                       </Btn>
                     )}
-                    <Btn kind="ghost" disabled={busy} onClick={() => { if (confirm("Turn off this payment link? The customer won't be able to pay with it.")) run({ action: "request.payLink.off", link: l.id }); }} className="min-h-10">Turn off</Btn>
+                    <Btn kind="ghost" disabled={busy} onClick={async () => { if (await ask({ title: "Turn off this payment link?", body: "The customer won't be able to pay with it.", yes: "Yes, turn it off", danger: true })) run({ action: "request.payLink.off", link: l.id }); }} className="min-h-10">Turn off</Btn>
                   </div>
                   {l.emailed_at && <p className="m-0 mt-1 text-[0.8rem] text-ink-soft">Emailed {when(l.emailed_at)}</p>}
                 </>
@@ -234,9 +234,9 @@ function PayLinks({ r, run, busy, ready }: { r: Request; run: Run; busy: boolean
           ))}
         </ul>
       )}
-      {paid > 0 && <p className="m-0 mt-2 text-[0.88rem] text-ink-soft">Paid through links so far: <strong className="text-ink tabular-nums">{cash(paid)}</strong></p>}
+      {paid > 0 && <p className="m-0 mt-2 text-[0.9rem] text-ink-soft">Paid through links so far: <strong className="text-ink tabular-nums">{cash(paid)}</strong></p>}
       {!ready ? (
-        <p className="m-0 mt-2 text-[0.88rem] text-ink-soft">Payment links take cards through Clover, once the Clover keys are saved (Settings).</p>
+        <p className="m-0 mt-2 text-[0.9rem] text-ink-soft">Payment links take cards through Clover, once the Clover keys are saved (Settings).</p>
       ) : r.status === "declined" ? null : !making ? (
         <Btn kind="light" disabled={busy} onClick={() => { setMaking(true); pick("deposit"); }} className="mt-2">Make a payment link</Btn>
       ) : (
@@ -248,7 +248,7 @@ function PayLinks({ r, run, busy, ready }: { r: Request; run: Run; busy: boolean
           }}
         >
           <Choice label="What it's for" value={kind} onChange={pick} options={[{ value: "deposit", label: "Deposit" }, { value: "full", label: left > 0 && paid > 0 ? "The rest" : "Full amount" }]} />
-          <label htmlFor={`pl-${r.id}`} className="text-[0.88rem] font-medium text-ink">Amount</label>
+          <label htmlFor={`pl-${r.id}`} className="text-[0.9rem] font-medium text-ink">Amount</label>
           <div className="flex gap-2">
             <div className="relative flex-1">
               <span aria-hidden="true" className="absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-soft">$</span>
@@ -256,7 +256,7 @@ function PayLinks({ r, run, busy, ready }: { r: Request; run: Run; busy: boolean
             </div>
             <Btn type="submit" kind="dark" disabled={busy || !(Number(amount) >= 1)}>Make link</Btn>
           </div>
-          <p className="m-0 text-[0.82rem] leading-snug text-ink-soft">
+          <p className="m-0 text-[0.84rem] leading-snug text-ink-soft">
             They pay by card on Clover's payment page, with no sales tax added. Copy the link into a text, or email it from here. A paid {kind === "deposit" ? "deposit confirms a new request" : "full amount marks the request paid"}, and it counts in Sales as {who}.
           </p>
           <Btn kind="ghost" onClick={() => setMaking(false)} className="justify-self-start">Cancel</Btn>

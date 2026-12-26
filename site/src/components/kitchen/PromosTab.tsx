@@ -16,7 +16,8 @@ import {
 } from "./api";
 import { CustomerHistory } from "./CustomerHistory";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, Choice, fieldClass, Label, shortDate, Toggle, ShowMore } from "./ui";
+import { Btn, Card, Choice, fieldClass, Label, shortDate, Toggle, ShowMore, SubTabs, useSection } from "./ui";
+import { ask } from "./confirm";
 import { goodDates } from "@/lib/giftcards.js";
 
 type View = "emails" | "offer" | "codes" | "people";
@@ -56,10 +57,7 @@ const dayOf = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("e
 export default function PromosTab({ token, today, openDays, run, busy, onSignedOut, deliveryOn = false }: {
   token: string; today: string; openDays: number[]; run: Run; busy: boolean; onSignedOut: (why: string) => void; deliveryOn?: boolean;
 }) {
-  const [view, setView] = useState<View>(() => {
-    const v = new URLSearchParams(location.hash.split("?")[1] || "").get("view") as View | null;
-    return VIEWS.some((x) => x.value === v) ? (v as View) : "emails";
-  });
+  const [view, setView] = useSection<View>("promos", VIEWS.map((x) => x.value), "emails");
   const [data, setData] = useState<Promos | null>(null);
   const [codeQ, setCodeQ] = useState("");
   const [codeQuery, setCodeQuery] = useState("");
@@ -105,12 +103,11 @@ export default function PromosTab({ token, today, openDays, run, busy, onSignedO
 
   return (
     <DeliveryOn.Provider value={deliveryOn}>
-    <div className="grid gap-4">
-      <div className="mt-2 flex items-end justify-between gap-3 px-1">
-        <h2 className="m-0 font-display text-[1.8rem] text-ink">Promotions</h2>
-        {loading && <IconLoader2 className="mb-2 animate-spin text-ink-soft" size={20} aria-label="Loading" />}
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-3 sm:flex">
+        <SubTabs label="Show" options={VIEWS} value={view} onChange={setView} />
+        {loading && <IconLoader2 className="animate-spin text-ink-soft" size={20} aria-label="Loading" />}
       </div>
-      <Choice label="Show" options={VIEWS} value={view} onChange={setView} />
       {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.9rem] text-tomato">{err}</p>}
       {view === "people" ? (
         <CustomersView token={token} today={today} openDays={openDays} run={change} busy={busy} onSignedOut={onSignedOut} />
@@ -159,12 +156,12 @@ function OfferFields({ id, o, set, openDays, allowNone = true, bonus }: { id: st
         })} />
       </div>
       {free && (
-        <p className="m-0 -mt-1 text-[0.86rem] text-ink-soft">
+        <p className="m-0 -mt-1 text-[0.9rem] text-ink-soft">
           The delivery is free on a delivery order of at least the minimum: the customer pays nothing for it and the restaurant pays DoorDash. Nothing comes off the food. Sales shows what delivery cost.
         </p>
       )}
       {o.type === "giftcard" && (
-        <p className="m-0 -mt-1 text-[0.86rem] text-ink-soft">
+        <p className="m-0 -mt-1 text-[0.9rem] text-ink-soft">
           {bonus ? <>{offerText(bonusOffer(bonus))}. No code: the email's button opens the gift card page with the bonus on it. Change it on the Gift cards tab.</>
             : <span className="text-tomato">The bonus offer is off. Turn it on first, on the Gift cards tab.</span>}
         </p>
@@ -265,15 +262,23 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
   async function test() {
     const problem = check();
     setErr(problem);
-    if (!problem) await run({ action: "campaign.test", ...payload() });
+    if (!problem && (await ask({ title: "Send yourself a test?", body: <>“{d.subject.trim()}” goes to the restaurant's inbox only. No customers get it.</>, yes: "Send the test" }))) await run({ action: "campaign.test", ...payload() });
   }
   async function send(e: FormEvent) {
     e.preventDefault();
     const problem = check() || (!count ? "Nobody is in that group yet." : "");
     setErr(problem);
     if (problem) return;
-    const whenText = d.when === "now" || today0 ? "right now" : `on ${data.nextClosed.text}`;
-    if (!confirm(`Send "${d.subject.trim()}" to ${count} ${count === 1 ? "person" : "people"} ${whenText}?${offer?.type === "giftcard" ? " With the gift card bonus." : offer ? " Each gets their own code." : ""}`)) return;
+    const now = d.when === "now" || today0;
+    const people = `${count} ${count === 1 ? "person" : "people"}`;
+    if (!(await ask({
+      title: `Email ${people} ${now ? "right now" : `on ${data.nextClosed.text}`}?`,
+      body: <>
+        “{d.subject.trim()}” goes to: {audience?.label}.{offer?.type === "giftcard" ? " With the gift card bonus." : offer ? " Each gets their own code." : ""}
+        <span className="mt-2 block text-ink-soft">{now ? "Once it's sent, it can't be taken back." : "You can stop it any time before then."}</span>
+      </>,
+      yes: now ? `Yes, email ${people}` : "Yes, schedule it", no: "No, go back",
+    }))) return;
     if (await run({ action: "campaign.send", ...payload() })) {
       setD(blankDraft(openDays));
       try { localStorage.removeItem(DRAFT_KEY); } catch { /* private mode */ }
@@ -288,7 +293,7 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
   };
 
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-2">
       <Card title="New promo email" hint="Goes to people on your email list. With a personal code, each person gets their own: it works once, only with their email address, so it's no use if it's shared.">
         <form onSubmit={send} className="grid gap-4" noValidate>
           <div>
@@ -358,7 +363,7 @@ function SendingNote({ data }: { data: Promos }) {
   const s = data.sending;
   if (!s.limit && !s.queued) return null;
   return (
-    <p className="m-0 rounded-lg bg-gold/14 px-3.5 py-3 text-[0.88rem] leading-snug text-ink">
+    <p className="m-0 rounded-lg bg-gold/14 px-3.5 py-3 text-[0.9rem] leading-snug text-ink">
       {s.limit ? <>Your email plan sends {s.limit} emails a day, shared with order emails. Promo emails keep {s.reserve} free for orders and wait until after dinner service; anything over goes the next day. </> : null}
       {s.queued ? <><strong>{s.queued}</strong> waiting to go out.</> : null}
     </p>
@@ -374,8 +379,8 @@ function CampaignRow({ c, run, busy, onReuse, onCodes }: { c: Campaign; run: Run
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full cursor-pointer items-start justify-between gap-3 text-left">
         <span className="min-w-0">
           <span className="block font-semibold text-ink">{c.subject}</span>
-          <span className="block text-[0.86rem] text-ink-soft">{status} · {c.audienceLabel}</span>
-          <span className="block text-[0.86rem] text-ink-soft">
+          <span className="block text-[0.9rem] text-ink-soft">{status} · {c.audienceLabel}</span>
+          <span className="block text-[0.9rem] text-ink-soft">
             {c.offer?.type === "giftcard" ? "Gift card bonus" : c.offer ? <>{offerLabel(c.offer)} codes · <strong className="text-ink">{c.used}</strong> used · {cash(c.revenue)} in orders</> : "No code"}
             {c.failed ? <span className="text-tomato"> · {c.failed} didn't send</span> : null}
           </span>
@@ -391,7 +396,7 @@ function CampaignRow({ c, run, busy, onReuse, onCodes }: { c: Campaign; run: Run
             <Btn kind="light" onClick={onReuse}>Use again</Btn>
             {c.offer && c.offer.type !== "giftcard" && <Btn kind="light" onClick={onCodes}><IconTicket size={18} stroke={1.6} aria-hidden="true" /> See its codes</Btn>}
             {c.queued > 0 && c.status !== "stopped" && (
-              <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Stop "${c.subject}"? The ${c.queued} not sent yet won't go out.`)) run({ action: "campaign.stop", id: c.id }); }}>Stop sending</Btn>
+              <Btn kind="danger" disabled={busy} onClick={async () => { if (await ask({ title: `Stop “${c.subject}”?`, body: `The ${c.queued} not sent yet won't go out.`, yes: "Yes, stop it", no: "Keep sending", danger: true })) run({ action: "campaign.stop", id: c.id }); }}>Stop sending</Btn>
             )}
           </div>
         </div>
@@ -404,7 +409,7 @@ function CampaignRow({ c, run, busy, onReuse, onCodes }: { c: Campaign; run: Run
 
 function OfferView({ data, run, busy, seeCodes }: { data: Promos; run: Run; busy: boolean; seeCodes: (from: string) => void }) {
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-2">
       <WelcomeCard data={data} run={run} busy={busy} onCodes={() => seeCodes("welcome")} />
       <ThanksCard data={data} run={run} busy={busy} onCodes={() => seeCodes("thanks")} />
     </div>
@@ -436,7 +441,11 @@ function WelcomeCard({ data, run, busy, onCodes }: { data: Promos; run: Run; bus
   const num = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value.replace(/[^\d.]/g, "") });
   return (
     <Card title="Welcome code for joining the email list" hint="When someone signs up on the website (the pop-up, the footer or the Join page) and confirms their email, they get their own code for their first online order, right away. The website says what it's worth. Someone who has ordered online before doesn't get one, and nobody gets two.">
-      <Toggle label="Send the welcome code" detail={o.on ? `On: ${offerLabel({ type: "dollars", value: o.amount })} a first order${o.min > 0 ? ` of ${dollars(o.min)}+` : ""}, good for ${o.days} days` : "Off: the website doesn't offer a code for joining"} on={o.on} disabled={busy} onChange={(v) => save(v)} />
+      <Toggle label="Send the welcome code" detail={o.on ? `On: ${offerLabel({ type: "dollars", value: o.amount })} a first order${o.min > 0 ? ` of ${dollars(o.min)}+` : ""}, good for ${o.days} days` : "Off: the website doesn't offer a code for joining"} on={o.on} disabled={busy} onChange={async (v) => {
+        if (await ask(v
+          ? { title: "Turn on the welcome code?", body: "From now on, everyone who joins the email list is emailed a code by itself.", yes: "Yes, turn it on" }
+          : { title: "Turn off the welcome code?", body: "People who join the email list won't get a code. Codes already sent still work.", yes: "Yes, turn it off" })) save(v);
+      }} />
       <form onSubmit={(e) => { e.preventDefault(); save(o.on); }} className="mt-4 grid gap-4" noValidate aria-label="Welcome code">
         <div className="grid grid-cols-3 gap-3 max-[520px]:grid-cols-1">
           <div><Label htmlFor="wo-amount">Dollars off</Label><input id="wo-amount" className={fieldClass} inputMode="decimal" value={f.amount} onChange={num("amount")} /></div>
@@ -445,7 +454,7 @@ function WelcomeCard({ data, run, busy, onCodes }: { data: Promos; run: Run; bus
         </div>
         <Btn type="submit" kind="dark" disabled={busy || !changed}>Save</Btn>
       </form>
-      <p className="mt-4 mb-0 text-[0.86rem] text-ink-soft">Codes already sent keep their amount and last day. Each sign-up uses two emails from your daily limit: the link to confirm, then the code.</p>
+      <p className="mt-4 mb-0 text-[0.9rem] text-ink-soft">Codes already sent keep their amount and last day. Each sign-up uses two emails from your daily limit: the link to confirm, then the code.</p>
       <OfferStats s={data.welcomes} onCodes={onCodes} label="See welcome codes" />
     </Card>
   );
@@ -461,7 +470,11 @@ function ThanksCard({ data, run, busy, onCodes }: { data: Promos; run: Run; busy
   const num = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value.replace(/[^\d.]/g, "") });
   return (
     <Card title="Thank-you code after a first order" hint="A day after someone's first online order, they get their own code for their next one. It's how a first order turns into a second. A returning customer (same email or phone) doesn't get another.">
-      <Toggle label="Send the thank-you code" detail={o.on ? `On: ${offerLabel({ type: "dollars", value: o.amount })} orders of ${dollars(o.min)}+, good for ${o.days} days, sent ${o.hours} hours after the order` : "Off: no thank-you codes go out"} on={o.on} disabled={busy} onChange={(v) => save(v)} />
+      <Toggle label="Send the thank-you code" detail={o.on ? `On: ${offerLabel({ type: "dollars", value: o.amount })} orders of ${dollars(o.min)}+, good for ${o.days} days, sent ${o.hours} hours after the order` : "Off: no thank-you codes go out"} on={o.on} disabled={busy} onChange={async (v) => {
+        if (await ask(v
+          ? { title: "Turn on the thank-you code?", body: "From now on, customers are emailed a code by itself after their first online order.", yes: "Yes, turn it on" }
+          : { title: "Turn off the thank-you code?", body: "No more thank-you codes go out. Codes already sent still work.", yes: "Yes, turn it off" })) save(v);
+      }} />
       <form onSubmit={(e) => { e.preventDefault(); save(o.on); }} className="mt-4 grid gap-4" noValidate aria-label="Thank-you code">
         <div className="grid grid-cols-2 gap-3">
           <div><Label htmlFor="to-amount">Dollars off</Label><input id="to-amount" className={fieldClass} inputMode="decimal" value={f.amount} onChange={num("amount")} /></div>
@@ -471,7 +484,7 @@ function ThanksCard({ data, run, busy, onCodes }: { data: Promos; run: Run; busy
         </div>
         <Btn type="submit" kind="dark" disabled={busy || !changed}>Save</Btn>
       </form>
-      <p className="mt-4 mb-0 text-[0.86rem] text-ink-soft">It isn't advertised: it just arrives by email, and the email says the exact last day it works. Codes already sent keep their amount and date.</p>
+      <p className="mt-4 mb-0 text-[0.9rem] text-ink-soft">It isn't advertised: it just arrives by email, and the email says the exact last day it works. Codes already sent keep their amount and date.</p>
       <OfferStats s={data.thanks} onCodes={onCodes} label="See thank-you codes" />
     </Card>
   );
@@ -480,7 +493,7 @@ function ThanksCard({ data, run, busy, onCodes }: { data: Promos; run: Run; busy
 function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded-lg bg-paper-2 px-3.5 py-3">
-      <dt className="text-[0.78rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">{label}</dt>
+      <dt className="text-[0.8rem] font-semibold tracking-[0.08em] text-ink-soft uppercase">{label}</dt>
       <dd className="m-0 mt-1 font-display text-[1.6rem] leading-none text-ink tabular-nums">{value}</dd>
     </div>
   );
@@ -533,10 +546,10 @@ function CodeRow({ c, today, run, busy, showWho = true }: { c: Code; today: stri
       {showWho && <p className="m-0 mt-0.5 text-[0.9rem] text-ink">{c.name || c.email}{c.name ? <span className="text-ink-soft"> · {c.email}</span> : null}</p>}
       <p className="m-0 text-[0.9rem] text-ink-soft">{c.label}{c.days.length ? `, ${listOf(c.days.map((d) => DAY_PLURAL[d]))}` : ""} · {kindText(c)}{c.test ? " · test" : ""}</p>
       <p className={cn("m-0 text-[0.9rem]", state === "used" || state === "unused" ? "text-ink" : "text-ink-soft")}>{codeDetail(c, state)}</p>
-      {c.note && <p className="m-0 text-[0.86rem] text-ink-soft italic">"{c.note}"</p>}
+      {c.note && <p className="m-0 text-[0.9rem] text-ink-soft italic">"{c.note}"</p>}
       {state === "unused" && (
         <div className="mt-2 flex flex-wrap gap-2">
-          <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Cancel ${c.code}? It stops working right away.`)) run({ action: "code.void", code: c.code }); }}>Cancel code</Btn>
+          <Btn kind="danger" disabled={busy} onClick={async () => { if (await ask({ title: `Cancel ${c.code}?`, body: "It stops working right away.", yes: "Yes, cancel it", no: "Keep the code", danger: true })) run({ action: "code.void", code: c.code }); }}>Cancel code</Btn>
         </div>
       )}
     </li>
@@ -589,7 +602,7 @@ function CodesView({ data, today, q, setQ, status, setStatus, from, setFrom, run
           </select>
         </div>
       </div>
-      <p className="m-0 mb-1 text-[0.86rem] text-ink-soft">
+      <p className="m-0 mb-1 text-[0.9rem] text-ink-soft">
         {shown ? `${shown} shown${shown < n[status] ? ` of ${n[status]}` : ""}, newest first` : q || from !== "all" || status !== "all" ? "No codes match." : "No codes yet."}
       </p>
       <ShowMore items={data.codes} first={10}>
@@ -730,13 +743,13 @@ function CustomerRow({ c, open, onToggle, token, today, openDays, run, busy, onS
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full cursor-pointer items-start justify-between gap-3 py-3 text-left">
         <span className="min-w-0">
           <span className="block font-semibold text-ink">{c.name || c.email}</span>
-          <span className="block truncate text-[0.86rem] text-ink-soft">{c.email}{c.phone ? ` · ${c.phone}` : ""}</span>
-          <span className="block text-[0.86rem] text-ink-soft">
+          <span className="block truncate text-[0.9rem] text-ink-soft">{c.email}{c.phone ? ` · ${c.phone}` : ""}</span>
+          <span className="block text-[0.9rem] text-ink-soft">
             {c.orders ? `${c.orders} order${c.orders === 1 ? "" : "s"} · ${cash(c.spent)} · last ${shortDate(c.last_order!)}` : "No online orders yet"}
             {c.reservations > 0 && ` · ${c.reservations} reservation${c.reservations === 1 ? "" : "s"}${c.visits ? ` (${c.visits} seated)` : ""}`}
           </span>
         </span>
-        <span className={cn("mt-0.5 shrink-0 rounded-full px-2.5 py-1 text-[0.76rem] font-semibold", c.list === "subscribed" ? "bg-gold/25 text-ink" : c.list === "unsubscribed" ? "bg-tomato/12 text-tomato" : "bg-ink/8 text-ink-soft")}>
+        <span className={cn("mt-0.5 shrink-0 rounded-full px-2.5 py-1 text-[0.8rem] font-semibold", c.list === "subscribed" ? "bg-gold/25 text-ink" : c.list === "unsubscribed" ? "bg-tomato/12 text-tomato" : "bg-ink/8 text-ink-soft")}>
           {c.list === "subscribed" ? "On list" : c.list === "unsubscribed" ? "Unsubscribed" : c.list === "pending" ? "Confirming" : "Not on list"}
         </span>
       </button>
@@ -773,10 +786,10 @@ function CustomerRow({ c, open, onToggle, token, today, openDays, run, busy, onS
           <GiftForm c={c} openDays={openDays} run={act} busy={busy} />
           <div className="flex flex-wrap gap-2">
             {(c.list === "none" || c.list === "pending") && (
-              <Btn kind="light" disabled={busy} onClick={() => act({ action: "contact.invite", id: c.id })}>Email them a sign-up link</Btn>
+              <Btn kind="light" disabled={busy} onClick={async () => { if (await ask({ title: "Email a sign-up link?", body: <>It goes to <strong className="break-all">{c.email}</strong>. They join the email list only if they tap it.</>, yes: "Yes, email it" })) act({ action: "contact.invite", id: c.id }); }}>Email them a sign-up link</Btn>
             )}
             {c.list !== "unsubscribed" && (
-              <Btn kind="danger" disabled={busy} onClick={() => { if (confirm(`Take ${c.name || c.email} off the email list? They'll get no promo emails or thank-you codes.`)) act({ action: "contact.unsubscribe", id: c.id }); }}>Take off the list</Btn>
+              <Btn kind="danger" disabled={busy} onClick={async () => { if (await ask({ title: `Take ${c.name || c.email} off the email list?`, body: "They'll get no promo emails or thank-you codes.", yes: "Yes, take them off", danger: true })) act({ action: "contact.unsubscribe", id: c.id }); }}>Take off the list</Btn>
             )}
           </div>
         </div>
@@ -817,6 +830,12 @@ function GiftForm({ c, openDays, run, busy }: { c?: Customer; openDays: number[]
     if (!c && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) { setProblem("Type their email address: the code only works with it."); return; }
     setProblem("");
     const who = c ? { contactId: c.id } : { email: address, name: name.trim() };
+    const mail = email && canEmail;
+    if (!(await ask({
+      title: mail ? "Make this code and email it?" : "Make this code?",
+      body: <>{offerText(offer)}, for <strong className="break-all">{address}</strong>.{mail ? " It's emailed right away." : " It isn't emailed: read it to them."}</>,
+      yes: mail ? "Yes, make and email it" : "Yes, make it",
+    }))) return;
     if (await run({ action: "code.gift", ...who, offer, note, send: email && canEmail })) { setOpen(false); setNote(""); setTo(""); setName(""); }
   }
   return (

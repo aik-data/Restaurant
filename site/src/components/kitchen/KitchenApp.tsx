@@ -5,7 +5,8 @@
  *     and Picked up, pause, busy mode, sold out tonight, reservations (the book,
  *     adding phone bookings), upcoming catering, and the timesheet (employees
  *     clock in and out with their own 4-digit PIN).
- *   - Owner view (owner PIN): that, plus sales, the employees (names, PINs,
+ *   - Owner view (owner PIN): opens on Home (what needs them, tonight at a glance: OwnerHome.tsx),
+ *     with "Find anything" (Finder.tsx) at the top; that, plus sales, the employees (names, PINs,
  *     each pay period's hours, emailing them to the accountant), the menu, hours,
  *     promotions (customers, promo emails, codes), the website notice, catering
  *     statuses, cancelling orders and the staff PIN.
@@ -14,10 +15,13 @@
  * The backend (worker/src/kitchen.js) checks the PIN and every change, so a
  * staff sign-in can't reach the owners' parts however it's sent.
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { IconAlertTriangle, IconCircleCheck, IconMailCheck, IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconClockHour4, IconConfetti, IconGift, IconLoader2, IconLock, IconLockOpen, IconRefresh, IconSettings, IconTicket, IconToolsKitchen2, IconUsers } from "@tabler/icons-react";
-import { act, fetchState, getPass, login, Offline, setPass, SignedOut, type Pass, type State } from "./api";
-import { Btn, fieldClass, Label, longDate } from "./ui";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { IconAlertTriangle, IconCircleCheck, IconMailCheck, IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconClockHour4, IconConfetti, IconGift, IconHome, IconLayoutGrid, IconLock, IconLockOpen, IconRefresh, IconSearch, IconSettings, IconTicket, IconToolsKitchen2, IconUsers, IconX, type Icon } from "@tabler/icons-react";
+import { act, fetchState, getPass, setPass, SignedOut, type Pass, type State } from "./api";
+import { longDate, pointOut, readHash, useWide, writeHash } from "./ui";
+import { OwnerUnlock, SignIn } from "./SignIn";
+import Finder, { type Task } from "./Finder";
+import OwnerHome from "./OwnerHome";
 import Tonight from "./Tonight";
 import MenuTab from "./MenuTab";
 import HoursTab from "./HoursTab";
@@ -29,29 +33,44 @@ import ReservationsTab from "./ReservationsTab";
 import TimesheetTab from "./TimesheetTab";
 import EmployeesTab from "./EmployeesTab";
 import GiftCardsTab from "./GiftCardsTab";
+import DeviceSettings from "./DeviceSettings";
+import { AskHost } from "./confirm";
 import { registerWorker, stopPush } from "./device";
 import { cn } from "@/lib/utils";
 import { savedNotice } from "@/lib/kitchen-notice.js";
 import { timeLabel, toMinutes } from "@/lib/pickup.js";
 
-const TABS = [
-  { id: "tonight", label: "Orders", Icon: IconBell, kitchen: true },
-  // "Tables" on the phone's tab bar (it's narrow), "Reservations" down the side on a computer
-  { id: "reservations", label: "Reservations", short: "Tables", Icon: IconCalendarUser, kitchen: true },
-  { id: "history", label: "Sales", Icon: IconChartBar, kitchen: false },
-  { id: "catering", label: "Catering", Icon: IconConfetti, kitchen: true },
+type Group = "Today" | "Business" | "Manage";
+/** note: what the tab is for, in the owners' More menu. kitchen: staff have it too */
+const TABS: readonly { id: string; label: string; short?: string; Icon: Icon; kitchen: boolean; group: Group; note: string }[] = [
+  { id: "home", label: "Home", Icon: IconHome, kitchen: false, group: "Today", note: "What needs you, and how tonight is going" },
+  { id: "tonight", label: "Orders", Icon: IconBell, kitchen: true, group: "Today", note: "Tonight's online orders, the soup, sold out" },
+  { id: "reservations", label: "Reservations", short: "Tables", Icon: IconCalendarUser, kitchen: true, group: "Today", note: "Who's coming, and adding a booking" },
+  { id: "catering", label: "Catering", Icon: IconConfetti, kitchen: true, group: "Today", note: "Catering and private event requests" },
+  { id: "history", label: "Sales", Icon: IconChartBar, kitchen: false, group: "Business", note: "How much came in, and what's selling" },
   // Gift cards: look one up and use it dining in, sell one at the counter (both views); the owners' comps and every card
-  { id: "gifts", label: "Gift cards", short: "Gifts", Icon: IconGift, kitchen: true },
+  { id: "gifts", label: "Gift cards", short: "Gifts", Icon: IconGift, kitchen: true, group: "Business", note: "Use, sell or look up a card" },
+  { id: "promos", label: "Promos", Icon: IconTicket, kitchen: false, group: "Business", note: "Emails, codes and your customers" },
+  { id: "menu", label: "Menu", Icon: IconToolsKitchen2, kitchen: false, group: "Manage", note: "Dishes, specials and prices" },
+  { id: "hours", label: "Hours", Icon: IconCalendarEvent, kitchen: false, group: "Manage", note: "Holidays, and when people can order" },
   // Clocking in and out, and each employee's own hours (the kitchen view only); the owners'
   // employees, PINs, rates and pay-period hours
-  { id: "timesheet", label: "Timesheet", Icon: IconClockHour4, kitchen: true },
-  { id: "employees", label: "Employees", Icon: IconUsers, kitchen: false },
-  { id: "menu", label: "Menu", Icon: IconToolsKitchen2, kitchen: false },
-  { id: "hours", label: "Hours", Icon: IconCalendarEvent, kitchen: false },
-  { id: "promos", label: "Promos", Icon: IconTicket, kitchen: false },
-  { id: "website", label: "Settings", Icon: IconSettings, kitchen: false },
-] as const;
-type Tab = (typeof TABS)[number]["id"];
+  { id: "timesheet", label: "Timesheet", Icon: IconClockHour4, kitchen: true, group: "Manage", note: "Clock in and out" },
+  { id: "employees", label: "Employees", Icon: IconUsers, kitchen: false, group: "Manage", note: "Hours, pay and PINs" },
+  { id: "website", label: "Settings", Icon: IconSettings, kitchen: false, group: "Manage", note: "This phone, reservations, delivery, PIN" },
+];
+type Tab = string;
+const GROUPS: readonly Group[] = ["Today", "Business", "Manage"];
+/** The owners' tabs along the bottom of a phone; the rest are under More */
+const PHONE_TABS: readonly string[] = ["home", "tonight", "reservations", "history"];
+/** Where the app opens: the tab in the address (a link in an email), else Home for the owners and Orders for the kitchen
+ *  (never Settings for the kitchen: an owner may have locked the tablet from there, and staff need the orders) */
+const firstTab = (p: Pass): Tab => {
+  const h = readHash().tab;
+  if (h === "website" && p.role !== "owner") return "tonight";
+  return opens(h, p.role === "owner") ? h : p.role === "owner" ? "home" : "tonight";
+};
+
 /** ok: a change saved (or an email sent), with what the server says it did; note: anything else worth saying */
 type Toast = { kind: "ok" | "err" | "new" | "note"; text: string; n: number } | null;
 type Unlock = Pass & { expires: number };
@@ -60,6 +79,8 @@ const IDLE_LOCK_MS = 10 * 60_000;
 // Only in the kitchen view: employees clock in and out on the kitchen tablet, not in the owner view
 const KITCHEN_ONLY: readonly string[] = ["timesheet"];
 const tabsFor = (owner: boolean) => TABS.filter((t) => (owner ? !KITCHEN_ONLY.includes(t.id) : t.kitchen));
+/** Every screen that can open: for staff, also Settings (the gear at the top) */
+const opens = (id: string, owner: boolean) => (!owner && id === "website") || tabsFor(owner).some((t) => t.id === id);
 /** The tab to show: a kitchen-only one becomes the owners' Employees tab once the owner view opens */
 const shownTab = (tab: Tab, owner: boolean): Tab => (owner && KITCHEN_ONLY.includes(tab) ? "employees" : tab);
 
@@ -73,6 +94,8 @@ export default function KitchenApp() {
   const [ready, setReady] = useState(false);
   const [state, setState] = useState<State | null>(null);
   const [tab, setTab] = useState<Tab>("tonight");
+  const [finding, setFinding] = useState(false);
+  const [more, setMore] = useState(false);
   // The Refresh button: goes up on each tap, so the tab on screen loads its own data again too
   const [reloads, setReloads] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -101,24 +124,32 @@ export default function KitchenApp() {
   const noted = useCallback((text: string) => say("note", text), [say]);
   const hush = useCallback(() => { window.clearTimeout(toastTimer.current); setToast(null); }, []);
 
+  // Computers have the tabs down the side, phones and tablets along the bottom
+  const computer = useWide(1024);
   const active = unlock ?? pass;
   const owner = active?.role === "owner";
   const unlockRef = useRef<Unlock | null>(null);
   unlockRef.current = unlock;
 
   // Back to the kitchen view: the owners' tabs and numbers go away at once
+  const staffTab = useRef<Tab>("tonight");
   const lock = useCallback((why = "") => {
     if (!unlockRef.current) return;
     unlockRef.current = null;
     setUnlock(null);
     setState(null);
-    setTab((t) => (TABS.find((x) => x.id === t)?.kitchen ? t : "tonight"));
+    setFinding(false);
+    setMore(false);
+    setTab(staffTab.current); // back where the kitchen was (its orders, if that was Settings)
     if (why) say("note", why);
   }, [say]);
 
   const signOut = useCallback((why = "") => {
     const old = getPass();
-    if (old && !why) stopPush(old.token); // signing out on purpose: this phone stops getting notifications
+    if (old && !why) { // signing out on purpose: this phone stops getting notifications, and opens at the start next time
+      stopPush(old.token);
+      history.replaceState(null, "", location.pathname);
+    }
     unlockRef.current = null;
     setUnlock(null);
     setPass(null);
@@ -197,8 +228,7 @@ export default function KitchenApp() {
     const p = getPass();
     setPassState(p);
     setReady(true);
-    const h = location.hash.slice(1);
-    if (p && tabsFor(p.role === "owner").some((t) => t.id === h)) setTab(h as Tab);
+    if (p) setTab(firstTab(p));
   }, []);
 
   // Keep tonight's orders fresh while the app is open (with the owner pass while unlocked)
@@ -215,8 +245,8 @@ export default function KitchenApp() {
     const onWorker = (e: MessageEvent) => {
       if (e.data?.type === "refresh") refresh(token);
       if (e.data?.type === "open") {
-        const h = String(e.data.url || "").split("#")[1];
-        if (h && tabsFor(owner).some((t) => t.id === h)) setTab(h as Tab);
+        const h = String(e.data.url || "").split("#")[1]?.split(/[/?]/)[0];
+        if (h && opens(h, owner)) { setTab(h); writeHash(h); setMore(false); setFinding(false); }
         refresh(token);
       }
     };
@@ -231,16 +261,13 @@ export default function KitchenApp() {
     };
   }, [token, owner, refresh]);
 
-  // On a phone the owners' tabs don't all fit and the tab bar scrolls sideways: keep the open tab in view
-  const tabBar = useRef<HTMLUListElement>(null);
+  // Find anything: Ctrl or ⌘ + K
   useEffect(() => {
-    const ul = tabBar.current;
-    const li = ul?.querySelector<HTMLElement>("[aria-current=page]")?.parentElement;
-    if (!ul || !li || ul.scrollWidth <= ul.clientWidth) return;
-    const left = li.offsetLeft, right = left + li.offsetWidth;
-    if (left < ul.scrollLeft) ul.scrollLeft = left - 24;
-    else if (right > ul.scrollLeft + ul.clientWidth) ul.scrollLeft = right - ul.clientWidth + 24;
-  }, [tab, owner, ready, pass]);
+    if (!owner) return;
+    const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setMore(false); setFinding(true); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [owner]);
 
   // The owner view locks itself after 10 minutes without a tap or a key, or when its hour is up
   useEffect(() => {
@@ -282,11 +309,15 @@ export default function KitchenApp() {
     }
   }, [active, noticeNewOrders, say, signOut, lock]);
 
-  const go = (t: Tab) => {
+  /** Opens a tab, at a section of it, pointing out the card with that title */
+  const go = useCallback((t: Tab, section = "", card = "") => {
     setTab(t);
-    history.replaceState(null, "", "#" + t);
+    setMore(false);
+    setFinding(false);
+    writeHash(t, section);
     window.scrollTo({ top: 0 });
-  };
+    if (card) pointOut(card);
+  }, []);
 
   // Print one ticket: only the ticket shows on paper (see the print styles in kitchen.astro)
   useEffect(() => {
@@ -298,11 +329,17 @@ export default function KitchenApp() {
   }, [printing]);
 
   if (!ready) return null;
-  if (!pass || !active) return <SignIn onIn={(p) => { setPass(p); setPassState(p); setTab("tonight"); }} toast={toast} onHush={hush} />;
+  if (!pass || !active) {
+    return (
+      <SignIn onIn={(p) => { setPass(p); setPassState(p); setTab(firstTab(p)); }}>
+        <ToastView toast={toast} onClose={hush} />
+      </SignIn>
+    );
+  }
   const tabs = tabsFor(owner);
   const view = shownTab(tab, owner);
-  // Narrow tabs stay one readable column on tablets; on a computer every tab has room for two columns
-  const wide = view === "tonight" || view === "gifts" || view === "catering" || view === "history" || view === "reservations" || view === "employees";
+  // A tab that is mostly forms stays a readable width
+  const narrow = view === "timesheet" || (view === "website" && !owner);
   const title = TABS.find((t) => t.id === view)?.label ?? "";
 
   const badges: Partial<Record<Tab, number>> = {
@@ -314,51 +351,91 @@ export default function KitchenApp() {
     employees: state?.timesheet?.missing ?? 0,
   };
 
+  const inMore = tabs.filter((t) => !PHONE_TABS.includes(t.id));
+  const moreCount = inMore.reduce((n, t) => n + (badges[t.id] ?? 0), 0);
+  const badge = (id: string, where: string) => (badges[id] ?? 0) > 0 && (
+    <span className={cn("grid min-w-6 place-items-center rounded-full bg-tomato px-1.5 text-[0.84rem] leading-6 font-bold text-white", where)} aria-label={`${badges[id]} ${id === "employees" ? "to fix" : "new"}`}>{badges[id]}</span>
+  );
+  const round = "inline-flex h-12 min-w-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-ink/15 bg-white px-3 text-[1rem] font-semibold text-ink hover:border-ink focus-visible:outline-3 focus-visible:outline-gold-ink";
+  // One side of the screen or the bottom: a tab
+  const side = (t: (typeof TABS)[number]) => (
+    <li key={t.id}>
+      <button
+        type="button" onClick={() => go(t.id)} aria-current={view === t.id ? "page" : undefined}
+        className={cn(
+          "flex min-h-12 w-full cursor-pointer items-center gap-3.5 rounded-xl px-3.5 text-left text-[1.04rem] font-medium focus-visible:outline-3 focus-visible:outline-gold",
+          owner ? "text-cream/85 hover:bg-white/8 hover:text-cream aria-[current=page]:bg-gold aria-[current=page]:font-semibold aria-[current=page]:text-[#1A120B]"
+            : "min-h-15 text-[1.12rem] text-ink hover:bg-paper aria-[current=page]:bg-ink aria-[current=page]:font-semibold aria-[current=page]:text-cream"
+        )}
+      >
+        <t.Icon size={owner ? 23 : 27} stroke={1.7} aria-hidden="true" className="shrink-0" />
+        {t.label}
+        {badge(t.id, "ml-auto")}
+      </button>
+    </li>
+  );
+  const bottom = "relative flex h-[4.4rem] w-full cursor-pointer flex-col items-center justify-center gap-1 text-[0.84rem] font-semibold focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-gold-ink " +
+    (owner ? "text-cream/75 aria-[current=page]:text-gold-2" : "text-ink-soft aria-[current=page]:text-ink");
+
   return (
-    // Phones and tablets: tabs along the bottom. Computers (1024 px and up): tabs down the left side
-    <div className="kitchen-screen mx-auto min-h-svh max-w-[1100px] pb-[calc(84px+env(safe-area-inset-bottom))] lg:max-w-none lg:pb-12 lg:pl-60">
-      <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 px-5 pt-[calc(12px+env(safe-area-inset-top))] pb-3 backdrop-blur md:px-6 lg:px-8 lg:pt-4">
-        <div className="flex items-center justify-between gap-4">
+    // Phones and tablets: tabs along the bottom. Computers (1024 px and up): tabs down the left side.
+    // The owner view's tabs are dark and the kitchen's are light, so it's clear which one is open
+    <div className="kitchen-screen min-h-svh pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-12 lg:pl-[17rem]" data-view={owner ? "owner" : "kitchen"}>
+      <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 backdrop-blur md:px-6 lg:px-8 lg:pt-4">
+        <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="m-0 font-display text-[1.6rem] leading-none text-ink italic lg:sr-only">Perfetto <span className="font-sans text-[0.72rem] font-semibold tracking-[0.2em] text-gold-ink uppercase not-italic">Kitchen</span></h1>
-            <p aria-hidden="true" className="m-0 hidden font-display text-[1.9rem] leading-none text-ink lg:block">{title}</p>
-            <p className="m-0 mt-1 truncate text-[0.86rem] text-ink-soft">{state ? longDate(state.today) : "Loading…"}{state?.live.pickupMode === "test" && <span className="ml-2 rounded bg-gold-ink px-1.5 py-0.5 text-[0.7rem] font-semibold tracking-[0.08em] text-white uppercase">Test mode</span>}</p>
+            <h1 className="m-0 truncate font-display text-[1.7rem] leading-tight text-ink lg:text-[2rem]"><span className="sr-only">Perfetto Kitchen: </span>{title}</h1>
+            <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.94rem] leading-snug text-ink-soft">{state ? longDate(state.today) : "Loading…"}{state?.live.pickupMode === "test" && <span className="rounded bg-gold-ink px-1.5 py-0.5 text-[0.8rem] font-semibold tracking-[0.04em] text-white uppercase">Test<span className="max-sm:sr-only"> mode</span></span>}</p>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-2">
+            {owner && (
+              <button type="button" onClick={() => setFinding(true)} className={cn(round, "xl:min-w-64 xl:justify-start xl:font-normal xl:text-ink-soft")} aria-label="Find anything">
+                <IconSearch size={21} stroke={1.9} aria-hidden="true" /> <span className="hidden xl:inline">Find anything</span>
+              </button>
+            )}
+            {/* Staff have only this device's settings: out of the way of their tabs */}
+            {!owner && (
+              <button type="button" onClick={() => go("website")} aria-current={view === "website" ? "page" : undefined} className={cn(round, "aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-cream")} aria-label="Settings"><IconSettings size={23} stroke={1.8} aria-hidden="true" /></button>
+            )}
+            <button type="button" onClick={() => { refresh(token); setReloads((n) => n + 1); }} className={round} aria-label="Refresh">
+              <IconRefresh size={21} stroke={1.8} aria-hidden="true" className={cn(busy && "animate-spin")} /> <span className="hidden md:inline">Refresh</span>
+            </button>
             {unlock ? (
-              <button type="button" onClick={() => lock()} className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full bg-gold px-4 text-[0.9rem] font-semibold text-[#1A120B]">
-                <IconLockOpen size={18} stroke={1.75} aria-hidden="true" /> Lock
+              <button type="button" onClick={() => lock()} className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-xl bg-gold px-4 text-[1rem] font-semibold text-[#1A120B]">
+                <IconLockOpen size={20} stroke={1.8} aria-hidden="true" /> Lock
               </button>
             ) : pass.role === "kitchen" ? (
-              <button type="button" onClick={() => setUnlocking(true)} className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-ink/15 px-4 text-[0.9rem] font-medium text-ink hover:bg-paper-2">
-                <IconLock size={18} stroke={1.6} aria-hidden="true" /> Owner
+              <button type="button" onClick={() => setUnlocking(true)} className={round}>
+                <IconLock size={20} stroke={1.8} aria-hidden="true" /> <span className="max-sm:sr-only">Owner</span>
               </button>
             ) : null}
-            <button type="button" onClick={() => { refresh(token); setReloads((n) => n + 1); }} className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-ink/15 px-3 text-[0.9rem] font-medium text-ink hover:bg-paper-2 sm:px-4" aria-label="Refresh">
-              <IconRefresh size={19} stroke={1.75} aria-hidden="true" className={cn(busy && "animate-spin")} /> <span className="hidden sm:inline">Refresh</span>
-            </button>
           </div>
         </div>
         {unlock && (
-          <p className="m-0 mt-3 rounded-lg bg-gold/18 px-3.5 py-2.5 text-[0.88rem] text-ink">
+          <p className="mx-auto mt-3 mb-0 max-w-[1320px] rounded-xl bg-gold/25 px-3.5 py-2.5 text-[0.94rem] text-ink">
             <strong>Owner view</strong>, unlocked by {unlock.name}. It locks by itself after 10 minutes without a tap.
           </p>
         )}
-        {offline && <p role="alert" className="m-0 mt-3 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.9rem] text-tomato">{offline}</p>}
+        {offline && <p role="alert" className="mx-auto mt-3 mb-0 max-w-[1320px] rounded-xl bg-tomato/12 px-3.5 py-2.5 text-[0.96rem] font-medium text-tomato-ink">{offline}</p>}
       </header>
 
-      <main key={reloads} className={cn("mx-auto px-4 pt-4 md:px-6 lg:px-8 lg:pt-6 xl:max-w-[1360px]", !wide && "max-w-[720px] md:max-w-[768px] lg:max-w-[784px]")}>
+      <main key={reloads} className={cn("mx-auto max-w-[1384px] px-4 pt-5 md:px-6 lg:px-8 lg:pt-7", narrow && "max-w-[784px]")}>
         {!state || (state.role === "owner") !== owner ? (
           <p className="mt-16 text-center text-ink-soft">{offline ? "Waiting for the connection…" : "Loading tonight…"}</p>
+        ) : view === "home" ? (
+          <OwnerHome state={state} run={run} busy={busy} name={active.name} token={token} go={go} onSignedOut={signedOutOwner} />
         ) : view === "tonight" ? (
-          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} onSignOut={() => signOut()} onReservations={() => go("reservations")} onDone={noted} />
+          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} onReservations={() => go("reservations")} />
         ) : view === "reservations" ? (
           <ReservationsTab
             token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)}
+            onSettings={() => go("website", "reservations")}
             news={(state.reservations?.unseen ?? []).map((n) => `${n.id}:${n.kind}`).join(",")}
           />
         ) : view === "gifts" ? (
           <GiftCardsTab token={token} owner={owner} say={say} onSignedOut={signedOutOwner} />
+        ) : view === "website" && !owner ? (
+          <div className="grid gap-4"><DeviceSettings token={pass.token} who={active.name} role="kitchen" unlocked={false} onSignOut={() => signOut()} onDone={noted} /></div>
         ) : view === "timesheet" ? (
           <TimesheetTab token={token} onSignedOut={signedOutOwner} />
         ) : !owner ? (
@@ -376,96 +453,95 @@ export default function KitchenApp() {
         ) : view === "promos" ? (
           <PromosTab token={token} today={state.today} openDays={state.schedule.days} run={run} busy={busy} onSignedOut={signedOutOwner} deliveryOn={!!state.deliveryOn} />
         ) : (
-          <WebsiteTab state={state} run={run} busy={busy} who={active.name} unlocked={!!unlock} onSignOut={() => (unlock ? lock() : signOut())} token={token} onSignedOut={signedOutOwner} />
+          <WebsiteTab state={state} run={run} busy={busy} who={active.name} unlocked={!!unlock} onSignOut={() => (unlock ? lock() : signOut())} token={token} deviceToken={pass.token} onSignedOut={signedOutOwner} onDone={noted} onChanged={() => refresh(token)} say={say} />
         )}
       </main>
 
-      <nav aria-label="Kitchen app" className="fixed inset-x-0 bottom-0 z-20 border-t border-ink/10 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:inset-x-auto lg:inset-y-0 lg:left-0 lg:flex lg:w-60 lg:flex-col lg:border-t-0 lg:border-r lg:bg-white lg:pb-0">
-        <p aria-hidden="true" className="m-0 hidden px-7 pt-7 pb-8 font-display text-[1.9rem] leading-none text-ink italic lg:block">
-          Perfetto <span className="mt-1.5 block font-sans text-[0.72rem] font-semibold tracking-[0.22em] text-gold-ink uppercase not-italic">Kitchen</span>
-        </p>
-        <ul ref={tabBar} className="relative mx-auto m-0 flex max-w-[720px] list-none overflow-x-auto p-0 [scrollbar-width:none] lg:mx-0 lg:max-w-none lg:flex-col lg:gap-1 lg:overflow-visible lg:px-3 [&::-webkit-scrollbar]:hidden">
-          {tabs.map(({ id, label, Icon, ...t }) => (
-            <li key={id} className="min-w-[4.25rem] flex-1 shrink-0 lg:min-w-0 lg:flex-none">
-              <button
-                type="button"
-                onClick={() => go(id)}
-                aria-current={view === id ? "page" : undefined}
-                className="relative flex h-[68px] w-full cursor-pointer flex-col items-center justify-center gap-1 text-[0.72rem] font-medium tracking-[-0.01em] text-ink-soft aria-[current=page]:text-ink lg:h-12 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-xl lg:px-4 lg:text-[0.98rem] lg:tracking-normal lg:hover:bg-paper lg:hover:text-ink lg:aria-[current=page]:bg-ink lg:aria-[current=page]:text-cream"
-              >
-                <Icon size={23} stroke={view === id ? 2 : 1.5} aria-hidden="true" className="shrink-0 lg:size-[21px]" />
-                {"short" in t ? <><span className="lg:hidden">{t.short}</span><span className="max-lg:sr-only"><span className="lg:hidden"> </span>{label}</span></> : label}
-                {(badges[id] ?? 0) > 0 && (
-                  <span className="absolute top-2 left-1/2 ml-1.5 grid min-w-5 place-items-center rounded-full bg-tomato px-1.5 text-[0.7rem] leading-5 font-bold text-white lg:static lg:ml-auto" aria-label={`${badges[id]} ${id === "employees" ? "to fix" : "new"}`}>{badges[id]}</span>
-                )}
-              </button>
-            </li>
-          ))}
-        </ul>
-        <p className="m-0 mt-auto hidden px-7 py-6 text-[0.84rem] leading-snug text-ink-soft lg:block">
-          {active.name}
-          <span className="block">{owner ? (unlock ? "Owner view, unlocked" : "Owner") : "Kitchen staff"}</span>
-        </p>
-      </nav>
+      {computer ? (
+        <nav aria-label="Kitchen app" className={cn("fixed inset-y-0 left-0 z-20 flex w-[17rem] flex-col overflow-y-auto", owner ? "bg-char text-cream" : "border-r border-ink/10 bg-white text-ink")}>
+          <p aria-hidden="true" className="m-0 px-7 pt-7 pb-5 font-display text-[2.1rem] leading-none italic">
+            Perfetto <span className={cn("mt-1.5 block font-sans text-[0.8rem] font-semibold tracking-[0.2em] uppercase not-italic", owner ? "text-gold" : "text-gold-ink")}>{owner ? "Owners" : "Kitchen"}</span>
+          </p>
+          {owner ? GROUPS.map((g) => (
+            <div key={g} className="px-3 pb-3">
+              <p id={`nav-${g}`} className="m-0 px-3.5 pb-1 text-[0.9rem] font-semibold text-cream/65">{g}</p>
+              <ul aria-labelledby={`nav-${g}`} className="m-0 grid list-none gap-0.5 p-0">{tabs.filter((t) => t.group === g).map(side)}</ul>
+            </div>
+          )) : <ul className="m-0 grid list-none gap-1.5 px-3 py-0">{tabs.map(side)}</ul>}
+          <p className={cn("m-0 mt-auto px-7 py-5 text-[0.94rem] leading-snug", owner ? "text-cream/70" : "text-ink-soft")}>
+            <strong className={owner ? "text-cream" : "text-ink"}>{active.name}</strong>
+            <span className="block">{owner ? (unlock ? "Owner view, unlocked" : "Owner") : "Kitchen staff"}</span>
+          </p>
+        </nav>
+      ) : (
+        <nav aria-label="Kitchen app" className={cn("fixed inset-x-0 bottom-0 z-20 pb-[env(safe-area-inset-bottom)]", owner ? "bg-char" : "border-t border-ink/10 bg-white")}>
+          <ul className="mx-auto my-0 grid max-w-[760px] list-none grid-cols-5 p-0">
+            {tabs.filter((t) => !owner || PHONE_TABS.includes(t.id)).map((t) => (
+              <li key={t.id} className="min-w-0">
+                <button type="button" onClick={() => go(t.id)} aria-current={view === t.id && !more ? "page" : undefined} className={bottom}>
+                  <t.Icon size={27} stroke={view === t.id && !more ? 2.1 : 1.6} aria-hidden="true" />
+                  {t.short ? <>{t.short}<span className="sr-only"> {t.label}</span></> : t.label}
+                  {badge(t.id, "absolute top-1.5 left-1/2 ml-1.5")}
+                </button>
+              </li>
+            ))}
+            {owner && (
+              <li className="min-w-0">
+                <button type="button" onClick={() => setMore((v) => !v)} aria-expanded={more} aria-current={more || !PHONE_TABS.includes(view) ? "page" : undefined} className={bottom}>
+                  <IconLayoutGrid size={27} stroke={1.6} aria-hidden="true" /> More
+                  {moreCount > 0 && <span className="absolute top-1.5 left-1/2 ml-1.5 grid min-w-6 place-items-center rounded-full bg-tomato px-1.5 text-[0.84rem] leading-6 font-bold text-white" aria-label={`${moreCount} new`}>{moreCount}</span>}
+                </button>
+              </li>
+            )}
+          </ul>
+        </nav>
+      )}
 
+      {more && !computer && (
+        <MoreMenu onClose={() => setMore(false)}>
+          <ul className="m-0 grid list-none gap-2.5 p-0 sm:grid-cols-2">
+            {inMore.map((t) => (
+              <li key={t.id}>
+                <button type="button" onClick={() => go(t.id)} aria-current={view === t.id ? "page" : undefined}
+                  className="flex min-h-[4.6rem] w-full cursor-pointer items-center gap-4 rounded-2xl border border-ink/10 bg-white px-4 py-2.5 text-left shadow-[var(--k-shadow)] focus-visible:outline-3 focus-visible:outline-gold-ink aria-[current=page]:border-ink">
+                  <t.Icon size={28} stroke={1.6} className="shrink-0 text-gold-ink" aria-hidden="true" />
+                  <span className="min-w-0 flex-1"><span className="block text-[1.12rem] leading-tight font-semibold text-ink">{t.label}</span><span className="block text-[0.94rem] leading-snug text-ink-soft">{t.note}</span></span>
+                  {badge(t.id, "shrink-0")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </MoreMenu>
+      )}
+      {finding && owner && <Finder onClose={() => setFinding(false)} onPick={(t: Task) => go(t.tab, t.section, t.card)} where={(id) => TABS.find((t) => t.id === id)?.label ?? ""} />}
+
+      <AskHost key={token} />
       <ToastView toast={toast} onClose={hush} side />
-      {unlocking && <OwnerUnlock onClose={() => setUnlocking(false)} onIn={(p) => { setUnlocking(false); setState(null); setUnlock(p); say("note", "Owner view unlocked"); }} />}
+      {unlocking && <OwnerUnlock onClose={() => setUnlocking(false)} onIn={(p) => { setUnlocking(false); setState(null); staffTab.current = tab === "website" ? "tonight" : tab; setUnlock(p); go("home"); say("note", "Owner view unlocked"); }} />}
       {printing && <pre id="print-ticket" className="hidden">{printing.join("\n")}</pre>}
     </div>
   );
 }
 
-/** The owner PIN on the kitchen tablet: opens the owner view for a while */
-function OwnerUnlock({ onClose, onIn }: { onClose: () => void; onIn: (p: Unlock) => void }) {
-  const [name, setName] = useState(() => { try { return localStorage.getItem("perfetto-owner-name") || ""; } catch { return ""; } });
-  const [pin, setPin] = useState("");
-  const [err, setErr] = useState("");
-  const [sending, setSending] = useState(false);
+/** The rest of the owners' tabs, on a phone: a full page of big rows over the one that's open */
+function MoreMenu({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    box.current?.focus();
+    const y = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => { document.body.style.overflow = y; window.removeEventListener("keydown", onKey); };
   }, [onClose]);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setErr("");
-    if (!name.trim()) return setErr("Enter your name, so changes show who made them.");
-    if (!pin.trim()) return setErr("Enter the owner PIN.");
-    setSending(true);
-    try {
-      const p = await login(pin.trim(), name.trim(), true);
-      try { localStorage.setItem("perfetto-owner-name", p.name); } catch { /* ignore */ }
-      onIn(p);
-    } catch (e2) {
-      setErr(e2 instanceof Error ? e2.message : "Couldn't unlock.");
-      setPin("");
-      setSending(false);
-    }
-  }
-
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/55 px-4 backdrop-blur-[2px]" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-labelledby="unlock-title" className="w-full max-w-[400px]">
-      <form onSubmit={submit} noValidate className="grid gap-5 rounded-2xl bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)]">
-        <div>
-          <h2 id="unlock-title" className="m-0 font-sans text-[1.2rem] font-semibold text-ink">Owner view</h2>
-          <p className="m-0 mt-1 text-[0.9rem] text-ink-soft">Sales, the menu, hours, promotions and settings. Locks again after 10 minutes without a tap.</p>
+    <div ref={box} tabIndex={-1} role="dialog" aria-label="More" className="fixed inset-x-0 top-0 bottom-[calc(4.4rem+env(safe-area-inset-bottom))] z-30 overflow-y-auto bg-paper px-4 pt-[calc(16px+env(safe-area-inset-top))] pb-6 outline-none">
+      <div className="mx-auto max-w-[760px]">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="m-0 font-display text-[1.9rem] leading-tight text-ink">More</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="grid size-12 cursor-pointer place-items-center rounded-xl text-ink hover:bg-paper-2"><IconX size={24} /></button>
         </div>
-        <div>
-          <Label htmlFor="u-name">Your name</Label>
-          <input id="u-name" className={fieldClass} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Mom" maxLength={30} />
-        </div>
-        <div>
-          <Label htmlFor="u-pin">Owner PIN</Label>
-          <input id="u-pin" autoFocus className={cn(fieldClass, "tracking-[0.3em]")} type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} maxLength={20} />
-        </div>
-        {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
-        <div className="flex gap-2">
-          <Btn type="button" kind="light" onClick={onClose} className="flex-1">Cancel</Btn>
-          <Btn type="submit" kind="dark" disabled={sending} className="flex-1">{sending ? <><IconLoader2 className="animate-spin" size={18} /> Unlocking…</> : "Unlock"}</Btn>
-        </div>
-      </form>
+        {children}
       </div>
     </div>
   );
@@ -482,7 +558,7 @@ function ToastView({ toast, onClose, side }: { toast: Toast; onClose: () => void
   const title = bad ? "That didn't work" : n?.title;
   const Icon = bad || n?.warn ? IconAlertTriangle : n?.email ? IconMailCheck : IconCircleCheck;
   return (
-    <div aria-live="polite" className={cn("pointer-events-none fixed inset-x-0 top-[calc(12px+env(safe-area-inset-top))] z-[60] flex justify-center px-4", side && "lg:pl-64")}>
+    <div aria-live="polite" className={cn("pointer-events-none fixed inset-x-0 top-[calc(12px+env(safe-area-inset-top))] z-[60] flex justify-center px-4", side && "lg:pl-[19rem]")}>
       {toast && (
         <div
           key={toast.n}
@@ -501,55 +577,6 @@ function ToastView({ toast, onClose, side }: { toast: Toast; onClose: () => void
         </div>
       )}
     </div>
-  );
-}
-
-function SignIn({ onIn, toast, onHush }: { onIn: (p: Pass) => void; toast: Toast; onHush: () => void }) {
-  const [name, setName] = useState(() => { try { return localStorage.getItem("perfetto-kitchen-name") || ""; } catch { return ""; } });
-  const [pin, setPin] = useState("");
-  const [err, setErr] = useState("");
-  const [sending, setSending] = useState(false);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setErr("");
-    if (!name.trim()) return setErr("Enter your name, so changes show who made them.");
-    if (!pin.trim()) return setErr("Enter your PIN.");
-    setSending(true);
-    try {
-      const p = await login(pin.trim(), name.trim());
-      try { localStorage.setItem("perfetto-kitchen-name", p.name); } catch { /* ignore */ }
-      onIn(p);
-    } catch (e2) {
-      setErr(e2 instanceof Offline || e2 instanceof Error ? e2.message : "Couldn't sign in.");
-      setPin("");
-    } finally {
-      setSending(false);
-    }
-  }
-
-  return (
-    <main className="kitchen-screen mx-auto grid min-h-svh max-w-[440px] content-center px-6 py-12">
-      <h1 className="m-0 mb-10 text-center font-display text-[3rem] leading-none text-ink italic">
-        Perfetto <span className="mt-2 block font-sans text-[0.8rem] font-semibold tracking-[0.24em] text-gold-ink uppercase not-italic">Kitchen</span>
-      </h1>
-      <form onSubmit={submit} className="grid gap-5 rounded-2xl bg-white p-6 shadow-[0_24px_50px_-30px_rgb(28_22_18/.55)]" noValidate>
-        <div>
-          <Label htmlFor="k-name">Your name</Label>
-          <input id="k-name" className={fieldClass} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Mom" maxLength={30} />
-        </div>
-        <div>
-          <Label htmlFor="k-pin">PIN</Label>
-          <input id="k-pin" className={cn(fieldClass, "tracking-[0.3em]")} type="password" inputMode="numeric" autoComplete="current-password" value={pin} onChange={(e) => setPin(e.target.value)} maxLength={20} />
-        </div>
-        {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
-        <Btn type="submit" kind="dark" disabled={sending} className="h-12 text-[1rem]">
-          {sending ? <><IconLoader2 className="animate-spin" size={18} /> Signing in…</> : "Sign in"}
-        </Btn>
-      </form>
-      <p className="mt-6 text-center text-[0.86rem] leading-relaxed text-ink-soft">Kitchen staff: the staff PIN. Owners: the owner PIN.<br />This device stays signed in for six months.</p>
-      <ToastView toast={toast} onClose={onHush} />
-    </main>
   );
 }
 

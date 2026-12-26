@@ -68,7 +68,7 @@ for up to 50 people), then perfetto-site-staging → Settings → Domains & Rout
 ## Check it
 
 1. Open the sandbox website: SANDBOX in the corner.
-2. Kitchen app (/kitchen) → Menu tab → Refresh from Clover, so the dishes get prices.
+2. Kitchen app (/kitchen) → Menu → Clover → Refresh from Clover, so the dishes get prices.
 3. Turn online ordering on in the sandbox kitchen app's Hours tab if needed,
    and place a pickup order: it shows in the sandbox kitchen app as TEST.
 4. Look at the real kitchen app: the test order isn't there.
@@ -90,7 +90,7 @@ tip goes to the Dasher. There are two ways deliveries get booked:
 
 ### Booking by hand
 
-1. Settings → Delivery by DoorDash → How deliveries are booked: **By hand on
+1. Settings → Delivery → How deliveries are booked: **By hand on
    DoorDash's website** (without the DoorDash keys it's the only way).
 2. **Delivery fee by distance**: up to 5 rows ("Up to 3 miles: $8"). Set each
    a little above what DoorDash charges for that distance. Farther than the
@@ -131,7 +131,7 @@ assigned, picked up, delivered. Uber's test keys never send a real driver.
 **Live delivery updates (optional).** The kitchen app checks DoorDash every
 couple of minutes on its own. For updates the moment they happen:
 
-1. Kitchen app → Settings → Delivery by DoorDash → Live delivery updates:
+1. Kitchen app → Settings → Delivery → Live delivery updates:
    copy the Address and the Key.
 2. DoorDash Developer Portal → Webhooks → add an endpoint: paste the Address,
    choose Basic authentication, and paste the Key in the Authorization box.
@@ -218,7 +218,7 @@ Given & bonus (and anything refunded), and Still on cards today.
 **Refresh** (top right of the kitchen app) reloads everything, including the
 tab on screen.
 
-**Bonus offer** (owners, Gift cards tab): "a $10 bonus for every $50", every
+**Bonus offer** (owners, Gift cards → Bonus offer): "a $10 bonus for every $50", every
 part of it the owners' to set. The amounts: $100 gets $20, on one bonus card,
 a separate card for the buyer (its own email, or its code on the kitchen
 screen). The last day of the offer: after it, gift cards sell without a bonus

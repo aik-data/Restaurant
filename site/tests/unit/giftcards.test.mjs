@@ -841,3 +841,41 @@ test("Sales: gift cards sold on Clover are money in, not sales (sales come when 
   assert.equal(d.checks, 1);
   assert.deepEqual(d.tenders["Gift card"], [1, 2465]);
 });
+
+test("resetting the bonus: back to no offer; its waiting emails don't go out; while it's on and people were emailed, only when sure", async () => {
+  env.PICKUP_MODE = "test";
+  const owner = await login(), staff = await login("246810", "Luis");
+  const iso = "2026-12-01T21:00:00.000Z";
+  const mail = async (status, type = "giftcard", at = null) => {
+    const r = await env.DB.prepare("INSERT INTO campaigns (created_at, created_by, subject, message, offer, audience, status, total) VALUES (?1, 'Mom', 'Gifts', 'Hi', ?2, 'all', 'sending', 1)")
+      .bind(at || new Date(Date.parse(env.TEST_NOW) + 1000).toISOString(), JSON.stringify({ type, value: 10 })).run();
+    await env.DB.prepare("INSERT INTO outbox (kind, contact_id, campaign_id, send_after, status, sent_at, created_at) VALUES ('campaign', 1, ?1, ?2, ?3, ?4, ?2)").bind(r.meta.last_row_id, iso, status, status === "sent" ? iso : null).run();
+  };
+  assert.match((await gifts(owner, { action: "bonus.reset" }))[1].error, /already reset/);
+  await gifts(owner, JANUARY);
+  assert.equal((await gifts(staff, { action: "bonus.reset" }))[0], 400, "owners only");
+  // An email about an older run, a coupon email, and one that only waits: no need to be sure
+  await mail("sent", "giftcard", "2026-01-05T00:00:00.000Z");
+  await mail("sent", "dollars");
+  await mail("queued");
+  let [, out] = await gifts(owner, { action: "bonus.reset" });
+  assert.match(out.done, /Reset the gift card bonus offer \(it was \$10 for every \$50, and still on\)\. 1 email about it won't go out/);
+  assert.equal(out.bonusSetting, null);
+  assert.equal(out.bonus, null);
+  assert.equal((await call("GET", "/giftcards/offer?for=list"))[1].bonus, null);
+  const { results } = await env.DB.prepare("SELECT o.status, c.status AS camp FROM outbox o JOIN campaigns c ON c.id = o.campaign_id WHERE o.kind = 'campaign' ORDER BY o.id").all();
+  assert.deepEqual(results.map((r) => [r.status, r.camp].join()), ["sent,sending", "sent,sending", "skipped,stopped"]);
+  // One that people were emailed about
+  env.TEST_NOW = new Date(Date.parse(env.TEST_NOW) + 60_000).toISOString();
+  await gifts(owner, JANUARY);
+  await mail("sent");
+  assert.match((await gifts(owner, { action: "bonus.reset" }))[1].error, /has gone to 1 person/);
+  [, out] = await gifts(owner, { action: "bonus.reset", sure: true });
+  assert.equal(out.bonusSetting, null);
+  // Over: no need to be sure
+  env.TEST_NOW = new Date(Date.parse(env.TEST_NOW) + 60_000).toISOString();
+  await gifts(owner, JANUARY);
+  await mail("sent");
+  env.TEST_NOW = "2026-12-26T21:00:00Z";
+  assert.equal((await gifts(owner, { action: "bonus.reset" }))[0], 200);
+});

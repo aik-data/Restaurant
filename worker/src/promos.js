@@ -287,6 +287,33 @@ const paragraphs = (text) => text.split(/\n\s*\n/).map((p) => p.trim()).filter(B
 
 /** The owners' gift card bonus (Gift cards tab) while it's on, or null: a promo email can carry it instead of a code */
 const giftBonusOn = (settings, today) => (bonusFor(settings.giftBonus, Infinity, today) ? settings.giftBonus : null);
+
+/**
+ * The promo emails for this run of the gift card bonus: { sent, queued, last } are how many went out,
+ * how many still wait, and when the last one went. A run starts when the bonus is turned on (its `run`).
+ */
+export async function bonusEmails(env, bonus) {
+  const since = bonus?.run || bonus?.at;
+  if (!since) return { sent: 0, queued: 0, last: "" };
+  const d = await database(env);
+  const r = await d.prepare(
+    `SELECT COUNT(CASE WHEN o.status = 'sent' THEN 1 END) AS sent, COUNT(CASE WHEN o.status = 'queued' THEN 1 END) AS queued, MAX(o.sent_at) AS last
+       FROM outbox o JOIN campaigns c ON c.id = o.campaign_id WHERE c.offer LIKE '%"type":"giftcard"%' AND c.created_at >= ?1`
+  ).bind(since).first();
+  return { sent: Number(r?.sent || 0), queued: Number(r?.queued || 0), last: r?.last || "" };
+}
+
+/** The ones still waiting don't go out: the bonus was reset, and a later one isn't what they're about */
+export async function stopBonusEmails(env, bonus) {
+  const since = bonus?.run || bonus?.at;
+  if (!since) return;
+  const d = await database(env);
+  const which = `SELECT id FROM campaigns WHERE offer LIKE '%"type":"giftcard"%' AND created_at >= ?1`;
+  await d.batch([
+    d.prepare(`UPDATE outbox SET status = 'skipped', note = 'The gift card bonus was reset' WHERE status = 'queued' AND campaign_id IN (${which})`).bind(since),
+    d.prepare(`UPDATE campaigns SET status = 'stopped' WHERE status = 'sending' AND id IN (${which})`).bind(since),
+  ]);
+}
 const giftBonusText = (g) => `Get a ${money(g.bonus)} bonus for every ${money(g.spend)} in gift cards you buy`;
 
 /** The gift card bonus in a promo email: what you get, until when, the bonus card's dates */
