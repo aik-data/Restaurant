@@ -234,6 +234,7 @@ export function initHouse() {
   function tick(now: number) {
     if (!visible || document.hidden) { running = false; return; }
     requestAnimationFrame(tick);
+    if (shown && document.documentElement.classList.contains("is-slurping")) { last = now; return; } // the noodle needs every frame
     const gap = now - last; last = now; spent += gap;
     if (gap < 1000 && ++frames > 8) sum += gap;
     if (frames === 32) {

@@ -183,8 +183,19 @@ test("the noodle: it grows down the page, never catches a click, and slurps back
     await expect(page).toHaveURL(/gift-cards/);
     await page.goBack();
   }
+  // It glides: never back down, and no leap at the end
+  await page.evaluate(() => {
+    const seen: number[] = ((window as unknown as { seen: number[] }).seen = []);
+    window.addEventListener("scroll", () => seen.push(window.scrollY));
+  });
   await page.getByRole("button", { name: /Slurp it back up/ }).click();
   await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 20_000 }).toBe(0);
+  const seen = (await page.evaluate(() => (window as unknown as { seen: number[] }).seen)).slice(1);
+  const from = seen.findIndex((y, i) => i > 0 && y < seen[i - 1]); // after the button came into view
+  const up = seen.slice(Math.max(0, seen.indexOf(Math.max(...seen)), from));
+  expect(up.length).toBeGreaterThan(20);
+  expect(up.every((y, i) => i === 0 || y <= up[i - 1] + 1)).toBe(true);
+  expect(up[up.length - 2]).toBeLessThan(200);
   // Nothing sticks out sideways
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });
