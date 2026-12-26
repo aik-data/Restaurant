@@ -25,6 +25,8 @@ import { cn } from "@/lib/utils";
 type Say = (kind: "ok" | "err" | "new", text: string) => void;
 type Props = {
   token: string; owner: boolean; today: string; schedule: State["schedule"]; live: State["live"];
+  /** The night that's showing, and picking another (kept by KitchenApp, so Refresh stays on it) */
+  date: string; setDate: (d: string) => void;
   say: Say; onSignedOut: (why?: string) => void; onChanged: () => void;
   /** The reservations new to the owners, from the app's state: when it changes, the log loads again */
   news?: string;
@@ -42,8 +44,7 @@ const STATUS_LABEL: Record<Reservation["status"], string> = {
 };
 const dayName = (date: string, today: string) => (date === today ? "Tonight" : date === addDays(today, 1) ? "Tomorrow" : longDate(date));
 
-export default function ReservationsTab({ token, owner, today, schedule, live, say, onSignedOut, onChanged, onSettings, news = "" }: Props) {
-  const [date, setDate] = useState(today);
+export default function ReservationsTab({ token, owner, today, date, setDate, schedule, live, say, onSignedOut, onChanged, onSettings, news = "" }: Props) {
   // "add" (from Home) opens a new booking. How many tables and online booking are in Settings (ReservationSettings.tsx)
   const [part, setPart] = useSection("reservations", ["book", "add", "door"] as const, "book");
   const [screen, setScreen] = useState<ReservationsScreen | null>(null);
@@ -115,7 +116,7 @@ export default function ReservationsTab({ token, owner, today, schedule, live, s
     setPart("book");
   }, [part, s, setPart]);
   // The door list is tonight's
-  useEffect(() => { if (part === "door") setDate(today); }, [part, today]);
+  useEffect(() => { if (part === "door") setDate(today); }, [part, today, setDate]);
   const closeDoor = useCallback(() => setPart("book"), [setPart]);
   const shown = s?.list ?? [];
   const holding = shown.filter((r) => r.status === "booked" || r.status === "seated");

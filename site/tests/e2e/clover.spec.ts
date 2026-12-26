@@ -137,18 +137,8 @@ test("the owners cancel a paid order and it's refunded; the Sales tab adds in-st
   await expect(section("Each day")).toContainText("Tue, Dec 1");
   await expect(section("Card and cash")).toContainText(/Card · 1 payment\s*\$62\.13/);
   await expect(section("Card and cash")).toContainText(/Cash · 1 payment\s*\$21\.65/);
-  // What's selling: food first, drinks a tap away, next to the week before
-  const sells = section("What's selling");
-  await expect(sells.getByRole("list", { name: "Best selling food" }).getByRole("listitem").first()).toContainText("Kids Spaghetti");
-  await expect(sells.getByRole("list", { name: "Best selling food" })).not.toContainText("Soda");
-  await expect(sells.getByRole("list", { name: "Not ordered" })).toContainText("Tiramisu · 1 on Nov 18–24");
-  await sells.getByRole("radio", { name: "Drinks" }).click();
-  await expect(sells.getByRole("list", { name: "Best selling drinks" })).toContainText("Soda");
-  await expect(sells).toContainText(/Selling less than Nov 18–24\s*Coffee · Drinks\s*0 \(was 1\)/);
-  await sells.getByRole("radio", { name: "Food" }).click();
-  await sells.getByLabel("Section").selectOption("Pasta");
-  await expect(sells.getByRole("list", { name: "Not ordered" })).toContainText("Pesto Pasta");
-  await expect(sells.getByRole("list", { name: "Not ordered" })).not.toContainText("Tiramisu");
+  // The best sellers of those days; everything about what's selling is a tap away, for the same days
+  await expect(section("Best sellers")).toContainText("Kids Spaghetti");
 
   // Refresh from Clover: the week shown is read again
   const reads = async () => (await fakeClover()).calls.filter((x: { path: string }) => x.path.endsWith("/payments")).length;
@@ -157,8 +147,28 @@ test("the owners cancel a paid order and it's refunded; the Sales tab adds in-st
   await page.getByRole("button", { name: "Refresh from Clover" }).click();
   await expect.poll(reads).toBeGreaterThan(before);
   await expect(page.getByRole("button", { name: "Refresh from Clover" })).toBeEnabled();
-  await section("Busiest times").getByRole("button", { name: /^Tuesdays:/ }).click();
-  await expect(section("Busiest times")).toContainText("Tuesdays: $70.00 on average");
+
+  // What's selling (under Menu): the same days, food first, drinks a tap away, next to the week before
+  await section("Best sellers").getByRole("button", { name: /^See what's selling/ }).click();
+  await expect(page).toHaveURL(/#menu\/working$/);
+  const change = page.getByRole("button", { name: /Change$/ }); // (a phone folds the choices behind it)
+  await expect(page.getByRole("radiogroup", { name: "How to see it" })).toBeVisible();
+  if (await change.count()) await change.click();
+  await expect(page.getByRole("radio", { name: "Last 7 days" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("radiogroup", { name: "How to see it" }).getByRole("radio", { name: "Every dish" }).click();
+  const best = page.getByRole("list", { name: "Best selling dishes" });
+  await expect(best.getByRole("listitem").first()).toContainText("Kids Spaghetti");
+  await expect(best).not.toContainText("Soda");
+  const not = page.locator("section").filter({ has: page.getByRole("heading", { name: /^On the menu, not ordered/ }) });
+  await expect(not).toContainText("Tiramisu");
+  await expect(not).toContainText("Pesto Pasta");
+  await page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Drinks" }).click();
+  await expect(page.getByRole("list", { name: "Best selling drinks" })).toContainText("Soda");
+  await expect(page.getByRole("list", { name: "Best selling drinks" })).not.toContainText("Kids Spaghetti");
+  await page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Food" }).click();
+  await page.getByLabel("Section").selectOption("Pasta");
+  await expect(not).toContainText("Pesto Pasta");
+  await expect(not).not.toContainText("Tiramisu");
 
   await openTab(page, "Settings", "Payments");
   await page.getByRole("button", { name: "Check the Clover connection" }).click();
@@ -177,7 +187,7 @@ test("a catering payment link: the owners make and email one, the customer pays 
   });
   await signIn(page);
   await openTab(page, "Catering");
-  const sam = page.getByRole("listitem").filter({ hasText: "Sam Reyes" }).first();
+  const sam = page.getByRole("article", { name: "Holiday party for Sam Reyes" });
   await sam.getByRole("button", { name: "Make a payment link" }).click();
   await sam.getByLabel("Amount").fill("150");
   await sam.getByRole("button", { name: "Make link" }).click();
@@ -211,7 +221,7 @@ test("a catering payment link: the owners make and email one, the customer pays 
   await openTab(page, "Catering");
   await expect(links).toContainText(/Paid Dec 1/);
   await expect(links).toContainText("Paid through links so far: $150.00");
-  await expect(page.getByRole("listitem").filter({ hasText: "Sam Reyes" }).first()).toContainText("Confirmed");
+  await expect(sam.getByRole("list", { name: "Where it stands" }).locator("[aria-current=step]")).toHaveText("Confirmed");
 
   // Sales: catering on top of the fake Clover's in-store day, and not an in-store sale
   await openTab(page, "Sales");
@@ -221,5 +231,6 @@ test("a catering payment link: the owners make and email one, the customer pays 
   await expect(page.getByRole("img", { name: "In store $70.00 (32%), Catering $150 (68%)" })).toBeVisible();
   const section = (title: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
   await expect(section("Card and cash")).toContainText(/Catering \(card\) · 1 payment\s*\$150 /);
+  await page.getByRole("radio", { name: "Last 7 days" }).click(); // (one day has no chart of its days)
   await expect(section("Each day")).toContainText("Catering $150.00");
 });

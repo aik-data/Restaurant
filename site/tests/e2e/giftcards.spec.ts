@@ -115,6 +115,11 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   const shown = page.locator(".select-all");
   await expect(shown).toHaveText(/PF-/);
   const code = (await shown.textContent())!.trim();
+  // The card itself, to print and fold into an envelope: what it's worth, and its code
+  await expect(page.getByRole("heading", { name: "The new gift card" })).toBeVisible();
+  await page.evaluate(() => { window.print = () => { document.title = document.querySelector("#print-sheet")?.textContent ?? ""; }; });
+  await page.getByRole("button", { name: "Print the card" }).click();
+  await expect(page).toHaveTitle(new RegExp(`\\$50.*${code}`));
 
   // A pickup order: one Caesar salad, no tip ($14 + $1.16 tax), all on the gift card
   await page.goto("pickup");
@@ -168,11 +173,21 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   await expect(activity.getByRole("radio", { name: "Sold" })).toHaveAttribute("aria-checked", "true");
   await expect(activity.getByRole("button", { name: `Open gift card PF-…-${last4}` })).toBeVisible();
   await expect(activity).not.toContainText("Dining in");
-  // All gift cards: the used-up card is hidden until asked for
+  // All gift cards, by the tile tapped: this one is used up
+  const which = page.getByRole("group", { name: "Which cards" });
   const all = page.locator("section").filter({ has: page.getByRole("heading", { name: "All gift cards" }) });
   await expect(all.getByText(`PF-…-${last4}`)).toHaveCount(0);
-  await all.getByRole("button", { name: /Show used-up and voided/ }).click();
+  await which.getByRole("button", { name: /^Used up/ }).click();
   await expect(all.getByText(`PF-…-${last4}`)).toBeVisible();
+  await all.getByLabel("Search gift cards").fill("maria");
+  await all.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(all).toContainText("1 found for “maria”");
+  await expect(all.getByText(`PF-…-${last4}`)).toBeVisible();
+  await all.getByLabel("Search gift cards").fill("zzz");
+  await all.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(all).toContainText("No gift cards match “zzz”.");
+  // Sold and used, month by month
+  await expect(page.locator("section").filter({ has: page.getByRole("heading", { name: "Sold and used" }) })).toContainText("$50");
   // Yesterday
   await openSection(page, "Use or sell");
   await today.getByRole("button", { name: "The day before" }).click();

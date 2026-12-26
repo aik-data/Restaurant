@@ -105,6 +105,9 @@ export default function KitchenApp() {
   const [more, setMore] = useState(false);
   // The Refresh button: goes up on each tap, so the tab on screen loads its own data again too
   const [reloads, setReloads] = useState(0);
+  // The night showing under Reservations: kept through Refresh, and back to tonight on the next visit
+  const [night, setNight] = useState("");
+  useEffect(() => { if (tab !== "reservations") setNight(""); }, [tab]);
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState("");
   const [toast, setToast] = useState<Toast>(null);
@@ -435,7 +438,7 @@ export default function KitchenApp() {
           <Tonight state={state} run={run} busy={busy} onReservations={() => go("reservations")} />
         ) : view === "reservations" ? (
           <ReservationsTab
-            token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)}
+            token={token} owner={owner} today={state.today} date={night || state.today} setDate={setNight} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)}
             onSettings={() => go("website", "reservations")}
             news={(state.reservations?.unseen ?? []).map((n) => `${n.id}:${n.kind}`).join(",")}
           />

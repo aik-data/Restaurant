@@ -216,7 +216,7 @@ function GiftKpis({ g, vs }: { g: NonNullable<Sales["gifts"]>; vs: string }) {
   if (!now.sold && !now.used && !now.given && !now.refunded && !outstanding.balance && !before.sold && !before.used) return null;
   return (
     <section aria-labelledby="sales-gifts" className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-3">
-      <h3 id="sales-gifts" className="m-0 px-1 text-[0.8rem] font-semibold tracking-[0.12em] text-gold-ink uppercase">Gift cards</h3>
+      <h2 id="sales-gifts" className="m-0 px-1 font-sans text-[0.8rem] font-semibold tracking-[0.12em] text-gold-ink uppercase">Gift cards</h2>
       <div className="grid grid-cols-2 gap-3 room-md:grid-cols-4">
         <Tile label="Sold" value={usd(now.sold)}>
           <p className="m-0 text-[0.8rem] text-ink-soft">{now.soldCount} {now.soldCount === 1 ? "card" : "cards"}</p>

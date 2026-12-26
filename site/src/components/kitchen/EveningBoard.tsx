@@ -39,31 +39,30 @@ export default function EveningBoard({ s, onAdd, onParty }: { s: ReservationsScr
   const starts = (m: number) => open != null && close != null && m >= open && m <= close - STEP && (now == null || m + HALF > now);
   const held = (m: number) => Math.max(heldAt(s.list, m), heldAt(s.list, m + STEP));
   const inIt = (m: number) => s.list.filter((r) => (r.status === "booked" || r.status === "seated") && toMinutes(r.time) < m + HALF && toMinutes(r.time) + r.minutes > m);
-  const freeWords = (m: number) => { const n = s.limit - held(m); return n > 0 ? `${n} free` : "Full"; };
-  const say = (m: number) => { const n = s.limit - held(m); return `${timeLabel(m)}: ${n > 0 ? `${tables(n)} free` : "no tables free"}. Add a reservation`; };
+  const free = (m: number) => s.limit - held(m);
   const asks = s.list.some((r) => r.status === "requested");
 
   return (
     <Card title="Tables through the evening" hint={wide
       ? <>Each row is one table ({s.limit} for reservations{s.night != null && " this night"}). Tap a time or a free spot to add a reservation, or a party to change it.</>
       : <>How full each half hour is. Tap one to add a reservation then.</>}>
-      {wide ? <Board {...{ s, first, last, halves, now, close, starts, freeWords, say, onAdd, onParty }} /> : (
+      {wide ? <Board {...{ s, first, last, halves, now, close, starts, free, onAdd, onParty }} /> : (
         <ul className="m-0 -my-2 list-none divide-y divide-ink/10 p-0">
           {halves.map((m) => {
             const names = inIt(m).map((r) => r.name).join(", "), used = held(m);
             const inside = <>
-              <span className={cn("text-[1.05rem] font-semibold whitespace-nowrap tabular-nums", now != null && m <= now && now < m + HALF ? "text-gold-ink" : "text-ink")}>{shortTime(m)}</span>
+              <span className={cn("text-[1.05rem] whitespace-nowrap tabular-nums", starts(m) && "font-semibold", now != null && m <= now && now < m + HALF ? "text-gold-ink" : "text-ink")}><Time m={m} /></span>
               <span className="min-w-0">
-                <span aria-hidden="true" className="flex gap-[3px]">{Array.from({ length: Math.max(s.limit, used) }, (_, i) => <span key={i} className={cn("h-4 flex-1 rounded-[4px]", i >= s.limit ? "bg-tomato" : i < used ? "bg-ink" : "bg-paper-2")} />)}</span>
-                {names && <span className="mt-1 line-clamp-3 text-[0.92rem] leading-tight break-words text-ink-soft">{names}</span>}
+                <span aria-hidden="true" className={cn("flex gap-[3px]", !starts(m) && "opacity-55")}>{Array.from({ length: Math.max(s.limit, used) }, (_, i) => <span key={i} className={cn("h-4 flex-1 rounded-[4px]", i >= s.limit ? "bg-tomato" : i < used ? "bg-ink" : "bg-paper-2")} />)}</span>
+                {names && <span className="mt-1 line-clamp-3 text-[0.92rem] leading-tight break-words text-ink-soft">{names}<span className="sr-only">.</span></span>}
               </span>
-              <span className={cn("text-right text-[0.96rem] font-semibold whitespace-nowrap", s.limit - used > 0 ? "text-ink-soft" : "text-tomato-ink")}>{freeWords(m)}</span>
+              <span className={cn("text-right text-[0.96rem] font-semibold whitespace-nowrap", s.limit - used > 0 ? "text-ink-soft" : "text-tomato-ink")}><Free n={free(m)} add={starts(m)} /></span>
             </>;
             const row = "grid w-full grid-cols-[3.2rem_minmax(0,1fr)_auto_1.4rem] items-center gap-3 py-2.5 min-h-14 text-left";
             return (
               <li key={m}>
-                {starts(m) ? <button type="button" aria-label={say(m) + (names ? `. Here then: ${names}` : "")} onClick={() => onAdd(toHHMM(m))} className={cn(row, "cursor-pointer rounded-lg focus-visible:outline-3 focus-visible:outline-gold-ink")}>{inside}<IconPlus size={20} stroke={2} className="text-gold-ink" aria-hidden="true" /></button>
-                  : <div className={cn(row, "opacity-65")}>{inside}</div>}
+                {starts(m) ? <button type="button" onClick={() => onAdd(toHHMM(m))} className={cn(row, "cursor-pointer rounded-lg focus-visible:outline-3 focus-visible:outline-gold-ink")}>{inside}<IconPlus size={20} stroke={2} className="text-gold-ink" aria-hidden="true" /></button>
+                  : <div className={row}>{inside}</div>}
               </li>
             );
           })}
@@ -81,9 +80,13 @@ export default function EveningBoard({ s, onAdd, onParty }: { s: ReservationsScr
   );
 }
 
-function Board({ s, first, last, halves, now, close, starts, freeWords, say, onAdd, onParty }: {
+/** "5:00", and how many tables are free then: "2 free" or "Full" (said in full to a screen reader) */
+const Time = ({ m }: { m: number }) => <>{shortTime(m)}<span className="sr-only"> {timeLabel(m).slice(-2)}:</span></>;
+const Free = ({ n, add }: { n: number; add: boolean }) => <>{n > 0 ? `${n} free` : "Full"}<span className="sr-only">{n > 0 ? ` ${n === 1 ? "table" : "tables"}` : ""}.{add && " Add a reservation"}</span></>;
+
+function Board({ s, first, last, halves, now, close, starts, free, onAdd, onParty }: {
   s: ReservationsScreen; first: number; last: number; halves: number[]; now: number | null; close: number | null;
-  starts: (m: number) => boolean; freeWords: (m: number) => string; say: (m: number) => string; onAdd: (time: string) => void; onParty: (r: Reservation) => void;
+  starts: (m: number) => boolean; free: (m: number) => number; onAdd: (time: string) => void; onParty: (r: Reservation) => void;
 }) {
   const [ghost, setGhost] = useState<{ row: number; m: number } | null>(null);
   const span = last - first, at = (m: number) => `${((m - first) / span) * 100}%`;
@@ -101,12 +104,12 @@ function Board({ s, first, last, halves, now, close, starts, freeWords, say, onA
     <div>
       <div className={cn("relative", now != null && now > first && now < last ? "h-[4.7rem]" : "h-15")}>
         {halves.map((m) => {
-          const box = { left: at(m), width: `calc(${(HALF / span) * 100}% - 3px)` }, full = freeWords(m) === "Full";
+          const box = { left: at(m), width: `calc(${(HALF / span) * 100}% - 3px)` };
           return starts(m) ? (
-            <button key={m} type="button" aria-label={say(m)} onClick={() => onAdd(toHHMM(m))} style={box}
+            <button key={m} type="button" onClick={() => onAdd(toHHMM(m))} style={box}
               className="absolute top-0 flex h-13 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg bg-paper leading-tight text-ink hover:bg-gold/30 focus-visible:outline-3 focus-visible:outline-gold-ink">
-              <span className="text-[min(0.98rem,1.45vw)] font-semibold tabular-nums">{shortTime(m)}</span>
-              <span className={cn("text-[min(0.84rem,1.25vw)] whitespace-nowrap", full ? "font-semibold text-tomato-ink" : "text-ink-soft")}>{freeWords(m)}</span>
+              <span className="text-[min(0.98rem,1.45vw)] font-semibold tabular-nums"><Time m={m} /></span>
+              <span className={cn("text-[min(0.84rem,1.25vw)] whitespace-nowrap", free(m) > 0 ? "text-ink-soft" : "font-semibold text-tomato-ink")}><Free n={free(m)} add /></span>
             </button>
           ) : <p key={m} style={box} className="absolute top-0 m-0 flex h-13 items-center justify-center text-[min(0.92rem,1.4vw)] text-ink-soft tabular-nums">{shortTime(m)}</p>;
         })}
@@ -127,12 +130,11 @@ function Board({ s, first, last, halves, now, close, starts, freeWords, say, onA
           const runs = mine.reduce<number[][]>((out, i) => { const run = out.at(-1); if (run && run.at(-1) === i - 1) run.push(i); else out.push([i]); return out; }, []);
           return runs.map((run, k) => (
             <button key={`${r.id}-${k}`} type="button" onClick={() => onParty(r)} tabIndex={k ? -1 : undefined} aria-hidden={k ? true : undefined}
-              aria-label={`${r.name}, ${people(r.party)}, ${r.label} to ${r.endLabel}, ${tables(r.tables)}${asked ? ", asked for, not confirmed" : here ? ", here" : ""}${r.over ? ", over the limit" : ""}`}
               className={cn("absolute flex cursor-pointer flex-col justify-center overflow-hidden rounded-lg px-2.5 text-left leading-tight transition-[filter] hover:brightness-110 focus-visible:z-10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-gold-ink",
                 asked ? "border-2 border-dashed border-ink/50 bg-white text-ink hover:brightness-95" : here ? "bg-[#2F6B3F] text-white" : "bg-ink text-cream", r.over && "ring-2 ring-tomato ring-offset-1")}
               style={{ left: at(start), width: `calc(${(r.minutes / span) * 100}% - 3px)`, top: `${run[0] * ROW}rem`, height: `${run.length * ROW - 0.3}rem` }}>
               <span className="flex w-full items-center gap-1.5 text-[1rem] font-semibold">{here && <IconCheck size={17} stroke={2.6} className="shrink-0" aria-hidden="true" />}<span className="truncate">{r.name}</span></span>
-              <span className="w-full truncate text-[0.9rem] opacity-85">{r.label.replace(/ [AP]M$/, "")} · {people(r.party)}</span>
+              <span className="w-full truncate text-[0.9rem] opacity-85">{r.label.replace(/ [AP]M$/, "")}<span className="sr-only"> {r.label.slice(-2)} to {r.endLabel}</span> · {people(r.party)}<span className="sr-only">, {tables(r.tables)}{asked ? ", asked for, not confirmed" : here ? ", here" : ""}{r.over && ", over the limit"}</span></span>
               {run.length > 1 && r.notes && <span className="mt-1 line-clamp-2 w-full text-[0.9rem] opacity-85">“{r.notes}”</span>}
             </button>
           ));

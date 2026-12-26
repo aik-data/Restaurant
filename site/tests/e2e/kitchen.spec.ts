@@ -125,7 +125,7 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   const tonight = page.locator("section").filter({ has: page.getByRole("heading", { name: "Tonight's specials", exact: true }) });
   await expect(tonight).toContainText("Comes with garlic bread and a house salad or soup · add chicken");
   await expect(tonight).toContainText("Tonight only. Set a later day to keep it running.");
-  await expect(tonight.getByRole("button", { name: "Take Osso Buco off tonight" })).toBeVisible();
+  await expect(tonight.getByRole("button", { name: /^Take off tonight ?: Osso Buco$/ })).toBeVisible();
   // Running through Friday: set on its card
   await expect(tonight.getByRole("button", { name: "Save Osso Buco's last day" })).toHaveCount(0);
   await tonight.getByLabel("Last day").fill("2026-12-04");
@@ -133,9 +133,11 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await saved(page, "Running Osso Buco through Fri, Dec 4");
   await expect(tonight).toContainText("Tonight through Fri, Dec 4. It comes off by itself after that.");
   await expect(tonight.getByRole("button", { name: "Save Osso Buco's last day" })).toHaveCount(0);
-  await expect(tonight.getByRole("button", { name: "Take Osso Buco off", exact: true })).toHaveText("Take it off");
-  // ...and it's kept on the specials list for next time
-  await expect(tonight.getByRole("list", { name: "Your specials" }).getByRole("button", { name: /^Osso Buco/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(tonight.getByRole("button", { name: /^Take it off ?: Osso Buco$/ })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Friday, December 4: Osso Buco" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Saturday, December 5: no specials" })).toBeVisible();
+  // ...and it's kept with the owners' specials for next time
+  await expect(page.getByRole("list", { name: "Your specials" }).getByRole("listitem").filter({ hasText: "Osso Buco" })).toContainText("On tonight");
 
   // Hours: closed on Christmas
   await openTab(page, "Hours");
@@ -310,7 +312,40 @@ test("history: past orders with daily totals, search, and a spreadsheet file", a
   expect(csv).toContain("2 x Chicken Marsala (House salad · Ranch dressing · add shrimp)");
 });
 
-test("catering: requests from the website show up, move through their steps, and fully booked days live here", async ({ page }) => {
+test("recent changes: everything that was changed, narrowed by what it's about, who did it, or a word in it", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  const token = await page.evaluate(() => JSON.parse(localStorage.getItem("perfetto-kitchen-pass") || "{}").token as string);
+  const act = (body: Record<string, unknown>) => fetch(WORKER + "/kitchen/action", { method: "POST", headers: { Authorization: "Bearer " + token, Origin: "http://localhost:8788", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  for (let i = 0; i < 21; i++) { await act({ action: "stock", id: "bolognese-lasagna", stock: "tonight" }); await act({ action: "stock", id: "bolognese-lasagna", stock: "in" }); }
+  await act({ action: "soup", name: "Minestrone" });
+  await act({ action: "notice", text: "Closed Christmas Day", link: "" });
+
+  await openTab(page, "Settings", "Recent changes");
+  const log = page.locator("section").filter({ has: page.getByRole("heading", { name: "Recent changes" }) });
+  const changes = log.getByRole("listitem");
+  await expect(changes).toHaveCount(40);
+  await expect(changes.first()).toContainText("Closed Christmas Day");
+  await expect(changes.first()).toContainText("Mom");
+  await expect(log).not.toContainText("Signed in"); // only when asked for
+  await log.getByRole("button", { name: "Show older changes" }).click();
+  await expect(changes).toHaveCount(44);
+  await expect(log.getByRole("button", { name: "Show older changes" })).toHaveCount(0);
+
+  await log.getByLabel("Find a change").fill("minestrone");
+  await expect(changes).toHaveCount(1);
+  await log.getByLabel("Find a change").fill("");
+  await log.getByLabel("About").selectOption("Sign-ins");
+  await expect(changes.first()).toContainText("Signed in");
+  await expect(log).not.toContainText("Lasagna");
+  await log.getByLabel("Who").selectOption("Mom");
+  await expect(changes.first()).toContainText("Mom");
+  await log.getByLabel("Find a change").fill("zzz");
+  await expect(log).toContainText("Nothing like that in the changes.");
+});
+
+test("catering: requests from the website and jobs from a phone call move through their steps, and the calendar holds the fully booked days", async ({ page }) => {
   await resetEmails();
   await setNow(page);
   const post = (body: Record<string, unknown>) => fetch(WORKER + "/", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" }, body: JSON.stringify(body) });
@@ -320,31 +355,89 @@ test("catering: requests from the website show up, move through their steps, and
   await expect(tab(page, (page.viewportSize()?.width ?? 0) < 1024 ? " ?More" : "Catering")).toContainText("2");
 
   await openTab(page, "Catering");
-  const sam = page.getByRole("listitem").filter({ hasText: "Sam Reyes" });
+  const wide = (page.viewportSize()?.width ?? 0) > 1200; // the calendar, the list and the job that's open side by side
+  const stands = page.getByRole("group", { name: "Where they stand" });
+  await expect(stands.getByRole("button", { name: /^New/ })).toHaveText(/New\s*2\s*to answer/);
+  const sam = page.getByRole("article", { name: "Holiday party for Sam Reyes" });
+  const step = sam.getByRole("list", { name: "Where it stands" }).locator("[aria-current=step]");
+  await expect(step).toHaveText("New");
   await expect(sam).toContainText("Sat, Dec 19");
   await expect(sam).toContainText("in 18 days · 24 guests");
   // Catering prices are off on the website: a request, with no estimate
   await expect(sam).toContainText(/Request Q-\d{8}-/);
   await expect(sam).not.toContainText(/Estimate|\$/);
-  await sam.getByRole("button", { name: "Details" }).click();
-  await expect(sam).toContainText("Office party");
+  await expect(sam).toContainText("Office party"); // a new one is open already
   await expect(sam.getByRole("definition").filter({ hasText: "Tuscan Pasta, Caesar Salad" })).toBeVisible();
   await sam.getByRole("button", { name: "Confirmed with them" }).click();
   await saved(page, "Marked the catering request from Sam Reyes (Sat, Dec 19) confirmed");
-  await expect(sam).toContainText("Confirmed");
+  await expect(step).toHaveText("Confirmed");
+  // Tapped too soon: back a step
+  await sam.getByRole("button", { name: /^Undo/ }).click();
+  await expect(step).toHaveText("New");
+  await sam.getByRole("button", { name: "Confirmed with them" }).click();
+  await expect(step).toHaveText("Confirmed");
   await sam.getByRole("button", { name: "Invoice sent" }).click();
   await saved(page, /invoiced/);
   await sam.getByRole("button", { name: "Paid", exact: true }).click();
   await saved(page, /paid/);
-  await expect(page.getByRole("listitem").filter({ hasText: "Sam Reyes" })).toHaveCount(0); // done: under Done
-  await page.getByRole("radio", { name: /Done \(1\)/ }).click();
-  await expect(page.getByRole("listitem").filter({ hasText: "Sam Reyes" })).toContainText("Paid");
-  expect(await sentEmails(), "status changes email nobody").toHaveLength(4);
+  // Done: off the list, under its own tile
+  const done = stands.getByRole("button", { name: /^Done/ });
+  await expect(done).toContainText("1");
+  if (!wide) await expect(sam).toHaveCount(0);
+  await done.click();
+  await expect(step).toHaveText("Paid");
+  await done.click(); // and back to what's coming up
 
-  // Fully booked days moved here from Hours
-  await page.getByLabel("Fully booked date").fill("2026-12-24");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  // A job from a phone call, written down here
+  await page.getByRole("button", { name: "Add a job", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Add a catering job" });
+  await form.getByLabel("Day", { exact: true }).fill("2026-12-12");
+  await form.getByLabel("Time", { exact: true }).selectOption("12:00 PM");
+  await form.getByLabel("Guests", { exact: true }).fill("18");
+  await form.getByLabel("Price", { exact: true }).fill("486");
+  await form.getByLabel("Name", { exact: true }).fill("Pat Hill");
+  await form.getByLabel("Phone", { exact: true }).fill("661-555-0133");
+  await form.getByLabel("What it's for").fill("Office lunch");
+  await form.getByLabel(/^What to make/).fill("Three pans of lasagna");
+  await form.getByRole("button", { name: "Add it" }).click();
+  await expect(form).toHaveCount(0);
+  await saved(page, /Pat Hill/);
+  const pat = page.getByRole("article", { name: "Office lunch for Pat Hill" });
+  // It opens by itself: beside the list on a computer, in view in it on a phone
+  await expect(pat).toBeInViewport();
+  await expect(pat).toContainText("Sat, Dec 12, 12:00 PM");
+  await expect(pat).toContainText("$486.00");
+  await expect(pat).toContainText("Added by Mom");
+  // They call back: more guests
+  await pat.getByRole("button", { name: "Change", exact: true }).click();
+  const change = page.getByRole("dialog", { name: "Change Pat Hill's catering" });
+  await change.getByLabel("Guests", { exact: true }).fill("22");
+  await change.getByRole("button", { name: "Save changes" }).click();
+  await expect(change).toHaveCount(0);
+  await expect(pat).toContainText("22 guests");
+  await expect(pat).toContainText("Changed by Mom");
+  // The sheet for the kitchen: what to make, and no price
+  await page.evaluate(() => { window.print = () => { document.title = document.querySelector("#print-sheet")?.textContent ?? ""; }; });
+  await pat.getByRole("button", { name: /^Print/ }).click();
+  await expect(page).toHaveTitle(/Saturday, December 12, 12:00 PM.*22 guests.*For Pat Hill.*Three pans of lasagna/);
+  await expect(page).not.toHaveTitle(/\$|486/);
+  expect(await sentEmails(), "none of it emails anybody").toHaveLength(4);
+
+  // The calendar: a tap on a day shows its jobs, and marks it fully booked
+  if (!wide) await page.getByRole("radiogroup", { name: "See them as" }).getByRole("radio", { name: "Calendar" }).click();
+  await expect(page.getByRole("button", { name: "Saturday, December 12: Office lunch for Pat Hill, confirmed" })).toBeVisible();
+  await page.getByRole("button", { name: "Thursday, December 24", exact: true }).click();
+  const eve = page.getByRole("region", { name: "Thursday, December 24" });
+  await expect(eve).toContainText("No catering or events yet.");
+  await eve.getByRole("switch", { name: "Fully booked" }).click();
   await saved(page, "Marked catering fully booked on Thu, Dec 24");
+  await expect(page.getByRole("button", { name: "Thursday, December 24: fully booked", exact: true })).toBeVisible();
+  await eve.getByRole("button", { name: "Add a job this day" }).click();
+  await expect(form.getByLabel("Day", { exact: true })).toHaveValue("2026-12-24");
+  await form.getByRole("button", { name: "Never mind" }).click();
+  await page.getByRole("button", { name: /^The next month/ }).click();
+  await page.getByRole("button", { name: "Saturday, January 16: Rehearsal dinner for Ana Cruz, new" }).click();
+  await expect(page.getByRole("region", { name: "Saturday, January 16" })).toContainText("40 guests");
   await openTab(page, "Hours");
   await expect(page.getByText("Catering: fully booked days")).toHaveCount(0);
 });

@@ -12,7 +12,7 @@ import { Btn, Choice, Dialog, fieldClass, Label } from "./ui";
 
 const TIMES = Array.from({ length: (21 - 8) * 4 + 1 }, (_, i) => toHHMM(8 * 60 + i * 15));
 
-export default function JobForm({ job, date = "", today, busy, run, onClose }: { job?: Request; date?: string; today: string; busy: boolean; run: Run; onClose: () => void }) {
+export default function JobForm({ job, date = "", today, busy, run, onClose }: { job?: Request; date?: string; today: string; busy: boolean; run: Run; onClose: (saved?: boolean) => void }) {
   const [f, setF] = useState({
     kind: job?.kind ?? ("catering" as Request["kind"]), status: "confirmed" as "confirmed" | "new",
     date: job?.event_date ?? date, time: job?.details.time ?? "", guests: job ? String(job.guests) : "", total: job?.total != null ? String(job.total) : "",
@@ -23,10 +23,10 @@ export default function JobForm({ job, date = "", today, busy, run, onClose }: {
   async function save(e: FormEvent) {
     e.preventDefault();
     const { kind, status, ...rest } = f;
-    if (await run({ action: job ? "request.edit" : "request.add", ...(job ? { id: job.id } : { kind, status }), ...rest, guests: Number(f.guests) })) onClose();
+    if (await run({ action: job ? "request.edit" : "request.add", ...(job ? { id: job.id } : { kind, status }), ...rest, guests: Number(f.guests) })) onClose(true);
   }
   return (
-    <Dialog title={job ? `Change ${job.name}'s ${job.kind === "event" ? "event" : "catering"}` : "Add a catering job"} onClose={onClose} wide>
+    <Dialog title={job ? `Change ${job.name}'s ${job.kind === "event" ? "event" : "catering"}` : "Add a catering job"} onClose={() => onClose()} wide>
       <form onSubmit={save} className="grid grid-cols-2 gap-x-4 gap-y-4">
         {!job && <div className="col-span-2"><Choice label="What it is" value={f.kind} onChange={(v) => set("kind", v)} options={[{ value: "catering", label: "Catering" }, { value: "event", label: "Private event" }]} /></div>}
         <div className="tight-sm:col-span-2"><Label htmlFor="job-date">Day</Label><input type="date" required min={job && job.event_date < today ? job.event_date : today} {...text("date")} /></div>
@@ -53,7 +53,7 @@ export default function JobForm({ job, date = "", today, busy, run, onClose }: {
         {!job && <div className="col-span-2"><p id="job-sure" className="m-0 mb-1.5 text-[0.94rem] font-semibold text-ink">Is it for sure?</p><Choice label="Is it for sure?" value={f.status} onChange={(v) => set("status", v)} options={[{ value: "confirmed", label: "Yes, confirmed" }, { value: "new", label: "Not yet" }]} /></div>}
         <div className="col-span-2 mt-1 flex flex-wrap gap-2.5">
           <Btn type="submit" kind="gold" disabled={busy} className="flex-1 room-sm:flex-none">{job ? "Save changes" : "Add it"}</Btn>
-          <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
+          <Btn kind="ghost" onClick={() => onClose()}>Never mind</Btn>
         </div>
       </form>
     </Dialog>

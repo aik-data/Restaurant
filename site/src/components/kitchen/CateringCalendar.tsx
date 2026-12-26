@@ -21,7 +21,6 @@ const BACK = 2, AHEAD = 18; // months
 const HATCH = "bg-[repeating-linear-gradient(-45deg,rgb(28_22_18/.1)_0_5px,transparent_5px_11px)]";
 const addMonths = (ym: string, n: number) => { const [y, m] = ym.split("-").map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
 const monthName = (ym: string) => new Date(ym + "-01T12:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-const jobs = (n: number) => `${n} ${n === 1 ? "job" : "jobs"}`;
 
 export default function CateringCalendar({ state, run, busy, day, onDay, onJob, onAdd }: {
   state: State; run: Run; busy: boolean; day: string; onDay: (d: string) => void; onJob: (r: Request) => void; onAdd: (d: string) => void;
@@ -50,15 +49,15 @@ export default function CateringCalendar({ state, run, busy, day, onDay, onJob, 
           const list = on(d), booked = blackout.includes(d);
           return (
             <button key={d} type="button" aria-pressed={d === day} onClick={() => onDay(d)}
-              aria-label={`${longDate(d)}${list.length ? `: ${list.map((r) => `${r.title} for ${r.name}, ${STATUS[r.status].label.toLowerCase()}`).join("; ")}` : ""}${booked ? (list.length ? "; " : ": ") + "fully booked" : ""}`}
               className={cn("relative flex min-h-14 min-w-0 cursor-pointer flex-col rounded-lg border border-ink/12 bg-white p-[min(0.25rem,1vw)] text-left hover:border-ink/45 focus-visible:outline-3 focus-visible:outline-gold-ink room-md:min-h-[5.2rem] room-md:p-1.5",
                 d < today && "bg-paper/60 text-ink-soft", booked && HATCH, d === day && "border-ink ring-2 ring-ink")}>
-              <span className={cn("grid size-[min(1.7rem,7.2vw)] place-items-center rounded-full text-[min(0.95rem,4.2vw)] font-semibold tabular-nums", d === today && "bg-ink text-cream")}>{Number(d.slice(8))}</span>
+              <span className="sr-only">{longDate(d)}{list.length > 0 && `: ${list.map((r) => `${r.title} for ${r.name}, ${STATUS[r.status].label.toLowerCase()}`).join("; ")}`}{booked && (list.length ? "; fully booked" : ": fully booked")}</span>
+              <span aria-hidden="true" className={cn("grid size-[min(1.7rem,7.2vw)] place-items-center rounded-full text-[min(0.95rem,4.2vw)] font-semibold tabular-nums", d === today && "bg-ink text-cream")}>{Number(d.slice(8))}</span>
               {/* A computer has room for the names; a phone gets a dot for each */}
-              {list.slice(0, 2).map((r) => <span key={r.id} className={cn("mt-1 rounded-[5px] px-1.5 py-0.5 text-[0.8rem] leading-[1.15] font-semibold break-words tight-md:hidden", list.length > 1 ? "truncate" : "line-clamp-2", STATUS[r.status].cls)}>{r.name}</span>)}
-              {list.length > 2 && <span className="mt-0.5 px-1 text-[0.8rem] text-ink-soft tight-md:hidden">+{list.length - 2} more</span>}
+              {list.slice(0, 2).map((r) => <span key={r.id} aria-hidden="true" className={cn("mt-1 rounded-[5px] px-1.5 py-0.5 text-[0.8rem] leading-[1.15] font-semibold break-words tight-md:hidden", list.length > 1 ? "truncate" : "line-clamp-2", STATUS[r.status].cls)}>{r.name}</span>)}
+              {list.length > 2 && <span aria-hidden="true" className="mt-0.5 px-1 text-[0.8rem] text-ink-soft tight-md:hidden">+{list.length - 2} more</span>}
               {list.length > 0 && <span className="mt-auto flex gap-1 px-1 pb-0.5 room-md:hidden">{list.slice(0, 4).map((r) => <span key={r.id} className={cn("size-2.5 rounded-full ring-1 ring-ink/25", STATUS[r.status].cls)} />)}</span>}
-              {booked && <span className="mt-auto px-0.5 text-[min(0.8rem,3vw)] leading-tight font-semibold text-ink">Full</span>}
+              {booked && <span aria-hidden="true" className="mt-auto px-0.5 text-[min(0.8rem,3vw)] leading-tight font-semibold text-ink">Full</span>}
             </button>
           );
         })}
@@ -91,7 +90,7 @@ export default function CateringCalendar({ state, run, busy, day, onDay, onJob, 
       {blackout.length > 0 && (
         <div className="mt-4 flex flex-wrap items-center gap-2 text-[0.96rem]">
           <span className="text-ink-soft">Fully booked:</span>
-          {blackout.map((d) => <button key={d} type="button" onClick={() => onDay(d)} aria-label={`${longDate(d)} is fully booked (${jobs(on(d).length)}): see it`} className="min-h-10 cursor-pointer rounded-full bg-paper-2 px-3.5 font-semibold text-ink hover:bg-gold/30 focus-visible:outline-3 focus-visible:outline-gold-ink">{shortDate(d)}</button>)}
+          {blackout.map((d) => <button key={d} type="button" onClick={() => onDay(d)} className="min-h-10 cursor-pointer rounded-full bg-paper-2 px-3.5 font-semibold text-ink hover:bg-gold/30 focus-visible:outline-3 focus-visible:outline-gold-ink">{shortDate(d)}<span className="sr-only">: see that day</span></button>)}
         </div>
       )}
     </Card>

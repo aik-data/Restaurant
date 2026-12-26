@@ -71,11 +71,10 @@ export default function MenuMap({ dishes, by, onDish, onRest }: { dishes: MapDis
           const size = lines(d.name, t.w - 19, big * rem) * big * rem * 1.15 + big * rem * 1.4 + 19 > t.h ? SMALL : big;
           return (
             <button key={d.name} type="button" onClick={() => onDish(d.name)} onPointerEnter={() => setAt(d.name)} onPointerLeave={() => setAt("")} onFocus={() => setAt(d.name)} onBlur={() => setAt("")}
-              aria-label={`${d.name}: ${d.qty} sold, ${dollars(d.amount)}, ${inWords(d)}`}
               className={cn("absolute flex cursor-pointer flex-col items-start overflow-hidden rounded-lg p-2 text-left text-ink transition-[left,top,width,height,background-color] duration-500 ease-out hover:brightness-[.96] focus-visible:z-10 focus-visible:outline-3 focus-visible:outline-offset-1 focus-visible:outline-ink motion-reduce:transition-none", d.change == null && "border border-dashed border-ink/45")}
               style={{ left: t.x, top: t.y, width: Math.max(0, t.w - 3), height: Math.max(0, t.h - 3), background: toneOf(d.change) }}>
-              <span className="leading-[1.13] font-semibold break-words" style={{ fontSize: `${size}rem` }}>{d.name}</span>
-              <span className="mt-0.5 flex flex-wrap gap-x-2 leading-tight tabular-nums" style={{ fontSize: `${Math.max(SMALL, size * 0.86)}rem` }}>
+              <span className="leading-[1.13] font-semibold break-words" style={{ fontSize: `${size}rem` }}>{d.name}<span className="sr-only">: {by === "qty" ? `${d.qty} sold, ${dollars(d.amount)}` : `${dollars(d.amount)}, ${d.qty} sold`}, {inWords(d)}</span></span>
+              <span aria-hidden="true" className="mt-0.5 flex flex-wrap gap-x-2 leading-tight tabular-nums" style={{ fontSize: `${Math.max(SMALL, size * 0.86)}rem` }}>
                 <span>{by === "qty" ? d.qty.toLocaleString("en-US") : dollars(d.amount)}</span>
                 {d.change != null && <span>{pct(d.change)}</span>}
               </span>

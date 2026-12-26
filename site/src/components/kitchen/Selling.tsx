@@ -119,7 +119,10 @@ export default function Selling({ token, today, onDish, onSignedOut }: { token: 
           {!sales.clover && <p className="m-0 px-1 text-[0.96rem] text-ink-soft">Online orders only: what sells in store shows once the Clover keys are saved (Settings, Check the Clover connection).</p>}
           {sales.error ? <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.96rem] text-tomato-ink">{sales.error}</p>
             : (sales.pending > 0 || sales.unread > 0) && <p role="status" className="m-0 flex items-center gap-2 rounded-lg bg-white px-3.5 py-2.5 text-[0.96rem] text-ink-soft">{loading && <IconLoader2 className="animate-spin" size={18} aria-hidden="true" />} Reading in-store sales from Clover: {plural(Math.max(sales.pending, sales.unread), "day")} to go. The numbers fill in as they arrive.</p>}
-          {!coach.qty ? <Card title="What's selling"><p className="m-0 text-ink-soft">No {many} sold {nightName ? `on ${nightName} ` : ""}in these dates.</p></Card> : <>
+          {!coach.qty ? <>
+            <Card title="What's selling"><p className="m-0 text-ink-soft">No {section ? `${many} from ${section}` : many} sold {nightName ? `on ${nightName} ` : ""}in these dates.</p></Card>
+            <NotOrdered list={coach.unsold} vs={vs} onDish={onDish} />
+          </> : <>
             <section aria-label="Totals" className="grid grid-cols-2 gap-3 room-xl:grid-cols-4">
               <Total label={kind === "food" ? "Dishes sold" : kind === "drink" ? "Drinks sold" : "Sold"} big={coach.qty.toLocaleString("en-US")}><Versus now={coach.qty} before={coach.before} vs={vs} /></Total>
               <Total label="Money from them" big={usd(coach.amount)}><Versus now={coach.amount} before={coach.beforeAmount} vs={vs} /></Total>
@@ -274,18 +277,23 @@ function Every({ c, sort, setSort, section, clover, one, many, vs, onDish }: { c
         </ol>
         {list.length > TOP && <Btn kind="light" className="mt-3 w-full" aria-expanded={all} onClick={() => setAll(!all)}>{all ? `Show the first ${TOP}` : `Show all ${list.length}`}</Btn>}
       </Card>
-      {c.unsold.length > 0 && (
-        <Card title={`On the menu, not ordered (${c.unsold.length})`} hint="Nobody ordered these in these dates, in store or online.">
-          <ul aria-label="Not ordered" className="m-0 flex list-none flex-wrap gap-2 p-0">
-            {c.unsold.map((d) => (
-              <li key={d.name}><button type="button" onClick={() => onDish(d.name)} className="min-h-11 cursor-pointer rounded-full bg-paper-2 px-4 text-left text-[0.98rem] text-ink hover:bg-ink/10 focus-visible:outline-3 focus-visible:outline-gold-ink">
-                {d.name}{d.before > 0 && <span className="text-ink-soft"> · {d.before} in {vs}</span>}
-              </button></li>
-            ))}
-          </ul>
-        </Card>
-      )}
+      <NotOrdered list={c.unsold} vs={vs} onDish={onDish} />
     </>
+  );
+}
+
+function NotOrdered({ list, vs, onDish }: { list: Unsold[]; vs: string; onDish: (name: string) => void }) {
+  if (!list.length) return null;
+  return (
+    <Card title={`On the menu, not ordered (${list.length})`} hint="Nobody ordered these in these dates, in store or online.">
+      <ul aria-label="Not ordered" className="m-0 flex list-none flex-wrap gap-2 p-0">
+        {list.map((d) => (
+          <li key={d.name}><button type="button" onClick={() => onDish(d.name)} className="min-h-11 cursor-pointer rounded-full bg-paper-2 px-4 text-left text-[0.98rem] text-ink hover:bg-ink/10 focus-visible:outline-3 focus-visible:outline-gold-ink">
+            {d.name}{d.before > 0 && <span className="text-ink-soft"> · {d.before} in {vs}</span>}
+          </button></li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

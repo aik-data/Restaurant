@@ -133,11 +133,12 @@ export default function Specials({ state, run, busy, menu, token, board, onBoard
   }
 
   const here = on(night), tonight = night === today;
+  const left = here.filter((e) => !(tonight && soldOut(e))); // what's sold out isn't printed or emailed
   const shown = boardFor(night);
   const email = async () => {
-    const names = here.map((e) => e.name), when = tonight ? "Tonight" : night < addDays(today, 7) ? `This ${weekday(night)}` : longDate(night);
+    const names = left.map((e) => e.name), when = tonight ? "Tonight" : night < addDays(today, 7) ? `This ${weekday(night)}` : longDate(night);
     const subject = `${when} at Perfetto: ${names.length > 2 ? `${names.length} specials` : names.join(" and ")}`;
-    const lines = here.map((e) => `${e.name}${e.price != null ? `, ${priceText(e.price)}` : ""}${e.desc ? `\n${e.desc}` : ""}`);
+    const lines = left.map((e) => `${e.name}${e.price != null ? `, ${priceText(e.price)}` : ""}${e.desc ? `\n${e.desc}` : ""}`);
     const message = [tonight ? `Here's what we're cooking tonight:` : `Here's what we're cooking ${night < addDays(today, 7) ? "this " + weekday(night) : "on " + longDate(night)}:`, ...lines, tonight ? "Come see us tonight, or order it online for pickup." : `Come see us ${weekday(night)}.`].join("\n\n");
     if (await startEmail({ subject, message, now: tonight })) onEmail();
   };
@@ -181,9 +182,9 @@ export default function Specials({ state, run, busy, menu, token, board, onBoard
           <Board {...shown} empty={tonight ? "No specials tonight" : "No specials yet"} />
           <div className="grid grid-cols-2 gap-2">
             {tonight && <Btn kind="dark" className="col-span-2" onClick={() => onBoard(true)}><IconDeviceTv size={20} stroke={1.7} aria-hidden="true" /> Show it on a screen</Btn>}
-            <Btn kind="light" disabled={!here.length} onClick={() => printSpecials(shown, "page")}><IconFileText size={19} stroke={1.7} aria-hidden="true" /> Print a page</Btn>
-            <Btn kind="light" disabled={!here.length} onClick={() => printSpecials(shown, "cards")}><IconLayoutGrid size={19} stroke={1.7} aria-hidden="true" /> Print cards<span className="sr-only"> for the tables</span></Btn>
-            <Btn kind="light" className="col-span-2" disabled={!here.length} onClick={email}><IconMail size={19} stroke={1.7} aria-hidden="true" /> Email it to customers</Btn>
+            <Btn kind="light" disabled={!left.length} onClick={() => printSpecials(shown, "page")}><IconFileText size={19} stroke={1.7} aria-hidden="true" /> Print a page</Btn>
+            <Btn kind="light" disabled={!left.length} onClick={() => printSpecials(shown, "cards")}><IconLayoutGrid size={19} stroke={1.7} aria-hidden="true" /> Print cards<span className="sr-only"> for the tables</span></Btn>
+            <Btn kind="light" className="col-span-2" disabled={!left.length} onClick={email}><IconMail size={19} stroke={1.7} aria-hidden="true" /> Email it to customers</Btn>
           </div>
         </section>
 

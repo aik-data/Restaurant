@@ -71,10 +71,10 @@ export default function GiftBonus({ s, busy, run }: { s: GiftScreen; busy: boole
       <div className="mt-4 max-w-[16rem]"><Label htmlFor="gc-bonus-until" extra="optional">Last day of the offer</Label><input id="gc-bonus-until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} className={fieldClass} /></div>
       <p className="m-0 mt-2 text-[0.9rem] text-ink-soft">After this day the bonus turns itself off. With no last day, it runs until you turn it off.</p>
 
-      <p className={legend}>When the bonus card can be used</p>
+      <p className={cn(legend, "flex items-baseline justify-between gap-3")}>When the bonus card can be used <span aria-hidden="true" className="text-[0.8rem] font-normal text-ink-soft">optional</span></p>
       <div className={pairs}>
-        <div><Label htmlFor="gc-bonus-from" extra="optional">First day</Label><input id="gc-bonus-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={fieldClass} /></div>
-        <div><Label htmlFor="gc-bonus-through" extra="optional">Expires after</Label><input id="gc-bonus-through" type="date" value={through} onChange={(e) => setThrough(e.target.value)} className={fieldClass} /></div>
+        <div><Label htmlFor="gc-bonus-from">First day</Label><input id="gc-bonus-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={fieldClass} /></div>
+        <div><Label htmlFor="gc-bonus-through">Expires after</Label><input id="gc-bonus-through" type="date" value={through} onChange={(e) => setThrough(e.target.value)} className={fieldClass} /></div>
       </div>
       <p className="m-0 mt-2 text-[0.9rem] text-ink-soft">Only the free bonus card has these dates, and they show in capitals by its code. The gift card the customer pays for never expires.</p>
 
@@ -155,15 +155,15 @@ function Days({ today, until, from, through }: { today: string; until: string; f
     { name: "Use the bonus card", words: from || through ? `${from ? shortDate(from) : "right away"}${through ? ` to ${shortDate(through)}` : " on"}` : "any day", a: from ? Math.max(start, at(from)) : start, b: through ? at(through) + 864e5 : end, open: !through, cls: "bg-gold" },
   ];
   return (
-    <dl className="m-0 mt-5 grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-ink/10 pt-4">
+    <ul aria-label="The offer's days" className="m-0 mt-5 grid list-none grid-cols-[minmax(0,1fr)] gap-3 border-t border-ink/10 p-0 pt-4">
       {bars.map((b) => (
-        <div key={b.name}>
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[0.96rem]"><dt className="font-semibold text-ink">{b.name}</dt><dd className="m-0 text-ink-soft">{b.words}</dd></div>
+        <li key={b.name}>
+          <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-3 text-[0.96rem]"><strong className="font-semibold text-ink">{b.name}</strong><span className="text-ink-soft">{b.words}</span></p>
           <span aria-hidden="true" className="relative mt-1.5 block h-3 overflow-hidden rounded-full bg-paper-2">
             <span className={cn("absolute inset-y-0 rounded-full", b.cls, b.open && "rounded-r-none [mask-image:linear-gradient(90deg,#000_60%,transparent)]")} style={{ left: `${x(b.a)}%`, width: `${Math.max(2, x(b.b) - x(b.a))}%` }} />
           </span>
-        </div>
+        </li>
       ))}
-    </dl>
+    </ul>
   );
 }

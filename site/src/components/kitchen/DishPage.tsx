@@ -43,7 +43,7 @@ export default function DishPage({ token, name, state, run, busy, onClose, onSto
   const best = [...nights].sort((a, b) => b.each - a.each)[0];
   return (
     <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={d?.name ?? name} className="fixed inset-0 z-45 overflow-y-auto bg-paper outline-none">
-      <header className="sticky top-0 z-10 border-b border-ink/10 bg-paper/95 pt-[calc(0.9rem+env(safe-area-inset-top))] pb-3.5 backdrop-blur">
+      <div className="sticky top-0 z-10 border-b border-ink/10 bg-paper/95 pt-[calc(0.9rem+env(safe-area-inset-top))] pb-3.5 backdrop-blur">
         <div className="mx-auto flex max-w-[72rem] items-start justify-between gap-4 px-4 room-md:px-8">
           <div className="min-w-0">
             <h1 className="m-0 font-display text-[min(2.3rem,9vw)] leading-[1.08] text-ink">{d?.name ?? name}</h1>
@@ -56,7 +56,7 @@ export default function DishPage({ token, name, state, run, busy, onClose, onSto
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="grid size-13 shrink-0 cursor-pointer place-items-center rounded-2xl border border-ink/20 bg-white text-ink hover:border-ink focus-visible:outline-3 focus-visible:outline-gold-ink"><IconX size={26} /></button>
         </div>
-      </header>
+      </div>
       <div className="mx-auto grid max-w-[72rem] grid-cols-[minmax(0,1fr)] gap-4 px-4 pt-5 pb-[calc(2.5rem+env(safe-area-inset-bottom))] room-md:px-8">
         {failed ? <p role="alert" className="m-0 rounded-xl bg-white p-5 text-[1.05rem] text-ink">{failed}</p>
           : !d ? <p className="m-0 flex items-center gap-2 text-ink-soft"><IconLoader2 className="animate-spin" size={20} aria-hidden="true" /> Counting every plate…</p> : <>
@@ -70,7 +70,7 @@ export default function DishPage({ token, name, state, run, busy, onClose, onSto
               </div>
             )}
             {!sold ? <Card title="Nobody has ordered it in half a year"><p className="m-0 text-[1.02rem] text-ink-soft">{d.clover ? "Not in store and not online. If it sells in store under another name, link the two in Menu, Clover." : "Not online. What sells in store shows once the Clover keys are saved."}</p></Card> : <>
-              <section aria-label="Totals" className="grid grid-cols-2 gap-3 room-lg:grid-cols-4">
+              <section aria-label="What it sold" className="grid grid-cols-2 gap-3 room-lg:grid-cols-4">
                 <Fact label="Last four weeks" big={`${d.late.qty.toLocaleString("en-US")} sold`}><Against now={d.late.qty} before={d.late.before} /></Fact>
                 <Fact label="Money it brought in" big={usd(d.late.amount)}>in the last four weeks</Fact>
                 {best && best.each > 0 && <Fact label="Sells best on" big={DAYS_PLURAL[best.day]}>{few(best.each)} a night</Fact>}

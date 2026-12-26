@@ -33,12 +33,13 @@ its hours). Pause and busy mode still work there.
 Test with your own email address. The email plan's daily limit is shared with
 the real site, so the sandbox stops at 20 emails a day.
 
-Its in-store sales are made up (`SAMPLE_SALES` in worker/wrangler.toml, the
-sandbox only; worker/src/sample.js): a year of realistic nights, the same ones
-every time, up to this moment tonight, so the sales screens can be tried. They
-say "Sample numbers" wherever they show, are never saved, and Clover's payments
-aren't read. Online orders, reservations and gift cards are the sandbox's own.
-Never set it on the live Worker.
+The sales it shows are made up (`SAMPLE_SALES` in worker/wrangler.toml, the
+sandbox only; worker/src/sample.js): a year of realistic nights in store and
+online, with specials on some of them, the same ones every time, up to this
+moment tonight, so the sales screens, What's selling and how each special sold
+can be tried. They say "Sample numbers" wherever they show, are never saved,
+and Clover's payments aren't read. Tonight's orders, reservations, catering
+jobs and gift cards are the sandbox's own. Never set it on the live Worker.
 
 ## One-time setup in Cloudflare
 
@@ -184,12 +185,13 @@ the balance kept in the order system's database.
   code just says so).
   Owners only: selling one at the counter (ring it up in Clover, type the
   customer's name, then **Sold: make a $X card** and **Yes, make it** gives the
-  code), giving one away (their name and a reason, confirmed the same way), cashing
+  code, and **Print the card** a page that folds in three for an envelope), giving one away (their name and a reason, confirmed the same way), cashing
   out a card under $10, voiding one, **Void and refund** (a card bought online:
   what's left on it goes back to the buyer's card through Clover, after a
   reason and an "Are you sure?"; its bonus card is voided too; if Clover says
-  no, the card stays as it was), emailing it again, every card with money
-  on it (5 at first; used-up ones on request), and **All activity**: everything
+  no, the card stays as it was), emailing it again, every card, in
+  four groups to tap (with money left, never used, emails to go out, used up),
+  what was sold and used each month, and **All activity**: everything
   that ever happened on any card, by kind.
   **Today** shows what to match against Clover; it starts fresh at midnight, and
   owners can step back to earlier days.
@@ -231,8 +233,9 @@ a separate card for the buyer (its own email, or its code on the kitchen
 screen). The last day of the offer: after it, gift cards sell without a bonus
 again. The first and last day the bonus card works: shown in capitals by its
 code, and checked online and dining in (the card that was paid for never
-expires). Who gets it: everyone (on /gift-cards and at the counter), or the
-email list only: online, one per subscriber, by buying with the email address
+expires). The screen shows the page as customers see it while it's typed, and
+how the offer did (cards sold, bonuses given and used). Who gets it: everyone
+(on /gift-cards and at the counter), or the email list only: online, one per subscriber, by buying with the email address
 that's on the list. The page mentions it only with the link in a promo email
 (Promos, "Gift card bonus").
 

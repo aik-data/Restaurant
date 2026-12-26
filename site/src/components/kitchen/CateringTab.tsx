@@ -51,8 +51,19 @@ function OwnersCatering({ state, run, busy }: { state: State; run: Run; busy: bo
   const [picked, setPicked] = useState<number | null>(null);
   const [day, setDay] = useState("");
   const [form, setForm] = useState<{ job?: Request; date?: string } | null>(null);
+  const [added, setAdded] = useState(false);
   const wide = useWide(1280);
   useEffect(() => { if (view === "add") { setForm({}); setView("list"); } }, [view, setView]);
+  // The one just added is opened: beside the list on a computer, pointed out in it on a phone
+  useEffect(() => {
+    if (!added || !requests.length) return;
+    const r = requests.reduce((a, b) => (b.id > a.id ? b : a));
+    setAdded(false);
+    setStage(null);
+    setPicked(r.id);
+    setDay(r.event_date);
+    if (!wide && view === "list") pointAt(`#job-${r.id}`);
+  }, [added, requests, wide, view]);
 
   const open = requests.filter((r) => stageOf(r) !== "done");
   const done = requests.filter((r) => stageOf(r) === "done").reverse();
@@ -65,7 +76,8 @@ function OwnersCatering({ state, run, busy }: { state: State; run: Run; busy: bo
       onDay={(d) => { setDay(d); const first = requests.find((r) => r.event_date === d && r.status !== "declined"); if (first) setPicked(first.id); }}
       onJob={(r) => { pick(r); if (!wide) { setStage(stageOf(r) === "done" ? "done" : null); setView("list"); pointAt(`#job-${r.id}`); } }} />
   );
-  const card = (r: Request, whole = false) => <JobCard key={r.id} r={r} today={today} run={run} busy={busy} cloverPay={!!state.cloverPay} whole={whole} onEdit={() => setForm({ job: r })} />;
+  // Whatever is done to a job, it stays the one that's open
+  const card = (r: Request, whole = false) => <JobCard key={r.id} r={r} today={today} run={(...a) => { setPicked(r.id); return run(...a); }} busy={busy} cloverPay={!!state.cloverPay} whole={whole} onEdit={() => setForm({ job: r })} />;
   const none = stage === "done" ? "Paid and declined jobs stay here for six weeks."
     : stage ? `Nothing ${stage === "new" ? "to answer" : stage} right now.`
     : "No catering requests or event inquiries waiting. New ones from the website show up here, and are emailed to you as before. Took one on the phone? Add it here.";
@@ -94,7 +106,7 @@ function OwnersCatering({ state, run, busy }: { state: State; run: Run; busy: bo
           ) : <p className="m-0 rounded-2xl border border-dashed border-ink/20 px-5 py-8 text-center text-ink-soft">{none}</p>}
         </>
       )}
-      {form && <JobForm {...form} today={today} busy={busy} run={run} onClose={() => setForm(null)} />}
+      {form && <JobForm {...form} today={today} busy={busy} run={run} onClose={(saved) => { setForm(null); if (saved && !form.job) setAdded(true); }} />}
     </div>
   );
 }
