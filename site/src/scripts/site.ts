@@ -20,6 +20,7 @@ import { initHero } from "./hero";
 import { initBand } from "./band";
 import { initMagnets } from "./magnet";
 import { initNoodle } from "./noodle";
+import { initHouse } from "./house";
 
 const root = document.documentElement;
 const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -132,6 +133,7 @@ initHero();
 initBand();
 initMagnets();
 initNoodle();
+initHouse();
 
 /* ---------- Live "Open now" lines (StatusLine.astro) ---------- */
 // The kitchen app's holiday closures and special hours count too, once they've loaded

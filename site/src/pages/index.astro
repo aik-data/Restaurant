@@ -359,11 +359,21 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   </section>
 
   <!-- VISIT -->
-  <section id="visit" data-noodle="visit" aria-labelledby="visitTitle" class="surface-paper pt-[clamp(110px,12vw,170px)] pb-[clamp(90px,10vw,140px)]">
+  <section id="visit" aria-labelledby="visitTitle">
+    <!-- The storefront built out of food, at this very hour (src/scripts/house.ts) -->
+    <div data-house={JSON.stringify(info.schedule)} data-noodle="house" data-tone="night" class="house">
+      <canvas role="img" aria-label="Perfetto's storefront, built out of food: ladyfinger walls, a lasagna roof and baguette hills with Tehachapi's wind turbines, in the light of this hour"></canvas>
+      <div class="container-site pointer-events-none relative flex h-full flex-col items-start pt-[clamp(64px,7vw,104px)] pb-6">
+        <p class="eyebrow mb-5">Visit</p>
+        <h2 id="visitTitle" class="display-2 mb-5 max-w-[9ch]">Find us in <em>Downtown Tehachapi</em></h2>
+        <p class="m-0 mb-4 font-display text-[1.35rem] italic" aria-hidden="true"><span data-house-clock class="tabular-nums">Right now</span> in Tehachapi</p>
+        <StatusLine class="rounded-full bg-night/90 px-5 py-2.5 font-medium text-cream" />
+        <button type="button" data-house-cheese hidden class="pointer-events-auto mt-auto min-h-11 cursor-pointer touch-none rounded-full border border-gold/70 bg-night/85 px-5 text-[0.95rem] font-medium text-gold-2 select-none hover:border-gold hover:text-cream">Parmesan?</button>
+      </div>
+    </div>
+    <div data-noodle="visit" class="surface-paper pt-[clamp(90px,9vw,130px)] pb-[clamp(90px,10vw,140px)]">
     <div class="container-site grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-[clamp(3rem,7vw,7rem)] max-[900px]:grid-cols-1">
       <div>
-        <p class="eyebrow mb-6" data-reveal>Visit</p>
-        <h2 id="visitTitle" class="display-2 mb-6 max-w-[12ch]" data-words>Find us in <em>Downtown Tehachapi</em></h2>
         <address class="mb-8 text-[1.12rem] leading-[1.7] not-italic" data-reveal>
           {info.name}<br />
           {info.address}, {info.city}<br />
@@ -403,6 +413,7 @@ const magnet = { padding: 40, strength: 4, max: 12 };
       <div class="reveal-img aspect-[4/4.2] overflow-hidden rounded-md bg-paper-2">
         <iframe title="Map to Perfetto Italian Restaurant" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src={mapSrc} class="block size-full border-0 grayscale-[.4] sepia-[.12] contrast-[1.02]"></iframe>
       </div>
+    </div>
     </div>
   </section>
 </Layout>

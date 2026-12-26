@@ -160,6 +160,7 @@ test("catering prices on: on phones a catering package shows what's included wit
 });
 
 test("the noodle: it grows down the page, never catches a click, and slurps back up", async ({ page }, info) => {
+  test.slow(); // passes the storefront, drawn without a graphics card here
   await page.goto("");
   await expect(page.locator("html")).toHaveClass(/has-noodle/);
   // Strand pixels on the canvas behind the words, inside one of the noodle's places
@@ -194,4 +195,56 @@ test("the noodle: with reduced motion it's simply there, all of it", async ({ pa
   await expect(page.locator("html")).toHaveClass(/has-noodle/);
   await expect(page.locator("[data-noodle-layer] canvas").first()).toBeVisible();
   await expect(page.getByRole("button", { name: /Slurp it back up/ })).toBeHidden();
+});
+
+test("the storefront in Visit: OPEN glows only while it's open, and the clock lands on right now", async ({ page }) => {
+  test.slow(); // drawn without a graphics card here
+  // How red-bright the OPEN sign's spot is on the picture
+  const sign = () =>
+    page.evaluate(() => new Promise<number>((done) => {
+      const c = document.querySelector<HTMLCanvasElement>(".house canvas")!, gl = c.getContext("webgl2")!, draw = gl.drawArrays;
+      gl.drawArrays = function (...a) {
+        draw.apply(gl, a);
+        gl.drawArrays = draw;
+        const V = gl.getUniform(gl.getParameter(gl.CURRENT_PROGRAM), gl.getUniformLocation(gl.getParameter(gl.CURRENT_PROGRAM), "V")!);
+        const w = Math.round(0.055 / V[2]), h = Math.round(0.055 / V[3]), px = new Uint8Array(w * h * 4);
+        gl.readPixels(Math.round(V[0] + 0.547 / V[2]), Math.round(V[1] + 0.37 / V[3]), w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        let n = 0;
+        for (let i = 0; i < px.length; i += 4) if (px[i] > 215 && px[i + 2] > 120) n++;
+        done(n / (w * h));
+      };
+    }));
+  const visit = async (iso: string, clock: string) => {
+    await page.clock.setFixedTime(new Date(iso));
+    await page.goto("");
+    await page.locator(".house").evaluate((e) => e.scrollIntoView({ block: "start", behavior: "instant" }));
+    await expect(page.locator(".house")).toHaveAttribute("data-ready", "", { timeout: 20_000 });
+    await expect(page.locator("[data-house-clock]")).toHaveText(clock, { timeout: 20_000 });
+  };
+  await visit("2026-12-02T02:10:00Z", "6:10 PM"); // a Tuesday evening
+  await expect(page.locator(".house [data-open-status]")).toContainText("Open now");
+  await page.waitForTimeout(3000);
+  const open = await sign();
+  await page.getByRole("button", { name: "Parmesan?" }).click();
+  await expect(page.getByRole("button", { name: "Say when" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "More parmesan?" })).toBeVisible({ timeout: 10_000 });
+  await visit("2026-12-01T02:10:00Z", "6:10 PM"); // Monday: closed
+  await expect(page.locator(".house [data-open-status]")).toContainText("Closed today");
+  await page.waitForTimeout(3000);
+  const closed = await sign();
+  expect(open).toBeGreaterThan(0.02);
+  expect(closed).toBeLessThan(open / 4);
+});
+
+test("the storefront in Visit: without WebGL there's a photo of it", async ({ page }) => {
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      return type === "webgl2" ? null : (get as (...a: unknown[]) => unknown).call(this, type, ...rest);
+    } as typeof get;
+  });
+  await page.goto("");
+  await page.locator("#visit").scrollIntoViewIfNeeded();
+  await expect.poll(() => page.locator(".house img").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(1000);
+  await expect(page.getByRole("button", { name: "Parmesan?" })).toBeHidden();
 });
