@@ -13,7 +13,17 @@ const blobUrl = (pdf: Uint8Array) => {
   return url;
 };
 
-export function savePdf(pdf: Uint8Array, title: string) {
+/** An iPhone or iPad's own list of things to do with a file (Print, Mail, Save to Files). False where there isn't one */
+async function hand(pdf: Uint8Array, title: string) {
+  const files = [new File([pdf as Uint8Array<ArrayBuffer>], fileName(title), { type: "application/pdf" })];
+  if (!isTouchApple() || !navigator.canShare?.({ files })) return false;
+  try { await navigator.share({ files }); return true; }
+  catch (e) { return (e as Error).name === "AbortError"; } // closed the list
+}
+
+/** Saves the PDF. On an iPhone, a download would open it in place of the app: there it's Save to Files, in the list */
+export async function savePdf(pdf: Uint8Array, title: string) {
+  if (await hand(pdf, title)) return;
   const a = Object.assign(document.createElement("a"), { href: blobUrl(pdf), download: fileName(title) });
   document.body.append(a);
   a.click();
@@ -23,16 +33,11 @@ export function savePdf(pdf: Uint8Array, title: string) {
 /** Prints the pages. make: their PDF, only made where it's needed. Has to run right on a tap: the iPad allows nothing later */
 export async function printPages(pages: HTMLElement[], make: () => Uint8Array, title: string) {
   if (isTouchApple()) {
-    const pdf = make(), files = [new File([pdf as Uint8Array<ArrayBuffer>], fileName(title), { type: "application/pdf" })];
-    if (navigator.canShare?.({ files })) {
-      try { await navigator.share({ files }); return; }
-      catch (e) { if ((e as Error).name === "AbortError") return; } // closed the list
-    }
-    return savePdf(pdf, title);
+    return savePdf(make(), title);
   }
   if (isMacSafari()) {
     const pdf = make();
-    if (!window.open(blobUrl(pdf), "_blank")) savePdf(pdf, title);
+    if (!window.open(blobUrl(pdf), "_blank")) await savePdf(pdf, title);
     return;
   }
   document.getElementById("print-pages")?.remove();

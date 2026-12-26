@@ -80,7 +80,7 @@ export default function PrintStudio({ state, run, busy, onPart }: { state: State
     setErr("");
     setWorking(true);
     const make = () => pagesToPdf(els, fonts, { title, flip: flipOf(s) });
-    try { if (how === "save") savePdf(make(), title); else await printPages(els, make, title); }
+    try { if (how === "save") await savePdf(make(), title); else await printPages(els, make, title); }
     catch (e) { console.error(e); setErr("That didn't print. Try again, or save it as a PDF."); }
     finally { setWorking(false); }
   };

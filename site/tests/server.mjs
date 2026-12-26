@@ -20,7 +20,7 @@
  *          GET /__clover/pay/<session>: "Pay" sends the Worker Clover's signed payment
  *          notice and returns to the website; "Cancel" returns without paying.
  *          GET /__clover lists what the Worker asked Clover for (checkouts, prints, refunds).
- *          POST /__clover/menu {"price": {"Chicken Marsala": 2900}, "remove": ["Tiramisu"]} changes the fake Clover menu.
+ *          POST /__clover/menu {"price": {"Chicken Marsala": 2900}, "remove": ["Tiramisu"], "add": {"House Wine Glass": 800}} changes the fake Clover menu.
  */
 import http from "node:http";
 import crypto from "node:crypto";
@@ -324,6 +324,7 @@ http
       const change = JSON.parse(body || "{}");
       for (const it of clover.menu.items) if (change.price && it.name in change.price) it.price = change.price[it.name];
       clover.menu.items = clover.menu.items.filter((it) => !(change.remove || []).includes(it.name));
+      for (const [name, price] of Object.entries(change.add || {})) clover.menu.items.push({ id: "I-" + name.toUpperCase().replace(/\W+/g, "-"), name, price, priceType: "FIXED", categories: { elements: [{ name: "Drinks" }] } });
       res.writeHead(204);
       return res.end();
     }

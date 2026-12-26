@@ -94,16 +94,19 @@ export function planColumns({ blocks, pages, samples, last = null, extra = null,
       airy += spread.reduce((t, x) => t + Math.max(0, x - 1.5), 0);
       uneven += Math.max(...spread) - Math.min(...spread);
     }
-    const value = base - 10 * left - airy - uneven - moved - (extra && where[n] >= 0 ? 0.3 : 0) - (tooBig ? 1000 : 0);
+    // With fewer sections than columns, the empty ones belong at the end, never a blank page with more after it
+    const blank = Array.from({ length: pages }, (_, p) => cols.slice(per * p, per * p + per).every((c) => !c.some((i) => i < n))), end = blank.lastIndexOf(false);
+    const holes = blank.filter((b, p) => b && p < end).length;
+    const value = base - 100 * holes - 10 * left - airy - uneven - moved - (extra && where[n] >= 0 ? 0.3 : 0) - (tooBig ? 1000 : 0);
     if (!best || value > best.value) best = { value, cols: cols.map((c) => c.map((i) => all[i].id)), at };
   };
 
   // Every way to put the sections in the columns: the first section starts the
-  // front, the drinks end the last column, and the note (if used) ends a column
+  // front, the drinks end the last column (when there's enough to fill them all), and the note (if used) ends a column
   /** @param {number} i */
   const place = (i) => {
     if (i === all.length) return score();
-    const options = i === 0 ? [0] : i === lastAt ? [C - 1] : i === n ? [-1, ...Array.from({ length: C }, (_, c) => c)] : Array.from({ length: C }, (_, c) => c);
+    const options = i === 0 ? [0] : i === lastAt && !mayEmpty ? [C - 1] : i === n ? [-1, ...Array.from({ length: C }, (_, c) => c)] : Array.from({ length: C }, (_, c) => c);
     for (const c of options) {
       where[i] = c;
       place(i + 1);
@@ -121,7 +124,7 @@ export function planColumns({ blocks, pages, samples, last = null, extra = null,
           if (j === i && !mayEmpty) continue;
           const h = heightOf(Array.from({ length: i - j }, (_, x) => j + x), k);
           if (h > room) break;
-          const v = cost[c - 1][j] + ((room - h) / room) ** 2;
+          const v = cost[c - 1][j] + ((room - h) / room) ** 2 + (j === i ? (C - c) * 0.2 : 0); // an empty one costs less near the end
           if (v < cost[c][i]) { cost[c][i] = v; from[c][i] = j; }
         }
       }

@@ -42,7 +42,7 @@ export default function DoorList({ s, busy, act, onClose }: { s: ReservationsScr
     <button type="button" disabled={busy} onClick={() => set(r, "booked")} className="inline-flex min-h-12 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-ink/20 bg-white px-4 text-[1rem] font-semibold text-ink hover:border-ink focus-visible:outline-3 focus-visible:outline-gold-ink disabled:opacity-60"><IconArrowBackUp size={19} aria-hidden="true" /> Undo<span className="sr-only">: {r.name}</span></button>
   );
   return (
-    <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Door list" className="fixed inset-0 z-40 flex flex-col bg-paper pt-[env(safe-area-inset-top)] text-ink outline-none">
+    <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Door list" className="fixed inset-0 z-40 flex flex-col bg-paper shadow-[0_-8rem_0_0_var(--color-paper)] pt-[env(safe-area-inset-top)] text-ink outline-none">
       <header className="flex items-center justify-between gap-4 border-b border-ink/12 bg-white px-4 py-3 room-md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
           <p className="m-0 text-[2rem] leading-none font-semibold whitespace-nowrap tabular-nums room-md:text-[2.6rem]">{timeLabel(now)}</p>

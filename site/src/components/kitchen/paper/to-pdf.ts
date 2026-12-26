@@ -60,9 +60,13 @@ export function pagesToPdf(pages: HTMLElement[], fonts: Fonts, about: { title: s
   const pdf = makePdf({ ...about, fonts });
   const range = document.createRange();
   for (const page of pages) {
-    const from = page.getBoundingClientRect(), k = from.width / page.offsetWidth; // the preview is shown smaller
+    // Safari gives places to the nearest pixel, and the preview is small: a pixel there is three or four on paper.
+    // So each page is read at four times its size, and is as it was before anything shows on the screen
+    const was = page.style.transform;
+    page.style.transform = "scale(4)";
+    const from = page.getBoundingClientRect(), k = from.width / page.offsetWidth;
     const pen = pdf.page(page.offsetWidth, page.offsetHeight);
-    draw(page, pen, 1, null);
+    try { draw(page, pen, 1, null); } finally { page.style.transform = was; }
 
     function draw(el: Element, pen: Pen, solid: number, turn: { x: number; y: number } | null) {
       const cs = getComputedStyle(el);
@@ -129,7 +133,27 @@ export function pagesToPdf(pages: HTMLElement[], fonts: Fonts, about: { title: s
         // The line the letters stand on: browsers give a font's height above it in whole pixels
         const above = Math.round(f.ascent * size);
         const gap = px(cs.letterSpacing), space = lettersOf(font, " ")[1] * size + gap;
-        const box = (i: number, to: number) => { range.setStart(node, i); range.setEnd(node, to); return range.getClientRects(); };
+        // Where some letters are. At the start of a line, Safari also gives the end of the line before, with no width.
+        // In a small preview a comma by itself can have none either: then the last one given is where it is
+        const box = (i: number, to: number) => {
+          range.setStart(node, i);
+          range.setEnd(node, to);
+          const all = [...range.getClientRects()], wide = all.filter((r) => r.width > 0);
+          return wide.length ? wide : all.slice(-1);
+        };
+        // Too long for its box: cut short with dots, as on the screen
+        if (cs.textOverflow === "ellipsis" && cs.overflowX !== "visible" && el.scrollWidth > el.clientWidth + 1) {
+          const [all] = box(0, text.length);
+          if (!all) return;
+          const start = place(all), long = (x: string) => lettersOf(font, x).at(-1)! * size + x.length * gap;
+          if (start.x >= b.x + b.w - 1) return; // all of it is past the end
+          let kept = text.trim();
+          const whole = start.x + start.w <= b.x + b.w + 0.5; // a piece ahead of the one that's cut ("For ")
+          while (!whole && kept && start.x + long(kept.trimEnd() + "…") > b.x + b.w) kept = kept.slice(0, -1);
+          if (!whole) kept = kept.trimEnd() + "…";
+          pen.text(font, size, color, kept, lettersOf(font, kept).slice(0, -1).map((v, i) => start.x + v * size + i * gap), start.y + above);
+          return;
+        }
         // The words, line by line (one broken at a hyphen is on two)
         const lines: { top: number; words: { at: number; text: string }[] }[] = [];
         const add = (top: number, at: number, word: string) => {
@@ -138,7 +162,7 @@ export function pagesToPdf(pages: HTMLElement[], fonts: Fonts, about: { title: s
           else lines.push({ top, words: [{ at, text: word }] });
         };
         for (const m of text.matchAll(/\S+/g)) {
-          const word = m[0], at = m.index, rects = [...box(at, at + word.length)];
+          const word = m[0], at = m.index, rects = box(at, at + word.length);
           if (!rects.length) continue;
           if (rects.every((r) => Math.abs(r.top - rects[0].top) < 1)) { add(rects[0].top, at, word); continue; }
           let from = 0, top = box(at, at + 1)[0]?.top ?? rects[0].top;
@@ -150,18 +174,22 @@ export function pagesToPdf(pages: HTMLElement[], fonts: Fonts, about: { title: s
             top = now;
           }
         }
-        for (const { words } of lines) {
-          const last = words[words.length - 1];
-          range.setStart(node, words[0].at);
-          range.setEnd(node, last.at + last.text.length);
-          const p = place(range.getBoundingClientRect());
+        // Something else right before or after it on its line (a phone number in the middle of a sentence)
+        const beside = (n: Node | null) => !!n && !(n instanceof HTMLBRElement);
+        for (const [i, { words }] of lines.entries()) {
+          const last = words[words.length - 1], a = box(words[0].at, words[0].at + words[0].text.length)[0], z = box(last.at, last.at + last.text.length).at(-1)!;
+          const p = place(new DOMRect(Math.min(a.left, z.left), a.top, Math.max(a.right, z.right) - Math.min(a.left, z.left), a.height)); // turned over, it runs from right to left
           const set = words.map((w) => { const shown = caps ? w.text.toUpperCase() : w.text; return { ...w, shown, xs: lettersOf(font, shown).map((x, i) => x * size + i * gap) }; });
-          // Each word after the one before, then the line made exactly as long as it is on the screen
+          // Each word after the one before, and the line as long as it is on the screen. A browser that rounds its
+          // letters to whole pixels can be further off, in small print: that's left over at the end, not squeezed out of the gaps
           let end = 0;
           const starts = set.map((w, i) => { const x = i ? end + space : 0; end = x + w.xs[w.xs.length - 1]; return x; });
-          const fit = end > 0 ? p.w / end : 1, even = Math.abs(fit - 1) < 0.12;
+          const off = end > 0 ? p.w / end : 1, even = off < 1.2, fit = Math.min(1.015, Math.max(0.985, off));
+          // What's left over goes to the outer end of a centered line, not where another piece of it follows
+          const near = Number(i === lines.length - 1 && beside(node.nextSibling)) - Number(i === 0 && beside(node.previousSibling));
+          const from = p.x + (p.w - end * fit) * (cs.textAlign === "center" ? 0.5 + near / 2 : cs.textAlign === "right" || cs.textAlign === "end" ? 1 : 0);
           set.forEach((w, i) => {
-            const x = even ? p.x + starts[i] * fit : place(box(w.at, w.at + w.text.length)[0]).x;
+            const x = even ? from + starts[i] * fit : place(box(w.at, w.at + w.text.length)[0]).x;
             pen.text(font, size, color, w.shown, w.xs.slice(0, -1).map((v) => x + v * (even ? fit : 1)), p.y + above);
           });
         }

@@ -42,7 +42,7 @@ export default function DishPage({ token, name, state, run, busy, onClose, onSto
   const nights = (d?.nights ?? []).filter((n) => n.nights > 0).map((n) => ({ ...n, each: n.sold / n.nights }));
   const best = [...nights].sort((a, b) => b.each - a.each)[0];
   return (
-    <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={d?.name ?? name} className="fixed inset-0 z-45 overflow-y-auto bg-paper outline-none">
+    <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={d?.name ?? name} className="fixed inset-0 z-45 overflow-y-auto bg-paper shadow-[0_-8rem_0_0_var(--color-paper)] outline-none">
       <div className="sticky top-0 z-10 border-b border-ink/10 bg-paper/95 pt-[calc(0.9rem+env(safe-area-inset-top))] pb-3.5 backdrop-blur">
         <div className="mx-auto flex max-w-[72rem] items-start justify-between gap-4 px-4 room-md:px-8">
           <div className="min-w-0">

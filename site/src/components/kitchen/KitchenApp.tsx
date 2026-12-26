@@ -394,7 +394,8 @@ export default function KitchenApp() {
     // Phones and tablets: tabs along the bottom. Computers (1024 px and up): tabs down the left side.
     // The owner view's tabs are dark and the kitchen's are light, so it's clear which one is open
     <div className="kitchen-screen min-h-svh pb-[calc(6rem+env(safe-area-inset-bottom))] room-lg:pb-12 room-lg:pl-[17rem]" data-view={owner ? "owner" : "kitchen"}>
-      <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 backdrop-blur room-md:px-6 room-lg:px-8 room-lg:pt-4">
+      {/* The strip above it is covered too: an iPhone shows the page under its clock */}
+      <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 shadow-[0_-8rem_0_0_var(--color-paper)] px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 backdrop-blur room-md:px-6 room-lg:px-8 room-lg:pt-4">
         <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="m-0 truncate font-display text-[min(1.7rem,7.4vw)] leading-tight text-ink room-lg:text-[2rem]"><span className="sr-only">Perfetto Kitchen: </span>{title}</h1>
@@ -550,7 +551,7 @@ function MoreMenu({ onClose, children }: { onClose: () => void; children: ReactN
     return () => { letGo(); window.removeEventListener("keydown", onKey); };
   }, [onClose]);
   return (
-    <div ref={box} tabIndex={-1} role="dialog" aria-label="More" className="fixed inset-x-0 top-0 bottom-[calc(4.4rem+env(safe-area-inset-bottom))] z-30 overflow-y-auto bg-paper px-4 pt-[calc(16px+env(safe-area-inset-top))] pb-6 outline-none">
+    <div ref={box} tabIndex={-1} role="dialog" aria-label="More" className="fixed inset-x-0 top-0 bottom-[calc(4.4rem+env(safe-area-inset-bottom))] z-30 overflow-y-auto bg-paper shadow-[0_-8rem_0_0_var(--color-paper)] px-4 pt-[calc(16px+env(safe-area-inset-top))] pb-6 outline-none">
       <div className="mx-auto max-w-[760px]">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="m-0 font-display text-[1.9rem] leading-tight text-ink">More</h2>
