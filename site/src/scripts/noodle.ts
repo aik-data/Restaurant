@@ -17,7 +17,7 @@ type Part = { pts: Pt[]; v0: number; v1: number; name?: string };
 
 const TAU = Math.PI * 2;
 // "Slurp it back up": where it slows down on the way, and for how many seconds, to watch the pasta come undone
-const STOPS = [["logo", 1.3], ["house", 1.1], ["glass", 1.3], ["envelope", 1.5], ["heart", 1.2], ["fork", 2.4], ["start", 0.8]] as const;
+const STOPS = [["logo", 1.3], ["house", 1.1], ["glass", 1.3], ["envelope", 1.5], ["heart", 1.2], ["fork", 1.4], ["start", 0.8]] as const;
 const RUSH = 2300; // px per second in between
 const STEP = 6; // px between two nodes of the strand
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));

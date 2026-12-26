@@ -239,8 +239,10 @@ test("the storefront in Visit: OPEN glows only while it's open, and the clock la
   await expect(page.locator(".house [data-open-status]")).toContainText("Open now");
   await page.waitForTimeout(3000);
   const open = await sign();
-  await page.getByRole("button", { name: "Parmesan?" }).click();
+  await page.getByRole("button", { name: "Parmesan?" }).hover();
+  await page.mouse.down();
   await expect(page.getByRole("button", { name: "Say when" })).toBeVisible();
+  await page.mouse.up();
   await expect(page.getByRole("button", { name: "More parmesan?" })).toBeVisible({ timeout: 10_000 });
   await visit("2026-12-01T02:10:00Z", "6:10 PM"); // Monday: closed
   await expect(page.locator(".house [data-open-status]")).toContainText("Closed today");
