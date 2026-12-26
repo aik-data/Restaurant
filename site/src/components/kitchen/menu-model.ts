@@ -6,8 +6,11 @@
  */
 import type { AddedDish, CloverItem, MenuAddOn, MenuDish, MenuScreen, MenuSlot, Stock, StockDish } from "./api";
 
-/** A dish's id to open in the editor once Dishes shows (from its own page, DishPage.tsx); read once, then cleared */
-export const hand = { edit: "" };
+/**
+ * Read once by the part that opens, then cleared. edit: a dish's id to open in the editor once Dishes shows (from its
+ * own page, DishPage.tsx); print: what Print opens on (from Dishes, Specials and the limited menu)
+ */
+export const hand: { edit: string; print: { kind: string; card?: string; night?: string } | null } = { edit: "", print: null };
 
 export type Say = (kind: "ok" | "err", text: string) => void;
 /** Sends a menu change: "" when it worked, else what went wrong (quiet: no toast for that, the caller shows it) */

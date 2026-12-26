@@ -105,8 +105,8 @@ export async function openTab(page: Page, name: string, section?: string) {
     await page.getByRole("list", { name: "Settings" }).getByRole("button", { name: new RegExp("^" + section) }).click();
   } else await openSection(page, section);
 }
-/** A section of the tab that's open: "Specials" on Menu */
-export const openSection = (page: Page, section: string) => page.getByRole("main").getByRole("radio", { name: new RegExp("^" + section) }).click();
+/** A section of the tab that's open: "Specials" on Menu (the sections come first on the page) */
+export const openSection = (page: Page, section: string) => page.getByRole("main").getByRole("radio", { name: new RegExp("^" + section) }).first().click();
 
 /** Answers yes to the app's "are you sure?" pop-up, after checking its title */
 export async function sure(page: Page, title: string | RegExp) {

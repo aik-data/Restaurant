@@ -1,15 +1,15 @@
 /*
  * The specials board, as customers read it: Board draws it (on a chalkboard, or like a paper menu) with
- * its words as big as the space allows. It's the picture beside the specials as they're set (SpecialsTab),
- * the whole screen of a TV or tablet by the door (BoardScreen, at #menu/board), and what's printed: one
- * big page, or four small cards for the tables. It only ever says what's running and what's sold out.
+ * its words as big as the space allows. It's the picture beside the specials as they're set (SpecialsTab)
+ * and the whole screen of a TV or tablet by the door (BoardScreen, at #menu/board). It only ever says
+ * what's running and what's sold out. On paper they have their own pages (paper/CardPages.tsx).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { IconChalkboard, IconFileText, IconX } from "@tabler/icons-react";
 import { D } from "@/lib/data";
 import { comesWithText } from "@/lib/pickup.js";
 import { cn } from "@/lib/utils";
-import { priceText, printSheet } from "./print";
+import { priceText } from "./print";
 import { useOverlay, useStayOn } from "./ui";
 
 /** One special on the board. extra: what it comes with and can have added, in words */
@@ -144,13 +144,4 @@ export function BoardScreen({ title, when, items, soup, onClose }: { title: stri
       </div>
     </div>
   );
-}
-
-/** On paper: one big page for the door, or four small cards to cut out for the tables (both sized for the paper) */
-export function printSpecials(board: { title: string; when: string; items: OnBoard[]; soup?: string }, as: "page" | "cards") {
-  const items = board.items.filter((x) => !x.soldOut);
-  const one = (className: string, min: number, max: number) => <Board {...board} items={items} look="paper" fill={{ min, max, columns: 1 }} className={className} />;
-  printSheet(as === "page"
-    ? <div className="h-[246mm] w-full text-[13pt]">{one("size-full", 12, 64)}</div>
-    : <div className="grid h-[246mm] w-full grid-cols-2 grid-rows-2 text-[8pt]">{[0, 1, 2, 3].map((i) => <div key={i} className={cn("min-h-0 min-w-0 p-[3mm]", i % 2 === 0 && "border-r border-dashed border-black/40", i < 2 && "border-b border-dashed border-black/40")}>{one("size-full", 7, 30)}</div>)}</div>);
 }

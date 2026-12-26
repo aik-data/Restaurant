@@ -15,8 +15,9 @@ import { IconChevronLeft, IconChevronRight, IconPrinter, IconSearch } from "@tab
 import { fetchGiftCards, giftAct, SignedOut, type GiftCard, type GiftScreen, type GiftView } from "./api";
 import { Btn, Card, Dialog, fieldClass, Label, pointOut, shortDate, ShowMore, SubTabs, useSection, pairs } from "./ui";
 import { ask } from "./confirm";
-import { clock, day, end, printGiftCards, SOURCE, UndoUse, UseRow, type Run } from "./gift-ui";
-import { priceText } from "./print";
+import { clock, day, end, SOURCE, UndoUse, UseRow, type Run } from "./gift-ui";
+import { giftPaper } from "./paper/GiftPaper";
+import { priceText, printPaper } from "./print";
 import GiftBonus from "./GiftBonus";
 import GiftCardsAll, { CardRow } from "./GiftCardsAll";
 import { Made, SellCard, type MadeCard } from "./GiftSell";
@@ -224,7 +225,7 @@ function CardView({ card, owner, busy, run, tender }: { card: GiftCard; owner: b
       {owner && (
         <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-ink/10 pt-4">
           {card.buyer_name || card.buyer_email ? <p className="m-0 text-[0.9rem] text-ink-soft">Bought by {card.buyer_name || "—"}{card.buyer_email ? ` (${card.buyer_email})` : ""}{card.to_email ? `; for ${card.to_name} (${card.to_email})` : ""}{card.send_on ? `; sends ${card.send_on}` : ""}{card.sent_at ? `; emailed ${day(card.sent_at)}` : ""}{card.send_error ? `; email failed: ${card.send_error}` : ""}{card.note ? `; ${card.note}` : ""}</p> : null}
-          {active && card.balance > 0 && <Btn kind="light" onClick={() => printGiftCards([card])}><IconPrinter size={18} stroke={1.7} aria-hidden="true" /> Print the card</Btn>}
+          {active && card.balance > 0 && <Btn kind="light" onClick={() => printPaper(giftPaper([card]))}><IconPrinter size={18} stroke={1.7} aria-hidden="true" /> Print the card</Btn>}
           {active && card.cashOut && <Btn kind="light" disabled={busy} onClick={async () => { if (await ask({ title: `Cash out ${cash(card.balance)}?`, body: "Give the customer that much in cash. The card is empty after.", yes: "Yes, cash it out" })) run({ action: "cashOut", code: card.code }); }}>Cash out {cash(card.balance)}</Btn>}
           {active && (
             <div className="flex gap-2">

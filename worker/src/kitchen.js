@@ -73,6 +73,7 @@ import { uberReady, uberTestQuote } from "./uber.js";
 import { sendTrackingEmail, ticketLines, removeGiftFromClover, restoreGiftInClover } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { addOnList, menuScreen, menuChange } from "./menu.js";
+import { keepPrint, MAX_PRINTS, savedPrints } from "./prints.js";
 import { fullNight, keepSpecial, MAX_RUN_DAYS, MAX_TONIGHT, plannedSpecials, savedSpecials, specialId, specialPrice, specialsScreen, tonightSpecials } from "./specials.js";
 import { salesReport } from "./sales.js";
 import { changeKind } from "../../site/src/lib/changes.js";
@@ -255,6 +256,8 @@ async function state(env, { who, role }) {
     // The specials saved to pick from, and the ones planned for a later night (specials.js)
     specials: await specialsScreen(env, settings),
     planned: plannedSpecials(settings, live.date).map(({ saved, name, from, until }) => ({ saved, name, from, until })),
+    // The ways of printing menus and cards they saved (prints.js)
+    prints: savedPrints(settings),
     // So the owners' settings can say whether the staff really are kept out of them
     ownerPin: !!env.OWNER_PIN,
     staffPinChanged: !!(await storedStaffPin(env)),
@@ -552,6 +555,22 @@ async function apply(env, { who, role }, a, today) {
       const later = planned.find((y) => y.saved === x.id);
       if (later) await saveRuns(tonight, planned.filter((y) => y !== later));
       return log(`Took ${x.name} off the specials list${later ? ` (and off the plan for ${shortDate(later.from)})` : ""}`);
+    }
+    case "print.save": {
+      // How a menu or cards are printed, kept under a name; the same name again replaces it
+      const name = oneLine(clean(a.name, 40));
+      if (!name) refuse("Give it a name.");
+      const list = keepPrint(savedPrints(s), name, a.setup);
+      if (!list) refuse("That print setup couldn't be saved.");
+      if (list.length > MAX_PRINTS) refuse(`You can keep ${MAX_PRINTS} print setups. Remove one first.`);
+      await setSetting(env, "prints", list);
+      return log(`Saved the print setup “${name}”`);
+    }
+    case "print.remove": {
+      const list = savedPrints(s), x = list.find((y) => y.id === String(a.id || ""));
+      if (!x) refuse("That print setup is already gone.");
+      await setSetting(env, "prints", list.filter((y) => y !== x));
+      return log(`Removed the print setup “${x.name}”`);
     }
     case "soup": {
       // Tonight's soup: one from the list, or a new one (kept on the list for next time)

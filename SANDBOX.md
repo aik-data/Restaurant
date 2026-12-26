@@ -41,6 +41,15 @@ can be tried. They say "Sample numbers" wherever they show, are never saved,
 and Clover's payments aren't read. Tonight's orders, reservations, catering
 jobs and gift cards are the sandbox's own. Never set it on the live Worker.
 
+## Printing menus, cards and signs
+
+In the kitchen app's owner view, **Menu > Print**: the full menu, the limited menu, wine and drinks, the
+specials for tonight or a planned night, cards from a part of the menu, or a sign, on 8½ × 11, 8½ × 14 or
+11 × 17 paper. The dishes, prices, specials and hours fill in from what the website has right now. What's
+on it, how it looks and its words can all be changed, and a setup saved under a name shows on every device.
+An iPad or iPhone prints a PDF of the exact paper size (Safari's own printing resizes a page); a computer
+prints the page itself. **Save as PDF** makes a file for a print shop.
+
 ## One-time setup in Cloudflare
 
 Done already:

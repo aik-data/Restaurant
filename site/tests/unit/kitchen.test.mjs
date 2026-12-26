@@ -497,6 +497,8 @@ test("kitchen staff can mark ready and picked up, pause, set busy mode and mark 
     { action: "blackout.add", date: "2026-12-24" },
     { action: "slotLimit", value: 2 },
     { action: "staffPin", pin: "1234" },
+    { action: "print.save", name: "Dining room", setup: { kind: "menu" } },
+    { action: "print.remove", id: "x" },
     { action: "request.status", id: 1, status: "confirmed" },
     { action: "request.add", date: "2026-12-19", guests: 20, name: "Sam", phone: "661-555-0101" },
     { action: "request.edit", id: 1, date: "2026-12-19", guests: 20, name: "Sam", phone: "661-555-0101" },
@@ -511,6 +513,30 @@ test("kitchen staff can mark ready and picked up, pause, set busy mode and mark 
   await act(o.token, { action: "order.status", id, status: "cancelled" });
   assert.equal((await act(k.token, { action: "order.status", id, status: "ready" }))[0], 403);
   assert.equal((await call("GET", "/kitchen/history", null, o.token))[0], 200);
+});
+
+test("print setups: kept for every device by the owners, 20 at most, and only the owners see them", async () => {
+  env.OWNER_PIN = OWNER;
+  const [, o] = await signIn(OWNER);
+  const [, k] = await signIn("246810");
+  let [code, st] = await act(o.token, { action: "print.save", name: "  Dining room  ", setup: { kind: "menu", paper: "legal", nonsense: 1 } });
+  assert.equal(code, 200);
+  assert.equal(st.prints.length, 1);
+  assert.equal(st.prints[0].name, "Dining room");
+  assert.equal(st.prints[0].setup.paper, "legal");
+  assert.equal(st.log[0].action, "Saved the print setup “Dining room”");
+  assert.equal(changeKind(st.log[0].action), "menu");
+  assert.equal((await call("GET", "/kitchen/state", null, k.token))[1].prints, undefined);
+  assert.equal((await act(o.token, { action: "print.save", name: " ", setup: { kind: "menu" } }))[0], 400);
+  assert.equal((await act(o.token, { action: "print.save", name: "x", setup: { kind: "pizza" } }))[0], 400);
+  for (let i = 1; i < 20; i++) assert.equal((await act(o.token, { action: "print.save", name: `Setup ${i}`, setup: { kind: "sign" } }))[0], 200);
+  [code, st] = await act(o.token, { action: "print.save", name: "One more", setup: { kind: "sign" } });
+  assert.equal(code, 400);
+  assert.match(st.error, /20 print setups/);
+  const [, now] = await call("GET", "/kitchen/state", null, o.token);
+  [code, st] = await act(o.token, { action: "print.remove", id: now.prints.find((p) => p.name === "Dining room").id });
+  assert.equal(st.prints.length, 19);
+  assert.equal(st.log[0].action, "Removed the print setup “Dining room”");
 });
 
 test("out of stock: off the pickup page and the menu page until it's back; the kitchen can't bring it back", async () => {

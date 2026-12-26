@@ -178,10 +178,10 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await page.getByRole("tab", { name: "Salads" }).click();
   await expect(page.getByRole("tabpanel")).not.toContainText("Caesar Salad");
   // So does the printed menu
-  await page.goto("print-menu");
-  await expect(page.getByRole("button", { name: "Print or save as PDF" })).toBeEnabled();
-  await expect(page.getByLabel("The printed menu")).toContainText("Bolognese Lasagna");
-  await expect(page.getByLabel("The printed menu")).not.toContainText("Caesar Salad");
+  await page.goto("kitchen#menu/print");
+  const sides = page.getByRole("region", { name: "Preview" });
+  await expect(sides).toContainText("Bolognese Lasagna");
+  await expect(sides).not.toContainText("Caesar Salad");
 
   // The pickup page follows
   await page.goto("pickup");
@@ -417,7 +417,7 @@ test("catering: requests from the website and jobs from a phone call move throug
   await expect(pat).toContainText("22 guests");
   await expect(pat).toContainText("Changed by Mom");
   // The sheet for the kitchen: what to make, and no price
-  await page.evaluate(() => { window.print = () => { document.title = document.querySelector("#print-sheet")?.textContent ?? ""; }; });
+  await page.evaluate(() => { window.print = () => { document.title = document.querySelector("#print-pages")?.textContent ?? ""; }; });
   await pat.getByRole("button", { name: /^Print/ }).click();
   await expect(page).toHaveTitle(/Saturday, December 12, 12:00 PM.*22 guests.*For Pat Hill.*Three pans of lasagna/);
   await expect(page).not.toHaveTitle(/\$|486/);

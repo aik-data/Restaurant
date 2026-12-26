@@ -112,7 +112,8 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await expect(card(page, "Print and sold out")).toContainText("Out of stock: Insalata della Casa");
   await casa.getByLabel("Insalata della Casa", { exact: true }).selectOption("in");
   await saved(page, /Insalata della Casa/);
-  await expect(page.getByRole("link", { name: "Print menu" })).toHaveAttribute("href", /print-menu$/);
+  await page.getByRole("button", { name: "Print menu" }).click();
+  await expect(page).toHaveURL(/#menu\/print$/);
 
   // The pickup page charges Clover's prices and has the new dish
   await page.goto("pickup");
@@ -139,24 +140,24 @@ test("the owners link the menu to Clover, and the website shows Clover's prices"
   await expect(page.getByRole("tabpanel")).not.toContainText("Garlic Bread");
   await expect(page.getByRole("tabpanel")).toContainText("Insalata della Casa");
 
-  // The printed menu: what the menu page shows, on 11 × 17 paper, front and back
+  // The printed menu: what the menu page shows, on 11 × 17 paper, front and back (its old page leads there)
   await page.goto("print-menu");
-  const sheet = page.getByLabel("The printed menu");
-  await expect(page.getByRole("button", { name: "Print or save as PDF" })).toBeEnabled();
+  await expect(page).toHaveURL(/kitchen#menu\/print$/);
+  const sheet = page.locator(".pf-pages[data-ready]");
   await expect(sheet).toContainText("Pesto Pasta");
   await expect(sheet).toContainText("Insalata della Casa");
   await expect(sheet).toContainText("Mixed greens, tomato, cucumber, red onion.");
   await expect(sheet).not.toContainText("Garlic Bread");
-  await expect(sheet.locator(".pm-dish").filter({ hasText: "Chicken Marsala" }).first()).toContainText("$28");
-  await expect(page.getByLabel("Front of the menu")).toContainText("Appetizers");
-  await expect(page.getByLabel("Back of the menu")).toContainText("(661) 822-1711");
-  await expect(page.getByLabel("Front of the menu")).toContainText(/on the back$/);
+  await expect(sheet.locator(".pf-dish").filter({ hasText: "Chicken Marsala" }).first()).toContainText("$28");
+  await expect(page.getByLabel("Front", { exact: true })).toContainText("Appetizers");
+  await expect(page.getByLabel("Front", { exact: true })).toContainText(/on the back$/);
+  await expect(page.getByLabel("Back", { exact: true })).toContainText("(661) 822-1711");
   // Each section once, whole in one column; every column fits on its side
   for (const title of ["Appetizers", "Entrées", "Pasta", "Wine & Drinks"]) await expect(sheet.getByRole("heading", { name: title, exact: true })).toHaveCount(1);
-  const cols = await sheet.locator(".pm-col").evaluateAll((els) => els.map((el) => el.scrollHeight - el.clientHeight));
+  const cols = await sheet.locator(".pf-col").evaluateAll((els) => els.map((el) => el.scrollHeight - el.clientHeight));
   expect(cols).toHaveLength(4);
   for (const over of cols) expect(over).toBeLessThanOrEqual(1);
-  expect(await sheet.locator(".pm-page").evaluateAll((els) => els.map((el) => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight]))).toEqual([[1056, 1632], [1056, 1632]]); // 11 × 17 in
+  expect(await sheet.locator(".pf-page").evaluateAll((els) => els.map((el) => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight]))).toEqual([[1056, 1632], [1056, 1632]]); // 11 × 17 in
 
   // A price changed in Clover reaches the website after the next read, at the top of the hour
   await fetch(WORKER + "/__clover/menu", { method: "POST", body: JSON.stringify({ price: { "Chicken Marsala": 2950 } }) });
@@ -565,12 +566,16 @@ test("the specials board: on a screen, printed for the door and the tables, and 
   await saved(page, /Osso Buco/);
   await expect(see.getByRole("button", { name: "Print a page" })).toBeEnabled();
 
-  // On paper: one big page, or four cards for the tables
-  await page.evaluate(() => { window.print = () => { document.title = `${document.querySelectorAll("#print-sheet li").length} · ${document.querySelector("#print-sheet")?.textContent}`; }; });
+  // On paper: one big page, or four cards for the tables, on the Print screen
   await see.getByRole("button", { name: "Print a page" }).click();
-  await expect(page).toHaveTitle(/^1 · Perfetto.*Tuesday, December 1.*Osso Buco \$32/);
+  await expect(page).toHaveURL(/#menu\/print$/);
+  const paper = page.locator(".pf-pages[data-ready]");
+  await expect(paper.locator(".pf-card")).toHaveCount(1);
+  await expect(paper).toContainText(/Perfetto.*Tuesday, December 1.*Osso Buco \$32/);
+  await openSection(page, "Specials");
   await see.getByRole("button", { name: "Print cards for the tables" }).click();
-  await expect(page).toHaveTitle(/^4 · /);
+  await expect(paper.locator(".pf-card")).toHaveCount(4);
+  await openSection(page, "Specials");
 
   // By email: written for them in Promos, to look over and send
   await see.getByRole("button", { name: "Email it to customers" }).click();
@@ -634,13 +639,14 @@ test("the limited menu: online pickup has only its dishes tonight, on the days i
   await expect(page.locator("#pm-pasta")).toHaveCount(0);
 
   // The printed limited menu says so at the top
-  await page.goto("print-menu?limited");
-  await expect(page.getByRole("button", { name: "Print or save as PDF" })).toBeEnabled();
-  const printed = page.getByLabel("The printed limited menu");
-  await expect(printed).toContainText("Limited Menu");
+  await page.goto("kitchen#menu/limited");
+  await page.getByRole("button", { name: "Print it for the tables" }).click();
+  const printed = page.locator(".pf-pages[data-ready]");
+  await expect(printed).toContainText("LIMITED MENU");
   await expect(printed).toContainText("Chicken Marsala");
   await expect(printed).not.toContainText("Bolognese Lasagna");
-  await expect(printed.locator(".pm-page")).toHaveCount(1); // one side
+  await expect(printed.locator(".pf-page")).toHaveCount(1); // one side
+  await openSection(page, "Limited menu");
 
   // Back to the full menu, then planned for New Year's Eve
   await page.goto("kitchen#menu/limited");
