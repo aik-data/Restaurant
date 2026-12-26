@@ -33,6 +33,15 @@ if (loader) {
   loader.addEventListener("animationend", (e) => { if (e.animationName === "loader-out") loader.remove(); });
 }
 
+/* ---------- Catering: whoever asks for it (a "Catering" link, or the page opened on it) gets all of it ---------- */
+const cateringMore = document.querySelector<HTMLDetailsElement>("[data-catering-more]");
+if (cateringMore) {
+  if (location.hash === "#catering") cateringMore.open = true;
+  document.addEventListener("click", (e) => {
+    if ((e.target as Element).closest?.('a[href$="#catering"]')) cateringMore.open = true;
+  }, true);
+}
+
 /* ---------- Headlines: split into words that rise from a mask ---------- */
 function splitWords(el: HTMLElement) {
   let i = 0;

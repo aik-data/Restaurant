@@ -11,13 +11,31 @@ test("the home page's catering section shows what we cater, with no prices", asy
   await page.goto("");
   const catering = page.locator("#catering");
   await catering.scrollIntoViewIfNeeded();
-  await expect(catering.getByRole("heading", { name: /What we cater/ })).toBeVisible();
+  // Short at first; the dishes and the details are one tap away
+  const dishes = catering.getByRole("heading", { name: /What we cater/ });
+  await expect(dishes).toBeHidden();
+  await catering.getByText("See what we cater").click();
+  await expect(dishes).toBeVisible();
   await expect(catering).toContainText("Bolognese Lasagna");
   await expect(catering).toContainText("Chicken Marsala");
   await expect(catering).not.toContainText(/per person|Per-person packages|estimate/i);
   expect(await catering.innerText()).not.toMatch(money);
   await expect(catering.getByRole("link", { name: /Order (Classic|Office|Boxed)/ })).toHaveCount(0);
   await expect(catering.getByRole("link", { name: /Request catering/ }).first()).toHaveAttribute("href", /\/order$/);
+});
+
+test("a Catering link opens the whole catering section, and Show less folds it again", async ({ page }) => {
+  await page.goto("");
+  const catering = page.locator("#catering");
+  const dishes = catering.getByRole("heading", { name: /What we cater/ });
+  await expect(dishes).toBeHidden();
+  await page.getByRole("contentinfo").getByRole("link", { name: "Catering", exact: true }).click();
+  await expect(dishes).toBeVisible();
+  await catering.getByText("Show less").click();
+  await expect(dishes).toBeHidden();
+  await page.goto("privacy.html");
+  await page.goto("#catering");
+  await expect(dishes).toBeVisible();
 });
 
 test("a catering request: the event, the dishes they'd like and contact info, with no prices; the emails have none either", async ({ page }) => {

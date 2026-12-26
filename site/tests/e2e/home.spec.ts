@@ -141,6 +141,7 @@ test("computers: buttons lean toward the pointer", async ({ page }, info) => {
 
 test("catering prices on: on phones a catering package shows what's included with a tap; computers show it all", async ({ page }, info) => {
   await page.goto(PRICES);
+  await page.getByText("See packages and prices").click();
   const toggle = page.getByRole("button", { name: "What's included" }).first();
   const details = page.locator(".pkg-details").first();
   if (info.project.name === "desktop") {

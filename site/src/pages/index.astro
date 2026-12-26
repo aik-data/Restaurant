@@ -26,7 +26,6 @@ const slides = await Promise.all(media.hero.map(async (s) => ({ ...(await pic(s.
 const kitchen = await pic(media.kitchen.src, [480, 720, 1067], 70);
 const catering = await pic(media.catering.src, [480, 720, 1067], 70);
 const room = await pic("img/hero-room.jpg", [1200], 60);
-const trays = await pic(media.cateringTrays.src, [960, 1600]);
 const events = await pic(media.events.src, [960, 1600, 2400]);
 
 const photos = Object.fromEntries(
@@ -195,18 +194,15 @@ const magnet = { padding: 40, strength: 4, max: 12 };
   </section>
 
   <!-- CATERING -->
-  <section id="catering" data-noodle="catering" aria-labelledby="catTitle" class="surface-char pt-[clamp(110px,13vw,180px)]">
-    <div class="container-site mb-[clamp(5rem,9vw,8rem)] grid grid-cols-[minmax(0,6fr)_minmax(0,5fr)] items-center gap-[clamp(3rem,8vw,8rem)] max-[900px]:grid-cols-1">
-      <figure class="reveal-img m-0 aspect-[5/6] rounded-[4px] max-[900px]:aspect-[4/3.6]" data-parallax="0.08">
+  <section id="catering" data-noodle="catering" aria-labelledby="catTitle" class="surface-char py-[clamp(90px,10vw,140px)]">
+    <div class="container-site mb-[clamp(3.5rem,7vw,6.5rem)] grid grid-cols-[minmax(0,6fr)_minmax(0,5fr)] items-center gap-[clamp(3rem,8vw,8rem)] max-[900px]:grid-cols-1">
+      <figure class="reveal-img m-0 aspect-[4/3] rounded-[4px] max-[900px]:aspect-[16/11]" data-parallax="0.08">
         <img src={catering.src} srcset={catering.srcset} sizes="(max-width: 900px) 100vw, 50vw" width={catering.width} height={catering.height} alt="Hot catering dishes in chafing trays" loading="lazy" decoding="async" class="size-full object-cover" />
       </figure>
       <div>
         <p class="eyebrow mb-6" data-reveal>Catering</p>
         <h2 id="catTitle" class="display-2 mb-6 max-w-[12ch]" data-words>Bring Perfetto <em>to your event.</em></h2>
-        <p class="lede" data-reveal>Lasagna, pasta and chicken marsala travel beautifully. We cook everything fresh and have it hot and ready when you are, for 10 guests or 200.</p>
-        <ul class="my-7 grid list-none grid-cols-2 gap-x-7 gap-y-2 p-0 text-[0.98rem] text-muted-foreground max-[560px]:grid-cols-1" data-reveal>
-          {occasions.map((o) => <li class="flex items-center gap-3 before:h-px before:w-3.5 before:flex-none before:bg-gold before:content-['']">{o}</li>)}
-        </ul>
+        <p class="lede mb-8" data-reveal>Lasagna, pasta and chicken marsala travel beautifully. We cook everything fresh and have it hot and ready when you are, for 10 guests or 200.</p>
         <div data-reveal>
           <Magnet {...magnet}>
             <a href={asset("order")} class={buttonVariants({ variant: "gold" })}>{cateringCta} <span aria-hidden="true">→</span></a>
@@ -216,15 +212,26 @@ const magnet = { padding: 40, strength: 4, max: 12 };
     </div>
 
     <div class="container-site">
-      <ol data-noodle="steps" class="mb-[clamp(4.5rem,8vw,7rem)] grid list-none grid-cols-3 border-t border-border p-0 max-[900px]:grid-cols-1">
+      <ol data-noodle="steps" class="m-0 grid list-none grid-cols-3 border-t border-border p-0 max-[900px]:grid-cols-1">
         {steps.map((s, i) => (
-          <li data-reveal class:list={["pt-9 pr-9 max-[900px]:py-6 max-[900px]:pr-0", i > 0 && "border-l border-border pl-9 max-[900px]:border-t max-[900px]:border-l-0 max-[900px]:pl-0"]}>
-            <span class="mb-4 block font-display text-[2.6rem] leading-none font-light text-gold-2 italic">{String(i + 1).padStart(2, "0")}</span>
-            <h3 class="mb-1.5 text-[1.55rem]">{s.title}</h3>
-            <p class="m-0 text-[0.97rem] text-muted-foreground">{s.text}</p>
+          <li data-reveal class:list={["pt-9 pr-9 max-[900px]:flex max-[900px]:items-baseline max-[900px]:gap-5 max-[900px]:py-4 max-[900px]:pr-0", i > 0 && "border-l border-border pl-9 max-[900px]:border-t max-[900px]:border-l-0 max-[900px]:pl-0"]}>
+            <span class="mb-4 block font-display text-[2.6rem] leading-none font-light text-gold-2 italic max-[900px]:mb-0 max-[900px]:w-9 max-[900px]:flex-none max-[900px]:text-[1.7rem]">{String(i + 1).padStart(2, "0")}</span>
+            <div>
+              <h3 class="mb-1.5 text-[1.55rem] max-[900px]:mb-0.5 max-[900px]:text-[1.3rem]">{s.title}</h3>
+              <p class="m-0 text-[0.97rem] text-muted-foreground max-[900px]:text-[0.9rem]">{s.text}</p>
+            </div>
           </li>
         ))}
       </ol>
+
+      {/* Everything else folds away. A click on "Catering" in the site's menu opens it too (site.ts) */}
+      <details data-noodle="stepsEnd" data-catering-more class="group pt-[clamp(2.5rem,5vw,4rem)]">
+        <summary class="mx-auto flex w-fit cursor-pointer list-none items-center gap-3 rounded-full border border-cream/45 px-7 py-3.5 text-center font-medium text-cream transition-colors duration-300 hover:border-gold hover:text-gold-2 [&::-webkit-details-marker]:hidden">
+          <span class="group-open:hidden">{CATERING_PRICES ? "See packages and prices" : "See what we cater"}</span>
+          <span class="hidden group-open:inline">Show less</span>
+          <IconChevronDown size={18} stroke={1.6} aria-hidden="true" className="transition-transform duration-300 group-open:rotate-180" />
+        </summary>
+        <div class="pt-[clamp(3rem,6vw,5rem)]">
 
       {!CATERING_PRICES && (
         <div class="mb-12">
@@ -314,7 +321,9 @@ const magnet = { padding: 40, strength: 4, max: 12 };
         </>
       )}
 
-      <div class="grid grid-cols-4 gap-7 pb-[clamp(5rem,9vw,8rem)] max-[1060px]:grid-cols-2 max-[560px]:grid-cols-1" data-reveal>
+      <p class="mb-10 text-[0.97rem] text-muted-foreground" data-reveal><strong class="font-medium text-cream">Good for:</strong> {occasions.join(", ").toLowerCase()}.</p>
+
+      <div class="grid grid-cols-4 gap-7 max-[1060px]:grid-cols-2 max-[560px]:grid-cols-1" data-reveal>
         {D.cateringTerms.map((t) => (
           <div>
             <h4 class="kicker mb-2 text-gold">{t.title}</h4>
@@ -322,34 +331,11 @@ const magnet = { padding: 40, strength: 4, max: 12 };
           </div>
         ))}
       </div>
-    </div>
-
-    <!-- Order call to action -->
-    <div data-noodle="stepsEnd" class="relative overflow-hidden py-[clamp(100px,12vw,160px)]">
-      <div class="absolute inset-x-0 -inset-y-[14%]" data-parallax>
-        <img src={trays.src} srcset={trays.srcset} sizes="100vw" alt="" loading="lazy" decoding="async" class="size-full object-cover" />
+      <div class="mt-12 text-center" data-reveal>
+        <a href={asset("order")} class={buttonVariants({ variant: "gold" })}>{cateringCta} <span aria-hidden="true">→</span></a>
       </div>
-      <div class="absolute inset-0 bg-[linear-gradient(90deg,rgb(15_12_10/.92)_0%,rgb(15_12_10/.6)_60%,rgb(15_12_10/.4)_100%)]"></div>
-      <div class="container-site relative z-[2] flex flex-wrap items-end justify-between gap-x-16 gap-y-8">
-        <div>
-          {CATERING_PRICES ? (
-            <>
-              <h3 class="mb-2 text-[clamp(2.6rem,5vw,4.4rem)]" data-words>Ready to <em>order?</em></h3>
-              <p class="m-0 max-w-[32rem] text-cream/80" data-reveal>Pick your package and dishes, watch your estimate add up, and send it over. About two minutes, and nothing to pay now.</p>
-            </>
-          ) : (
-            <>
-              <h3 class="mb-2 text-[clamp(2.6rem,5vw,4.4rem)]" data-words>Ready to <em>plan?</em></h3>
-              <p class="m-0 max-w-[32rem] text-cream/80" data-reveal>Tell us about your event and the dishes you'd like. We'll get back to you within one business day with a menu and a price. Nothing to pay now.</p>
-            </>
-          )}
         </div>
-        <div data-reveal>
-          <Magnet {...magnet}>
-            <a href={asset("order")} class={buttonVariants({ variant: "gold", size: "lg" })}>{CATERING_PRICES ? "Start your catering order" : "Request catering"} <span aria-hidden="true">→</span></a>
-          </Magnet>
-        </div>
-      </div>
+      </details>
     </div>
   </section>
 
