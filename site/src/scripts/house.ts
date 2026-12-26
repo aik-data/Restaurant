@@ -15,6 +15,8 @@ import { LIVE_EVENT, type Live } from "@/lib/live";
 
 type V3 = [number, number, number] | number[];
 const RATIO = 2; // the pictures are twice as wide as high
+const WIDE = 2400; // and this many pixels across
+const NARROW = 520, MIDDLE = [0.2, 0.62]; // up to this width only the middle shows: phones load just that part, just as sharp
 const CHIMNEY = [0.56609, 0.77153], DOOR = [0.513, 0.186]; // in the picture, from the lower left
 
 /** Where the picture lies in a box of w by h pixels; y counts up from the bottom */
@@ -66,11 +68,12 @@ const file = (name: string) => files[`../assets/house/${name}.webp`];
 
 const FS = `#version 300 es
 precision highp float;precision highp sampler2D;out vec4 o;
-uniform vec2 R;uniform vec4 V;uniform float T,PA,PF,ST,AR,WA,CL;uniform float K[7];uniform sampler2D A0,A1,A2,A3,A4,A5,A6,AX,RT;uniform vec3 Z,H,AM,SK,CC;uniform vec4 SU,MO;uniform vec3 HB[7];uniform vec2 CH;
+uniform vec2 R;uniform vec4 V;uniform float T,PA,PF,ST,AR,WA,CL;uniform float K[7];uniform sampler2D A0,A1,A2,A3,A4,A5,A6,AX,RT;uniform vec3 Z,H,AM,SK,CC;uniform vec4 SU,MO;uniform vec3 HB[7];uniform vec2 CH,CR;
+vec2 C(vec2 t){return vec2((t.x-CR.x)/CR.y,t.y);}
 float h1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
 float fb(vec2 p){float a=0.,w=.5;for(int i=0;i<5;i++){a+=w*ns(p);p=p*2.03+17.;w*=.5;}return a;}
-vec3 L(sampler2D s,vec2 u){return pow(textureGrad(s,u,vec2(V.z,0.),vec2(0.,V.w)).rgb,vec3(2.4));}
+vec3 L(sampler2D s,vec2 u){return pow(textureGrad(s,C(u),vec2(V.z/CR.y,0.),vec2(0.,V.w)).rgb,vec3(2.4));}
 vec3 lights(vec2 t,float tw){return K[0]*SK*L(A0,t)+K[1]*L(A1,t)+K[2]*L(A2,t)+K[3]*L(A3,t)+K[4]*L(A4,t)+K[5]*L(A5,t)+K[6]*L(A6,t)*tw;}
 vec3 tm(vec3 x){float m=max(x.r,max(x.g,x.b))+1e-6;vec3 y=(1.-exp(-1.35*m))*(x/m),z=1.-exp(-1.35*x);x=.45*y+.55*z;return mix(12.92*x,1.055*pow(max(x,1e-6),vec3(1./2.4))-.055,step(.0031308,x));}
 float star5(vec2 p,float r){float a=atan(p.x,p.y),k=6.28319/5.;a=abs(mod(a+k*.5,k)-k*.5);p=length(p)*vec2(sin(a),cos(a));vec2 e=vec2(sin(k*.5)*.5,cos(k*.5)*.5-1.);p.y-=r;float t=clamp(dot(p,e*r)/dot(e*r,e*r),0.,1.);vec2 d=p-e*r*t;return length(d)*sign(d.x*(-e.y)-d.y*(-e.x));}
@@ -92,11 +95,11 @@ void main(){
  // ---- steam out of the rigatoni chimney
  if(ST>-1.&&WA>.01){vec2 d=q-CH;float hgt=d.y;if(hgt>-.01&&hgt<.34){float x=d.x-.10*hgt-.050*sin(hgt*14.-T*.8)*hgt*3.;float w=.013+hgt*.17;float f=fb(vec2(x*20.,hgt*13.-T*.75)+fb(vec2(x*10.,hgt*7.-T*.5))*1.3);float a=exp(-x*x/(w*w))*smoothstep(-.005,.02,hgt)*smoothstep(.34,.05,hgt)*smoothstep(.30,.74,f);s=mix(s,min(AM*.9+vec3(.10,.085,.07),vec3(1.)),a*.62*WA);}}
  // ---- the house, every lamp its own picture
- vec2 t=clamp(u,vec2(.001),vec2(.999));if(u.x<.0015)t.x=.998+min(u.x,0.);/* left of the picture: the empty table from its right */vec4 ax=textureGrad(AX,t,vec2(V.z,0.),vec2(0.,V.w));float al=ax.r;
+ vec2 t=clamp(u,vec2(.001),vec2(.999));if(u.x<.0015)t.x=.998+min(u.x,0.);/* left of the picture: the empty table from its right */vec4 ax=textureGrad(AX,C(t),vec2(V.z/CR.y,0.),vec2(0.,V.w));float al=ax.r;
  float tw=.80+.34*h1(floor(t*vec2(190.,120.))+floor(T*1.6+h1(floor(t*vec2(190.,120.)))*9.));
  vec3 c=lights(t,tw);
  if(u.x>0.&&u.x<.10&&u.y<.285)c=mix(c,lights(vec2(.998-u.x,t.y),tw),(1.-smoothstep(0.,.10,u.x))*smoothstep(.285,.265,u.y));
- {float ib=step(.545,t.x)*step(t.x,.604)*step(.365,t.y)*step(t.y,.430);vec3 nt=texture(A5,t).rgb;float tube=ib*smoothstep(.62,.93,max(nt.r,max(nt.g,nt.b))),lit=clamp(K[5]/.35,0.,1.);c=mix(c,dot(c,vec3(.34,.46,.20))*vec3(.44,.45,.48),smoothstep(.50,.80,max(nt.r,max(nt.g,nt.b)))*ib*step(t.y,.4215)*(1.-lit));c+=(pow(nt,vec3(2.4))*tube*2.3+pow(textureLod(A5,t,2.6).rgb,vec3(2.2))*ib*.75+pow(textureLod(A5,t,4.2).rgb,vec3(2.2))*.55)*lit;}
+ {float ib=step(.545,t.x)*step(t.x,.604)*step(.365,t.y)*step(t.y,.430);vec3 nt=texture(A5,C(t)).rgb;float tube=ib*smoothstep(.62,.93,max(nt.r,max(nt.g,nt.b))),lit=clamp(K[5]/.35,0.,1.);c=mix(c,dot(c,vec3(.34,.46,.20))*vec3(.44,.45,.48),smoothstep(.50,.80,max(nt.r,max(nt.g,nt.b)))*ib*step(t.y,.4215)*(1.-lit));c+=(pow(nt,vec3(2.4))*tube*2.3+pow(textureLod(A5,C(t),2.6).rgb,vec3(2.2))*ib*.75+pow(textureLod(A5,C(t),4.2).rgb,vec3(2.2))*.55)*lit;}
  float lay=0.;if(PA>.001){float n=fb(t*vec2(AR,1.)*26.)*.62+ns(t*vec2(AR,1.)*190.)*.38;lay=smoothstep(1.02-PA*.95,1.16-PA*.95,n+.42*ax.g)*smoothstep(.12,.5,ax.g);vec3 rt=pow(texture(RT,t).rgb,vec3(2.))*6.;c*=mix(vec3(1.),rt*(.80+.34*ns(t*vec2(AR,1.)*330.)),lay*.96);}
  vec3 im=tm(c*1.6);
  vec3 col=im+s*(1.-al);
@@ -155,9 +158,11 @@ export function initHouse() {
   const spots: Record<string, WebGLUniformLocation | null> = {};
   let program: WebGLProgram;
   const U = (n: string) => (spots[n] ??= gl!.getUniformLocation(program, n));
+  const held: WebGLTexture[] = [];
   function texture(unit: number, name: string, source: TexImageSource | null) {
     const g = gl!;
-    g.activeTexture(g.TEXTURE0 + unit); g.bindTexture(g.TEXTURE_2D, g.createTexture());
+    if (held[unit]) g.deleteTexture(held[unit]);
+    g.activeTexture(g.TEXTURE0 + unit); g.bindTexture(g.TEXTURE_2D, held[unit] = g.createTexture()!);
     if (source) g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, source);
     else g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array([200, 200, 200, 255]));
     g.generateMipmap(g.TEXTURE_2D);
@@ -167,11 +172,26 @@ export function initHouse() {
   }
   const picture = async (name: string) => { const i = new Image(); i.src = file(name); await i.decode(); return i; };
 
+  const all = (size: string | number) => Promise.all([...LIGHTS, "aux"].map((n) => picture(`${n}-${size}`)));
+  const slot = (i: number) => (i < 7 ? `A${i}` : "AX");
+  const part = () => gl!.uniform2f(U("CR"), middle ? MIDDLE[0] : 0, middle ? MIDDLE[1] : 1);
+  let middle = false, widening = false; // only the middle of the pictures is loaded
+  /** A phone turned on its side shows more than the middle */
+  async function widen() {
+    if (widening) return;
+    widening = true;
+    const pictures = await all(WIDE).catch(() => null);
+    widening = false;
+    if (!pictures || gl!.isContextLost()) return;
+    pictures.forEach((p, i) => texture(i, slot(i), p));
+    middle = false; part(); fit();
+  }
+
   async function load() {
     gl = canvas!.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "low-power" });
     if (!gl) throw Error("no webgl2");
-    const size = window.innerWidth <= 900 ? 1400 : 2000;
-    const pictures = await Promise.all([...LIGHTS, "aux"].map((n) => picture(`${n}-${size}`)));
+    middle = window.innerWidth <= NARROW;
+    const pictures = await all(middle ? "phone" : WIDE);
     program = gl.createProgram()!;
     for (const [type, code] of [[gl.VERTEX_SHADER, "#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}"], [gl.FRAGMENT_SHADER, FS]] as const) {
       const s = gl.createShader(type)!;
@@ -181,19 +201,22 @@ export function initHouse() {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error("shader");
     gl.useProgram(program); gl.bindVertexArray(gl.createVertexArray()); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     // One picture per frame, so scrolling doesn't hitch
-    for (let i = 0; i < pictures.length; i++) { texture(i, i < 7 ? `A${i}` : "AX", pictures[i]); await new Promise((r) => requestAnimationFrame(r)); }
-    texture(8, "RT", null);
+    for (let i = 0; i < pictures.length; i++) { texture(i, slot(i), pictures[i]); await new Promise((r) => requestAnimationFrame(r)); }
+    texture(8, "RT", null); part();
     gl.uniform1f(U("AR"), RATIO); gl.uniform3fv(U("HB"), new Float32Array(HUBS.flat())); gl.uniform2f(U("CH"), (CHIMNEY[0] - 0.5) * RATIO, CHIMNEY[1]);
   }
 
   let shown: Look | null = null;
-  let sharp = Math.min(window.devicePixelRatio || 1, window.innerWidth <= 900 ? 1.5 : 1.25), view = [0, 0, 1, 1];
+  let sharp = 1, ease = 1, view = [0, 0, 1, 1]; // ease: less than 1 on a device that can't keep up
   /** A new size empties the canvas, so it's drawn again at once */
   function fit() {
     const w = canvas!.clientWidth, h = canvas!.clientHeight;
     if (!w || !h) return;
+    if (middle && w > NARROW) widen();
+    const v = houseView(w, h), screen = window.devicePixelRatio || 1;
+    // As sharp as the screen, as far as the pictures go; never coarser than one pixel per point
+    sharp = Math.max(Math.min(screen, 1), Math.min(screen, 2.5, (WIDE / v.iw) * 1.1) * ease);
     canvas!.width = Math.round(w * sharp); canvas!.height = Math.round(h * sharp);
-    const v = houseView(w, h);
     view = [v.x * sharp, v.y * sharp, 1 / (v.iw * sharp), 1 / (v.ih * sharp)];
     half = w / 2 / v.ih;
     if (shown) draw(shown, performance.now());
@@ -230,7 +253,7 @@ export function initHouse() {
   }
 
   let grating = false, ready = false, visible = false, running = false, last = 0, spent = 0, stopAt = 0;
-  let slow = 0, frames = 0, sum = 0; // how this device keeps up: 0 fine, 1 smaller picture, 2 hardly moving
+  let slow = 0, frames = 0, sum = 0; // how this device keeps up: 0 fine, 1 and 2 a bit coarser, 3 hardly moving (and sharp again)
   function tick(now: number) {
     if (!visible || document.hidden) { running = false; return; }
     requestAnimationFrame(tick);
@@ -239,11 +262,11 @@ export function initHouse() {
     if (gap < 1000 && ++frames > 8) sum += gap;
     if (frames === 32) {
       const mean = sum / 24;
-      if (mean > 42 && slow < 2) { slow++; sharp *= 0.55; fit(); }
+      if (mean > 42 && slow < 3) { slow = Math.min(3, slow + (mean > 90 ? 2 : 1)); ease = [1, 0.75, 0.56, 0.75][slow]; fit(); }
       frames = 0; sum = 0;
     }
     const want = goal(), busy = Math.abs(want - offset) > 0.5 || grating || fall > 0.02;
-    if (spent < (still ? 1000 : slow > 1 ? (busy ? 200 : 2000) : 31)) return;
+    if (spent < (still ? 1000 : slow > 2 ? (busy ? 200 : 2000) : 31)) return;
     const d = Math.min(spent / 1000, 0.25); spent = 0;
     offset = Math.abs(want - offset) < 0.5 ? want : offset + (want - offset) * (1 - Math.exp(-d * 6));
     fall = mix(fall, grating ? 1 : 0, 1 - Math.exp(-d * (grating ? 5 : 2.2)));
