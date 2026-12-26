@@ -185,17 +185,20 @@ test("the noodle: it grows down the page, never catches a click, and slurps back
   }
   // It glides: never back down, and no leap at the end
   await page.evaluate(() => {
-    const seen: number[] = ((window as unknown as { seen: number[] }).seen = []);
-    window.addEventListener("scroll", () => seen.push(window.scrollY));
+    const seen: [number, number][] = ((window as unknown as { seen: [number, number][] }).seen = []);
+    window.addEventListener("scroll", () => { if (document.documentElement.classList.contains("is-slurping")) seen.push([window.scrollY, document.documentElement.scrollHeight]); });
   });
   await page.getByRole("button", { name: /Slurp it back up/ }).click();
   await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 20_000 }).toBe(0);
-  const seen = (await page.evaluate(() => (window as unknown as { seen: number[] }).seen)).slice(1);
-  const from = seen.findIndex((y, i) => i > 0 && y < seen[i - 1]); // after the button came into view
-  const up = seen.slice(Math.max(0, seen.indexOf(Math.max(...seen)), from));
+  const up = await page.evaluate(() => (window as unknown as { seen: [number, number][] }).seen);
   expect(up.length).toBeGreaterThan(20);
-  expect(up.every((y, i) => i === 0 || y <= up[i - 1] + 1)).toBe(true);
-  expect(up[up.length - 2]).toBeLessThan(200);
+  // (Live prices arriving can make the page longer on the way: the browser moves along with that, which isn't going back)
+  expect(up.filter(([y, h], i) => i > 0 && h === up[i - 1][1] && y > up[i - 1][0] + 1)).toEqual([]);
+  expect(up[up.length - 1][0]).toBeLessThan(200);
+  // The guest reviews all take the same room, so the page doesn't shift for someone reading
+  const tall = async (i: number) => { await page.getByRole("button", { name: `Show review ${i} of` }).click(); return page.locator('[data-noodle="reviews"]').evaluate((e) => (e as HTMLElement).offsetHeight); };
+  expect(await tall(2)).toBe(await tall(1));
+  expect(await tall(3)).toBe(await tall(1));
   // Nothing sticks out sideways
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });
