@@ -152,7 +152,7 @@ export default function Specials({ state, run, busy, menu, token, board, onBoard
           ) : <p className="m-0 text-[1rem] text-ink">{tonight ? "No specials tonight." : "Nothing set for that night yet."} {list.length ? "Run one of yours, or make a new one." : "Make your first one."}</p>}
         </Card>
 
-        <section aria-label="What customers see" className="grid grid-cols-[minmax(0,1fr)] min-w-0 gap-3 room-xl:sticky room-xl:top-6 room-xl:col-start-2 room-xl:row-span-3 room-xl:row-start-3">
+        <section aria-label="What customers see" className="grid grid-cols-[minmax(0,1fr)] min-w-0 gap-3 room-xl:sticky room-xl:top-24 room-xl:col-start-2 room-xl:row-span-3 room-xl:row-start-3">
           <Board {...shown} empty={tonight ? "No specials tonight" : "No specials yet"} />
           <div className="grid grid-cols-2 gap-2">
             {tonight && <Btn kind="dark" className="col-span-2" onClick={() => onBoard(true)}><IconDeviceTv size={20} stroke={1.7} aria-hidden="true" /> Show it on a screen</Btn>}
@@ -478,7 +478,7 @@ function Editor({ state, run, busy, menu, mode, title, f, setF, why, running, to
           )}
         </form>
       </Card>
-      <section aria-label="What customers see" className="grid grid-cols-[minmax(0,1fr)] min-w-0 gap-2 room-xl:sticky room-xl:top-6">
+      <section aria-label="What customers see" className="grid grid-cols-[minmax(0,1fr)] min-w-0 gap-2 room-xl:sticky room-xl:top-24">
         <Board {...board({ key: f.id || "new", name: f.name.trim() || "Your special", desc: f.desc.trim(), price, extra: extraText(f.sides, addOnNames(f.addOns)) })} />
         <p className="m-0 text-center text-[0.9rem] text-ink-soft">{from > today ? "How the board will read that night." : "How the board reads as you type."}</p>
       </section>

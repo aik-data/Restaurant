@@ -10,7 +10,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import { Btn } from "./ui";
+import { Btn, holdPage } from "./ui";
 
 type Question = { title: string; body?: ReactNode; yes: string; no?: string; danger?: boolean; stay?: boolean; tick?: string };
 type Asked = Question & { n: number; answer: (yes: boolean) => void };
@@ -47,6 +47,7 @@ function Box({ q, onAnswer }: { q: Asked; onAnswer: (yes: boolean) => void }) {
   const answer = useRef(onAnswer);
   answer.current = onAnswer;
   const stay = !!q.stay;
+  useEffect(holdPage, []);
   useLayoutEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     box.current?.focus();
@@ -64,7 +65,7 @@ function Box({ q, onAnswer }: { q: Asked; onAnswer: (yes: boolean) => void }) {
     return () => { window.removeEventListener("keydown", onKey, true); if (before?.isConnected) before.focus(); };
   }, [stay]);
   return (
-    <div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto bg-ink/60 px-4 py-6 room-lg:pl-[19rem]" onClick={(e) => { if (!stay && e.target === e.currentTarget) onAnswer(false); }}>
+    <div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto overscroll-contain bg-ink/60 px-4 py-6 room-lg:pl-[19rem]" onClick={(e) => { if (!stay && e.target === e.currentTarget) onAnswer(false); }}>
       <div
         ref={box} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby={q.body ? "ask-body" : undefined}
         className={cn("w-full max-w-[480px] rounded-2xl bg-white p-6 shadow-[0_30px_60px_-20px_rgb(0_0_0/.6)] outline-none", stay && "border-t-8 border-tomato")}

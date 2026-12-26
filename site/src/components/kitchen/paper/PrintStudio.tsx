@@ -135,7 +135,8 @@ export default function PrintStudio({ state, run, busy, onPart }: { state: State
         </Card>
       </div>
 
-      <section aria-label="Preview" className="grid grid-cols-[minmax(0,1fr)] min-w-0 gap-4 room-xl:sticky room-xl:top-24 room-xl:col-start-2 room-xl:row-span-2 room-xl:row-start-1">
+      {/* Up close it covers the whole screen: held in place, it would be under the bar at the top */}
+      <section aria-label="Preview" className={cn("grid grid-cols-[minmax(0,1fr)] min-w-0 gap-4 room-xl:col-start-2 room-xl:row-span-2 room-xl:row-start-1", !near && "room-xl:sticky room-xl:top-24")}>
         <div className="overflow-hidden rounded-2xl border border-ink/10 bg-white shadow-[var(--k-shadow)]">
           <div className="bg-paper-2">{preview}</div>
           {ready && !empty && (
@@ -265,14 +266,16 @@ function Preview({ sheet, count, near, onNear, children }: { sheet: { w: number;
   const wide = useWide(1280);
   useEffect(() => {
     const el = box.current!;
-    const see = () => setRoom({ w: el.clientWidth, h: window.innerHeight });
+    // A phone's address bar comes and goes as they scroll: the page doesn't change size for that
+    const see = () => setRoom((r) => (r.w === el.clientWidth && Math.abs(r.h - window.innerHeight) < 160 ? r : { w: el.clientWidth, h: window.innerHeight }));
     see();
     const watch = new ResizeObserver(see);
     watch.observe(el);
     window.addEventListener("resize", see);
     return () => { watch.disconnect(); window.removeEventListener("resize", see); };
   }, []);
-  useNear(box, near, onNear);
+  const close = useRef(() => onNear(false));
+  useOverlay(box, close.current, near);
   const across = count > 1 && room.w >= 560 && sheet.w < sheet.h ? 2 : 1, pad = near ? 32 : 40;
   const w = (room.w - pad - 2 - (across - 1) * 24) / across / (sheet.w * IN);
   const shown = near ? Math.max(w, Math.min(1, (room.w - pad) / (sheet.w * IN)), 0.75) : Math.min(1, Math.max(0.1, w), (wide ? Math.max(420, room.h - 330) : Math.max(380, room.h * 0.68)) / (sheet.h * IN));
@@ -283,12 +286,6 @@ function Preview({ sheet, count, near, onNear, children }: { sheet: { w: number;
     </div>
   );
 }
-function useNear(box: React.RefObject<HTMLDivElement | null>, near: boolean, onNear: (v: boolean) => void) {
-  const [none] = useState<React.RefObject<HTMLDivElement | null>>({ current: null });
-  const close = useRef(() => onNear(false));
-  useOverlay(near ? box : none, close.current);
-}
-
 /** How easy its words are to read, and what would make them bigger */
 function Reading({ fit, s, set }: { fit: Fit; s: Setup; set: Set }) {
   const small = !fit.fits || fit.size < 7.5, cards = isCards(s.kind);
