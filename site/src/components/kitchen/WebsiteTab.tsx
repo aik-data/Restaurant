@@ -1,17 +1,20 @@
 /*
- * Settings (owners only): the notice above the home page headline, the staff
- * PIN, card payments (Clover), the nightly sales email, who changed what
- * (activity log), and this phone's sign-in. Delivery by DoorDash: on or off, the fees by
+ * Settings (owners only; staff have just DeviceSettings.tsx). This device; the notice above the home
+ * page headline; reservations (ReservationSettings.tsx); delivery by DoorDash: on or off, the fees by
  * distance (booked by hand on DoorDash's website), and where DoorDash keys are saved (only the
- * sandbox) the choice to book automatically and a test DoorDash delivery quote.
+ * sandbox) the choice to book automatically and a test DoorDash delivery quote; card payments
+ * (Clover) and the nightly sales email; the staff PIN; and who changed what (activity log).
  */
 import { useEffect, useState, type FormEvent } from "react";
-import { IconAlertTriangle, IconArrowRight, IconChevronLeft, IconChevronRight, IconCreditCard, IconHistory, IconKey, IconSpeakerphone, IconTruckDelivery, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconLock, IconLogout, IconPlus, IconX, type Icon } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCalendarUser, IconArrowRight, IconChevronLeft, IconChevronRight, IconCreditCard, IconHistory, IconKey, IconSpeakerphone, IconTruckDelivery, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconPlus, IconX, type Icon } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { AddressInput } from "@/components/ui/address-input";
 import { addressSuggestions, checkClover, courierQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, fieldClass, Label, shortDate, Toggle, ShowMore, useSection, useWide } from "./ui";
+import { ask, copyText } from "./confirm";
+import DeviceSettings from "./DeviceSettings";
+import ReservationSettings from "./ReservationSettings";
 
 const LINKS = [
   { value: "", label: "No link" },
@@ -27,24 +30,27 @@ const MAX = 90;
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-const SECTIONS = ["notice", "delivery", "access", "payments", "log"] as const;
+const SECTIONS = ["device", "notice", "reservations", "delivery", "payments", "access", "log"] as const;
 type Section = (typeof SECTIONS)[number];
 
 /**
  * Settings as a list, each with how it's set now. A phone: the list, then the one tapped with
  * a way back. A computer: the list stays on the left.
  */
-export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut, token, onSignedOut }: {
-  state: State; run: Run; busy: boolean; who: string; unlocked: boolean; onSignOut: () => void; token: string; onSignedOut: (why: string) => void;
+export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut, token, deviceToken, onSignedOut, onDone, onChanged, say }: {
+  state: State; run: Run; busy: boolean; who: string; unlocked: boolean; onSignOut: () => void; token: string; deviceToken: string; onSignedOut: (why: string) => void;
+  onDone: (text: string) => void; onChanged: () => void; say: (kind: "ok" | "err", text: string) => void;
 }) {
   const beside = useWide(1024);
   const [at, setAt] = useSection<Section | "list">("website", ["list", ...SECTIONS], "list");
-  const section: Section | null = at === "list" ? (beside ? "notice" : null) : at;
+  const section: Section | null = at === "list" ? (beside ? "device" : null) : at;
   const list: { id: Section; Icon: Icon; title: string; now: string }[] = [
+    { id: "device", Icon: IconDeviceMobile, title: "This device", now: "Notifications, text size, sign out" },
     { id: "notice", Icon: IconSpeakerphone, title: "Website notice", now: state.live.notice ? `“${state.live.notice.text}”` : "Nothing showing" },
+    { id: "reservations", Icon: IconCalendarUser, title: "Reservations", now: state.reservations?.on ? "Guests can book online" : "Online booking is off" },
     { id: "delivery", Icon: IconTruckDelivery, title: "Delivery", now: state.deliveryOn ? "On" : "Off: pickup only" },
-    { id: "access", Icon: IconKey, title: "Sign-in and staff PIN", now: `You're ${who}` },
     { id: "payments", Icon: IconCreditCard, title: "Payments and sales email", now: state.live.pickupMode === "live" ? "Taking cards" : "Test mode: no cards charged" },
+    { id: "access", Icon: IconKey, title: "Staff PIN", now: "The PIN for the kitchen tablet" },
     { id: "log", Icon: IconHistory, title: "Recent changes", now: state.log[0] ? `${state.log[0].who}: ${state.log[0].action}` : "Nothing yet" },
   ];
   return (
@@ -75,10 +81,9 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
             {state.uber && <CourierQuote by="Uber" token={token} onSignedOut={onSignedOut} />}
             {state.doordash && <CourierQuote by="DoorDash" token={token} onSignedOut={onSignedOut} />}
           </>}
-          {section === "access" && <>
-            <ThisDevice who={who} unlocked={unlocked} onSignOut={onSignOut} />
-            <StaffAccess state={state} run={run} busy={busy} />
-          </>}
+          {section === "device" && <DeviceSettings token={deviceToken} who={who} role="owner" unlocked={unlocked} onSignOut={onSignOut} onDone={onDone} />}
+          {section === "reservations" && <ReservationSettings token={token} today={state.today} say={say} onSignedOut={onSignedOut} onChanged={onChanged} />}
+          {section === "access" && <StaffAccess state={state} run={run} busy={busy} />}
           {section === "payments" && <>
             <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
             {state.nightly && <Nightly n={state.nightly} run={run} busy={busy} />}
@@ -110,29 +115,6 @@ function Changes({ log }: { log: State["log"] }) {
       ) : (
         <p className="m-0 text-ink-soft">Nothing yet.</p>
       )}
-    </Card>
-  );
-}
-
-/** Who's signed in here: signing out, or on the kitchen tablet, locking the owner view */
-function ThisDevice({ who, unlocked, onSignOut }: { who: string; unlocked: boolean; onSignOut: () => void }) {
-  if (unlocked) {
-    return (
-      <Card title="Owner view">
-        <p className="mt-0 mb-4 text-ink">Unlocked by <strong>{who}</strong> on this tablet. It locks by itself after 10 minutes without a tap.</p>
-        <Btn kind="dark" onClick={onSignOut}><IconLock size={18} stroke={1.6} /> Lock now</Btn>
-      </Card>
-    );
-  }
-  return (
-    <Card title="This phone">
-      <p className="mt-0 mb-4 text-ink">Signed in as <strong>{who}</strong> (owner). Your name goes next to each change you make.</p>
-      <details className="mb-4 rounded-xl bg-paper px-4 py-3 text-[0.98rem] text-ink">
-        <summary className="flex cursor-pointer items-center gap-2 font-semibold"><IconDeviceMobile size={20} stroke={1.6} aria-hidden="true" /> Put this app on the home screen</summary>
-        <p className="mt-3 mb-1"><strong>iPhone (Safari):</strong> tap the Share button, then “Add to Home Screen”.</p>
-        <p className="m-0"><strong>Android (Chrome):</strong> tap ⋮ at the top right, then “Add to Home screen” or “Install app”.</p>
-      </details>
-      <Btn kind="light" onClick={() => { if (confirm("Sign out of the kitchen app on this phone?")) onSignOut(); }}><IconLogout size={18} stroke={1.6} /> Sign out</Btn>
     </Card>
   );
 }
@@ -235,7 +217,9 @@ function DeliverySettings({ state, run, busy }: { state: State; run: Run; busy: 
         ? "Customers can choose delivery on the pickup page and pay your delivery fee for how far away they are. Staff book each delivery on DoorDash's website: the order shows everything to copy, and when to book it by. Their tip goes to the driver."
         : `Customers can choose delivery on the pickup page. They pay ${by}'s price rounded up to the next dollar, and their tip goes to the driver. It's booked with ${by} as soon as it's paid. If ${by}'s price goes up before then, the restaurant covers up to $2; more than that waits here for you.`}
     >
-      <Toggle on={on} disabled={busy} onChange={(v) => run({ action: "delivery", on: v })} label="Offer delivery on the pickup page" detail={on ? "On: customers can choose delivery." : "Off: pickup only."} />
+      <Toggle on={on} disabled={busy} onChange={async (v) => { if (await ask(v
+        ? { title: "Turn on delivery?", body: "Customers can choose delivery on the pickup page right away.", yes: "Yes, turn it on" }
+        : { title: "Turn off delivery?", body: "Customers can only order pickup. Deliveries already ordered still go out.", yes: "Yes, turn it off" })) run({ action: "delivery", on: v }); }} label="Offer delivery on the pickup page" detail={on ? "On: customers can choose delivery." : "Off: pickup only."} />
       {modes.length > 1 && (
         <fieldset className="mt-4 border-t border-ink/10 pt-3">
           <legend className="sr-only">How deliveries are booked</legend>
@@ -337,8 +321,7 @@ function DeliveryFees({ fees, link, run, busy }: { fees: DeliveryFee[]; link: st
 function CopyRow({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(value); setCopied(true); window.setTimeout(() => setCopied(false), 2500); }
-    catch { window.prompt(`Copy the ${label.toLowerCase()}:`, value); }
+    if (await copyText(`the ${label.toLowerCase()}`, value)) { setCopied(true); window.setTimeout(() => setCopied(false), 2500); }
   };
   return (
     <div className="mt-1.5 flex items-center gap-2">
@@ -430,7 +413,7 @@ function StaffAccess({ state, run, busy }: { state: State; run: Run; busy: boole
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!confirm("Change the staff PIN? Every kitchen device signs out and needs the new PIN.")) return;
+    if (!(await ask({ title: "Change the staff PIN?", body: "Every kitchen device signs out and needs the new PIN.", yes: "Yes, change it" }))) return;
     if (await run({ action: "staffPin", pin: pin.trim() })) setPin("");
   }
   return (
@@ -493,7 +476,7 @@ function Notice({ state, run, busy }: { state: State; run: Run; busy: boolean })
         {err && <p role="alert" className="m-0 text-[0.92rem] text-tomato">{err}</p>}
         <div className="flex flex-wrap gap-2">
           <Btn type="submit" kind="dark" disabled={busy || !changed}>Save notice</Btn>
-          {n && <Btn kind="danger" disabled={busy} onClick={() => run({ action: "notice", clear: true })}>Remove</Btn>}
+          {n && <Btn kind="danger" disabled={busy} onClick={async () => { if (await ask({ title: "Take the notice down?", body: <>“{n.text}” comes off the home page.</>, yes: "Yes, take it down" })) run({ action: "notice", clear: true }); }}>Remove</Btn>}
         </div>
       </form>
     </Card>
@@ -507,7 +490,7 @@ function Nightly({ n, run, busy }: { n: NonNullable<State["nightly"]>; run: Run;
       {n.ready ? (
         <>
           <Toggle label="Email the day's sales at 10 p.m." detail={n.on ? (n.sent ? `On. Last sent ${shortDate(n.sent)}.` : "On.") : "Off."} on={n.on} disabled={busy} onChange={(v) => run({ action: "nightlyEmail", value: v })} />
-          <Btn kind="light" className="mt-3" disabled={busy} onClick={() => run({ action: "nightlyEmail.send" })}>Send today's now</Btn>
+          <Btn kind="light" className="mt-3" disabled={busy} onClick={async () => { if (await ask({ title: "Email today's sales now?", body: "Sales so far today go to the restaurant's inbox.", yes: "Yes, send it" })) run({ action: "nightlyEmail.send" }); }}>Send today's now</Btn>
         </>
       ) : (
         <p className="m-0 text-[0.92rem] text-ink-soft">Email isn't set up yet, so this can't be sent.</p>

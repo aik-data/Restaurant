@@ -32,6 +32,7 @@ import { CloverCard, CloverSearch } from "./MenuClover";
 import { AddOnEditor, DishEditor, DressingEditor, GlutenFreeEditor, LimitedEditor, UpgradeEditor } from "./MenuEditors";
 import { ADD_ONS, DRESSINGS, addOnStatus, ago, cloverStatus, isHidden, keyOf, looksLikeAddOn, pagesOf, problemOf, statusOf, STOCK, usable, type Act, type Editing, type Row, type Say, type Status } from "./menu-model";
 import { Btn, Card, fieldClass, useWide, SubTabs, useSection } from "./ui";
+import { ask } from "./confirm";
 
 export type { Say };
 
@@ -190,8 +191,8 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const limitedRows = rows.filter((r) => r.limited);
   const limitedOnline = limitedRows.filter((r) => r.pages.pickup && !r.alcohol && r.price !== "No price" && r.stock?.stock !== "out");
   const lm = data.limitedMenu ?? { on: false, at: "", who: "" };
-  const switchLimited = (on: boolean) => {
-    if (on && !confirm(`Switch online pickup to the limited menu? Customers can order only ${limitedOnline.length === 1 ? "this dish" : `these ${limitedOnline.length} dishes`} (and tonight's specials) until you switch back.`)) return;
+  const switchLimited = async (on: boolean) => {
+    if (on && !(await ask({ title: "Switch online pickup to the limited menu?", body: `Customers can order only ${limitedOnline.length === 1 ? "this dish" : `these ${limitedOnline.length} dishes`} (and tonight's specials) until you switch back.`, yes: "Yes, switch" }))) return;
     act({ action: "limitedMenu", on });
   };
 
@@ -381,7 +382,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
             {tonight.length > 0 && (
               <div>
                 <p className="m-0"><strong className="text-tomato">Sold out tonight:</strong> {tonight.map((d) => d.name).join(", ")}</p>
-                <Btn kind="light" disabled={busy} className="mt-2 min-h-10 px-4 text-[0.9rem]" onClick={() => { if (confirm("Put every dish sold out tonight back on the menu?")) run({ action: "soldOut.clear" }); }}>
+                <Btn kind="light" disabled={busy} className="mt-2 min-h-10 px-4 text-[0.9rem]" onClick={async () => { if (await ask({ title: "Put every sold-out dish back?", body: "Customers can order all of them online again tonight.", yes: "Yes, put them back" })) run({ action: "soldOut.clear" }); }}>
                   Put tonight's back on the menu
                 </Btn>
               </div>

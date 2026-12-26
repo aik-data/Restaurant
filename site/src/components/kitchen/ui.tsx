@@ -2,7 +2,7 @@
  * Building blocks for the Perfetto Kitchen app: big, plain controls that are
  * easy to hit on a phone in a busy kitchen.
  */
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { IconChevronDown, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 
@@ -126,7 +126,8 @@ export function useWide(px: number) {
 
 /** A box over the page (Escape, the X or a tap outside closes it) */
 export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  useEffect(() => {
+  // Listening before it's drawn, so an Escape right as it opens isn't lost
+  useLayoutEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);

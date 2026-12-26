@@ -3,7 +3,7 @@
  * /reserve and can cancel with the link in their email. The kitchen app adds phone bookings,
  * asks before going over the tables limit, and flags one added anyway.
  */
-import { WORKER, expect, openSection, openTab, resetEmails, sentEmails, setNow, test } from "./helpers";
+import { WORKER, expect, openSection, openTab, resetEmails, sentEmails, setNow, test, sure } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const STAFF = "246810";
@@ -35,11 +35,11 @@ test("the owners turn reservations on; a guest books a table, then cancels it", 
   await resetEmails();
   await setNow(page); // Tuesday 3 PM: tonight is closed online, so the first day is Wednesday
   await signIn(page);
-  await openTab(page, "Reservations");
-  await openSection(page, "Tables & booking");
+  await openTab(page, "Settings", "Reservations");
   await page.getByRole("switch", { name: /Guests can book on the website/ }).click();
+  await sure(page, "Turn on online booking?");
   await saved(page, "Turned on online reservations");
-  await openSection(page, "The book");
+  await openTab(page, "Reservations");
 
   await page.goto("reserve");
   const desktop = info.project.name === "desktop" && !isMobile;
@@ -80,11 +80,11 @@ test("new reservations: the owners get a note and a number on the tab, see it in
   await resetEmails();
   await setNow(page); // Tuesday 3 PM
   await signIn(page);
-  await openTab(page, "Reservations");
-  await openSection(page, "Tables & booking");
+  await openTab(page, "Settings", "Reservations");
   await page.getByRole("switch", { name: /Guests can book on the website/ }).click();
+  await sure(page, "Turn on online booking?");
   await saved(page, "Turned on online reservations");
-  await openSection(page, "The book");
+  await openTab(page, "Reservations");
   // Nothing has come in: the log is at the side (below the night on a phone)
   const log = page.locator("section").filter({ has: page.getByRole("heading", { name: "Reservation log" }) });
   await expect(log).toContainText("None in the last two weeks");
@@ -210,6 +210,7 @@ test("closing a night that has reservations: the app says who's booked, and the 
   await openTab(page, "Hours");
   await page.getByLabel("First day").fill("2026-12-02");
   await page.getByRole("button", { name: "Add closed day" }).click();
+  await sure(page, "Close on Wed, Dec 2?");
   await saved(page, "Closed Wed, Dec 2. A reservation is booked then: R-1001 (Rossi, 6:00 PM). Change or cancel it in the Reservations tab so the guests know.");
 
   await openTab(page, "Reservations");
@@ -219,8 +220,42 @@ test("closing a night that has reservations: the app says who's booked, and the 
   await expect(page.getByRole("alert")).toHaveText("We're closed this night (the Hours tab), but 1 reservation is still booked. Cancel it below (they're emailed that it's cancelled), or change the hours.");
   const rossi = page.locator("li").filter({ hasText: "Rossi · 2 guests" });
   await rossi.getByRole("button", { name: "Cancel…" }).click();
-  await rossi.getByRole("button", { name: "Yes, cancel it" }).click();
+  await page.getByRole("dialog", { name: /^Cancel Rossi/ }).getByRole("button", { name: "Yes, cancel it" }).click();
   await saved(page, /Marked reservation R-1001 \(Rossi, Wed, Dec 2 at 6:00 PM\) cancelled/);
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(wed).toHaveAccessibleName(/closed$/);
+});
+
+test("the reservation settings, under Settings: the usual limits saved together, and one night's own number of tables", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await openTab(page, "Reservations");
+  await page.getByRole("button", { name: "Change tables or booking" }).click(); // the way there from the book
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Settings/);
+
+  const usual = page.locator("section").filter({ has: page.getByRole("heading", { name: "The usual limits" }) });
+  const save = usual.getByRole("button", { name: "Save changes" });
+  await expect(save).toBeDisabled();
+  await usual.getByRole("button", { name: "More: Tables at once" }).click();
+  await usual.getByLabel("How far ahead can guests book?").selectOption({ label: "60 days" });
+  await usual.getByLabel("When does booking for tonight close?").selectOption({ label: "5:00 PM" });
+  await expect(usual).toContainText("Not saved yet");
+  await save.click();
+  await saved(page, "Set reservations to 5 tables at once, let guests book up to 60 days ahead, let guests book tonight until 5:00 PM");
+  await expect(usual).not.toContainText("Not saved yet");
+
+  // One night that's different: in the list until it's put back
+  const nights = page.locator("section").filter({ has: page.getByRole("heading", { name: "Nights that are different" }) });
+  await expect(nights).toContainText("None: every night has the usual 5 tables.");
+  await nights.getByRole("button", { name: "Change one night" }).click();
+  const one = page.getByRole("dialog", { name: "Change one night" });
+  await one.getByLabel("Which night?").fill("2026-12-05");
+  await expect(one).toContainText("Saturday, December 5: nobody is booked yet.");
+  await one.getByRole("spinbutton", { name: "Tables this night" }).fill("2");
+  await one.getByRole("button", { name: "Save this night" }).click();
+  await saved(page, "Set Sat, Dec 5 to 2 tables for reservations");
+  await expect(nights.getByRole("listitem")).toHaveText(/Sat, Dec 5: 2 tables/);
+  await nights.getByRole("button", { name: "Back to the usual for Sat, Dec 5" }).click();
+  await expect(nights).toContainText("None: every night has the usual 5 tables.");
 });

@@ -6,7 +6,7 @@
  * and a catering payment link from the Catering tab, paid on Clover's page.
  */
 import type { Page } from "@playwright/test";
-import { WORKER, expect, openTab, resetEmails, sentEmails, setNow, test } from "./helpers";
+import { WORKER, expect, openTab, resetEmails, sentEmails, setNow, test, sure } from "./helpers";
 
 const OWNER = "975310";
 const live = () => fetch(WORKER + "/__mode", { method: "POST", body: JSON.stringify({ mode: "live" }) });
@@ -112,8 +112,9 @@ test("the owners cancel a paid order and it's refunded; the Sales tab adds in-st
   const card = page.getByRole("listitem").filter({ hasText: "P-1001" }).last();
   await expect(card).toContainText("Paid online");
   await card.getByRole("button", { name: "Ticket" }).click();
-  page.once("dialog", (d) => { expect(d.message()).toBe("Cancel order P-1001 for Maria Lopez and refund $50.50 to their card? Call the customer to let them know."); d.accept(); });
   await card.getByRole("button", { name: "Cancel and refund" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("The money goes back to Maria Lopez's card. Call them to let them know.");
+  await sure(page, "Cancel order P-1001 and refund $50.50?");
   await expect(page.getByRole("status").filter({ hasText: "Marked P-1001 cancelled and refunded $50.50 to the customer's card" })).toBeVisible();
   const c = await fakeClover();
   expect(c.calls.find((x: { path: string }) => x.path === "/v1/refunds").body).toEqual({ charge: "PAY1" });
@@ -123,6 +124,8 @@ test("the owners cancel a paid order and it's refunded; the Sales tab adds in-st
   await openTab(page, "Sales");
   const totals = page.getByRole("region", { name: "Sales totals" });
   await expect(totals).toContainText("$70.00");
+  await expect(totals).toContainText("+75% vs Tue, Nov 24"); // today, to start
+  await page.getByRole("radio", { name: "Last 7 days" }).click();
   await expect(totals).toContainText("+75% vs Nov 18–24");
   await expect(totals).toContainText("In store $70.00");
   await expect(page.getByRole("img", { name: "In store $70.00 (100%)" })).toBeVisible();
@@ -182,8 +185,9 @@ test("a catering payment link: the owners make and email one, the customer pays 
   const links = page.getByRole("region", { name: "Payment links for Sam Reyes" });
   await expect(links).toContainText("Deposit $150.00");
   await expect(links).toContainText("Not paid yet");
-  page.once("dialog", (d) => { expect(d.message()).toBe("Email this $150.00 payment link to sam@example.com?"); d.accept(); });
   await links.getByRole("button", { name: "Email it to them" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("It goes to sam@example.com right away.");
+  await sure(page, "Email this $150.00 payment link?");
   await expect(page.getByRole("status").filter({ hasText: "Emailed the payment link for a $150.00 deposit to Sam Reyes" })).toBeVisible();
   const mail = (await sentEmails()).at(-1)!;
   expect(mail.to).toEqual(["sam@example.com"]);

@@ -4,7 +4,7 @@
  * and the kitchen app's Gift cards tab (selling one at the counter, taking a check off one).
  */
 import type { Page } from "@playwright/test";
-import { WORKER, expect, openSection, openTab, resetEmails, sentEmails, setNow, test } from "./helpers";
+import { WORKER, expect, openSection, openTab, placePickupOrder, resetEmails, sentEmails, setNow, sure as yes, test } from "./helpers";
 
 const OWNER = "975310";
 const live = () => fetch(WORKER + "/__mode", { method: "POST", body: JSON.stringify({ mode: "live" }) });
@@ -146,6 +146,7 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   await looked.locator("#gc-amount").fill("30");
   await looked.locator("#gc-tip").fill("4.84");
   await looked.getByRole("button", { name: "Take $34.84 off the card" }).click();
+  await yes(page, "Take $34.84 off this gift card?");
   await expect(page.getByText(/Close the check on Clover with External Gift Card/)).toBeVisible();
   await expect(looked.getByText("$0.00").first()).toBeVisible();
   await looked.getByRole("button", { name: "Close" }).click();
@@ -230,6 +231,7 @@ test("the owners' bonus offer: turned on in the kitchen app, shown on the gift c
   await offer.getByLabel("For every ($)").fill("100");
   await offer.getByLabel("Bonus ($)").fill("20");
   await offer.getByRole("button", { name: "Turn it on" }).click();
+  await yes(page, "Turn on this bonus offer?");
   await expect(page.getByRole("status").filter({ hasText: "Gift card bonus on" })).toBeVisible();
   await expect(offer.getByRole("button", { name: "Turn it off" })).toBeVisible();
 
@@ -252,6 +254,7 @@ test("the owners' bonus offer: turned on in the kitchen app, shown on the gift c
   await page.goto("kitchen");
   await openTab(page, "Gift", "Bonus offer");
   await page.locator("section").filter({ has: page.getByRole("heading", { name: "Bonus offer" }) }).getByRole("button", { name: "Turn it off" }).click();
+  await yes(page, "Turn off the bonus offer?");
   await expect(page.getByRole("status").filter({ hasText: "Turned off the gift card bonus" })).toBeVisible();
   await page.goto("gift-cards");
   await expect(page.getByRole("heading", { name: "Choose an amount" })).toBeVisible();
@@ -272,6 +275,7 @@ test("a bonus for the email list: set in the kitchen app with the card's dates, 
   await offer.getByLabel("Expires after").fill("2027-01-31");
   await offer.getByRole("radio", { name: "Email list only" }).click();
   await offer.getByRole("button", { name: "Turn it on" }).click();
+  await yes(page, "Turn on this bonus offer?");
   await expect(offer.getByText(/On for the email list: \$10\.00 bonus for every \$50\.00/)).toBeVisible();
   await expect(offer.getByText(/gift-cards\?offer=list/)).toBeVisible();
 
@@ -310,6 +314,12 @@ test("a pop-up confirms an email from inside the card's window, and stays until 
   const card = page.getByRole("dialog");
   await card.getByLabel("Email address").fill("ana@example.com");
   await card.getByRole("button", { name: "Email it" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("The code goes to ana@example.com right away.");
+  await page.keyboard.press("Escape"); // closes only the question: nothing is sent, and the card stays open
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(card).toBeVisible();
+  await card.getByRole("button", { name: "Email it" }).click();
+  await yes(page, "Email this gift card?");
   const sent = page.getByRole("status").filter({ hasText: "Email sent" });
   await expect(sent).toContainText("to ana@example.com");
   // In front of the open window: a tap where its button is reaches it (it was hidden behind before)
@@ -320,4 +330,72 @@ test("a pop-up confirms an email from inside the card's window, and stays until 
   await ok.click();
   await expect(sent).toHaveCount(0);
   await expect(card).toBeVisible();
+});
+
+test("resetting the bonus offer: a simple question, until people were emailed about one that's still on", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await placePickupOrder({ specials: true }); // Maria joins the email list
+  await signIn(page);
+  await openTab(page, "Gift", "Bonus offer");
+  const offer = page.locator("section").filter({ has: page.getByRole("heading", { name: "Bonus offer" }) });
+  const ask = page.getByRole("alertdialog");
+  const reset = offer.getByRole("button", { name: "Reset the offer" });
+  const turnOn = async () => {
+    await offer.getByLabel("For every ($)").fill("100");
+    await offer.getByLabel("Bonus ($)").fill("20");
+    await offer.getByLabel("Last day of the offer").fill("2026-12-24");
+    await offer.getByRole("button", { name: "Turn it on" }).click();
+    await yes(page, "Turn on this bonus offer?");
+    await expect(page.getByRole("status").filter({ hasText: "Gift card bonus on" })).toBeVisible();
+  };
+  await expect(reset).toHaveCount(0); // nothing to reset yet
+
+  // On, but nobody was emailed: one plain question, and the form is back to the start
+  await turnOn();
+  await expect(offer).toContainText("No email has gone out about this offer.");
+  await reset.click();
+  await expect(ask.getByRole("checkbox")).toHaveCount(0);
+  await yes(page, "Reset a bonus that's on now?");
+  await expect(page.getByRole("status").filter({ hasText: "Reset the gift card bonus offer" })).toBeVisible();
+  await expect(offer.getByLabel("Last day of the offer")).toHaveValue("");
+  await expect(offer.getByLabel("For every ($)")).toHaveValue("50");
+  await expect(reset).toHaveCount(0);
+
+  // On again, and emailed: the question stays put, says who was promised it, and needs a tick
+  await turnOn();
+  await openTab(page, "Promos");
+  await page.getByLabel("Subject").fill("A gift for you");
+  await page.getByLabel("Message", { exact: true }).fill("Give Perfetto this year.");
+  await page.getByRole("radio", { name: /Gift card bonus/ }).click();
+  await page.getByRole("radio", { name: /Right now/ }).click();
+  await page.getByRole("button", { name: /^Send/ }).last().click();
+  await expect(ask).toContainText("With the gift card bonus.");
+  await yes(page, "Email 1 person right now?");
+  await expect(page.getByRole("status").filter({ hasText: /Sent "A gift for you" to 1 person/ })).toBeVisible();
+  await page.getByRole("button", { name: "OK, close this message" }).click(); // about an email: it stays until OK
+  await openTab(page, "Gift", "Bonus offer");
+  await expect(offer).toContainText("Emailed to 1 person, last on");
+  await reset.click();
+  await expect(ask).toContainText("This changes a promotion that's running now. You emailed 1 person about the $20.00 bonus for every $100.00, good through Thu, Dec 24.");
+  await page.keyboard.press("Escape");
+  await page.mouse.click(5, 5);
+  await expect(ask).toBeVisible();
+  const reallyYes = ask.getByRole("button", { name: "Yes, reset it" });
+  await expect(reallyYes).toBeDisabled();
+  await ask.getByRole("button", { name: "Keep the offer" }).click();
+  await expect(offer).toContainText("On: $20.00 bonus for every $100.00");
+  await reset.click();
+  await ask.getByRole("checkbox").check();
+  await reallyYes.click();
+  await expect(page.getByRole("status").filter({ hasText: "Reset the gift card bonus offer (it was $20 for every $100, and still on)" })).toBeVisible();
+
+  // One that's over, though emailed about: the plain question
+  await turnOn();
+  await setNow(page, "2026-12-26T01:00:00Z");
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(offer).toContainText("Ended Thu, Dec 24.");
+  await reset.click();
+  await yes(page, "Reset the bonus offer?");
+  await expect(offer).toContainText("Off: gift cards are sold without a bonus.");
 });

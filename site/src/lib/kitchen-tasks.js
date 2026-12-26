@@ -6,15 +6,12 @@
 export const TASKS = [
   { do: "See tonight's online orders", tab: "tonight", words: "pickup to go takeout ready" },
   { do: "Pause online orders tonight", tab: "tonight", card: "Online orders", words: "stop turn off busy slammed close" },
-  { do: "Give the kitchen more time per order", tab: "tonight", card: "How soon can orders be ready?", words: "slow down busy minutes wait limit" },
+  { do: "Give the kitchen more time per order", tab: "tonight", card: "Ready time", words: "slow down busy minutes wait limit" },
   { do: "Set the soup of the day", tab: "tonight", card: "Soup of the day", words: "soup tonight minestrone" },
   { do: "Mark a dish sold out tonight", tab: "tonight", card: "Sold out tonight", words: "ran out 86 unavailable gone" },
-  { do: "Turn on notifications on this phone", tab: "tonight", card: "On this phone", words: "alerts sound ring screen awake" },
 
   { do: "Add a reservation", tab: "reservations", section: "add", words: "book table party phone call guest" },
   { do: "See who's coming tonight", tab: "reservations", section: "book", words: "reservations book tables seated no-show" },
-  { do: "Turn online reservations on or off", tab: "reservations", section: "settings", card: "Online booking", words: "website booking stop reserve" },
-  { do: "Change how many tables can be reserved", tab: "reservations", section: "settings", card: "Online booking", words: "limit tables party size" },
 
   { do: "Answer a catering request", tab: "catering", words: "party event private quote customer" },
   { do: "Send a catering payment link", tab: "catering", words: "deposit invoice pay charge event" },
@@ -29,6 +26,7 @@ export const TASKS = [
   { do: "Sell or give a gift card", tab: "gifts", section: "use", card: "Sell a gift card", words: "new comp free counter" },
   { do: "See every gift card", tab: "gifts", section: "all", card: "All gift cards", words: "list lost code void refund" },
   { do: "Set a gift card bonus offer", tab: "gifts", section: "bonus", card: "Bonus offer", words: "holiday promotion christmas extra" },
+  { do: "Reset the gift card bonus offer", tab: "gifts", section: "bonus", card: "Bonus offer", words: "clear start over new holiday promotion" },
 
   { do: "Send an email to customers", tab: "promos", section: "emails", card: "New promo email", words: "coupon discount marketing newsletter promotion" },
   { do: "Change the welcome or thank-you code", tab: "promos", section: "offer", words: "coupon first order offer sign up" },
@@ -50,10 +48,16 @@ export const TASKS = [
   { do: "Add an employee or change their PIN", tab: "employees", card: "Employees", words: "new hire staff rate raise remove quit" },
   { do: "Email the hours to the accountant", tab: "employees", card: "Your accountant", words: "payroll bookkeeper spreadsheet" },
 
+  { do: "Turn on notifications on this phone", tab: "website", section: "device", card: "On this device", words: "alerts sound ring" },
+  { do: "Make the words bigger", tab: "website", section: "device", card: "On this device", words: "text size large font read small" },
+  { do: "Keep the screen on", tab: "website", section: "device", card: "On this device", words: "awake sleep lock dim" },
+  { do: "Turn online reservations on or off", tab: "website", section: "reservations", card: "Online booking", words: "website booking stop reserve" },
+  { do: "Change how many tables can be reserved", tab: "website", section: "reservations", card: "The usual limits", words: "limit party size days ahead arrive" },
+  { do: "Change the tables for one night", tab: "website", section: "reservations", card: "Nights that are different", words: "reservations special big party limit short staff" },
   { do: "Change the notice on the home page", tab: "website", section: "notice", card: "Home page notice", words: "website message banner announcement" },
   { do: "Turn delivery on or off, or change its fees", tab: "website", section: "delivery", card: "Delivery", words: "doordash uber driver miles" },
   { do: "Change the staff PIN", tab: "website", section: "access", card: "Staff access", words: "password code sign in login fired" },
-  { do: "Sign out", tab: "website", section: "access", words: "log out lock leave" },
+  { do: "Sign out", tab: "website", section: "device", card: "Signed in", words: "log out lock leave" },
   { do: "Get each day's sales by email", tab: "website", section: "payments", card: "Nightly sales email", words: "nightly report 10 pm" },
   { do: "Check that Clover is connected", tab: "website", section: "payments", card: "Card payments (Clover)", words: "credit card payments broken working" },
   { do: "See who changed what", tab: "website", section: "log", card: "Recent changes", words: "history log activity" },

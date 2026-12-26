@@ -4,7 +4,7 @@
  * kitchen app follows it, and cancelling the order cancels Uber's delivery.
  */
 import type { Page } from "@playwright/test";
-import { WORKER, expect, openTab, resetEmails, setNow, test } from "./helpers";
+import { WORKER, expect, openTab, resetEmails, setNow, test, sure } from "./helpers";
 
 const ADDRESS = "100 West Tehachapi Boulevard, Tehachapi, CA 93561";
 const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -25,6 +25,7 @@ test("Uber Direct: the owners choose it, the customer sees Uber's price, the ord
   await signIn(page);
   await openTab(page, "Settings", "Delivery");
   await page.getByRole("switch", { name: /Offer delivery on the pickup page/ }).click();
+  await sure(page, "Turn on delivery?");
   await saved(page, "Turned on delivery by DoorDash");
   await page.getByRole("radio", { name: /Automatically \(Uber Direct\)/ }).click();
   await saved(page, "Deliveries are booked with Uber automatically");
@@ -83,9 +84,9 @@ test("Uber Direct: the owners choose it, the customer sees Uber's price, the ord
   await expect(card).toContainText("Uber delivery");
   await expect(card).toContainText("Looking for a driver");
   await expect(card.getByRole("link", { name: /Track/ })).toHaveAttribute("href", /__uber\/track\/del_test1/);
-  page.once("dialog", (d) => d.accept());
   await card.getByRole("button", { name: "Ticket" }).click();
   await card.getByRole("button", { name: "Cancel order" }).click();
+  await sure(page, "Cancel order P-1001?");
   await saved(page, /cancelled the Uber delivery/);
   const asked = await (await fetch(WORKER + "/__uber")).json();
   expect(asked.some((c: { method: string; path: string }) => c.method === "POST" && c.path.endsWith("/deliveries/del_test1/cancel"))).toBe(true);

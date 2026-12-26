@@ -520,3 +520,16 @@ test("too many bookings from one connection in an hour are refused", async () =>
   assert.equal(code, 429);
   assert.match(body.error, /several reservations/);
 });
+
+test("the owners set how far ahead guests book, and when booking for tonight closes", async () => {
+  env.OWNER_PIN = OWNER;
+  const owner = await login(OWNER);
+  await turnOn(owner);
+  assert.match((await act(owner, { action: "settings", days: 91 }))[1].error, /1 to 90/);
+  assert.match((await act(owner, { action: "settings", cutoff: "late" }))[1].error, /when booking for tonight closes/);
+  const [, s] = await act(owner, { action: "settings", days: 7, cutoff: "13:30" });
+  assert.equal(s.done, "Let guests book up to 7 days ahead, let guests book tonight until 1:30 PM");
+  assert.equal(s.settings.tables, 4, "the rest stay as they were");
+  assert.match((await book({ date: "2026-12-01", time: "18:00" }))[1].error, /close at 1:30 PM/);
+  assert.match((await book({ date: "2026-12-12", time: "18:00" }))[1].error, /from the calendar/);
+});
