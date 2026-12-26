@@ -76,6 +76,7 @@ export type Sales = {
   from: string; to: string; today: string;
   compare: { from: string; to: string };
   clover: boolean; // are the Clover keys saved?
+  sample?: boolean; // the sandbox's made-up in-store sales (worker/src/sample.js)
   pending: number; // days still to read from Clover: ask again
   error: string;
   unread: number; // days in this stretch not read from Clover yet
@@ -88,7 +89,7 @@ export type Sales = {
   /** Everything that sold, most first: kind tells food from drinks and add-ons; before: how many sold in the compared stretch */
   dishes: SoldDish[];
   /** The menu's dishes that didn't sell at all (out of stock ones left out) */
-  unsold?: { name: string; section: string; kind: DishKind; before: number }[];
+  unsold?: { name: string; section: string; kind: DishKind; before: number; site?: boolean }[]; // site: a dish on the website menu
   /** When in-store sales were last read from Clover */
   cloverAt?: string | null;
 };
@@ -344,6 +345,11 @@ export const fetchHistory = (token: string, from: string, to: string, q: string)
 export const fetchSales = (token: string, from: string, to: string, refresh = false) =>
   call<Sales>("GET", `kitchen/sales?${new URLSearchParams({ from, to, ...(refresh ? { refresh: "1" } : {}) })}`, undefined, token);
 
+/** One night, as insights: dollars; days without sales aren't in the list */
+export type InsightDay = { date: string; store: number; online: number; catering: number; checks: number; tips: number; hours: Record<string, number>; labor: number; minutes: number };
+/** Every night's sales for 400 days (worker/src/insights.js); at: when this was read */
+export type Insights = { today: string; at: string; clover: boolean; sample: boolean; error: string; days: InsightDay[] };
+export const fetchInsights = (token: string) => call<Insights>("GET", "kitchen/insights", undefined, token);
 export const fetchPromos = (token: string, q = "", status: CodeStatus = "all", from = "all") =>
   call<Promos>("GET", `kitchen/promos?${new URLSearchParams({ q, status, from })}`, undefined, token);
 export const fetchCustomers = (token: string, q: string, filter: string) =>

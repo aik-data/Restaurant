@@ -33,6 +33,13 @@ its hours). Pause and busy mode still work there.
 Test with your own email address. The email plan's daily limit is shared with
 the real site, so the sandbox stops at 20 emails a day.
 
+Its in-store sales are made up (`SAMPLE_SALES` in worker/wrangler.toml, the
+sandbox only; worker/src/sample.js): a year of realistic nights, the same ones
+every time, up to this moment tonight, so the sales screens can be tried. They
+say "Sample numbers" wherever they show, are never saved, and Clover's payments
+aren't read. Online orders, reservations and gift cards are the sandbox's own.
+Never set it on the live Worker.
+
 ## One-time setup in Cloudflare
 
 Done already:

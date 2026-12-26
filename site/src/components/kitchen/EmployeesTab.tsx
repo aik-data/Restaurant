@@ -14,6 +14,7 @@ import { Btn, Card, Dialog, Label, fieldClass, shortDate } from "./ui";
 import { toMinutes } from "@/lib/pickup.js";
 import { MAX_RATE, csvName, decimalHours, dollars, durationText, isPin, makePin, money, payPeriod, periodCsv, rateCents } from "@/lib/timesheet.js";
 import { cn } from "@/lib/utils";
+import WagesCard from "./WagesCard";
 
 const REFRESH_MS = 60_000;
 type Say = (kind: "ok" | "err" | "new", text: string) => void;
@@ -134,6 +135,7 @@ export default function EmployeesTab({ token, say, onSignedOut, onChanged }: Pro
         </Card>
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+        <WagesCard token={token} from={s.period.start} to={s.period.end} onSignedOut={onSignedOut} />
         <Accountant s={s} busy={busy} act={act} onSend={() => setSending(true)} />
         {(active.length > 0 || former.length > 0) && people}
       </div>

@@ -198,7 +198,7 @@ export function useSection<T extends string>(tab: string, sections: readonly T[]
 /** The sections of a tab: every one in view, never scrolled off the side */
 export function SubTabs<T extends string>({ label, options, value, onChange }: { label: string; options: { value: T; label: string; count?: number }[]; value: T; onChange: (v: T) => void }) {
   return (
-    <div role="radiogroup" aria-label={label} className={cn("grid gap-1 rounded-2xl bg-paper-2 p-1.5 sm:flex sm:w-fit", options.length === 3 ? "grid-cols-3" : "grid-cols-2")}>
+    <div role="radiogroup" aria-label={label} className={cn("grid gap-1 rounded-2xl bg-paper-2 p-1.5 sm:flex sm:w-fit", options.length === 3 ? "grid-cols-3" : "grid-cols-2", options.length % 2 && options.length > 3 && "*:last:col-span-2")}>
       {options.map((o) => (
         <button
           key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}

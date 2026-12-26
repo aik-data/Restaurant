@@ -1,6 +1,7 @@
 /*
  * The Sales tab. The dates chosen at the top apply to everything below:
  *   - the whole restaurant, in store and online (SalesOverview, /kitchen/sales)
+ *   - the year: every night on a calendar, by how busy it was (YearView; it has no dates to choose)
  *   - online orders: totals (food, tax, tips), each day's orders, a search by
  *     name, phone, email or order number, and a spreadsheet file (CSV) of the
  *     orders for the books. Cancelled orders are listed but not counted.
@@ -14,6 +15,7 @@ import { cn } from "@/lib/utils";
 import DeliveryCosts from "./DeliveryCosts";
 import { fetchHistory, SignedOut, type History, type FullOrder as Order } from "./api";
 import SalesOverview from "./SalesOverview";
+import YearView from "./YearView";
 import { Btn, fieldClass, Label, shortDate, ShowMore, SubTabs, useSection } from "./ui";
 import { AllergyFlag, EmailFlags, PayFlags } from "./Tonight";
 
@@ -32,7 +34,7 @@ function ranges(today: string): Range[] {
   ];
 }
 
-export default function HistoryTab({ token, today, onSignedOut }: { token: string; today: string; onSignedOut: (why: string) => void }) {
+export default function HistoryTab({ token, today, onSignedOut, onStory }: { token: string; today: string; onSignedOut: (why?: string) => void; onStory: (date: string) => void }) {
   const presets = useMemo(() => ranges(today), [today]);
   const [range, setRange] = useState({ from: today, to: today });
   // Left open overnight: "Today" moves on with the day
@@ -42,7 +44,7 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
     day.current = today;
     if (was !== today) setRange((r) => (r.from === was && r.to === was ? { from: today, to: today } : r));
   }, [today]);
-  const [section, setSection] = useSection("history", ["overview", "orders"] as const, "overview");
+  const [section, setSection] = useSection("history", ["overview", "year", "orders"] as const, "overview");
   // The from and to dates show once "Pick dates" is tapped
   const [picking, setPicking] = useState(false);
   const [q, setQ] = useState("");
@@ -84,8 +86,9 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
 
   return (
     <div className="grid gap-4">
-      <SubTabs label="Sales" value={section} onChange={setSection} options={[{ value: "overview", label: "Overview" }, { value: "orders", label: "Online orders" }]} />
+      <SubTabs label="Sales" value={section} onChange={setSection} options={[{ value: "overview", label: "Overview" }, { value: "year", label: "The year" }, { value: "orders", label: "Online orders" }]} />
 
+      {section === "year" ? <YearView token={token} onSignedOut={onSignedOut} onStory={onStory} /> : <>
       <div>
         <div role="radiogroup" aria-label="Dates" className="flex flex-wrap gap-2">
           {[...presets, { id: "custom", label: "Pick dates", from: range.from, to: range.to }].map((p) => (
@@ -164,6 +167,7 @@ export default function HistoryTab({ token, today, onSignedOut }: { token: strin
         </>
       )}
       </>)}
+      </>}
     </div>
   );
 }

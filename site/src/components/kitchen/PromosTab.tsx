@@ -18,7 +18,9 @@ import { CustomerHistory } from "./CustomerHistory";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, Label, shortDate, Toggle, ShowMore, SubTabs, useSection } from "./ui";
 import { ask } from "./confirm";
+import { PromoIdeas, PromoPreview, type Idea } from "./PromoPreview";
 import { goodDates } from "@/lib/giftcards.js";
+import { tehachapiNow } from "@/lib/pickup.js";
 
 type View = "emails" | "offer" | "codes" | "people";
 const VIEWS: { value: View; label: string }[] = [
@@ -230,7 +232,7 @@ const toOffer = (o: OfferDraft, openDays: number[]): Offer | null =>
 type Draft = { subject: string; message: string; audience: string; when: "closed" | "now"; offer: OfferDraft };
 const blankDraft = (openDays: number[]): Draft => ({ subject: "", message: "", audience: "all", when: "closed", offer: { type: "dollars", value: "5", min: "30", validDays: "14", days: openDays } });
 
-function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; today: string; openDays: number[]; run: Run; busy: boolean; seeCodes: (from: string) => void }) {
+function EmailsView({ data, today, openDays, run, busy, seeCodes }: { data: Promos; today: string; openDays: number[]; run: Run; busy: boolean; seeCodes: (from: string) => void }) {
   const [d, setD] = useState<Draft>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
@@ -284,6 +286,11 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
       try { localStorage.removeItem(DRAFT_KEY); } catch { /* private mode */ }
     }
   }
+  const use = async (i: Idea) => {
+    if ((d.subject.trim() || d.message.trim()) && !(await ask({ title: "Replace what you've written?", body: `“${i.title}” fills in the subject, message and offer.`, yes: "Yes, replace it", no: "Keep mine" }))) return;
+    setErr("");
+    setD({ subject: i.subject, message: i.message, audience: i.audience in data.audiences ? i.audience : "all", when: d.when, offer: { ...blankDraft(openDays).offer, ...i.offer } });
+  };
   const reuse = (c: Campaign) => {
     setD({
       subject: c.subject, message: c.message, audience: c.audience in data.audiences ? c.audience : "all", when: "closed",
@@ -294,6 +301,8 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <PromoIdeas openDays={openDays} onPick={use} />
       <Card title="New promo email" hint="Goes to people on your email list. With a personal code, each person gets their own: it works once, only with their email address, so it's no use if it's shared.">
         <form onSubmit={send} className="grid gap-4" noValidate>
           <div>
@@ -337,9 +346,11 @@ function EmailsView({ data, openDays, run, busy, seeCodes }: { data: Promos; tod
           <p className="m-0 text-[0.84rem] text-ink-soft">The test goes to the restaurant's inbox, with a sample code that doesn't work.</p>
         </form>
       </Card>
+      </div>
 
       <div className="grid gap-4">
         <SendingNote data={data} />
+        <PromoPreview subject={d.subject} message={d.message} offer={offer} today={d.when === "now" || today0 ? today : tehachapiNow(new Date(data.nextClosed.at)).date} />
 
         <Card title="Sent and scheduled">
           {data.campaigns.length === 0 ? (

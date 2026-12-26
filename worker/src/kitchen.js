@@ -26,6 +26,7 @@
  *   GET  /kitchen/history?from&to&q         -> past pickup orders with daily totals (owner)
  *   GET  /kitchen/sales?from&to[&refresh=1] -> the whole restaurant's sales, in store (Clover) and
  *                                              online, next to an earlier stretch (owner, sales.js)
+ *   GET  /kitchen/insights                  -> every night's sales for 400 days, for Home, Ask, the year and the night's story (owner, insights.js)
  *   GET  /kitchen/clover                    -> are the Clover keys saved, and do they work? (owner)
  *   GET  /kitchen/customers?q&filter        -> customers and the email list (owner, promos.js)
  *   GET  /kitchen/customer?id               -> one customer's orders, codes and emails (owner)
@@ -71,6 +72,7 @@ import { customersData, customerData, promosData, promoAction, promoForCancelled
 import { addOnList, menuScreen, menuChange } from "./menu.js";
 import { keepSpecial, MAX_RUN_DAYS, MAX_TONIGHT, savedSpecials, specialId, specialPrice, specialsScreen, tonightSpecials } from "./specials.js";
 import { salesReport } from "./sales.js";
+import { insights } from "./insights.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
 import { clockScreen, employeeAction, employeesScreen, missingClockOuts, myHours, punch } from "./timesheet.js";
@@ -911,6 +913,11 @@ export async function handleKitchen(request, env, origin, path, ctx) {
       if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
       throw err;
     }
+  }
+
+  if (path === "/kitchen/insights" && request.method === "GET") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can see sales." }, origin);
+    return respond(200, await insights(env, nowFor(env)), origin);
   }
 
   if (path === "/kitchen/sales" && request.method === "GET") {

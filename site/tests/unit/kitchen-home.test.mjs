@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { comingUp, greeting, needsYou } from "../../src/lib/kitchen-home.js";
+import { boardTime, prepList, comingUp, greeting, needsYou } from "../../src/lib/kitchen-home.js";
 import { findTasks, TASKS } from "../../src/lib/kitchen-tasks.js";
 
 const order = (x = {}) => ({ id: 1, number: "P-1001", name: "Maria", status: "new", pickup_time: "17:15", ...x });
@@ -57,4 +57,15 @@ test("find anything: people's own words", () => {
   assert.equal(first("wifi"), undefined);
   assert.equal(findTasks("").length, TASKS.length);
   assert.equal(new Set(TASKS.map((t) => t.do)).size, TASKS.length);
+});
+
+test("the kitchen board: the time left in words and color, and how much of each dish to make", () => {
+  const o = (pickup_time, status = "new", items = []) => ({ pickup_time, status, items });
+  assert.deepEqual(boardTime(o("18:00"), 17 * 60 + 20), { tone: "calm", text: "in 40 min" });
+  assert.deepEqual(boardTime(o("18:00"), 17 * 60 + 50), { tone: "soon", text: "in 10 min" });
+  assert.deepEqual(boardTime(o("18:00"), 18 * 60), { tone: "soon", text: "due now" });
+  assert.deepEqual(boardTime(o("18:00"), 18 * 60 + 5), { tone: "late", text: "5 min late" });
+  assert.deepEqual(boardTime(o("19:15"), 17 * 60), { tone: "calm", text: "in 2 hr 15 min" });
+  assert.deepEqual(prepList([o("18:00", "new", [{ name: "Lasagna", qty: 2 }, { name: "Caesar Salad", qty: 1 }]), o("18:15", "new", [{ name: "Lasagna", qty: 1 }]), o("17:00", "ready", [{ name: "Tiramisu", qty: 4 }])]),
+    [{ name: "Lasagna", qty: 3 }, { name: "Caesar Salad", qty: 1 }]);
 });

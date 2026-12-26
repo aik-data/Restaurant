@@ -294,6 +294,7 @@ http
       doordash.deliveries.clear();
       env.DB = fakeD1();
       delete env.TEST_NOW;
+      delete env.SAMPLE_SALES;
       env.PICKUP_MODE = "test";
       PERFETTO.cateringPrices = CATERING_PRICES;
       clover = freshClover();
@@ -343,6 +344,12 @@ http
         <p>Before tax: $${total}</p>
         <form method="post" action="/__clover/paid/${pay[2]}"><button>Pay</button></form>
         <form method="post" action="/__clover/cancel/${pay[2]}"><button>Cancel</button></form></main></html>`);
+    }
+    if (req.url === "/__sample") {
+      // { on }: the sandbox's made-up in-store sales (worker/src/sample.js), until the next reset
+      if (JSON.parse(body || "{}").on) env.SAMPLE_SALES = "on"; else delete env.SAMPLE_SALES;
+      res.writeHead(204);
+      return res.end();
     }
     if (req.url === "/__now") {
       env.TEST_NOW = JSON.parse(body || "{}").now;

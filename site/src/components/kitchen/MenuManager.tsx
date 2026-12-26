@@ -33,6 +33,7 @@ import { AddOnEditor, DishEditor, DressingEditor, GlutenFreeEditor, LimitedEdito
 import { ADD_ONS, DRESSINGS, addOnStatus, ago, cloverStatus, isHidden, keyOf, looksLikeAddOn, pagesOf, problemOf, statusOf, STOCK, usable, type Act, type Editing, type Row, type Say, type Status } from "./menu-model";
 import { Btn, Card, fieldClass, useWide, SubTabs, useSection } from "./ui";
 import { ask } from "./confirm";
+import MenuCoach from "./MenuCoach";
 
 export type { Say };
 
@@ -53,7 +54,7 @@ type UpgradeRow = { u: MenuUpgrade; st: Status; problem: string };
 /** The gluten-free upcharge, listed with the add-ons */
 type GfRow = { name: string; st: Status; problem: string; dishes: number };
 
-const PARTS = [{ value: "dishes", label: "Dishes" }, { value: "specials", label: "Specials" }, { value: "limited", label: "Limited menu" }, { value: "clover", label: "Clover" }] as const;
+const PARTS = [{ value: "dishes", label: "Dishes" }, { value: "specials", label: "Specials" }, { value: "working", label: "What's selling" }, { value: "limited", label: "Limited menu" }, { value: "clover", label: "Clover" }] as const;
 
 /** special: the Tonight's special card, given what it needs from the menu once that's loaded */
 export default function MenuManager({ state, run, busy, token, onSignedOut, onChanged, say, special }: {
@@ -110,7 +111,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
     return (
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
         <SubTabs label="Menu" value={part} onChange={setPart} options={[...PARTS]} />
-        {part === "specials" ? special(null) : (
+        {part === "specials" ? special(null) : part === "working" ? <MenuCoach token={token} today={state.today} onSignedOut={onSignedOut} /> : (
           <Card title={PARTS.find((p) => p.value === part)?.label}>
             {loadErr ? <p role="alert" className="m-0 text-tomato-ink">{loadErr}</p> : <IconLoader2 className="animate-spin text-ink-soft" size={20} aria-label="Loading" />}
           </Card>
@@ -224,6 +225,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
     <SubTabs label="Menu" value={part} onChange={(p) => { setEditing(null); setPart(p); }} options={PARTS.map((p) => (p.value === "clover" ? { ...p, count: notOnSite.length } : p.value === "specials" ? { ...p, count: state.live.specials?.length } : p))} />
     <div className={cn("grid grid-cols-[minmax(0,1fr)] gap-4", part === "clover" && "lg:grid-cols-2 lg:items-start", (inline || part === "dishes") && "xl:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] xl:items-start")}>
+      {part === "working" && <MenuCoach token={token} today={state.today} onSignedOut={onSignedOut} />}
       {part === "specials" && <div className="max-w-[860px]">
         {special({ clover: data.clover, byRef, addOns: addOnRows.map((x) => ({ id: x.a.id, name: x.a.name, price: x.st.kind === "ok" ? x.st.cp : null })) })}
       </div>}

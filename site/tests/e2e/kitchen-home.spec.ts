@@ -117,7 +117,7 @@ test("Find anything: plain words lead to the right card, and every task leads so
   await find.getByRole("button", { name: "Close" }).click();
 
   // Cards that only show once there's something to show (sales, Clover's extra items)
-  const later = new Set(["What's selling", "Busiest times"]);
+  const later = new Set(["What's selling", "Busiest times", "Every night, by how busy it was"]);
   for (const t of TASKS) {
     await page.getByRole("button", { name: "Find anything" }).click();
     await find.getByRole("button", { name: t.do }).click();
@@ -125,6 +125,7 @@ test("Find anything: plain words lead to the right card, and every task leads so
     if (t.card && !later.has(t.card)) await expect(page.getByRole("main").getByRole("heading", { name: t.card, exact: true }).first(), t.do).toBeAttached();
     if (t.section === "add") { await expect(page.getByRole("dialog")).toBeVisible(); await page.getByRole("dialog").getByRole("button", { name: "Close" }).click(); }
     else await expect(page, t.do).toHaveURL(new RegExp(`#${t.tab}${t.section ? "/" + t.section : ""}$`));
+    if (t.section === "board") await page.getByRole("button", { name: "Close the board" }).click();
   }
 });
 

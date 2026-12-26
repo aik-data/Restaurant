@@ -101,6 +101,21 @@ function forgotten(open, now) {
   }));
 }
 
+/** Hours clocked and what they cost, by day: date -> { minutes, cents }. Someone on the clock counts up to now; a forgotten clock-out doesn't */
+export async function laborByDay(env, from, to, now) {
+  const [shifts, rates] = [await shiftsBetween(env, from, to), await rateChanges(env)];
+  const out = new Map();
+  for (const s of shifts) {
+    if (!s.out_at && !isCurrent(s, now)) continue;
+    const minutes = Math.max(0, minutesBetween(s.in_at, s.out_at || toMinute(now)));
+    const day = out.get(s.date) || { minutes: 0, cents: 0 };
+    day.minutes += minutes;
+    day.cents += Math.round((minutes / 60) * (rateIn(rates.get(s.employee_id), payPeriod(s.date).start)?.cents || 0));
+    out.set(s.date, day);
+  }
+  return out;
+}
+
 /** How many forgotten clock-outs there are (the Employees tab's badge) */
 export async function missingClockOuts(env, now) {
   const d = await database(env);

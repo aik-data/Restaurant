@@ -77,3 +77,20 @@ export function comingUp(state, reservations, nowMinutes) {
   }));
   return [...orders, ...tables].sort((a, b) => a.minutes - b.minutes || a.name.localeCompare(b.name));
 }
+
+/* ---------- the kitchen board ---------- */
+
+/** How long an order has left: { tone: "calm" | "soon" | "late", text: "in 25 min" }. Soon: under 15 minutes to go */
+export function boardTime(order, nowMinutes) {
+  const left = toMinutes(order.pickup_time) - nowMinutes;
+  const span = (n) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} hr${n % 60 ? ` ${n % 60} min` : ""}`);
+  if (left < 0) return { tone: "late", text: `${span(-left)} late` };
+  return { tone: left < 15 ? "soon" : "calm", text: left === 0 ? "due now" : `in ${span(left)}` };
+}
+
+/** How many of each dish are still to make over every new order, most first */
+export function prepList(orders) {
+  const by = new Map();
+  for (const o of orders) if (o.status === "new") for (const l of o.items) by.set(l.name, (by.get(l.name) || 0) + (Number(l.qty) || 0));
+  return [...by].map(([name, qty]) => ({ name, qty })).sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name));
+}

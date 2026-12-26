@@ -241,7 +241,7 @@ test("the whole restaurant: in store and online together, next to the same day l
   assert.ok(!r.dishes.some((d) => d.name === "Tiramisu"), "last week's dishes aren't this week's");
   // On the menu, and nobody ordered it
   const tiramisu = r.unsold.find((d) => d.name === "Tiramisu");
-  assert.deepEqual(tiramisu, { name: "Tiramisu", section: "Desserts", kind: "food", before: 1 });
+  assert.deepEqual(tiramisu, { name: "Tiramisu", section: "Desserts", kind: "food", before: 1, site: true });
   assert.ok(!r.unsold.some((d) => d.name === "Bolognese Lasagna"));
   assert.ok(r.unsold.some((d) => d.kind === "drink" && d.section === "Drinks"), "the wines are marked drinks");
   assert.deepEqual(r.unsold.find((d) => d.name === "Small Soup"), { name: "Small Soup", section: "Appetizers", kind: "food", before: 0 }, "on Clover's register, not the website");
