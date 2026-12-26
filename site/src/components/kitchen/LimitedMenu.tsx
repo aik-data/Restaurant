@@ -74,6 +74,8 @@ export default function LimitedMenu({ rows, sections, lm, live, act, working, to
     if (how === "days" && (first < today || !until || until < first)) return setErr("Pick a last day that isn't before the first one.");
     const long = how === "on" ? "until you switch back" : how === "tonight" || until <= today ? "for the rest of tonight. The full menu is back by itself tomorrow" : `through ${shortDate(until)}. The full menu is back by itself after that`;
     if (first <= today && !lm.on && !(await ask({ title: "Switch online pickup to the limited menu?", body: `Customers can order only ${n === 1 ? "this dish" : `these ${n} dishes`} (and tonight's specials) ${long}.`, yes: "Yes, switch" }))) return;
+    // It's on, and now it's for later: that switches it off tonight
+    if (first > today && lm.on && !(await ask({ title: `Plan it for ${shortDate(first)}?`, body: "The limited menu is on now. Planned for later, it goes off right away, and customers can order the full menu until then. To keep it on tonight too, make today the first day.", yes: "Yes, plan it", no: "Keep it on" }))) return;
     if (!(await save())) return;
     const m = await act({ action: "limitedMenu", on: true, ...(how === "days" ? { from, until } : how === "tonight" ? { until: today } : {}) }, true);
     if (m) setErr(m); else setChanging(false);

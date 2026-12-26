@@ -544,7 +544,7 @@ export async function menuChange(env, who, a, refuse) {
         const from = day(a.from, today, "first day") || today, until = day(a.until, from, "last day"), later = from > today;
         await setSetting(env, "limitedMenu", { on: true, ...(later ? { from } : {}), ...(until ? { until } : {}), ...(was?.on && !later ? { at: was.at, who: was.who } : { at: now.toISOString(), who }) });
         const days = until > from ? ` through ${dayWords(until)}` : "";
-        words = later ? `Planned the limited menu for ${dayWords(from)}${days || (until ? "" : " on")} (${n} dish${n === 1 ? "" : "es"})`
+        words = later ? `Planned the limited menu for ${dayWords(from)}${days || (until ? "" : " on")} (${n} dish${n === 1 ? "" : "es"})${was?.on ? ", with the full menu until then" : ""}`
           : was?.on ? `The limited menu is on ${days ? days.trim() : until ? "for tonight only" : "until you switch back"}`
           : `Switched online pickup to the limited menu${days || (until ? " for tonight" : "")} (${n} dish${n === 1 ? "" : "es"})`;
       } else {

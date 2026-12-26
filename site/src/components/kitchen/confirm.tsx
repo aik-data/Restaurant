@@ -79,8 +79,8 @@ function Box({ q, onAnswer }: { q: Asked; onAnswer: (yes: boolean) => void }) {
           </label>
         )}
         <div className="mt-6 flex flex-wrap gap-2.5">
-          {q.no !== "" && <Btn kind="light" className="min-h-13 flex-1" onClick={() => onAnswer(false)}>{q.no ?? "Cancel"}</Btn>}
-          <Btn kind="dark" className={cn("min-h-13 flex-1", q.danger && "bg-tomato text-white hover:bg-tomato-ink", q.tick && !ticked && "disabled:cursor-not-allowed")} disabled={!!q.tick && !ticked} onClick={() => onAnswer(true)}>{q.yes}</Btn>
+          {q.no !== "" && <Btn kind="light" className="min-h-13 flex-1 px-3 py-2 leading-tight" onClick={() => onAnswer(false)}>{q.no ?? "Cancel"}</Btn>}
+          <Btn kind="dark" className={cn("min-h-13 flex-1 px-3 py-2 leading-tight", q.danger && "bg-tomato text-white hover:bg-tomato-ink", q.tick && !ticked && "disabled:cursor-not-allowed")} disabled={!!q.tick && !ticked} onClick={() => onAnswer(true)}>{q.yes}</Btn>
         </div>
       </div>
     </div>

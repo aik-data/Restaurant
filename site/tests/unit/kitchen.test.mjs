@@ -825,6 +825,7 @@ test("who changed what: about one thing, by one person, with some words, all the
   assert.deepEqual((await log("?who=Clover"))[1].list.map((x) => x.kind), ["catering"]);
   assert.equal((await log("?q=" + encodeURIComponent("100%")))[1].list.length, 1, "a % in the words is just a %");
   assert.equal((await log("?q=sam"))[1].list.length, 1);
+  assert.equal((await log("?q=" + encodeURIComponent("DEPOSIT of $200 paid by Sam Reyes for their catering (Sat")))[1].list.length, 1, "a long search, in any letters");
   assert.equal((await call("GET", "/kitchen/log", null, (await signIn("246810"))[1].token))[0], 403);
 });
 

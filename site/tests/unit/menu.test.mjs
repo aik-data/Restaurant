@@ -720,6 +720,13 @@ dbTest("the limited menu by the day: just tonight, planned for a day to come, or
     assert.equal((await menuAct(token, { action: "limitedMenu", on: true, ...bad }))[0], 400, JSON.stringify(bad));
   }
   assert.equal(await on(), false);
+  // On tonight, then planned for later instead: the full menu is back until then, and it says so
+  await menuAct(token, { action: "limitedMenu", on: true, until: "2027-01-01" });
+  assert.equal(await on(), true);
+  [, s] = await menuAct(token, { action: "limitedMenu", on: true, from: "2027-01-08", until: "2027-01-08" });
+  assert.equal(s.done, "Planned the limited menu for Fri, Jan 8 (2 dishes), with the full menu until then");
+  assert.equal(await on(), false);
+  await menuAct(token, { action: "limitedMenu", on: false });
   // Until it's switched back
   await menuAct(token, { action: "limitedMenu", on: true });
   day("2027-03-01T20:00:00Z");

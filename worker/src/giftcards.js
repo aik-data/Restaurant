@@ -807,13 +807,12 @@ export async function giftCardsScreen(env, role, q, now, opts = {}) {
   out.outstanding = out.groups.open;
   out.show = Object.hasOwn(GROUPS, opts.show) ? opts.show : "open";
   const term = oneLine(clean(q, 100)).toLowerCase();
-  const like = `%${term}%`;
-  const code = normalizeCode(term);
+  const code = normalizeCode(term), end = term.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(-4); // a whole code, or its last characters
   // Each card, and when it was last spent from
   const cards = "SELECT g.*, (SELECT MAX(u.at) FROM gift_card_uses u WHERE u.code = g.code AND u.kind IN ('dine-in', 'online') AND u.undone_at IS NULL) AS last_used FROM gift_cards g WHERE";
   const { results } = term
-    ? await db.prepare(`${cards} g.code = ?1 OR g.code LIKE ?2 OR lower(g.buyer_name) LIKE ?3 OR lower(g.buyer_email) LIKE ?3 OR lower(g.to_name) LIKE ?3 OR lower(g.to_email) LIKE ?3 ORDER BY g.created_at DESC LIMIT 50`)
-      .bind(code, `%${term.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(-4)}`, like).all()
+    ? await db.prepare(`${cards} g.code = ?1 OR (?2 != '' AND g.code LIKE '%' || ?2) OR instr(lower(g.buyer_name), ?3) OR instr(lower(g.buyer_email), ?3) OR instr(lower(g.to_name), ?3) OR instr(lower(g.to_email), ?3) ORDER BY g.created_at DESC LIMIT 50`)
+      .bind(code, end, term).all()
     : await db.prepare(`${cards} ${GROUPS[out.show]} ORDER BY g.created_at DESC LIMIT 300`).bind(today).all();
   const listed = (r) => {
     const card = cardRow(r);

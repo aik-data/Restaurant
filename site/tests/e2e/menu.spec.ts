@@ -664,6 +664,15 @@ test("the limited menu: online pickup has only its dishes tonight, on the days i
   await expect(page.locator("#pm-pasta")).toHaveCount(0);
   await page.goto("kitchen#menu/limited");
   await expect(limited).toContainText("On: online pickup has only the limited menu (2 dishes).");
+  // Moving it to a later day would take it off tonight: it asks first
+  await limited.getByRole("button", { name: "Change the days" }).click();
+  await limited.getByRole("radio", { name: "Pick the days" }).click();
+  await limited.getByLabel("First day").fill("2027-01-08");
+  await limited.getByRole("button", { name: "Plan it for Fri, Jan 8" }).click();
+  const later = page.getByRole("alertdialog", { name: "Plan it for Fri, Jan 8?" });
+  await expect(later).toContainText("it goes off right away");
+  await later.getByRole("button", { name: "Keep it on" }).click();
+  await expect(limited).toContainText("On: online pickup has only the limited menu (2 dishes).");
   await setNow(page, "2027-01-02T23:00:00Z");
   await page.reload();
   await expect(limited).toContainText("Off: online pickup has the full menu.");

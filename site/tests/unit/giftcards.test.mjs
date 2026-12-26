@@ -593,6 +593,15 @@ test("kitchen: the owners' cards in groups, the last 12 months, and how the bonu
   assert.deepEqual((await at("mail")).cards.map((c) => c.to_name), ["Lee"]);
   assert.deepEqual((await at("unused")).cards.map((c) => c.amount).sort((x, y) => x - y), [10, 25, 50]);
   assert.equal((await at("nonsense")).show, "open");
+  // Found by a name, the end of a code, or a long email address pasted in
+  const long = "the.reyes.family.of.bear.valley.springs@some-long-mail-name.example.com";
+  await call("POST", "/giftcards/buy", { amount: 50, name: "Sam Reyes", email: long, forSomeone: false });
+  const find = async (q) => (await call("GET", "/kitchen/giftcards?q=" + encodeURIComponent(q), null, owner))[1].cards.map((c) => c.buyer_name || c.to_name);
+  assert.deepEqual(await find(long), ["Sam Reyes", "Sam Reyes"], "the card, and the bonus card with it");
+  assert.deepEqual(await find("BILL"), ["Bill"]);
+  assert.ok((await find(a.card.code.slice(-4))).includes("Ana Ruiz"));
+  assert.deepEqual(await find("ñ"), [], "nothing to go by isn't every card");
+  await env.DB.prepare("DELETE FROM gift_cards WHERE buyer_email = ?1").bind(long).run();
   assert.equal(s.months.length, 12);
   assert.equal(s.months[0].month, "2026-01");
   assert.deepEqual(s.months.at(-1), { month: "2026-12", sold: 150, used: 41 }, "sold, without what's given; used with the tip, without what was undone");
