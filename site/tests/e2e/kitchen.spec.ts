@@ -4,7 +4,7 @@
  * and that the public pages follow each change. Order history, catering
  * requests, and notifications on the phone.
  */
-import { test, expect, placePickupOrder, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
+import { WORKER, expect, openSection, openTab, placePickupOrder, resetEmails, sentEmails, setNow, test } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const STAFF = "246810";
@@ -18,6 +18,7 @@ async function signIn(page: Page, pin = OWNER) {
   await page.getByLabel("Your name").fill(pin === OWNER ? "Mom" : "Luis");
   await page.getByLabel("PIN", { exact: true }).fill(pin);
   await page.getByRole("button", { name: "Sign in" }).click();
+  if (pin === OWNER) await openTab(page, "Orders");
   await expect(page.getByText("Taking online orders")).toBeVisible();
 }
 
@@ -34,9 +35,9 @@ test("signing in: a wrong PIN is refused, the right one keeps the phone signed i
 
   await page.getByLabel("PIN", { exact: true }).fill(OWNER);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByText("Taking online orders")).toBeVisible();
+  await expect(page.getByText(/^Good .+, Mom$/)).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Taking online orders")).toBeVisible();
+  await expect(page.getByText(/^Good .+, Mom$/)).toBeVisible();
 
   const manifest = await (await page.request.get("kitchen.webmanifest")).json();
   expect(manifest.start_url).toBe("/kitchen");
@@ -94,17 +95,19 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await signIn(page);
 
   // Menu: one dish sold out tonight, one out of stock, and tonight's special
-  await tab(page, "Menu").click();
+  await openTab(page, "Menu");
   await page.getByLabel("Bolognese Lasagna", { exact: true }).selectOption("tonight");
   await saved(page, "Marked Bolognese Lasagna sold out for tonight");
   await page.getByLabel("Caesar Salad", { exact: true }).selectOption("out");
   await saved(page, /Marked Caesar Salad out of stock/);
-  const soldOutCard = page.locator("section").filter({ has: page.getByRole("heading", { name: "Menu", exact: true }) });
+  const soldOutCard = page.locator("section").filter({ has: page.getByRole("heading", { name: "Print and sold out", exact: true }) });
   await expect(soldOutCard).toContainText("Sold out tonight: Bolognese Lasagna");
   await expect(soldOutCard).toContainText("Out of stock: Caesar Salad");
   // Tonight's special is priced by its item in Clover, comes with a salad or soup, and can have add-ons
+  await openSection(page, "Clover");
   await page.getByRole("button", { name: "Refresh from Clover" }).click();
   await saved(page, /Refreshed the menu from Clover/);
+  await openSection(page, "Specials");
   await page.getByRole("button", { name: "New special" }).click();
   const special = page.locator("section").filter({ has: page.getByRole("heading", { name: "New special", exact: true }) });
   await special.getByLabel("Dish", { exact: true }).fill("Osso Buco");
@@ -135,19 +138,21 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await expect(tonight.getByRole("list", { name: "Your specials" }).getByRole("button", { name: /^Osso Buco/ })).toHaveAttribute("aria-pressed", "true");
 
   // Hours: closed on Christmas
-  await tab(page, "Hours").click();
+  await openTab(page, "Hours");
   await page.getByLabel("First day").fill("2026-12-25");
   await page.getByLabel(/What for/).fill("Christmas");
   await page.getByRole("button", { name: "Add closed day" }).click();
   await saved(page, /Closed Fri, Dec 25/);
 
   // Website: the home page notice
-  await tab(page, "Settings").click();
+  await openTab(page, "Settings", "Website notice");
   await page.getByLabel("Notice", { exact: true }).fill("Closed Christmas Day");
   await page.getByLabel("When tapped, go to").selectOption("#visit");
   await page.getByRole("button", { name: "Save notice" }).click();
   await saved(page, 'Set the home page notice: "Closed Christmas Day"');
-  await expect(page.getByText("Mom", { exact: false }).first()).toBeVisible();
+  // ...and it's in the list of who changed what
+  await openTab(page, "Settings", "Recent changes");
+  await expect(page.getByRole("listitem").filter({ hasText: 'Set the home page notice: "Closed Christmas Day"' }).first()).toContainText("Mom");
 
   // The home page follows
   await page.goto("./");
@@ -192,7 +197,7 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await expect(page.locator("[id^=pm-]").filter({ hasText: "Caesar Salad" })).toHaveCount(0); // out of stock
 
   // Pause online orders: the pickup page says to call
-  await page.goto("kitchen");
+  await page.goto("kitchen#tonight");
   await page.getByRole("switch", { name: /Pause online orders tonight/ }).click();
   await saved(page, "Paused online orders for tonight");
   await page.goto("pickup");
@@ -213,7 +218,7 @@ test("hours: a day that's already on the list can't be added twice", async ({ pa
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Hours").click();
+  await openTab(page, "Hours");
   await page.getByLabel("First day").fill("2026-12-24");
   await page.getByLabel("Last day").fill("2026-12-26");
   await page.getByRole("button", { name: "Add closed day" }).click();
@@ -230,7 +235,7 @@ test("hours: the owners set when online pickup orders are taken, and the pickup 
   await resetEmails();
   await setNow(page); // Tuesday 3 PM
   await signIn(page);
-  await tab(page, "Hours").click();
+  await openTab(page, "Hours");
   const card = page.locator("section").filter({ has: page.getByRole("heading", { name: "Online pickup orders" }) });
   await expect(card.getByLabel("Take orders until")).toHaveValue("19:30");
   await expect(card.getByTestId("pickup-hours-summary")).toContainText("Pickup from 4:30 PM. The last orders are ready about 8:00 PM");
@@ -258,7 +263,7 @@ test("removing the home page notice hides it on the home page", async ({ page })
   await page.goto("./");
   await expect(page.locator("[data-live-notice]")).toHaveText(/Now booking holiday parties/);
   await signIn(page);
-  await tab(page, "Settings").click();
+  await openTab(page, "Settings", "Website notice");
   await page.getByRole("button", { name: "Remove" }).click();
   await saved(page, "Removed the home page notice");
   await page.goto("./");
@@ -276,7 +281,7 @@ test("history: past orders with daily totals, search, and a spreadsheet file", a
   await signIn(page);
   await page.getByRole("listitem").filter({ hasText: "P-1003" }).waitFor();
 
-  await tab(page, "Sales").click();
+  await openTab(page, "Sales", "Online orders");
   await expect(page.getByRole("radio", { name: "Last 7 days" })).toHaveAttribute("aria-checked", "true");
   const totals = page.getByRole("region", { name: "Online totals" });
   await expect(totals).toContainText("Orders3");
@@ -306,9 +311,9 @@ test("catering: requests from the website show up, move through their steps, and
   await post({ eventType: "Holiday party", date: "2026-12-19", guests: "24", fulfillment: "pickup", name: "Sam Reyes", phone: "661-555-0101", email: "sam@example.com", dishes: ["Tuscan Pasta", "Caesar Salad"], notes: "Office party", website: "" });
   await post({ kind: "event", eventType: "Rehearsal dinner", date: "2027-01-16", guests: 40, name: "Ana Cruz", phone: "661-555-0102", email: "ana@example.com", website: "" });
   await signIn(page);
-  await expect(tab(page, "Catering")).toContainText("2");
+  await expect(tab(page, (page.viewportSize()?.width ?? 0) < 1024 ? " ?More" : "Catering")).toContainText("2");
 
-  await tab(page, "Catering").click();
+  await openTab(page, "Catering");
   const sam = page.getByRole("listitem").filter({ hasText: "Sam Reyes" });
   await expect(sam).toContainText("Sat, Dec 19");
   await expect(sam).toContainText("in 18 days · 24 guests");
@@ -334,7 +339,7 @@ test("catering: requests from the website show up, move through their steps, and
   await page.getByLabel("Fully booked date").fill("2026-12-24");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await saved(page, "Marked catering fully booked on Thu, Dec 24");
-  await tab(page, "Hours").click();
+  await openTab(page, "Hours");
   await expect(page.getByText("Catering: fully booked days")).toHaveCount(0);
 });
 
@@ -494,12 +499,16 @@ test("the owner view on the kitchen tablet: unlock with the owner PIN, then it l
   await dialog.getByLabel("Owner PIN").fill(OWNER);
   await dialog.getByRole("button", { name: "Unlock" }).click();
   // No Timesheet tab: clocking in and out is on the kitchen view's
-  await expect(nav.getByRole("button")).toHaveText([/^Orders/, /Reservations/, "Sales", /^Catering/, /Gift cards/, /^Employees/, "Menu", "Hours", "Promos", "Settings"]);
+  await expect(page.getByText("Good afternoon, Mom")).toBeVisible();
+  const phone = (page.viewportSize()?.width ?? 0) < 1024;
+  await expect(nav.getByRole("button")).toHaveText(phone ? ["Home", /^Orders/, /Reservations/, "Sales", /More/]
+    : ["Home", /^Orders/, /Reservations/, /^Catering/, "Sales", /^Gift cards/, "Promos", "Menu", "Hours", /^Employees/, "Settings"]);
+  await openTab(page, "Orders");
   await expect(page.getByText(/Owner view, unlocked by Mom/)).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: "P-1001" })).toContainText("$83.33");
 
   // The staff PIN can be changed here; then kitchen devices need the new one
-  await nav.getByRole("button", { name: "Settings" }).click();
+  await openTab(page, "Settings", "Sign-in");
   await page.getByLabel("New staff PIN").fill("4321");
   page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Change staff PIN" }).click();

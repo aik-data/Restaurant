@@ -54,7 +54,7 @@ export default function HoursTab({ state, run, busy }: { state: State; run: Run;
           <p className="mt-0 mb-5 text-ink-soft">No holidays or special hours coming up.</p>
         )}
         <AddClosure today={today} closures={live.closures} run={run} busy={busy} />
-        <p className="mt-5 mb-0 flex gap-2.5 rounded-lg bg-paper px-3.5 py-3 text-[0.88rem] leading-snug text-ink">
+        <p className="mt-5 mb-0 flex gap-2.5 rounded-lg bg-paper px-3.5 py-3 text-[0.9rem] leading-snug text-ink">
           <IconBrandGoogle size={18} stroke={1.6} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>Also add holiday hours on your Google Business Profile, so Google Maps and Search show the same thing.</span>
         </p>

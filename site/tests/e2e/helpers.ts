@@ -81,3 +81,29 @@ export async function placePickupOrder(extra: Record<string, unknown> = {}) {
   });
   return r.json();
 }
+
+/**
+ * Opens a tab of the kitchen app as a person would, and a section of it. On a phone the owners' tabs
+ * that aren't along the bottom are under More.
+ */
+export async function openTab(page: Page, name: string, section?: string) {
+  const nav = page.getByRole("navigation", { name: "Kitchen app" });
+  await expect(nav).toBeVisible();
+  const label = new RegExp(`(^| )${name}`);
+  const there = nav.getByRole("button", { name: label });
+  const more = nav.getByRole("button", { name: /^More/ });
+  await expect(there.or(more).first()).toBeVisible(); // the tabs change when the owner view opens or locks
+  if (await there.count()) await there.click();
+  else {
+    await more.click();
+    await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: label }).first().click();
+  }
+  if (!section) return;
+  if (name === "Settings") {
+    const all = page.getByRole("button", { name: "All settings" });
+    if (await all.count()) await all.click();
+    await page.getByRole("list", { name: "Settings" }).getByRole("button", { name: new RegExp("^" + section) }).click();
+  } else await openSection(page, section);
+}
+/** A section of the tab that's open: "Specials" on Menu */
+export const openSection = (page: Page, section: string) => page.getByRole("main").getByRole("radio", { name: new RegExp("^" + section) }).click();

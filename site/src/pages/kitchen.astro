@@ -21,7 +21,7 @@ import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
     <meta name="robots" content="noindex, nofollow" />
     <title>{SANDBOX ? "Perfetto Kitchen SANDBOX" : "Perfetto Kitchen"}</title>
     <meta name="description" content="Perfetto Italian Restaurant's kitchen app." />
-    <meta name="theme-color" content="#F5EEE3" />
+    <meta name="theme-color" content="#F7F3EC" />
     <link rel="manifest" href={asset("kitchen.webmanifest")} />
     <link rel="icon" href={asset("icons/kitchen-192.png") + "?v=2"} type="image/png" />
     <link rel="apple-touch-icon" href={asset("icons/kitchen-apple-180.png") + "?v=2"} />
@@ -32,8 +32,19 @@ import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
     <link rel="preload" as="font" type="font/woff2" href={serifItalic} crossorigin />
     <link rel="preload" as="font" type="font/woff2" href={sansFont} crossorigin />
     <style is:global>
-      html[data-page="kitchen"] { scroll-padding-top: 120px; }
-      html[data-page="kitchen"] body { font-size: 16px; line-height: 1.5; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; }
+      /* The app's own look: a lighter page, darker small text, and everything a size up
+         (in rem, so the Text size button makes all of it bigger: device.ts) */
+      html[data-page="kitchen"] {
+        --paper: #F7F3EC; --paper-2: #ECE5D9; --ink-soft: #564B42; --gold-ink: #7A5A22; --tomato: #B83C24;
+        --k-shadow: 0 1px 2px rgb(28 22 18 / .04), 0 10px 24px -20px rgb(28 22 18 / .35);
+        font-size: 17px; scroll-padding-top: 110px;
+      }
+      html[data-page="kitchen"][data-text="large"] { font-size: 19.5px; }
+      html[data-page="kitchen"][data-text="largest"] { font-size: 22px; }
+      .k-point { animation: k-point 2.6s ease-out; }
+      @keyframes k-point { 0%, 60% { box-shadow: 0 0 0 4px var(--gold); } 100% { box-shadow: 0 0 0 4px transparent; } }
+      @media (prefers-reduced-motion: reduce) { .k-point { animation-timing-function: step-end; } }
+      html[data-page="kitchen"] body { font-size: 1rem; line-height: 1.5; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; }
       /* Printing a ticket: only the ticket goes on paper */
       @media print {
         @page { margin: 6mm; }

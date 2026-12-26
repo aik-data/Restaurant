@@ -252,7 +252,7 @@ function HoursView({ hours, doneBtn, onClose }: { hours: MyHours; doneBtn: Ref<H
           <div className="flex items-start justify-between gap-3">
             <h3 id={`mine-${p.start}`} className="m-0 font-sans text-[1rem] leading-snug font-semibold text-ink">
               {p.current ? "This pay period" : "Last pay period"}
-              <span className="block text-[0.86rem] font-normal text-ink-soft">{p.label}{p.current ? ", so far" : ""}</span>
+              <span className="block text-[0.9rem] font-normal text-ink-soft">{p.label}{p.current ? ", so far" : ""}</span>
             </h3>
             <p className="m-0 shrink-0 text-right leading-tight">
               <span className="text-[1.15rem] font-semibold text-ink tabular-nums">{decimalHours(p.minutes)} h</span>
@@ -268,7 +268,7 @@ function HoursView({ hours, doneBtn, onClose }: { hours: MyHours; doneBtn: Ref<H
                     {d.shifts.map((sh) => (
                       <span key={sh.id} className={cn("text-ink", sh.state === "missing" && "text-tomato-ink", sh.state === "now" && "text-veg")}>
                         {sh.inLabel} – {sh.state === "missing" ? "no clock-out" : sh.state === "now" ? "on the clock" : sh.outLabel + (sh.nextDay ? " (next day)" : "")}
-                        {sh.edited && <span className="block text-[0.76rem] text-ink-soft">{sh.source === "added" ? "Added" : "Changed"} by {sh.edited.by}</span>}
+                        {sh.edited && <span className="block text-[0.8rem] text-ink-soft">{sh.source === "added" ? "Added" : "Changed"} by {sh.edited.by}</span>}
                       </span>
                     ))}
                   </span>
@@ -280,7 +280,7 @@ function HoursView({ hours, doneBtn, onClose }: { hours: MyHours; doneBtn: Ref<H
             <p className="m-0 mt-1 text-[0.92rem] text-ink-soft">No shifts.</p>
           )}
           {p.missing > 0 && (
-            <p className="m-0 mt-2 rounded-lg bg-tomato/10 px-3 py-2 text-[0.88rem] text-tomato-ink">
+            <p className="m-0 mt-2 rounded-lg bg-tomato/10 px-3 py-2 text-[0.9rem] text-tomato-ink">
               {p.missing === 1 ? "A shift has" : `${p.missing} shifts have`} no clock-out, so {p.missing === 1 ? "it isn't" : "they aren't"} counted. Tell the owners when you left.
             </p>
           )}

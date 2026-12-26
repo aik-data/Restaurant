@@ -4,7 +4,7 @@
  * and the kitchen app's Gift cards tab (selling one at the counter, taking a check off one).
  */
 import type { Page } from "@playwright/test";
-import { test, expect, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
+import { WORKER, expect, openSection, openTab, resetEmails, sentEmails, setNow, test } from "./helpers";
 
 const OWNER = "975310";
 const live = () => fetch(WORKER + "/__mode", { method: "POST", body: JSON.stringify({ mode: "live" }) });
@@ -16,6 +16,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Your name").fill("Mom");
   await page.getByLabel("PIN", { exact: true }).fill(OWNER);
   await page.getByRole("button", { name: "Sign in" }).click();
+  await openTab(page, "Orders"); // the owners start on Home
   await expect(page.getByText("Taking online orders")).toBeVisible();
 }
 
@@ -97,7 +98,7 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   await live();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Gift").click();
+  await openTab(page, "Gift");
   await page.getByRole("button", { name: "$50", exact: true }).click();
   const sold = page.getByRole("button", { name: /Sold: make a \$50 card/ });
   await expect(sold).toBeDisabled(); // the customer's name first
@@ -160,6 +161,7 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   await popup.getByRole("button", { name: "Close" }).click();
   await expect(popup).toBeHidden();
   // All activity: everything on every card, by kind
+  await openSection(page, "All cards");
   const activity = page.locator("section").filter({ has: page.getByRole("heading", { name: "All activity" }) });
   await activity.getByRole("radio", { name: "Sold" }).click();
   await expect(activity.getByRole("radio", { name: "Sold" })).toHaveAttribute("aria-checked", "true");
@@ -171,6 +173,7 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   await all.getByRole("button", { name: /Show used-up and voided/ }).click();
   await expect(all.getByText(`PF-…-${last4}`)).toBeVisible();
   // Yesterday
+  await openSection(page, "Use or sell");
   await today.getByRole("button", { name: "The day before" }).click();
   await expect(page.getByText("Nothing on gift cards that day.")).toBeVisible();
 });
@@ -190,7 +193,7 @@ test("kitchen: void and refund a card bought online, after two confirmations", a
   // which isn't there after online ordering closes for the night
   await setNow(page);
   await signIn(page);
-  await tab(page, "Gift").click();
+  await openTab(page, "Gift");
   await page.locator("#gc-code").fill(code);
   await page.getByRole("button", { name: "Look up" }).click();
   const card = page.getByRole("dialog", { name: `Gift card PF-…-${code.slice(-4)}` });
@@ -222,7 +225,7 @@ test("the owners' bonus offer: turned on in the kitchen app, shown on the gift c
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Gift").click();
+  await openTab(page, "Gift", "Bonus offer");
   const offer = page.locator("section").filter({ has: page.getByRole("heading", { name: "Bonus offer" }) });
   await offer.getByLabel("For every ($)").fill("100");
   await offer.getByLabel("Bonus ($)").fill("20");
@@ -247,7 +250,7 @@ test("the owners' bonus offer: turned on in the kitchen app, shown on the gift c
 
   // Turned off: gone from the page
   await page.goto("kitchen");
-  await tab(page, "Gift").click();
+  await openTab(page, "Gift", "Bonus offer");
   await page.locator("section").filter({ has: page.getByRole("heading", { name: "Bonus offer" }) }).getByRole("button", { name: "Turn it off" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Turned off the gift card bonus" })).toBeVisible();
   await page.goto("gift-cards");
@@ -259,7 +262,7 @@ test("a bonus for the email list: set in the kitchen app with the card's dates, 
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Gift").click();
+  await openTab(page, "Gift", "Bonus offer");
   const offer = page.locator("section").filter({ has: page.getByRole("heading", { name: "Bonus offer" }) });
   await offer.getByLabel("For every ($)").fill("50");
   await offer.getByLabel("Bonus ($)").fill("10");
@@ -294,7 +297,7 @@ test("a pop-up confirms an email from inside the card's window, and stays until 
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await tab(page, "Gift").click();
+  await openTab(page, "Gift");
   await page.getByLabel("Customer's name").fill("Ana Ruiz");
   await page.getByRole("button", { name: /Sold: make a \$50 card/ }).click();
   await page.getByRole("button", { name: "Yes, make it" }).click();

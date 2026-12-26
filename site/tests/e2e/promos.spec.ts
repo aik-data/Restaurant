@@ -5,7 +5,7 @@
  * (promo emails, the welcome and thank-you offers, codes used or not, customers).
  */
 import type { Page } from "@playwright/test";
-import { test, expect, placePickupOrder, resetEmails, sentEmails, setNow, WORKER } from "./helpers";
+import { WORKER, expect, openTab, placePickupOrder, resetEmails, sentEmails, setNow, test } from "./helpers";
 
 const OWNER = "975310";
 const ORIGIN = { "Content-Type": "application/json", Origin: "http://localhost:8788" };
@@ -25,8 +25,8 @@ async function ownerPromos(page: Page, signIn = true) {
     await page.getByLabel("PIN", { exact: true }).fill(OWNER);
     await page.getByRole("button", { name: "Sign in" }).click();
   }
-  await page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: "Promos" }).click();
-  await expect(page.getByRole("heading", { name: "Promotions" })).toBeVisible();
+  await openTab(page, "Promos");
+  await expect(page.getByRole("radiogroup", { name: "Show" })).toBeVisible();
 }
 const show = (page: Page, view: string) => page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: view }).click();
 
@@ -185,7 +185,7 @@ test("owners: a promo email with a personal code for each person, scheduled for 
   expect(headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Promotions" })).toBeVisible();
+  await expect(page.getByRole("radiogroup", { name: "Show" })).toBeVisible();
   await expect(row).toContainText("Sent to 2 · Everyone on the list");
   await expect(row).toContainText("$5 off codes · 0 used");
 
