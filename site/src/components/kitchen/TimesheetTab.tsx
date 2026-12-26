@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { IconBackspace, IconCalendarTime, IconCircleCheck, IconLoader2, IconLogin2, IconLogout2, IconX } from "@tabler/icons-react";
 import { clockPunch, fetchClock, fetchMyHours, SignedOut, type ClockScreen, type MyHours, type Punch } from "./api";
-import { Btn, Card, longDate } from "./ui";
+import { Btn, Card, holdPage, longDate } from "./ui";
 import { tehachapiNow, timeLabel } from "@/lib/pickup.js";
 import { decimalHours, durationText, PIN_LENGTH } from "@/lib/timesheet.js";
 import { cn } from "@/lib/utils";
@@ -174,6 +174,7 @@ function PinPad({ kind, token, onClose, onDone, onSignedOut }: { kind: Kind; tok
   }, [press, done, onClose]);
 
   useEffect(() => { box.current?.focus(); }, []);
+  useEffect(holdPage, []);
   useEffect(() => { if (done) doneBtn.current?.focus({ preventScroll: true }); }, [done]);
   // Done: back to the buttons after a few seconds (longer with a note to read, or hours to look over)
   useEffect(() => {
@@ -184,7 +185,7 @@ function PinPad({ kind, token, onClose, onDone, onSignedOut }: { kind: Kind; tok
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] room-lg:pl-60"
+      className="fixed inset-0 z-50 grid place-items-center overflow-y-auto overscroll-contain bg-ink/55 px-4 py-6 backdrop-blur-[2px] room-lg:pl-60"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }} onScroll={() => setTouched((n) => n + 1)}
     >
       <div

@@ -38,8 +38,23 @@ const fontOf = (cs: CSSStyleDeclaration) => {
   return Number(cs.fontWeight) >= 600 ? "sans-bold" : "sans";
 };
 
-/** Where each letter of a word starts, from the word's own start, at size 1: the same word is only measured once */
+/** Where each letter of a word starts, and then where the word ends, at size 1: from the font itself, as Safari only says to the nearest whole pixel */
 const spread = new Map<string, number[]>();
+let rule: CanvasRenderingContext2D | null = null;
+const FACE: Record<string, string> = { display: '400 200px "PF Display"', "display-italic": 'italic 400 200px "PF Display"', serif: '400 200px "PF Serif"', "serif-italic": 'italic 400 200px "PF Serif"', sans: '400 200px "PF Sans"', "sans-bold": '700 200px "PF Sans"' };
+function lettersOf(font: string, word: string) {
+  const key = font + "|" + word;
+  let xs = spread.get(key);
+  if (!xs) {
+    rule ??= document.createElement("canvas").getContext("2d")!;
+    rule.font = FACE[font];
+    const wide = (x: string) => rule!.measureText(x).width / 200;
+    // A letter starts where the word up to it ends, less its own width: that way it's pulled in toward the one before (the e in "Te")
+    xs = [...Array.from({ length: word.length }, (_, i) => (i ? wide(word.slice(0, i + 1)) - wide(word[i]) : 0)), wide(word)];
+    spread.set(key, xs);
+  }
+  return xs;
+}
 
 export function pagesToPdf(pages: HTMLElement[], fonts: Fonts, about: { title: string; flip?: "long" | "short" | "" }): Uint8Array {
   const pdf = makePdf({ ...about, fonts });
@@ -113,26 +128,42 @@ export function pagesToPdf(pages: HTMLElement[], fonts: Fonts, about: { title: s
         const font = fontOf(cs), size = px(cs.fontSize), color = ink(cs.color), caps = cs.textTransform === "uppercase", f = fonts[font];
         // The line the letters stand on: browsers give a font's height above it in whole pixels
         const above = Math.round(f.ascent * size);
+        const gap = px(cs.letterSpacing), space = lettersOf(font, " ")[1] * size + gap;
+        const box = (i: number, to: number) => { range.setStart(node, i); range.setEnd(node, to); return range.getClientRects(); };
+        // The words, line by line (one broken at a hyphen is on two)
+        const lines: { top: number; words: { at: number; text: string }[] }[] = [];
+        const add = (top: number, at: number, word: string) => {
+          const line = lines.at(-1);
+          if (line && Math.abs(line.top - top) < 1) line.words.push({ at, text: word });
+          else lines.push({ top, words: [{ at, text: word }] });
+        };
         for (const m of text.matchAll(/\S+/g)) {
-          const word = m[0], at = m.index;
-          range.setStart(node, at);
-          range.setEnd(node, at + word.length);
-          const rects = range.getClientRects();
+          const word = m[0], at = m.index, rects = [...box(at, at + word.length)];
           if (!rects.length) continue;
-          const shown = caps ? word.toUpperCase() : word;
-          if (rects.length === 1 || [...rects].every((r) => Math.abs(r.top - rects[0].top) < 1)) {
-            const p = place(rects[0]), key = `${font}|${cs.letterSpacing === "normal" ? 0 : (px(cs.letterSpacing) / size).toFixed(4)}|${word}`;
-            let xs = spread.get(key);
-            if (!xs) {
-              xs = Array.from(word, () => 0);
-              for (let i = 1; i < word.length; i++) { range.setStart(node, at + i); range.setEnd(node, at + i + 1); const c = place(range.getBoundingClientRect()); xs[i] = (c.x - p.x) / size; }
-              spread.set(key, xs);
-            }
-            pen.text(font, size, color, shown, xs.map((x) => p.x + x * size), p.y + above);
-          } else {
-            // Broken over two lines (at a hyphen): letter by letter
-            for (let i = 0; i < word.length; i++) { range.setStart(node, at + i); range.setEnd(node, at + i + 1); const c = place(range.getBoundingClientRect()); pen.text(font, size, color, shown[i], [c.x], c.y + above); }
+          if (rects.every((r) => Math.abs(r.top - rects[0].top) < 1)) { add(rects[0].top, at, word); continue; }
+          let from = 0, top = box(at, at + 1)[0]?.top ?? rects[0].top;
+          for (let i = 1; i <= word.length; i++) {
+            const now = i < word.length ? box(at + i, at + i + 1)[0]?.top ?? top : NaN;
+            if (Math.abs(now - top) < 1) continue;
+            add(top, at + from, word.slice(from, i));
+            from = i;
+            top = now;
           }
+        }
+        for (const { words } of lines) {
+          const last = words[words.length - 1];
+          range.setStart(node, words[0].at);
+          range.setEnd(node, last.at + last.text.length);
+          const p = place(range.getBoundingClientRect());
+          const set = words.map((w) => { const shown = caps ? w.text.toUpperCase() : w.text; return { ...w, shown, xs: lettersOf(font, shown).map((x, i) => x * size + i * gap) }; });
+          // Each word after the one before, then the line made exactly as long as it is on the screen
+          let end = 0;
+          const starts = set.map((w, i) => { const x = i ? end + space : 0; end = x + w.xs[w.xs.length - 1]; return x; });
+          const fit = end > 0 ? p.w / end : 1, even = Math.abs(fit - 1) < 0.12;
+          set.forEach((w, i) => {
+            const x = even ? p.x + starts[i] * fit : place(box(w.at, w.at + w.text.length)[0]).x;
+            pen.text(font, size, color, w.shown, w.xs.slice(0, -1).map((v) => x + v * (even ? fit : 1)), p.y + above);
+          });
         }
       }
     }

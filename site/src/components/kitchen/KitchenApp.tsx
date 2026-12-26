@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { IconAlertTriangle, IconCircleCheck, IconMailCheck, IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconClockHour4, IconConfetti, IconGift, IconHome, IconLayoutGrid, IconLock, IconLockOpen, IconRefresh, IconSearch, IconSettings, IconTicket, IconToolsKitchen2, IconUsers, IconX, type Icon } from "@tabler/icons-react";
 import { act, fetchState, getPass, setPass, SignedOut, type Pass, type State } from "./api";
-import { longDate, pointOut, readHash, useWide, writeHash } from "./ui";
+import { holdPage, longDate, onBack, pointOut, readHash, useWide, writeHash } from "./ui";
 import { OwnerUnlock, SignIn } from "./SignIn";
 import DishPage from "./DishPage";
 import Finder, { type Task } from "./Finder";
@@ -332,6 +332,9 @@ export default function KitchenApp() {
     if (card) pointOut(card);
   }, []);
 
+  // Back, or a link to another screen (with none in the address, the one the app opens with)
+  useEffect(() => (active ? onBack((t) => setTab(opens(t, owner) ? t : owner ? "home" : "tonight")) : undefined), [!!active, owner]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const openStory = useCallback((date: string) => { setFinding(false); setStory(date); }, []);
   const closeFinder = useCallback(() => setFinding(false), []);
   const closeStory = useCallback(() => setStory(""), []);
@@ -541,11 +544,10 @@ function MoreMenu({ onClose, children }: { onClose: () => void; children: ReactN
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     box.current?.focus();
-    const y = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const letGo = holdPage();
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
-    return () => { document.body.style.overflow = y; window.removeEventListener("keydown", onKey); };
+    return () => { letGo(); window.removeEventListener("keydown", onKey); };
   }, [onClose]);
   return (
     <div ref={box} tabIndex={-1} role="dialog" aria-label="More" className="fixed inset-x-0 top-0 bottom-[calc(4.4rem+env(safe-area-inset-bottom))] z-30 overflow-y-auto bg-paper px-4 pt-[calc(16px+env(safe-area-inset-top))] pb-6 outline-none">

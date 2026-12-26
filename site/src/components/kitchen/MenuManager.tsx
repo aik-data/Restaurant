@@ -229,7 +229,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
-    <SubTabs label="Menu" value={part} onChange={(p) => { setEditing(null); setPart(p); }} options={PARTS.map((p) => (p.value === "clover" ? { ...p, count: notOnSite.length } : p.value === "specials" ? { ...p, count: state.live.specials?.length } : p))} />
+    <SubTabs label="Menu" value={part} onChange={(p) => { setEditing(null); setPart(p); }} options={[...PARTS]} />
     <div className={cn("grid grid-cols-[minmax(0,1fr)] gap-4", part === "clover" && "room-lg:grid-cols-2 room-lg:items-start", (inline || part === "dishes") && "room-xl:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] room-xl:items-start")}>
       {part === "working" && <Selling token={token} today={state.today} onDish={onDish} onSignedOut={onSignedOut} />}
       {part === "specials" && special({ clover: data.clover, byRef, addOns: addOnRows.map((x) => ({ id: x.a.id, name: x.a.name, price: x.st.kind === "ok" ? x.st.cp : null })) })}

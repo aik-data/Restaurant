@@ -131,8 +131,9 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);
+  useEffect(holdPage, []);
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px] room-lg:pl-[19rem]" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto overscroll-contain bg-ink/55 px-4 py-6 backdrop-blur-[2px] room-lg:pl-[19rem]" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label={title} className={cn("w-full rounded-2xl", wide ? "max-w-[640px]" : "max-w-[520px]", "bg-white p-6 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)]")}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <h2 className="m-0 font-sans text-[1.2rem] font-semibold text-ink">{title}</h2>
@@ -144,12 +145,25 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
   );
 }
 
+let held = 0, before = "";
+/**
+ * The page behind holds still (can't be scrolled) while something is open over it; the result lets it go.
+ * Counted, so it scrolls again once the last one has closed, whichever order they close in.
+ */
+export function holdPage() {
+  if (!held++) { before = document.body.style.overflow; document.body.style.overflow = "hidden"; }
+  let mine = true;
+  return () => { if (mine && !--held) document.body.style.overflow = before; mine = false; };
+}
+
 /**
  * A page over the whole screen (a dish, a night's story, the boards): the page behind it holds still,
  * Tab stays inside, Escape closes it, and closing puts the focus back where it was.
+ * open: false while it isn't over the screen, for one that's always drawn.
  */
-export function useOverlay(box: RefObject<HTMLElement | null>, onClose: () => void) {
+export function useOverlay(box: RefObject<HTMLElement | null>, onClose: () => void, open = true) {
   useEffect(() => {
+    if (!open) return;
     const key = (e: KeyboardEvent) => {
       const me = box.current;
       // A question or a window open over it (or in it) takes the keys
@@ -162,13 +176,13 @@ export function useOverlay(box: RefObject<HTMLElement | null>, onClose: () => vo
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [box, onClose]);
+  }, [box, onClose, open]);
   useEffect(() => {
-    const was = document.activeElement as HTMLElement | null, y = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    if (!open) return;
+    const was = document.activeElement as HTMLElement | null, letGo = holdPage();
     box.current?.focus();
-    return () => { document.body.style.overflow = y; was?.focus?.({ preventScroll: true }); };
-  }, [box]);
+    return () => { letGo(); was?.focus?.({ preventScroll: true }); };
+  }, [box, open]);
 }
 
 /** Keeps the screen on while a board is up (where the device allows it); asked for again when the app comes back to the front */
@@ -212,9 +226,34 @@ export function readHash() {
   const [tab = "", section = ""] = path.split("/");
   return { tab, section: section || new URLSearchParams(query || "").get("view") || "" };
 }
+let here = location.hash;
+/** Sections that open over the screen: once closed, the phone's Back arrow doesn't open them again */
+const OVER = /\/(add|setup|door|board)$/;
 export function writeHash(tab: string, section = "") {
-  history.replaceState(null, "", `#${tab}${section ? "/" + section : ""}`);
+  const to = `#${tab}${section ? "/" + section : ""}`;
+  // A step the phone's Back arrow can undo
+  if (to !== location.hash) history[OVER.test(location.hash) ? "replaceState" : "pushState"](null, "", to);
+  here = to;
   window.dispatchEvent(new Event(GO));
+}
+/**
+ * The phone's Back arrow, or a link to a screen while the app is open. Something open over the
+ * screen closes, and the screen stays; otherwise move shows the tab in the address.
+ */
+export function onBack(move: (tab: string) => void) {
+  const on = () => {
+    const over = [...document.querySelectorAll('[role="alertdialog"],[role="dialog"]')].some((d) => d.getClientRects().length);
+    if (over && !OVER.test(here)) {
+      history.pushState(null, "", here || location.pathname);
+      (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      return;
+    }
+    here = location.hash;
+    move(readHash().tab);
+    window.dispatchEvent(new Event(GO));
+  };
+  window.addEventListener("popstate", on);
+  return () => window.removeEventListener("popstate", on);
 }
 
 /** The section of a tab that's showing, kept in the address. A section it doesn't have shows the first one */
@@ -233,7 +272,7 @@ export function useSection<T extends string>(tab: string, sections: readonly T[]
 }
 
 /** The sections of a tab: every one in view, never scrolled off the side */
-export function SubTabs<T extends string>({ label, options, value, onChange }: { label: string; options: { value: T; label: string; count?: number }[]; value: T; onChange: (v: T) => void }) {
+export function SubTabs<T extends string>({ label, options, value, onChange }: { label: string; options: { value: T; label: string }[]; value: T; onChange: (v: T) => void }) {
   return (
     <div role="radiogroup" aria-label={label} className={cn("grid gap-1 rounded-2xl bg-paper-2 p-1.5 room-sm:flex room-sm:w-fit", options.length === 3 ? "grid-cols-3" : "grid-cols-2", options.length % 2 && options.length > 3 && "*:last:col-span-2")}>
       {options.map((o) => (
@@ -244,7 +283,7 @@ export function SubTabs<T extends string>({ label, options, value, onChange }: {
             value === o.value && "bg-white text-ink shadow-[0_1px_3px_rgb(28_22_18/.18)]"
           )}
         >
-          {o.label}{o.count ? <span className="ml-1.5 text-ink-soft tabular-nums">{o.count}</span> : null}
+          {o.label}
         </button>
       ))}
     </div>

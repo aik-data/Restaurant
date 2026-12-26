@@ -192,3 +192,29 @@ test.describe("on an iPad", () => {
     expect(got.text).toContain("/PrintScaling /None");
   });
 });
+
+test("words are spaced the same where the browser only says where they are to the nearest pixel (Safari)", async ({ page }) => {
+  await signIn(page);
+  await page.goto("kitchen#menu/print");
+  await pick(page, "What to print", /^Table cards/);
+  await expect(paper(page)).toBeVisible();
+  const words = async () => {
+    const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save as PDF" }).click()]);
+    // Each word: where it starts, and how its letters are spaced
+    return [...readFileSync(await file.path()).toString("latin1").matchAll(/1 0 0 -1 ([\d.-]+) [\d.-]+ Tm \[(.*?)\] TJ/g)].map((m) => ({ x: Number(m[1]), gaps: [...m[2].matchAll(/>\s*(-?\d+)/g)].map((g) => Number(g[1])) }));
+  };
+  const exact = await words();
+  await page.evaluate(() => {
+    const real = Range.prototype.getClientRects, round = (r: DOMRect) => new DOMRect(Math.round(r.x), r.y, Math.round(r.right) - Math.round(r.x), r.height);
+    Range.prototype.getClientRects = function () { return [...real.call(this)].map(round) as unknown as DOMRectList; };
+    const whole = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = function () { return round(whole.call(this)); };
+  });
+  const rough = await words();
+  expect(rough.length).toBe(exact.length);
+  expect(exact.length).toBeGreaterThan(20);
+  exact.forEach((w, i) => {
+    expect(Math.abs(rough[i].x - w.x)).toBeLessThan(4); // the preview is smaller than the paper, so a pixel there is a few here
+    w.gaps.forEach((g, j) => expect(Math.abs((rough[i].gaps[j] ?? 0) - g)).toBeLessThan(60)); // thousandths of the letters' size
+  });
+});

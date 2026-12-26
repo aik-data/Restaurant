@@ -223,10 +223,10 @@ export default function LimitedMenu({ rows, sections, lm, live, act, working, to
         </Card>
       </div>
 
-      <section aria-labelledby="lm-see" className="min-w-0 room-xl:sticky room-xl:top-6">
+      <section aria-labelledby="lm-see" className="min-w-0 room-xl:sticky room-xl:top-24">
         <h2 id="lm-see" className="m-0 mb-3 text-center font-sans text-[1.1rem] font-semibold tracking-normal text-ink">What customers see</h2>
         <div className="mx-auto w-full max-w-[23rem] rounded-[2.6rem] bg-ink p-[0.7rem] shadow-[var(--k-shadow)]">
-          <div tabIndex={0} role="region" aria-label="The pickup page with the limited menu" className="h-[34rem] overflow-y-auto overscroll-contain rounded-[2rem] bg-paper px-4.5 pt-6 pb-8 outline-none focus-visible:outline-3 focus-visible:outline-gold">
+          <div tabIndex={0} role="region" aria-label="The pickup page with the limited menu" className="min-h-[34rem] room-xl:h-[34rem] room-xl:overflow-y-auto rounded-[2rem] bg-paper px-4.5 pt-6 pb-8 outline-none focus-visible:outline-3 focus-visible:outline-gold">
             <p className="m-0 font-display text-[1.75rem] leading-none text-ink">Order pickup</p>
             {shows.length ? <>
               <p className="mt-4 mb-0 rounded-lg border border-gold/45 bg-gold/10 px-3.5 py-2.5 text-[0.9rem] leading-snug text-ink"><strong className="font-semibold">Limited menu tonight.</strong> We're serving a shorter menu right now, so these are the dishes we can make for pickup.</p>

@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { fetchClock, fetchReservations, fetchSales, SignedOut, type Sales, type State } from "./api";
 import { Bars, SampleNote, type Bar } from "./insight-ui";
 import { canSpeak, hush, speak } from "./speak";
-import { fieldClass } from "./ui";
+import { fieldClass, holdPage } from "./ui";
 import { loadInsights } from "./useInsights";
 
 export type Task = { do: string; tab: string; section?: string; card?: string; words: string };
@@ -38,9 +38,8 @@ export default function Finder({ onClose, onPick, where, state, token, go, onSto
   const asking = q.trim() && plan;
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    const y = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { hush(); document.body.style.overflow = y; before?.focus?.({ preventScroll: true }); };
+    const letGo = holdPage();
+    return () => { hush(); letGo(); before?.focus?.({ preventScroll: true }); };
   }, []);
   // Arrow keys only: the list doesn't jump on its own as an answer comes in above it
   const byKey = useRef(false);
