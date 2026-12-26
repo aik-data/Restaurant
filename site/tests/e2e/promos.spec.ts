@@ -5,7 +5,7 @@
  * (promo emails, the welcome and thank-you offers, codes used or not, customers).
  */
 import type { Page } from "@playwright/test";
-import { WORKER, expect, openTab, placePickupOrder, resetEmails, sentEmails, setNow, test } from "./helpers";
+import { WORKER, expect, openTab, placePickupOrder, resetEmails, sentEmails, setNow, test, sure } from "./helpers";
 
 const OWNER = "975310";
 const ORIGIN = { "Content-Type": "application/json", Origin: "http://localhost:8788" };
@@ -157,14 +157,20 @@ test("owners: a promo email with a personal code for each person, scheduled for 
   await page.getByRole("button", { name: "Tue", exact: true }).click(); // not on Tuesdays
   await expect(page.locator("p").filter({ hasText: /2 people.*each with their own code: \$5 off a pickup order of \$30 or more, good for 14 days after it's sent, on Wednesdays, Thursdays, Fridays and Saturdays/ })).toBeVisible();
 
+  // Every email asks first: "Cancel" sends nothing
   await page.getByRole("button", { name: "Send me a test" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  expect((await sentEmails()).filter((m) => m.subject.includes("Soup's on"))).toHaveLength(0);
+  await page.getByRole("button", { name: "Send me a test" }).click();
+  await sure(page, "Send yourself a test?");
   await saved(page, `Sent a test of "Soup's on" to the restaurant's inbox`);
   const test1 = (await sentEmails()).filter((m) => m.subject.includes("Soup's on"));
   expect(test1).toHaveLength(1);
   expect(test1[0].text).toContain("PF-TEST-0000");
 
-  page.once("dialog", (d) => { expect(d.message()).toBe(`Send "Soup's on" to 2 people on Sunday, December 6, 10 AM? Each gets their own code.`); d.accept(); });
   await page.getByRole("button", { name: "Schedule for Sunday" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("“Soup's on” goes to: Everyone on the list. Each gets their own code.");
+  await sure(page, "Email 2 people on Sunday, December 6, 10 AM?");
   await saved(page, /Scheduled "Soup's on" for Sunday, December 6 at 10 AM, to 2 people, each with their own code/);
   await expect(page.getByLabel("Subject")).toHaveValue(""); // the draft starts over
   const row = page.getByRole("listitem").filter({ hasText: "Soup's on" });
@@ -230,9 +236,11 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await saved(page, /thank-you/i);
   await expect(toggle).toContainText("$7 off orders of $30+");
   await toggle.click();
+  await sure(page, "Turn off the thank-you code?");
   await saved(page, /thank-you/i);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await toggle.click();
+  await sure(page, "Turn on the thank-you code?");
   await saved(page, /thank-you/i);
 
   // The welcome code for joining the list: change it, and the website says so
@@ -245,9 +253,11 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await expect(welcomeToggle).toContainText("On: $6 off a first order of $30+");
   expect((await (await fetch(WORKER + "/status")).json()).welcome).toEqual({ amount: 6, min: 30, days: 30 });
   await welcomeToggle.click();
+  await sure(page, "Turn off the welcome code?");
   await saved(page, "Turned off the welcome code for joining the email list");
   expect((await (await fetch(WORKER + "/status")).json()).welcome).toBeNull();
   await welcomeToggle.click();
+  await sure(page, "Turn on the welcome code?");
   await saved(page, /Set the welcome code/);
 
   // Every code: find one, cancel it (a code ends on its date: there's no extending it)
@@ -260,8 +270,8 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await expect(code).toContainText("$5 off a pickup order of $30 or more · Thank-you · test");
   await expect(code).toContainText("Good through Wed, Dec 16");
   await expect(code.getByRole("button", { name: /Extend/ })).toHaveCount(0);
-  page.once("dialog", (d) => d.accept());
   await code.getByRole("button", { name: "Cancel code" }).click();
+  await sure(page, `Cancel ${mariaCode}?`);
   await saved(page, `Cancelled promo code ${mariaCode}`);
   await expect(code).toContainText("Cancelled");
   expect((await checkCode(mariaCode, "maria@example.com")).error).toMatch(/was cancelled/);
@@ -309,6 +319,7 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await page.getByLabel("Note in the email (optional)").fill("Sorry about the wait on Friday.");
   await expect(page.getByText("25% off a pickup order, up to $10 off, good for 30 days after it's sent. Works once, only with ann@example.com.")).toBeVisible();
   await page.getByRole("button", { name: "Make the code" }).click();
+  await sure(page, "Make this code and email it?");
   await saved(page, /Made promo code PF-.+ for Ann Lee: 25% off a pickup order \(up to \$10 off\), good through Friday, January 1 \(emailed\)/);
   const gift = (await sentEmails()).at(-1)!;
   expect(gift.to).toEqual(["ann@example.com"]);
@@ -317,13 +328,14 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await expect(page.getByRole("listitem").filter({ hasText: CODE.exec(gift.text)![0] }).last()).toContainText("Made by Mom");
 
   await page.getByRole("button", { name: "Email them a sign-up link" }).click();
+  await sure(page, "Email a sign-up link?");
   await saved(page, "Emailed Ann Lee a link to join the email list");
   expect((await sentEmails()).at(-1)!.to).toEqual(["ann@example.com"]);
 
   const maria = page.getByRole("button", { name: /Maria Lopez/ });
   await maria.click();
-  page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Take off the list" }).click();
+  await sure(page, "Take Maria Lopez off the email list?");
   await saved(page, "Took Maria Lopez off the email list and offers");
   await expect(maria).toContainText("Unsubscribed");
 
@@ -341,6 +353,7 @@ test("owners: the thank-you offer, every code, and customers (a code for one per
   await anyone.getByLabel("Their name (optional)").fill("Pat Kim");
   await expect(anyone).toContainText("Works once, only with pat@example.com. They aren't added to the email list.");
   await anyone.getByRole("button", { name: "Make the code" }).click();
+  await sure(page, "Make this code and email it?");
   await saved(page, /Made promo code PF-.+ for Pat Kim: \$10 off a pickup order, good through .+ \(emailed\)/);
   expect((await sentEmails()).at(-1)!.to).toEqual(["pat@example.com"]);
   const pat = page.getByRole("button", { name: /Pat Kim/ });

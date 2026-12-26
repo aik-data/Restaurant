@@ -16,7 +16,7 @@
  * staff sign-in can't reach the owners' parts however it's sent.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { IconAlertTriangle, IconCircleCheck, IconMailCheck, IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconClockHour4, IconConfetti, IconGift, IconHome, IconLayoutGrid, IconLock, IconLockOpen, IconRefresh, IconSearch, IconSettings, IconTextSize, IconTicket, IconToolsKitchen2, IconUsers, IconX, type Icon } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCircleCheck, IconMailCheck, IconBell, IconCalendarEvent, IconCalendarUser, IconChartBar, IconClockHour4, IconConfetti, IconGift, IconHome, IconLayoutGrid, IconLock, IconLockOpen, IconRefresh, IconSearch, IconSettings, IconTicket, IconToolsKitchen2, IconUsers, IconX, type Icon } from "@tabler/icons-react";
 import { act, fetchState, getPass, setPass, SignedOut, type Pass, type State } from "./api";
 import { longDate, pointOut, readHash, useWide, writeHash } from "./ui";
 import { OwnerUnlock, SignIn } from "./SignIn";
@@ -33,7 +33,9 @@ import ReservationsTab from "./ReservationsTab";
 import TimesheetTab from "./TimesheetTab";
 import EmployeesTab from "./EmployeesTab";
 import GiftCardsTab from "./GiftCardsTab";
-import { registerWorker, stopPush, TEXT_SIZES, useTextSize } from "./device";
+import DeviceSettings from "./DeviceSettings";
+import { AskHost } from "./confirm";
+import { registerWorker, stopPush } from "./device";
 import { cn } from "@/lib/utils";
 import { savedNotice } from "@/lib/kitchen-notice.js";
 import { timeLabel, toMinutes } from "@/lib/pickup.js";
@@ -55,16 +57,18 @@ const TABS: readonly { id: string; label: string; short?: string; Icon: Icon; ki
   // employees, PINs, rates and pay-period hours
   { id: "timesheet", label: "Timesheet", Icon: IconClockHour4, kitchen: true, group: "Manage", note: "Clock in and out" },
   { id: "employees", label: "Employees", Icon: IconUsers, kitchen: false, group: "Manage", note: "Hours, pay and PINs" },
-  { id: "website", label: "Settings", Icon: IconSettings, kitchen: false, group: "Manage", note: "Website notice, delivery, staff PIN" },
+  { id: "website", label: "Settings", Icon: IconSettings, kitchen: false, group: "Manage", note: "This phone, reservations, delivery, PIN" },
 ];
 type Tab = string;
 const GROUPS: readonly Group[] = ["Today", "Business", "Manage"];
 /** The owners' tabs along the bottom of a phone; the rest are under More */
 const PHONE_TABS: readonly string[] = ["home", "tonight", "reservations", "history"];
-/** Where the app opens: the tab in the address (a link in an email), else Home for the owners and Orders for the kitchen */
+/** Where the app opens: the tab in the address (a link in an email), else Home for the owners and Orders for the kitchen
+ *  (never Settings for the kitchen: an owner may have locked the tablet from there, and staff need the orders) */
 const firstTab = (p: Pass): Tab => {
   const h = readHash().tab;
-  return tabsFor(p.role === "owner").some((t) => t.id === h) ? h : p.role === "owner" ? "home" : "tonight";
+  if (h === "website" && p.role !== "owner") return "tonight";
+  return opens(h, p.role === "owner") ? h : p.role === "owner" ? "home" : "tonight";
 };
 
 /** ok: a change saved (or an email sent), with what the server says it did; note: anything else worth saying */
@@ -75,6 +79,8 @@ const IDLE_LOCK_MS = 10 * 60_000;
 // Only in the kitchen view: employees clock in and out on the kitchen tablet, not in the owner view
 const KITCHEN_ONLY: readonly string[] = ["timesheet"];
 const tabsFor = (owner: boolean) => TABS.filter((t) => (owner ? !KITCHEN_ONLY.includes(t.id) : t.kitchen));
+/** Every screen that can open: for staff, also Settings (the gear at the top) */
+const opens = (id: string, owner: boolean) => (!owner && id === "website") || tabsFor(owner).some((t) => t.id === id);
 /** The tab to show: a kitchen-only one becomes the owners' Employees tab once the owner view opens */
 const shownTab = (tab: Tab, owner: boolean): Tab => (owner && KITCHEN_ONLY.includes(tab) ? "employees" : tab);
 
@@ -90,7 +96,6 @@ export default function KitchenApp() {
   const [tab, setTab] = useState<Tab>("tonight");
   const [finding, setFinding] = useState(false);
   const [more, setMore] = useState(false);
-  const [sizing, setSizing] = useState(false);
   // The Refresh button: goes up on each tap, so the tab on screen loads its own data again too
   const [reloads, setReloads] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -135,7 +140,7 @@ export default function KitchenApp() {
     setState(null);
     setFinding(false);
     setMore(false);
-    setTab(staffTab.current); // back where the kitchen was
+    setTab(staffTab.current); // back where the kitchen was (its orders, if that was Settings)
     if (why) say("note", why);
   }, [say]);
 
@@ -241,7 +246,7 @@ export default function KitchenApp() {
       if (e.data?.type === "refresh") refresh(token);
       if (e.data?.type === "open") {
         const h = String(e.data.url || "").split("#")[1]?.split(/[/?]/)[0];
-        if (h && tabsFor(owner).some((t) => t.id === h)) { setTab(h); writeHash(h); setMore(false); setFinding(false); }
+        if (h && opens(h, owner)) { setTab(h); writeHash(h); setMore(false); setFinding(false); }
         refresh(token);
       }
     };
@@ -334,7 +339,7 @@ export default function KitchenApp() {
   const tabs = tabsFor(owner);
   const view = shownTab(tab, owner);
   // A tab that is mostly forms stays a readable width
-  const narrow = view === "timesheet";
+  const narrow = view === "timesheet" || (view === "website" && !owner);
   const title = TABS.find((t) => t.id === view)?.label ?? "";
 
   const badges: Partial<Record<Tab, number>> = {
@@ -388,7 +393,10 @@ export default function KitchenApp() {
                 <IconSearch size={21} stroke={1.9} aria-hidden="true" /> <span className="hidden xl:inline">Find anything</span>
               </button>
             )}
-            <button type="button" onClick={() => setSizing((v) => !v)} aria-expanded={sizing} className={cn(round, "max-sm:hidden")} aria-label="Text size"><IconTextSize size={23} stroke={1.8} aria-hidden="true" /></button>
+            {/* Staff have only this device's settings: out of the way of their tabs */}
+            {!owner && (
+              <button type="button" onClick={() => go("website")} aria-current={view === "website" ? "page" : undefined} className={cn(round, "aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-cream")} aria-label="Settings"><IconSettings size={23} stroke={1.8} aria-hidden="true" /></button>
+            )}
             <button type="button" onClick={() => { refresh(token); setReloads((n) => n + 1); }} className={round} aria-label="Refresh">
               <IconRefresh size={21} stroke={1.8} aria-hidden="true" className={cn(busy && "animate-spin")} /> <span className="hidden md:inline">Refresh</span>
             </button>
@@ -398,12 +406,11 @@ export default function KitchenApp() {
               </button>
             ) : pass.role === "kitchen" ? (
               <button type="button" onClick={() => setUnlocking(true)} className={round}>
-                <IconLock size={20} stroke={1.8} aria-hidden="true" /> Owner
+                <IconLock size={20} stroke={1.8} aria-hidden="true" /> <span className="max-sm:sr-only">Owner</span>
               </button>
             ) : null}
           </div>
         </div>
-        {sizing && <TextSizes className="mx-auto mt-3 max-w-[1320px]" />}
         {unlock && (
           <p className="mx-auto mt-3 mb-0 max-w-[1320px] rounded-xl bg-gold/25 px-3.5 py-2.5 text-[0.94rem] text-ink">
             <strong>Owner view</strong>, unlocked by {unlock.name}. It locks by itself after 10 minutes without a tap.
@@ -418,14 +425,17 @@ export default function KitchenApp() {
         ) : view === "home" ? (
           <OwnerHome state={state} run={run} busy={busy} name={active.name} token={token} go={go} onSignedOut={signedOutOwner} />
         ) : view === "tonight" ? (
-          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} token={pass.token} onSignOut={() => signOut()} onReservations={() => go("reservations")} onDone={noted} />
+          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} onReservations={() => go("reservations")} />
         ) : view === "reservations" ? (
           <ReservationsTab
             token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)}
+            onSettings={() => go("website", "reservations")}
             news={(state.reservations?.unseen ?? []).map((n) => `${n.id}:${n.kind}`).join(",")}
           />
         ) : view === "gifts" ? (
           <GiftCardsTab token={token} owner={owner} say={say} onSignedOut={signedOutOwner} />
+        ) : view === "website" && !owner ? (
+          <div className="grid gap-4"><DeviceSettings token={pass.token} who={active.name} role="kitchen" unlocked={false} onSignOut={() => signOut()} onDone={noted} /></div>
         ) : view === "timesheet" ? (
           <TimesheetTab token={token} onSignedOut={signedOutOwner} />
         ) : !owner ? (
@@ -443,7 +453,7 @@ export default function KitchenApp() {
         ) : view === "promos" ? (
           <PromosTab token={token} today={state.today} openDays={state.schedule.days} run={run} busy={busy} onSignedOut={signedOutOwner} deliveryOn={!!state.deliveryOn} />
         ) : (
-          <WebsiteTab state={state} run={run} busy={busy} who={active.name} unlocked={!!unlock} onSignOut={() => (unlock ? lock() : signOut())} token={token} onSignedOut={signedOutOwner} />
+          <WebsiteTab state={state} run={run} busy={busy} who={active.name} unlocked={!!unlock} onSignOut={() => (unlock ? lock() : signOut())} token={token} deviceToken={pass.token} onSignedOut={signedOutOwner} onDone={noted} onChanged={() => refresh(token)} say={say} />
         )}
       </main>
 
@@ -501,33 +511,14 @@ export default function KitchenApp() {
               </li>
             ))}
           </ul>
-          <TextSizes className="mt-5" />
         </MoreMenu>
       )}
       {finding && owner && <Finder onClose={() => setFinding(false)} onPick={(t: Task) => go(t.tab, t.section, t.card)} where={(id) => TABS.find((t) => t.id === id)?.label ?? ""} />}
 
+      <AskHost key={token} />
       <ToastView toast={toast} onClose={hush} side />
-      {unlocking && <OwnerUnlock onClose={() => setUnlocking(false)} onIn={(p) => { setUnlocking(false); setState(null); staffTab.current = tab; setUnlock(p); go("home"); say("note", "Owner view unlocked"); }} />}
+      {unlocking && <OwnerUnlock onClose={() => setUnlocking(false)} onIn={(p) => { setUnlocking(false); setState(null); staffTab.current = tab === "website" ? "tonight" : tab; setUnlock(p); go("home"); say("note", "Owner view unlocked"); }} />}
       {printing && <pre id="print-ticket" className="hidden">{printing.join("\n")}</pre>}
-    </div>
-  );
-}
-
-/** Bigger words, on this device */
-export function TextSizes({ className }: { className?: string }) {
-  const [size, setSize] = useTextSize();
-  return (
-    <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-ink/10 bg-white p-3", className)}>
-      <p id="text-size" className="m-0 pl-1 text-[1rem] font-semibold text-ink">Text size on this device</p>
-      <div role="radiogroup" aria-labelledby="text-size" className="flex flex-1 gap-2">
-        {TEXT_SIZES.map((t, i) => (
-          <button key={t.value} type="button" role="radio" aria-checked={size === t.value} onClick={() => setSize(t.value)}
-            className={cn("min-h-12 flex-1 cursor-pointer rounded-xl border border-ink/20 bg-white px-2 font-semibold text-ink focus-visible:outline-3 focus-visible:outline-gold-ink sm:max-w-40", size === t.value && "border-ink bg-ink text-cream")}
-            style={{ fontSize: ["16px", "19px", "22px"][i] }}>
-            {t.label}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }

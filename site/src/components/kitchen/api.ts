@@ -484,10 +484,11 @@ export type GiftScreen = {
   done?: string; card?: GiftCard; bonusCard?: { code: string; amount: number }; // after an action
   bonus?: GiftBonus | null; // the bonus offer, while it's on
   bonusSetting?: GiftBonus | null; // owners: the offer as set
+  bonusEmails?: { sent: number; queued: number; last: string }; // owners: promo emails about the offer as set: gone out, still waiting
   bonusLink?: string; // owners: the gift card page's link for an offer that's only for the email list
 };
 /** The bonus offer: `bonus` dollars for every `spend`, through `until`; the bonus card works from..through ("" for any day) */
-export type GiftBonus = { on: boolean; spend: number; bonus: number; until: string; from?: string; through?: string; audience?: "all" | "list" };
+export type GiftBonus = { on: boolean; spend: number; bonus: number; until: string; from?: string; through?: string; audience?: "all" | "list"; run?: string };
 export type GiftActivityKind = "all" | "sold" | "given" | "used" | "back" | "cashout" | "void";
 /** What the Gift cards tab is showing: the day, used-up cards too, the activity filter and how much of it */
 export type GiftView = { date?: string; all?: boolean; kind?: GiftActivityKind; limit?: number };

@@ -13,6 +13,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } fr
 import { IconArrowBackUp, IconChevronLeft, IconChevronRight, IconGift, IconSearch } from "@tabler/icons-react";
 import { fetchGiftCards, giftAct, SignedOut, type GiftActivityKind, type GiftCard, type GiftScreen, type GiftUse, type GiftView } from "./api";
 import { Btn, Card, Choice, Dialog, fieldClass, Label, ShowMore, SubTabs, useSection } from "./ui";
+import { ask } from "./confirm";
 import { bonusFor, goodDates, normalizeCode } from "@/lib/giftcards.js";
 import { addDays } from "@/lib/pickup.js";
 import { cn } from "@/lib/utils";
@@ -108,7 +109,7 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
           <AllCards s={s} q={q} setQ={setQ} onSearch={() => load(q, view)} onOpen={open} onShow={show} />
           <Activity s={s} busy={busy} onOpen={open} onShow={show} />
         </div>
-      ) : owner && section === "bonus" ? <div className="max-w-[720px]"><BonusOffer s={s} busy={busy} run={run} /></div> : (
+      ) : owner && section === "bonus" ? <div className="max-w-[720px]"><BonusOffer key={s.bonusSetting?.run ?? "none"} s={s} busy={busy} run={run} /></div> : (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:items-start">
       <div className="grid gap-4">
         <Card title="Look up a gift card" hint="Type the code from the customer's email. The card opens over the page.">
@@ -138,7 +139,7 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
               {s.needsVoid.map((n) => (
                 <li key={n.id} className="flex items-center justify-between gap-3 border-t border-ink/10 py-2.5 first:border-t-0">
                   <span className="min-w-0"><strong>{n.number}</strong> · {n.name}<span className="block text-[0.84rem] text-ink-soft">{cash(n.amount)} Gift card payment · card {n.end}</span></span>
-                  <Btn kind="light" disabled={busy} onClick={() => run({ action: "cloverVoided", id: n.id })} aria-label={`Done: voided ${n.number} on Clover`}>Done</Btn>
+                  <Btn kind="light" disabled={busy} onClick={async () => { if (await ask({ title: `Did you void ${n.number} on Clover?`, body: `It comes off this list, as if the ${cash(n.amount)} Gift card payment is gone.`, yes: "Yes, it's voided", no: "Not yet" })) run({ action: "cloverVoided", id: n.id }); }} aria-label={`Done: voided ${n.number} on Clover`}>Done</Btn>
                 </li>
               ))}
             </ul>
@@ -158,6 +159,10 @@ export default function GiftCardsTab({ token, owner, say, onSignedOut }: Props) 
 }
 
 
+const undoUse = async (u: GiftUse, run: (a: Record<string, unknown>) => Promise<GiftScreen | null>) => {
+  if (await ask({ title: `Put ${cash(Math.abs(u.amount) + u.tip)} back on the card?`, body: "As if it wasn't used. If the check was closed on Clover, fix it there too.", yes: "Yes, put it back" })) run({ action: "undo", id: u.id });
+};
+
 /** A card looked up: its balance; use it (dining in); the owners' cash out, void, email again */
 function CardView({ card, owner, busy, run, tender }: { card: GiftCard; owner: boolean; busy: boolean; run: (a: Record<string, unknown>) => Promise<GiftScreen | null>; tender: string }) {
   const [amount, setAmount] = useState("");
@@ -176,6 +181,7 @@ function CardView({ card, owner, busy, run, tender }: { card: GiftCard; owner: b
   };
   const buyer = card.buyer_name || "the buyer";
   const use = async (a: number, t: number) => {
+    if (!(await ask({ title: `Take ${cash(a + t)} off this gift card?`, body: <>{t > 0 ? `${cash(a)} and a ${cash(t)} tip. ` : ""}It leaves {cash(Math.max(0, card.balance - a - t))} on card {end(card.code)}.</>, yes: `Yes, take ${cash(a + t)}` }))) return;
     const r = await run({ action: "use", code: card.code, amount: a, tip: t, note });
     if (r) { setAmount(""); setTip(""); setNote(""); }
   };
@@ -212,7 +218,7 @@ function CardView({ card, owner, busy, run, tender }: { card: GiftCard; owner: b
               <span>{day(u.at)} {clock(u.at)} · {u.label}{u.note ? ` · ${u.note}` : ""}{u.who ? ` · ${u.who}` : ""}</span>
               <span className="flex shrink-0 items-center gap-2 tabular-nums">
                 {u.amount < 0 ? "−" : "+"}{cash(Math.abs(u.amount) + (u.amount < 0 ? u.tip : 0))}
-                {u.canUndo && <Btn kind="ghost" className="min-h-8 px-2" disabled={busy} onClick={() => run({ action: "undo", id: u.id })}><IconArrowBackUp size={16} aria-hidden="true" /> Undo</Btn>}
+                {u.canUndo && <Btn kind="ghost" className="min-h-8 px-2" disabled={busy} onClick={() => undoUse(u, run)}><IconArrowBackUp size={16} aria-hidden="true" /> Undo</Btn>}
               </span>
             </li>
           ))}
@@ -221,12 +227,12 @@ function CardView({ card, owner, busy, run, tender }: { card: GiftCard; owner: b
       {owner && (
         <div className="mt-4 grid gap-3 border-t border-ink/10 pt-4">
           {card.buyer_name || card.buyer_email ? <p className="m-0 text-[0.9rem] text-ink-soft">Bought by {card.buyer_name || "—"}{card.buyer_email ? ` (${card.buyer_email})` : ""}{card.to_email ? `; for ${card.to_name} (${card.to_email})` : ""}{card.send_on ? `; sends ${card.send_on}` : ""}{card.sent_at ? `; emailed ${day(card.sent_at)}` : ""}{card.send_error ? `; email failed: ${card.send_error}` : ""}{card.note ? `; ${card.note}` : ""}</p> : null}
-          {active && card.cashOut && <Btn kind="light" disabled={busy} onClick={() => run({ action: "cashOut", code: card.code })}>Cash out {cash(card.balance)}</Btn>}
+          {active && card.cashOut && <Btn kind="light" disabled={busy} onClick={async () => { if (await ask({ title: `Cash out ${cash(card.balance)}?`, body: "Give the customer that much in cash. The card is empty after.", yes: "Yes, cash it out" })) run({ action: "cashOut", code: card.code }); }}>Cash out {cash(card.balance)}</Btn>}
           {active && (
             <div className="flex gap-2">
               <label htmlFor="gc-email" className="sr-only">Email address</label>
               <input id="gc-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={card.to_email || card.buyer_email || "Email address"} className={fieldClass} />
-              <Btn kind="light" disabled={busy} onClick={() => run({ action: "send", code: card.code, email })}>Email it</Btn>
+              <Btn kind="light" disabled={busy} onClick={async () => { const to = email.trim() || card.to_email || card.buyer_email; if (!to || (await ask({ title: "Email this gift card?", body: <>The code goes to <strong className="break-all">{to}</strong> right away. Whoever has the code can spend it.</>, yes: "Yes, email it" }))) run({ action: "send", code: card.code, email }); }}>Email it</Btn>
             </div>
           )}
           {card.refundable && <Btn kind="danger" disabled={busy} onClick={() => setRefunding(1)}>Void and refund {cash(card.balance)}…</Btn>}
@@ -236,7 +242,7 @@ function CardView({ card, owner, busy, run, tender }: { card: GiftCard; owner: b
               <Label htmlFor="gc-why">Why void it?</Label>
               <input id="gc-why" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Lost, refunded, misused…" className={fieldClass} />
               <div className="flex gap-2">
-                <Btn kind="danger" disabled={busy || !why.trim()} onClick={async () => { if (await run({ action: "void", code: card.code, note: why })) setVoiding(false); }}>Void it ({cash(card.balance)} left)</Btn>
+                <Btn kind="danger" disabled={busy || !why.trim()} onClick={async () => { if ((await ask({ title: `Void gift card ${end(card.code)}?`, body: `The ${cash(card.balance)} left on it is gone, and the code stops working right away.`, yes: "Yes, void it", no: "Keep the card", danger: true })) && (await run({ action: "void", code: card.code, note: why }))) setVoiding(false); }}>Void it ({cash(card.balance)} left)</Btn>
                 <Btn kind="ghost" onClick={() => setVoiding(false)}>Keep it</Btn>
               </div>
             </div>
@@ -340,7 +346,7 @@ function UseRow({ u, busy, run, onOpen, withDay }: { u: GiftUse; busy?: boolean;
       </span>
       <span className="flex shrink-0 items-center gap-2 tabular-nums">
         {USE_AMOUNT(u)}
-        {u.canUndo && run && <Btn kind="ghost" className="min-h-8 px-2" disabled={busy} onClick={() => run({ action: "undo", id: u.id })}><IconArrowBackUp size={16} aria-hidden="true" /> Undo</Btn>}
+        {u.canUndo && run && <Btn kind="ghost" className="min-h-8 px-2" disabled={busy} onClick={() => undoUse(u, run)}><IconArrowBackUp size={16} aria-hidden="true" /> Undo</Btn>}
       </span>
     </li>
   );
@@ -454,6 +460,38 @@ function BonusOffer({ s, busy, run }: { s: GiftScreen; busy: boolean; run: (a: R
   const over = !live && !!set?.on && !!set.until && set.until < s.today;
   const x = Number(spend), y = Number(bonus);
   const examples = x > 0 && y > 0 ? [x, x * 2, x * 3].filter((n) => n <= s.max).map((n) => `$${n} gets $${bonusFor({ on: true, spend: x, bonus: y }, n, "")}`).join(", ") : "";
+  const mail = s.bonusEmails;
+  const sent = mail?.sent ?? 0, waiting = mail?.queued ?? 0;
+  const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+  const offerWords = (sp: number, bo: number) => `${cash(bo)} bonus for every ${cash(sp)}`;
+  // People were emailed a bonus that's still on: this pop-up stays until it's answered, with a box to tick
+  const promised = (what: string) => ({
+    body: <>
+      <strong>This changes a promotion that's running now.</strong> You emailed {people(sent)} about the {offerWords(live!.spend, live!.bonus)}{live!.until ? `, good through ${LONG(live!.until)}` : ""}. {what}, they can't get it anymore, even with the email.
+      {waiting > 0 && <span className="mt-2 block">{people(waiting)} still waiting for the email won't get it.</span>}
+      <span className="mt-2 block text-ink-soft">Bonus cards customers already have still work.</span>
+    </>,
+    tick: "I understand: people were promised this bonus", stay: true, danger: true, no: "Keep the offer",
+  });
+  const turnOn = async () => {
+    if (!(x > 0 && y > 0) || (await ask({
+      title: live ? "Save this bonus offer?" : "Turn on this bonus offer?",
+      body: <>{offerWords(x, y)} in gift cards{audience === "list" ? ", for the email list only" : ", for everyone"}{until ? `, through ${LONG(until)}` : ", until you turn it off"}.{live && sent > 0 && <span className="mt-2 block">You already emailed {people(sent)} about this offer as it was.</span>}</>,
+      yes: live ? "Yes, save it" : "Yes, turn it on",
+    }))) run({ action: "bonus", on: true, spend: x, bonus: y, until, from, through, audience });
+  };
+  const turnOff = async () => {
+    if (await ask({ title: "Turn off the bonus offer?", yes: "Yes, turn it off", ...(sent ? promised("Once it's off") : { body: "Gift cards are sold without a bonus from now on. Bonus cards customers already have still work." }) })) run({ action: "bonus", on: false });
+  };
+  const reset = async () => {
+    if (await ask({
+      title: live ? "Reset a bonus that's on now?" : "Reset the bonus offer?", yes: "Yes, reset it",
+      ...(live && sent ? promised("Once it's reset") : {
+        no: "Cancel",
+        body: <>{live ? "The offer turns off, and its" : "Its"} amounts and dates are cleared, so you can start a new one.{waiting > 0 && ` The email waiting to go to ${people(waiting)} won't be sent.`} Bonus cards customers already have still work.</>,
+      }),
+    })) run({ action: "bonus.reset", ...(live && sent ? { sure: true } : {}) });
+  };
   const legend = "m-0 mt-5 mb-2 text-[0.95rem] font-semibold text-ink";
   return (
     <Card title="Bonus offer" hint={live
@@ -481,9 +519,17 @@ function BonusOffer({ s, busy, run }: { s: GiftScreen; busy: boolean; run: (a: R
         : "It shows on the gift card page, and comes with cards sold at the counter."}</p>
       {live?.audience === "list" && s.bonusLink && <p className="m-0 mt-2 text-[0.9rem] break-all text-ink-soft">The link: <span className="select-all text-ink">{s.bonusLink}</span></p>}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Btn kind="gold" disabled={busy} onClick={() => run({ action: "bonus", on: true, spend: x, bonus: y, until, from, through, audience })}>{live ? "Save" : "Turn it on"}</Btn>
-        {live && <Btn kind="light" disabled={busy} onClick={() => run({ action: "bonus", on: false })}>Turn it off</Btn>}
+        <Btn kind="gold" disabled={busy} onClick={turnOn}>{live ? "Save" : "Turn it on"}</Btn>
+        {live && <Btn kind="light" disabled={busy} onClick={turnOff}>Turn it off</Btn>}
       </div>
+      {set && (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-ink/10 pt-4">
+          <p className="m-0 min-w-0 flex-1 basis-60 text-[0.94rem] text-ink-soft">
+            {sent ? `Emailed to ${people(sent)}${mail?.last ? `, last on ${day(mail.last)}` : ""}.` : waiting ? `An email about it is waiting to go to ${people(waiting)}.` : "No email has gone out about this offer."} Reset clears it all, to start a new one.
+          </p>
+          <Btn kind="danger" disabled={busy} onClick={reset}>Reset the offer</Btn>
+        </div>
+      )}
     </Card>
   );
 }

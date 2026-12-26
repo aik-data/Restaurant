@@ -12,7 +12,7 @@
  * are kept here too.
  */
 import type { Page } from "@playwright/test";
-import { WORKER, expect, openSection, openTab, resetEmails, setNow, test } from "./helpers";
+import { WORKER, expect, openSection, openTab, resetEmails, setNow, test, sure } from "./helpers";
 
 const OWNER = "975310";
 const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -475,8 +475,8 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
   await chooser.getByRole("button", { name: "Save" }).click();
   await saved(page, "Saved the limited menu: 2 dishes");
   await expect(limited).toContainText("On it (2): Chicken Marsala, Tiramisu");
-  page.once("dialog", (d) => d.accept());
   await limited.getByRole("button", { name: "Switch to the limited menu" }).click();
+  await sure(page, "Switch online pickup to the limited menu?");
   await saved(page, "Switched online pickup to the limited menu (2 dishes)");
   await expect(limited).toContainText("On: online pickup has only the limited menu (2 dishes).");
   await openSection(page, "Dishes");

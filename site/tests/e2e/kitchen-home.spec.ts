@@ -134,10 +134,10 @@ test("the largest text: remembered on this device, every screen still fits, and 
   await setNow(page);
   await placePickupOrder();
   await signIn(page);
-  if (phone(page)) await page.getByRole("button", { name: /^More/ }).click();
-  else await page.getByRole("button", { name: "Text size" }).click();
+  await expect(page.getByRole("button", { name: "Text size" })).toHaveCount(0); // only in Settings
+  await openTab(page, "Settings", "This device");
   await page.getByRole("radio", { name: "Largest" }).click();
-  if (phone(page)) await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Close" }).click();
+  await openTab(page, "Home");
   await page.reload();
   await expect(page.getByText("Good afternoon, Mom")).toBeVisible();
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("22px");

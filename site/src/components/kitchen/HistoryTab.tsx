@@ -6,7 +6,7 @@
  *     orders for the books. Cancelled orders are listed but not counted.
  *     From the backend's /kitchen/history.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { IconChevronDown, IconDownload, IconLoader2, IconSearch } from "@tabler/icons-react";
 import { addDays, optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
@@ -34,7 +34,14 @@ function ranges(today: string): Range[] {
 
 export default function HistoryTab({ token, today, onSignedOut }: { token: string; today: string; onSignedOut: (why: string) => void }) {
   const presets = useMemo(() => ranges(today), [today]);
-  const [range, setRange] = useState({ from: presets[1].from, to: presets[1].to });
+  const [range, setRange] = useState({ from: today, to: today });
+  // Left open overnight: "Today" moves on with the day
+  const day = useRef(today);
+  useEffect(() => {
+    const was = day.current;
+    day.current = today;
+    if (was !== today) setRange((r) => (r.from === was && r.to === was ? { from: today, to: today } : r));
+  }, [today]);
   const [section, setSection] = useSection("history", ["overview", "orders"] as const, "overview");
   // The from and to dates show once "Pick dates" is tapped
   const [picking, setPicking] = useState(false);

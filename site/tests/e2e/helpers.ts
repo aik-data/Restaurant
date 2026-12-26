@@ -107,3 +107,16 @@ export async function openTab(page: Page, name: string, section?: string) {
 }
 /** A section of the tab that's open: "Specials" on Menu */
 export const openSection = (page: Page, section: string) => page.getByRole("main").getByRole("radio", { name: new RegExp("^" + section) }).click();
+
+/** Answers yes to the app's "are you sure?" pop-up, after checking its title */
+export async function sure(page: Page, title: string | RegExp) {
+  const box = page.getByRole("alertdialog");
+  await expect(box.getByRole("heading")).toHaveText(title);
+  await box.getByRole("button").last().click();
+  await expect(box).toHaveCount(0);
+}
+/** Orders: opens one of its tiles ("Soup of the day", "Sold out tonight", "Ready time") */
+export async function openTile(page: Page, title: string) {
+  await page.getByRole("button", { name: "Change: " + title }).click();
+  return page.getByRole("dialog");
+}

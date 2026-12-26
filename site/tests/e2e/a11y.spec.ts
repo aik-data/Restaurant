@@ -1,6 +1,6 @@
 /* Accessibility: axe checks every page against WCAG 2.2 AA after scrolling it all into view. */
 import AxeBuilder from "@axe-core/playwright";
-import { PRICES, WORKER, expect, openSection, openTab, resetEmails, scrollThrough, setNow, test } from "./helpers";
+import { PRICES, WORKER, expect, openSection, openTab, resetEmails, scrollThrough, setNow, test, openTile } from "./helpers";
 
 // The last two: the home page and catering order with catering prices on (the :8790 copy)
 for (const path of ["", "pickup", "reserve", "reservation.html?r=1&t=x", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "gift-cards", "email.html?a=unsubscribe&c=1&t=x", "pay.html?l=AAAAAAAAAAAAAAAAAAAAAAAA", "404.html", PRICES, PRICES + "order.html"]) {
@@ -42,7 +42,7 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await expect(page.getByText("Taking online orders")).toBeVisible();
   await check();
   // The soup card (its photo across the top) with a soup on its list, and Edit the list
-  const soup = page.locator("section").filter({ has: page.getByRole("heading", { name: "Soup of the day" }) });
+  const soup = await openTile(page, "Soup of the day");
   await soup.getByLabel("New soup").fill("Minestrone");
   await soup.getByRole("button", { name: "Set", exact: true }).click();
   await expect(soup).toContainText("Tonight: Minestrone");
@@ -52,7 +52,15 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await soup.getByRole("button", { name: "Edit the list" }).click();
   await expect(soup.getByRole("button", { name: "Take Minestrone off the list" })).toBeVisible();
   await check();
-  await soup.getByRole("button", { name: "Done", exact: true }).click();
+  await soup.getByRole("button", { name: "Done", exact: true }).first().click();
+  await soup.getByRole("button", { name: "Close" }).click();
+  // The pop-up that asks first
+  await page.getByRole("switch", { name: /Pause online orders/ }).click();
+  await check();
+  await page.getByRole("alertdialog").getByRole("button", { name: "No, keep taking orders" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { name: "On this device" })).toBeVisible();
+  await check();
   await openTab(page, "Catering");
   await page.waitForTimeout(300);
   await check();
@@ -95,7 +103,7 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Reservation log" })).toBeVisible();
   await page.waitForTimeout(400); // the note has faded in
   await check();
-  await openSection(page, "Tables & booking");
+  await openTab(page, "Settings", "Reservations");
   await expect(page.getByRole("switch", { name: /Guests can book/ })).toBeVisible();
   await check();
   // Employees: adding one (with an hourly rate); then, locked, the kitchen's Timesheet tab, its

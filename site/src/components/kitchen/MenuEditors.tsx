@@ -29,6 +29,7 @@ import type { Run } from "./KitchenApp";
 import { PriceLine, SlotLine, SlotPicker } from "./MenuClover";
 import { addOnStatus, cloverStatus, guessSection, isHidden, keyOf, STOCK, usable, type Act, type Editing, type Row, type Status } from "./menu-model";
 import { Btn, Choice, fieldClass, Label, Toggle } from "./ui";
+import { ask } from "./confirm";
 
 export type EditorProps = {
   target: Editing; rows: Row[]; data: MenuScreen; byRef: Map<string, CloverItem>; status: Map<string, Status>;
@@ -294,7 +295,7 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
                 kind="danger"
                 disabled={working}
                 onClick={async () => {
-                  if (!confirm(`Delete ${row.name} from the menu? It comes off the menu page, the pickup page and the printed menu${row.kind === "added" ? " (it stays in Clover)" : ""}. You can put it back from Deleted dishes, under the menu.`)) return;
+                  if (!(await ask({ title: `Delete ${row.name} from the menu?`, body: `It comes off the menu page, the pickup page and the printed menu${row.kind === "added" ? " (it stays in Clover)" : ""}. You can put it back from Deleted dishes, under the menu.`, yes: "Yes, delete it", danger: true }))) return;
                   if (!(await actHere(row.kind === "dish" ? { action: "delete", id: row.id } : { action: "delete", ref: row.key }))) onClose();
                 }}
               >
@@ -377,7 +378,7 @@ export function AddOnEditor({ target, rows, data, byRef, status, act, working, i
           {a && !a.builtIn && (
             <div className="flex flex-wrap gap-2">
               <Btn kind="light" disabled={working} onClick={() => onOpen({ kind: "new", ref, as: "dish" })}>Make it a dish instead</Btn>
-              <Btn kind="danger" disabled={working} onClick={async () => { if (confirm(`Take the ${a.name} add-on off the website? It stays in Clover.`) && !(await actHere({ action: "removeAddon", id: a.id }))) onClose(); }}>
+              <Btn kind="danger" disabled={working} onClick={async () => { if ((await ask({ title: `Take the ${a.name} add-on off the website?`, body: "It stays in Clover.", yes: "Yes, take it off", danger: true })) && !(await actHere({ action: "removeAddon", id: a.id }))) onClose(); }}>
                 Take it off the website
               </Btn>
             </div>

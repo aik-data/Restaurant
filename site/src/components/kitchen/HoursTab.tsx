@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import type { State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, fieldClass, Label, shortDate } from "./ui";
+import { ask } from "./confirm";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const hours = (open: string, close: string) => `${timeLabel(toMinutes(open))} – ${timeLabel(toMinutes(close))}`;
@@ -140,6 +141,10 @@ function AddClosure({ today, closures, run, busy }: { today: string; closures: S
     const end = (f.type === "closed" && f.end) || f.start;
     const clash = closures.find((c) => c.start <= end && f.start <= (c.end || c.start));
     if (clash) return setErr(`${clash.end ? `${shortDate(clash.start)} to ${shortDate(clash.end)} is` : `${shortDate(clash.start)} is`} already on the list${clash.type === "hours" ? " with special hours" : " as closed"}. Remove it first, then add the new one.`);
+    if (f.type === "closed" && !(await ask({
+      title: f.end && f.end !== f.start ? `Close ${shortDate(f.start)} to ${shortDate(f.end)}?` : `Close on ${shortDate(f.start)}?`,
+      body: "The website says closed, and nobody can order or book online. You can take it off the list later.", yes: "Yes, close",
+    }))) return;
     const ok = await run({ action: "closure.add", type: f.type, start: f.start, end: f.type === "closed" ? f.end : "", open: f.open, close: f.close, note: f.note });
     if (ok) setF(blank);
   }

@@ -7,7 +7,7 @@
  * except Stallion Springs, about 10 miles out.
  */
 import type { Page } from "@playwright/test";
-import { WORKER, expect, openTab, resetEmails, sentEmails, setNow, test } from "./helpers";
+import { WORKER, expect, openTab, resetEmails, sentEmails, setNow, test, sure } from "./helpers";
 
 const SITE = "http://localhost:8788";
 const ADDRESS = "100 West Tehachapi Boulevard, Tehachapi, CA 93561";
@@ -56,6 +56,7 @@ test("booking by hand: the owners set fees by distance; the customer pays the fe
   await signIn(page);
   await openTab(page, "Settings", "Delivery");
   await page.getByRole("switch", { name: /Offer delivery on the pickup page/ }).click();
+  await sure(page, "Turn on delivery?");
   await saved(page, "Turned on delivery by DoorDash");
   // The test Worker has DoorDash's keys, so it starts out booking automatically
   await expect(page.getByRole("radio", { name: /Automatically \(DoorDash's API\)/ })).toBeChecked();
@@ -159,6 +160,7 @@ test("booking by hand: the order card has everything to copy into DoorDash, then
   await form.getByLabel("What DoorDash charged").fill("7.99");
   await form.getByLabel("DoorDash tracking link (optional)").fill(TRACK);
   await form.getByRole("button", { name: "Booked", exact: true }).click();
+  await sure(page, "Email Maria the tracking link?");
   await saved(page, "Booked P-1001's delivery on DoorDash ($7.99), and emailed the customer the tracking link");
   await expect(card).toContainText("Booked on DoorDash · $7.99 · drop-off about 5:30 PM");
   await expect(card.getByRole("link", { name: "Track" })).toHaveAttribute("href", TRACK);
@@ -170,8 +172,8 @@ test("booking by hand: the order card has everything to copy into DoorDash, then
   expect(tracking.text).toContain("should arrive around 5:30 PM");
 
   // DoorDash cancelled it (no driver, say): back to book again, now
-  page.once("dialog", (d) => d.accept());
   await card.getByRole("button", { name: "DoorDash cancelled it" }).click();
+  await sure(page, "Did DoorDash cancel P-1001's delivery?");
   await saved(page, "Marked P-1001's DoorDash delivery cancelled by DoorDash: to book again");
   await expect(card).toContainText("Book it on DoorDash now");
   await expect(card).toContainText("DoorDash cancelled it. Book it again, or call Maria.");

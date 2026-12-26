@@ -41,7 +41,7 @@ import { BONUS_MAX, BONUS_SPEND_MIN, BONUS_TERMS, LIST_OFFER, CASH_OUT_UNDER, CO
 import { database, hasDatabase, addLog, recentSends, recordSend, getSettings, setSetting, getOrder, setOrderFields, orderNumber } from "./store.js";
 import { cloverReady, createCheckout, getPayment, paymentWentThrough, giftCardItem, giftTender, ordersBetween, paidCents, refundPayment } from "./clover.js";
 import { notify, inBackground } from "./push.js";
-import { saveCustomer } from "./promos.js";
+import { bonusEmails, saveCustomer, stopBonusEmails } from "./promos.js";
 import { clean, oneLine, escapeHtml, money, respond, nowFor, isEmail, isPhone, isDate, readJson, clientKey, sendEmail, senderFor, layout } from "./shared.js";
 
 export { giftSplit, normalizeCode, codeEnd };
@@ -804,6 +804,7 @@ export async function giftCardsScreen(env, role, q, now, opts = {}) {
   out.activityLimit = limit;
   out.needsVoid = await needsVoid(env);
   out.bonusSetting = (await getSettings(env)).giftBonus || null;
+  out.bonusEmails = await bonusEmails(env, out.bonusSetting);
   out.bonusLink = bonusLink(env);
   return out;
 }
@@ -890,7 +891,7 @@ export async function giftOutstanding(env) {
   return { cards: Number(o?.n || 0), balance: d(o?.b || 0) };
 }
 
-const OWNER_ONLY = new Set(["sell", "comp", "cashOut", "void", "refund", "send", "cloverVoided", "bonus"]);
+const OWNER_ONLY = new Set(["sell", "comp", "cashOut", "void", "refund", "send", "cloverVoided", "bonus", "bonus.reset"]);
 
 /** A card bought online, with money left and not refunded yet: its balance can go back to the buyer's card */
 const refundable = (card) => card.source === "online" && card.status === "active" && card.balance > 0 && !card.refund_id && (!!card.payment_id || !!card.test);
@@ -911,6 +912,8 @@ const refundable = (card) => card.source === "online" && card.status === "active
  *   bonus  { on, spend, bonus, until, from, through, audience }   the bonus offer: a $bonus card for every
  *                                   $spend, through until; the bonus card works from..through ('' for any
  *                                   day); audience all, or list (the email list, one each) (owners)
+ *   bonus.reset { sure }            back to no offer, ready for a new one; its emails still waiting don't go
+ *                                   out. While it's on and people have been emailed about it, only with sure (owners)
  */
 export async function giftCardAction(env, user, a, refuse, now) {
   const { who, role } = user;
@@ -1105,6 +1108,19 @@ export async function giftCardAction(env, user, a, refuse, now) {
       const run = was?.run && ((await bonusOffer(env, today)) || (was.until && was.until >= today)) ? was.run : now.toISOString();
       await setSetting(env, "giftBonus", { on: true, spend, bonus, until, from, through, audience, run, by: who, at: now.toISOString() });
       const words = `Gift card bonus on${audience === "list" ? " for the email list" : ""}: a ${money(bonus)} bonus for every ${money(spend)}${until ? `, until ${longDate(until)}` : ""}${from || through ? `; the bonus card works ${goodDates(from, through)}` : ""}`;
+      await log(words);
+      return { done: words };
+    }
+    case "bonus.reset": {
+      const was = (await getSettings(env)).giftBonus;
+      if (!was) refuse("The bonus offer is already reset.");
+      const mail = await bonusEmails(env, was);
+      const on = !!(await bonusOffer(env, today));
+      // The app asks harder when people were promised it: this catches a screen from before the email went out
+      if (on && mail.sent && a.sure !== true) refuse(`An email about this bonus has gone to ${mail.sent} ${mail.sent === 1 ? "person" : "people"}. Tap Refresh, then reset it again.`);
+      await stopBonusEmails(env, was);
+      await setSetting(env, "giftBonus", null);
+      const words = `Reset the gift card bonus offer (it was ${money(was.bonus)} for every ${money(was.spend)}${on ? ", and still on" : ""})${mail.queued ? `. ${mail.queued} ${mail.queued === 1 ? "email" : "emails"} about it won't go out` : ""}`;
       await log(words);
       return { done: words };
     }

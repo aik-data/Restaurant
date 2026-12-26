@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { fetchClock, fetchReservations, fetchSales, SignedOut, type ClockScreen, type Reservation, type Sales, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Dialog } from "./ui";
-import { SoldOutTonight, SoupTonight } from "./Tonight";
+import { SoldOutTonight, SoupTonight, askPause } from "./Tonight";
 
 const REFRESH_MS = 60_000;
 type Need = { id: string; tone: "urgent" | "todo" | "info"; title: string; detail: string; button: string; go: [string, string?] | null; action?: Record<string, unknown> | "soup" };
@@ -31,7 +31,7 @@ export default function OwnerHome({ state, run, busy, name, token, go, onSignedO
   const [salesErr, setSalesErr] = useState(false);
   const [tables, setTables] = useState<Reservation[] | null>(null);
   const [clock, setClock] = useState<ClockScreen | null>(null);
-  const [open, setOpen] = useState<"soup" | "soldout" | "pause" | null>(null);
+  const [open, setOpen] = useState<"soup" | "soldout" | null>(null);
   const [now, setNow] = useState(() => tehachapiNow(new Date()).minutes);
   const close = useCallback(() => setOpen(null), []);
 
@@ -130,7 +130,7 @@ export default function OwnerHome({ state, run, busy, name, token, go, onSignedO
               <Quick Icon={IconStar} onClick={() => go("menu", "specials")} note={state.live.specials?.length ? `${state.live.specials.length} tonight` : undefined}>Tonight's specials</Quick>
               <Quick Icon={IconGift} onClick={() => go("gifts", "use")}>Gift cards</Quick>
               <Quick Icon={IconCalendarOff} onClick={() => go("hours", "", "Holidays and special hours")}>Close for a holiday</Quick>
-              <Quick Icon={paused ? IconPlayerPlay : IconPlayerPause} wide warn={paused} onClick={() => (paused ? run({ action: "pause", value: false }) : setOpen("pause"))}>
+              <Quick Icon={paused ? IconPlayerPlay : IconPlayerPause} wide warn={paused} onClick={async () => { if (paused || (await askPause())) run({ action: "pause", value: !paused }); }}>
                 {paused ? "Turn online orders back on" : "Pause online orders"}
               </Quick>
             </div>
@@ -158,17 +158,8 @@ export default function OwnerHome({ state, run, busy, name, token, go, onSignedO
         </div>
       </div>
 
-      {open === "soup" && <Dialog title="Tonight's soup" onClose={close}><SoupTonight state={state} run={run} busy={busy} bare /></Dialog>}
-      {open === "soldout" && <Dialog title="Sold out tonight" onClose={close}><SoldOutTonight state={state} run={run} busy={busy} bare /></Dialog>}
-      {open === "pause" && (
-        <Dialog title="Pause online orders?" onClose={close}>
-          <p className="m-0 text-[1.05rem] text-ink">Customers won't be able to order on the website for the rest of tonight. They're asked to call instead. It turns back on by itself tomorrow.</p>
-          <div className="mt-5 flex flex-wrap gap-2">
-            <Btn kind="light" className="flex-1" onClick={close}>No, keep taking orders</Btn>
-            <Btn kind="dark" className="flex-1" disabled={busy} onClick={async () => { if (await run({ action: "pause", value: true })) close(); }}>Yes, pause them</Btn>
-          </div>
-        </Dialog>
-      )}
+      {open === "soup" && <Dialog title="Tonight's soup" onClose={close}><SoupTonight state={state} run={run} busy={busy} /></Dialog>}
+      {open === "soldout" && <Dialog title="Sold out tonight" onClose={close}><SoldOutTonight state={state} run={run} busy={busy} /></Dialog>}
     </div>
   );
 }

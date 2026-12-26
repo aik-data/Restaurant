@@ -8,7 +8,7 @@
  *
  * Online booking is OFF until the owners turn it on in the kitchen app. Then guests book
  * up to 6 (bigger parties send a request the restaurant confirms or declines), from today
- * until 3 PM to 30 days out. Each booking alerts the owners' phones and emails the
+ * until 3 PM to 30 days out (the owners can change both). Each booking alerts the owners' phones and emails the
  * restaurant; the guest gets a confirmation with a link to see or cancel it, and a reminder
  * on the morning of (bookings made that day don't need one).
  * The kitchen app can add a reservation (a phone call) and change or cancel one. Past
@@ -245,7 +245,7 @@ const CLOSED_WORDS = {
   off: "We aren't taking reservations online right now. Walk-ins are always welcome.",
   range: "Please choose a date from the calendar.",
   closed: "We're closed that day. Please choose another date.",
-  cutoff: "Online reservations for tonight close at 3 PM. Please choose another day.",
+  cutoff: (s) => `Online reservations for tonight close at ${timeLabel(toMinutes(s.cutoff)).replace(":00", "")}. Please choose another day.`,
 };
 
 /** What the Reserve page needs for a date and party size */
@@ -303,7 +303,7 @@ async function book(request, env, origin, ctx, now) {
   if (!Number.isInteger(party) || party < 1 || party > MAX_PARTY) return respond(400, { error: `For a party bigger than ${MAX_PARTY}, please send us a private event request (perfettotehachapi.com/events).` }, origin);
   if (!isDate(date)) return respond(400, { error: "Please choose a date." }, origin);
   const why = closedReason(date, settings, schedule, live, now);
-  if (why) return respond(400, { error: CLOSED_WORDS[why] }, origin);
+  if (why) return respond(400, { error: typeof CLOSED_WORDS[why] === "function" ? CLOSED_WORDS[why](settings) : CLOSED_WORDS[why] }, origin);
   if (!name) return respond(400, { error: "Please enter your name." }, origin);
   if (!isPhone(phone)) return respond(400, { error: "Please enter a phone number we can reach you at." }, origin);
   if (!isEmail(email)) return respond(400, { error: "Please enter a valid email address." }, origin);
@@ -649,8 +649,14 @@ export async function reservationAction(env, { who, role }, a, refuse, now) {
       if ("tables" in a) { next.tables = whole(a.tables, 0, MAX_TABLES, "Tables"); words.push(`set reservations to ${tablesWord(next.tables)} at once`); }
       if ("perStart" in a) { next.perStart = whole(a.perStart, 1, MAX_TABLES, "Parties starting at the same time"); words.push(`allowed ${next.perStart} ${next.perStart === 1 ? "party" : "parties"} to start at the same time`); }
       if ("maxOnline" in a) { next.maxOnline = whole(a.maxOnline, 1, MAX_PARTY, "Biggest party online"); words.push(`let guests book up to ${next.maxOnline} online`); }
+      if ("days" in a) { next.days = whole(a.days, 1, 90, "How far ahead"); words.push(`let guests book up to ${next.days} ${next.days === 1 ? "day" : "days"} ahead`); }
+      if ("cutoff" in a) {
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(a.cutoff))) refuse("Choose when booking for tonight closes.");
+        next.cutoff = a.cutoff;
+        words.push(`let guests book tonight until ${timeLabel(toMinutes(next.cutoff))}`);
+      }
       if (!words.length) refuse("Nothing to change.");
-      await setSetting(env, "reservations", { ...((await getSettings(env)).reservations || {}), on: next.on, tables: next.tables, perStart: next.perStart, maxOnline: next.maxOnline });
+      await setSetting(env, "reservations", { ...((await getSettings(env)).reservations || {}), on: next.on, tables: next.tables, perStart: next.perStart, maxOnline: next.maxOnline, days: next.days, cutoff: next.cutoff });
       const text = words.join(", ");
       return log(text[0].toUpperCase() + text.slice(1));
     }
