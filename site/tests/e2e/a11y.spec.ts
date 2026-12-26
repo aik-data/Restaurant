@@ -14,7 +14,6 @@ for (const path of ["", "pickup", "reserve", "reservation.html?r=1&t=x", "order.
     const { violations } = await new AxeBuilder({ page: page as never })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
       .disableRules(["region"])
-      .exclude("iframe") // the Google map
       .analyze();
     expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")})`)).toEqual([]);
   });

@@ -302,7 +302,6 @@ test("the home page links to online pickup", async ({ page }) => {
   await expect(page.locator("#visit").getByRole("link", { name: "Order pickup online" })).toHaveAttribute("href", "/pickup");
   // ...and says whether online ordering is open, under the menu heading and by the hours
   await expect(page.locator("#menu [data-ordering-status] [data-os-title]")).toHaveText(/^Online ordering is (open|closed|paused)/);
-  await expect(page.locator("#visit [data-ordering-status] [data-os-title]")).toHaveText(/^Online ordering is (open|closed|paused)/);
 });
 
 test("entrées and pasta: salad or soup is chosen, chicken or shrimp adds to the price, each way is its own line", async ({ page }) => {

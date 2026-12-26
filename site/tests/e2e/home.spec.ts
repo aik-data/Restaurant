@@ -184,7 +184,7 @@ test("the noodle: it grows down the page, never catches a click, and slurps back
     await page.goBack();
   }
   await page.getByRole("button", { name: /Slurp it back up/ }).click();
-  await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 10_000 }).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 20_000 }).toBe(0);
   // Nothing sticks out sideways
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });

@@ -16,6 +16,7 @@ type Pt = [number, number, number?, number?];
 type Part = { pts: Pt[]; v0: number; v1: number; name?: string };
 
 const TAU = Math.PI * 2;
+const SLURP = 5.2; // seconds "Slurp it back up" takes
 const STEP = 6; // px between two nodes of the strand
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const ease = (x: number) => ((x = clamp(x)), x * x * (3 - 2 * x));
@@ -169,15 +170,15 @@ export function initNoodle() {
         ? [[left, R.events.y - 60], [left + 6, R.events.y + 20], [mix(left, R.glass.x, 0.4), R.glass.y + R.glass.h * 0.6]]
         : [[right, R.events.y - 60], [W * 0.86, R.events.y + 46], [mix(W * 0.5, R.glass.x, 0.8), R.events.y + 80], at("glass", -0.3, 0.45)],
       glassPts(R.glass), R.glass.y + R.glass.h * 0.3, end("glass") + 40);
-    // Beside the map, down the hills and once around the logo
+    // Beside the address, down the hills and once around the logo
     const h = R.hills;
     const foot = Math.min(R.logo.y + R.logo.h * 1.1, DOC - VH * 0.3);
     // Into the storefront: down the chimney, out of the front door
     const { chimney: c, door: d, ih } = houseSpots(R.house.w, R.house.h), hy = R.house.y;
     run([[right, end("glass") + (small ? 50 : 60), 0, 1], ...(small ? [[right, hy + c.y * 0.62, 0, 1] as Pt] : []), [mix(c.x, right, small ? 0.62 : 0.45), hy + c.y - (small ? 74 : 120), 0, 1], [c.x + 10, hy + c.y - (small ? 56 : 92), 0, 0.8], [c.x, hy + c.y - 24, 0, 0.3], [c.x, hy + c.y + 4, 4, 0]]);
-    run([[d.x, hy + d.y - 6, 0, 0], [d.x + ih * 0.01, hy + d.y + ih * 0.035, 0, 0.3], [d.x + ih * 0.14, hy + d.y + ih * 0.085, 0, 0.8], [mix(d.x, right, 0.6), hy + R.house.h - 26, 0, 1]]);
+    run([[d.x, hy + d.y - 6, 0, 0], [d.x + ih * 0.01, hy + d.y + ih * 0.035, 0, 0.3], [d.x + ih * 0.14, hy + d.y + ih * 0.085, 0, 0.8], [mix(d.x, right, 0.7), hy + R.house.h - 54, 0, 1]]);
     draw("logo",
-      [[right, R.visit.y + 90], [right, mix(R.visit.y, end("visit"), 0.6)], [right - 4, h.y + h.h * 0.3], [W * 0.84, h.y + h.h * 0.66], [W * 0.66, h.y + h.h * 0.74], [W * 0.46, h.y + h.h * 0.7], [Math.max(W * 0.3, R.logo.x + R.logo.w * 0.9), h.y + h.h * 0.86]],
+      [[right, R.visit.y + 24], [right, mix(R.visit.y, end("visit"), 0.6)], [right - 4, h.y + h.h * 0.3], [W * 0.84, h.y + h.h * 0.66], [W * 0.66, h.y + h.h * 0.74], [W * 0.46, h.y + h.h * 0.7], [Math.max(W * 0.3, R.logo.x + R.logo.w * 0.9), h.y + h.h * 0.86]],
       ringPts(R.logo), Math.min(R.logo.y - 20, foot - 120), foot);
 
     // A smooth curve through all points, softened like cooked pasta, then evenly spaced nodes
@@ -410,7 +411,7 @@ export function initNoodle() {
     if (still) { paint(); ticking = false; return; }
     if (slurp) {
       slurp.t += Math.min(0.25, gap); // in real time on a slow device too
-      const q = clamp(slurp.t / 2.6);
+      const q = clamp(slurp.t / SLURP);
       L = slurp.from * (1 - q ** 1.7);
       const k = Math.max(2, Math.floor(L));
       for (let i = 0; i < 46 && k - i > 1; i++) dis[k - i] = w * 1.1 * Math.sin(i * 0.3 - slurp.t * 38) * Math.exp(-i / 22);

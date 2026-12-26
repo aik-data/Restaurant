@@ -62,7 +62,6 @@ const steps = CATERING_PRICES
 const cateringCta = CATERING_PRICES ? "Start a catering order" : "Request catering";
 const dishGroups: { group: string; items: string[] }[] = requestDishes(D);
 const directions = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent("Perfetto Italian Restaurant 209 S Green St Tehachapi CA");
-const mapSrc = "https://maps.google.com/maps?q=" + encodeURIComponent("209 S Green St, Tehachapi, CA 93561") + "&z=16&output=embed";
 const magnet = { padding: 40, strength: 4, max: 12 };
 ---
 <Layout
@@ -371,49 +370,36 @@ const magnet = { padding: 40, strength: 4, max: 12 };
         <button type="button" data-house-cheese hidden class="pointer-events-auto mt-auto min-h-11 cursor-pointer touch-none rounded-full border border-gold/70 bg-night/85 px-5 text-[0.95rem] font-medium text-gold-2 select-none hover:border-gold hover:text-cream">Parmesan?</button>
       </div>
     </div>
-    <div data-noodle="visit" class="surface-paper pt-[clamp(90px,9vw,130px)] pb-[clamp(90px,10vw,140px)]">
-    <div class="container-site grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-[clamp(3rem,7vw,7rem)] max-[900px]:grid-cols-1">
-      <div>
-        <address class="mb-8 text-[1.12rem] leading-[1.7] not-italic" data-reveal>
-          {info.name}<br />
-          {info.address}, {info.city}<br />
+    <!-- One short row: where, when, and what to do next. The footer below leaves this out on the home page -->
+    <div data-noodle="visit" class="surface-paper pt-12 pb-2 max-[900px]:pt-10">
+      <div class="container-site grid grid-cols-[auto_auto_1fr] items-start gap-x-[clamp(2.5rem,6vw,6rem)] gap-y-8 max-[900px]:grid-cols-2 max-[900px]:gap-x-5">
+        <address class="text-[1.02rem] leading-[1.7] not-italic max-[900px]:text-[0.95rem]">
+          {info.address}<br />
+          {info.city}<br />
           <a class="border-b border-current whitespace-nowrap no-underline" href={info.phoneHref}>{info.phone}</a>
         </address>
-        <div class="mb-5 rounded-md bg-white px-7 py-6 shadow-[0_20px_40px_-30px_rgb(28_22_18/.45)]" data-reveal>
-          <StatusLine class="font-medium text-ink" />
-          <dl class="mt-5 mb-0 grid grid-cols-[auto_1fr] gap-x-8 gap-y-2 border-t border-border pt-4 text-[0.97rem]">
+        <div class="text-[1.02rem] leading-[1.7] max-[900px]:text-[0.95rem]">
+          <dl class="m-0">
             {info.hours.map((h) => (
-              <>
+              <div class="flex flex-wrap gap-x-3">
                 <dt class="text-ink-soft">{h.days}</dt>
-                <dd class="m-0 text-right tabular-nums">{h.time}</dd>
-              </>
+                <dd class="m-0 tabular-nums">{h.time}</dd>
+              </div>
             ))}
           </dl>
-          <div data-live-hours hidden class="mt-4 border-t border-border pt-4">
-            <p class="m-0 mb-2 text-[0.74rem] font-semibold tracking-[0.18em] text-gold-ink uppercase">Holiday hours</p>
-            <dl class="m-0 grid grid-cols-[auto_1fr] gap-x-8 gap-y-2 text-[0.97rem]"></dl>
+          <div data-live-hours hidden class="mt-4 border-t border-border pt-3">
+            <p class="m-0 mb-1 text-[0.74rem] font-semibold tracking-[0.18em] text-gold-ink uppercase">Holiday hours</p>
+            <dl class="m-0 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-[0.95rem]"></dl>
           </div>
         </div>
-        {ownPickup && <OrderingStatus class="mb-5 max-w-none" data-reveal />}
-        <p class="text-[0.92rem] text-ink-soft" data-reveal><span data-reserve-show>It gets busy, so reserving a table online is a good idea. </span>{info.orderOnline ? "You can also order pickup online." : "Walk-ins are always welcome."}</p>
-        <div class="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4" data-reveal>
-          <span data-reserve-show>
-            <Magnet {...magnet}>
-              <a class={buttonVariants({ variant: "dark" })} href={asset("reserve")}>Reserve a table</a>
-            </Magnet>
-          </span>
-          {info.orderOnline && (
-            <Magnet {...magnet}>
-              <a class={buttonVariants({ variant: "outline" })} href={pickupHref} {...(pickupExternal ? { target: "_blank", rel: "noopener" } : {})}>Order pickup online</a>
-            </Magnet>
-          )}
-          <a class="link-wipe font-medium text-ink" target="_blank" rel="noopener" href={directions}>Directions <span aria-hidden="true">↗</span></a>
+        <div class="flex flex-wrap items-center justify-end gap-x-6 gap-y-4 max-[900px]:col-span-2 max-[900px]:justify-start">
+          <Magnet {...magnet}>
+            <a class={buttonVariants({ variant: "dark" })} target="_blank" rel="noopener" href={directions}>Directions <span aria-hidden="true">↗</span></a>
+          </Magnet>
+          <a data-reserve-show class="link-wipe font-medium text-ink" href={asset("reserve")}>Reserve a table</a>
+          {info.orderOnline && <a class="link-wipe font-medium text-ink" href={pickupHref} {...(pickupExternal ? { target: "_blank", rel: "noopener" } : {})}>Order pickup online</a>}
         </div>
       </div>
-      <div class="reveal-img aspect-[4/4.2] overflow-hidden rounded-md bg-paper-2">
-        <iframe title="Map to Perfetto Italian Restaurant" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src={mapSrc} class="block size-full border-0 grayscale-[.4] sepia-[.12] contrast-[1.02]"></iframe>
-      </div>
-    </div>
     </div>
   </section>
 </Layout>
