@@ -6,7 +6,7 @@
  *     adding phone bookings), upcoming catering, and the timesheet (employees
  *     clock in and out with their own 4-digit PIN).
  *   - Owner view (owner PIN): opens on Home (what needs them, tonight at a glance: OwnerHome.tsx),
- *     with "Find anything" (Finder.tsx) at the top; that, plus sales, the employees (names, PINs,
+ *     with "Find anything" (Finder.tsx: questions answered, and every task) at the top; that, plus sales, the employees (names, PINs,
  *     each pay period's hours, emailing them to the accountant), the menu, hours,
  *     promotions (customers, promo emails, codes), the website notice, catering
  *     statuses, cancelling orders and the staff PIN.
@@ -22,6 +22,7 @@ import { longDate, pointOut, readHash, useWide, writeHash } from "./ui";
 import { OwnerUnlock, SignIn } from "./SignIn";
 import Finder, { type Task } from "./Finder";
 import OwnerHome from "./OwnerHome";
+import Story from "./Story";
 import Tonight from "./Tonight";
 import MenuTab from "./MenuTab";
 import HoursTab from "./HoursTab";
@@ -84,7 +85,8 @@ const opens = (id: string, owner: boolean) => (!owner && id === "website") || ta
 /** The tab to show: a kitchen-only one becomes the owners' Employees tab once the owner view opens */
 const shownTab = (tab: Tab, owner: boolean): Tab => (owner && KITCHEN_ONLY.includes(tab) ? "employees" : tab);
 
-export type Run = (action: Record<string, unknown>) => Promise<boolean>;
+/** quiet: the screen shows the change itself, so only a problem or an email is worth a note */
+export type Run = (action: Record<string, unknown>, quiet?: boolean) => Promise<boolean>;
 
 export default function KitchenApp() {
   const [pass, setPassState] = useState<Pass | null>(null);
@@ -95,6 +97,7 @@ export default function KitchenApp() {
   const [state, setState] = useState<State | null>(null);
   const [tab, setTab] = useState<Tab>("tonight");
   const [finding, setFinding] = useState(false);
+  const [story, setStory] = useState(""); // a night's story, open over everything (its date)
   const [more, setMore] = useState(false);
   // The Refresh button: goes up on each tap, so the tab on screen loads its own data again too
   const [reloads, setReloads] = useState(0);
@@ -139,6 +142,7 @@ export default function KitchenApp() {
     setUnlock(null);
     setState(null);
     setFinding(false);
+    setStory("");
     setMore(false);
     setTab(staffTab.current); // back where the kitchen was (its orders, if that was Settings)
     if (why) say("note", why);
@@ -246,7 +250,7 @@ export default function KitchenApp() {
       if (e.data?.type === "refresh") refresh(token);
       if (e.data?.type === "open") {
         const h = String(e.data.url || "").split("#")[1]?.split(/[/?]/)[0];
-        if (h && opens(h, owner)) { setTab(h); writeHash(h); setMore(false); setFinding(false); }
+        if (h && opens(h, owner)) { setTab(h); writeHash(h); setMore(false); setFinding(false); setStory(""); }
         refresh(token);
       }
     };
@@ -289,7 +293,7 @@ export default function KitchenApp() {
     };
   }, [unlock, lock]);
 
-  const run: Run = useCallback(async (action) => {
+  const run: Run = useCallback(async (action, quiet = false) => {
     if (!active) return false;
     setBusy(true);
     try {
@@ -297,7 +301,8 @@ export default function KitchenApp() {
       setState(s);
       setOffline("");
       noticeNewOrders(s);
-      say("ok", s.done || "");
+      const notice = savedNotice(s.done || "");
+      if (!quiet || notice.email || notice.warn) say("ok", s.done || "");
       return true;
     } catch (err) {
       if (err instanceof SignedOut) (unlockRef.current?.token === active.token ? lock("The owner view locked. Unlock it again to make changes.") : signOut(err.message));
@@ -318,6 +323,10 @@ export default function KitchenApp() {
     window.scrollTo({ top: 0 });
     if (card) pointOut(card);
   }, []);
+
+  const openStory = useCallback((date: string) => { setFinding(false); setStory(date); }, []);
+  const closeFinder = useCallback(() => setFinding(false), []);
+  const closeStory = useCallback(() => setStory(""), []);
 
   // Print one ticket: only the ticket shows on paper (see the print styles in kitchen.astro)
   useEffect(() => {
@@ -423,7 +432,7 @@ export default function KitchenApp() {
         {!state || (state.role === "owner") !== owner ? (
           <p className="mt-16 text-center text-ink-soft">{offline ? "Waiting for the connection…" : "Loading tonight…"}</p>
         ) : view === "home" ? (
-          <OwnerHome state={state} run={run} busy={busy} name={active.name} token={token} go={go} onSignedOut={signedOutOwner} />
+          <OwnerHome state={state} run={run} busy={busy} name={active.name} token={token} go={go} onAsk={() => setFinding(true)} onStory={openStory} onSignedOut={signedOutOwner} />
         ) : view === "tonight" ? (
           <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} onReservations={() => go("reservations")} />
         ) : view === "reservations" ? (
@@ -443,7 +452,7 @@ export default function KitchenApp() {
         ) : view === "employees" ? (
           <EmployeesTab token={token} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)} />
         ) : view === "history" ? (
-          <HistoryTab token={token} today={state.today} onSignedOut={signedOutOwner} />
+          <HistoryTab token={token} today={state.today} onSignedOut={signedOutOwner} onStory={openStory} />
         ) : view === "catering" ? (
           <CateringTab state={state} run={run} busy={busy} />
         ) : view === "menu" ? (
@@ -513,7 +522,9 @@ export default function KitchenApp() {
           </ul>
         </MoreMenu>
       )}
-      {finding && owner && <Finder onClose={() => setFinding(false)} onPick={(t: Task) => go(t.tab, t.section, t.card)} where={(id) => TABS.find((t) => t.id === id)?.label ?? ""} />}
+      {finding && owner && <Finder onClose={closeFinder} onPick={(t: Task) => go(t.tab, t.section, t.card)} where={(id) => TABS.find((t) => t.id === id)?.label ?? ""}
+        state={state} token={token} go={go} onStory={openStory} onSignedOut={signedOutOwner} />}
+      {story && owner && <Story key={story} token={token} date={story} onClose={closeStory} onSignedOut={signedOutOwner} />}
 
       <AskHost key={token} />
       <ToastView toast={toast} onClose={hush} side />

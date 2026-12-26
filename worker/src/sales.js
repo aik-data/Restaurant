@@ -35,6 +35,7 @@ import { deliveryTally } from "./deliveries.js";
 import { cloverDayStatus, cloverDays, cloverItems, getSettings, menuLinks, rereadCloverDays, onlineSalesRows, paidPayLinks, saveCloverDays, setSetting, websiteCloverIds } from "./store.js";
 import { TIME_ZONE, isDate } from "./shared.js";
 import { giftOutstanding, giftTotals } from "./giftcards.js";
+import { sampleDays, sampleSales } from "./sample.js";
 
 const MAX_DAYS = 400; // the longest stretch the tab shows at once
 const READ_AHEAD_DAYS = 400; // how far back the schedule fills in
@@ -178,6 +179,9 @@ export function addUp({ payments, refunds, orders }, website, dates) {
 /* ---------- reading days from Clover ---------- */
 
 const cloverOn = (env) => !!(env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN);
+/** Are there in-store sales to show: from Clover, or the sandbox's made-up ones (sample.js)? */
+export const salesOn = (env) => cloverOn(env) || sampleSales(env);
+const storeDays = (env, from, to, now) => (sampleSales(env) ? sampleDays(from, to, now) : cloverDays(env, from, to));
 const finalAt = (date) => startOfDay(addDays(date, 1)) + LATE_TIPS_MS;
 const MAX_FAILS = 4; // reads that may fail in one go while narrowing down a day Clover can't send
 
@@ -239,7 +243,7 @@ async function readChunk(env, dates, nowMs, budget) {
  * at a time, and the Sales tab asks again until everything's read.
  */
 export async function readDays(env, dates, now, { size = CHUNK_DAYS } = {}) {
-  if (!cloverOn(env) || !dates.length) return { pending: 0, error: "" };
+  if (!cloverOn(env) || sampleSales(env) || !dates.length) return { pending: 0, error: "" };
   const nowMs = now.getTime();
   const today = localDay(nowMs).date;
   const sorted = [...dates].sort();
@@ -367,7 +371,7 @@ function dishReport(now, before, names) {
     const key = "dish:" + id;
     if (qty(now.get(key)) || names.out.has(id)) continue;
     const sec = names.section.get(id);
-    unsold.set(key, { name, section: sec.title, kind: kindOf(sec.id, "", name), before: qty(before.get(key)) });
+    unsold.set(key, { name, section: sec.title, kind: kindOf(sec.id, "", name), before: qty(before.get(key)), site: true });
   }
   for (const it of names.clover) {
     const key = "clover:" + it.ref;
@@ -478,10 +482,10 @@ export async function salesReport(env, from, to, now, { refresh = false } = {}) 
   const s = await getSettings(env);
   // Refresh: the days shown (the latest month of them) are marked to read from Clover again;
   // their numbers stay on screen until they're read (the app asks again until nothing's pending)
-  if (refresh && cloverOn(env)) await rereadCloverDays(env, dates.slice(-REFRESH_DAYS)[0], to);
+  if (refresh && cloverOn(env) && !sampleSales(env)) await rereadCloverDays(env, dates.slice(-REFRESH_DAYS)[0], to);
   const read = await readDays(env, [...dates, ...before], now, { size: s.salesReadAhead?.size });
   const [store, storeBefore, online, onlineBefore, catering, cateringBefore, names, giftsNow, giftsBefore, giftsLeft] = await Promise.all([
-    cloverDays(env, from, to), cloverDays(env, cmp.from, cmp.to),
+    storeDays(env, from, to, now), storeDays(env, cmp.from, cmp.to, now),
     onlineSalesRows(env, from, to), onlineSalesRows(env, cmp.from, cmp.to),
     paidPayLinks(env, from, to), paidPayLinks(env, cmp.from, cmp.to), dishNames(env, s),
     giftTotals(env, from, to), giftTotals(env, cmp.from, cmp.to), giftOutstanding(env),
@@ -493,10 +497,11 @@ export async function salesReport(env, from, to, now, { refresh = false } = {}) 
   return {
     from, to, today,
     compare: cmp,
-    clover: cloverOn(env),
+    clover: salesOn(env),
+    sample: sampleSales(env), // made up, for the sandbox
     pending: read.pending,
     error: read.error,
-    unread: cloverOn(env) ? dates.filter((d) => !store.has(d)).length : 0,
+    unread: salesOn(env) ? dates.filter((d) => !store.has(d)).length : 0,
     now: nowSum.total, before: beforeSum.total,
     partialDays: nowSum.partialDays,
     days: nowSum.days, hours: nowSum.hours, weekdays: nowSum.weekdays, tenders: nowSum.tenders,

@@ -8,6 +8,7 @@ export const TASKS = [
   { do: "Pause online orders tonight", tab: "tonight", card: "Online orders", words: "stop turn off busy slammed close" },
   { do: "Give the kitchen more time per order", tab: "tonight", card: "Ready time", words: "slow down busy minutes wait limit" },
   { do: "Set the soup of the day", tab: "tonight", card: "Soup of the day", words: "soup tonight minestrone" },
+  { do: "Open the kitchen board", tab: "tonight", section: "board", words: "full screen tablet wall big orders display" },
   { do: "Mark a dish sold out tonight", tab: "tonight", card: "Sold out tonight", words: "ran out 86 unavailable gone" },
 
   { do: "Add a reservation", tab: "reservations", section: "add", words: "book table party phone call guest" },
@@ -20,6 +21,7 @@ export const TASKS = [
   { do: "See sales", tab: "history", section: "overview", words: "money revenue today week month tips tax report how much" },
   { do: "See what's selling", tab: "history", section: "overview", card: "What's selling", words: "popular best dishes top" },
   { do: "See the busiest days and hours", tab: "history", section: "overview", card: "Busiest times", words: "when rush peak" },
+  { do: "See the whole year, night by night", tab: "history", section: "year", card: "Every night, by how busy it was", words: "calendar best record month compare history" },
   { do: "Find a past online order", tab: "history", section: "orders", words: "search customer refund old receipt number" },
 
   { do: "Use a customer's gift card", tab: "gifts", section: "use", card: "Look up a gift card", words: "balance code redeem check" },

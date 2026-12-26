@@ -15,6 +15,7 @@ import { cash } from "@/lib/format";
 import DeliveryCosts from "./DeliveryCosts";
 import { fetchSales, SignedOut, type DishKind, type Sales, type SalesTotals } from "./api";
 import { Card, shortDate } from "./ui";
+import { SampleNote } from "./insight-ui";
 
 const STORE = "#1f6fa8";
 const ONLINE = "#c77a14";
@@ -83,7 +84,7 @@ export default function SalesOverview({ token, from, to, onSignedOut }: { token:
   return (
     <div className={cn("grid gap-4 transition-opacity", stale && "opacity-50")} aria-busy={loading}>
       {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato">{err}</p>}
-      {data.clover && (
+      {data.sample ? <SampleNote /> : data.clover && (
         <CloverRead data={data} refreshing={refreshing} disabled={loading || stale}
           onRefresh={() => { wantRefresh.current = true; setRefreshing(true); setTick((t) => t + 1); }} />
       )}

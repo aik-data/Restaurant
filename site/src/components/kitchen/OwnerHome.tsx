@@ -1,19 +1,23 @@
 /*
- * Home, the owners' first screen: how tonight is going at a glance, what needs them
- * (lib/kitchen-home.js), the few things they do most as big buttons (the soup and sold out
- * open right here), the week's sales, and who's coming up. Everything leads to its own tab.
+ * Home, the owners' first screen: tonight's sales against a usual night (TonightHero.tsx), a
+ * place to ask anything, what needs them (lib/kitchen-home.js), the few things they do most as
+ * big buttons (the soup and sold out open right here), the last week and the week ahead, and
+ * who's coming up. Everything leads to its own tab.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   IconAlertTriangle, IconCalendarOff, IconCalendarPlus, IconCalendarUser, IconChevronRight, IconCircleCheck, IconClockHour4, IconGift, IconInfoCircle,
-  IconPlayerPause, IconPlayerPlay, IconReceipt, IconSoup, IconStar, IconToolsKitchen2Off, IconTruckDelivery, IconBell, IconPaperBag, type Icon,
+  IconPlayerPause, IconPlayerPlay, IconReceipt, IconSoup, IconStar, IconToolsKitchen2Off, IconTruckDelivery, IconBell, IconMessageQuestion, IconMoonStars, IconPaperBag, type Icon,
 } from "@tabler/icons-react";
 import { comingUp, greeting, needsYou, openOrders } from "@/lib/kitchen-home.js";
 import { addDays, tehachapiNow } from "@/lib/pickup.js";
 import { cn } from "@/lib/utils";
-import { fetchClock, fetchReservations, fetchSales, SignedOut, type ClockScreen, type Reservation, type Sales, type State } from "./api";
+import { fetchClock, fetchReservations, fetchSales, SignedOut, type ClockScreen, type ReservationsScreen, type Sales, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Dialog } from "./ui";
+import TonightHero from "./TonightHero";
+import WeekAhead from "./WeekAhead";
+import { useInsights } from "./useInsights";
 import { SoldOutTonight, SoupTonight, askPause } from "./Tonight";
 
 const REFRESH_MS = 60_000;
@@ -23,13 +27,14 @@ type Next = { key: string; kind: "pickup" | "delivery" | "table"; time: string; 
 const usd = (n: number) => "$" + Math.round(n).toLocaleString("en-US");
 const weekday = (ymd: string, style: "short" | "long" = "long") => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: style, timeZone: "UTC" });
 
-export default function OwnerHome({ state, run, busy, name, token, go, onSignedOut }: {
-  state: State; run: Run; busy: boolean; name: string; token: string; go: (tab: string, section?: string, card?: string) => void; onSignedOut: (why?: string) => void;
+export default function OwnerHome({ state, run, busy, name, token, go, onAsk, onStory, onSignedOut }: {
+  state: State; run: Run; busy: boolean; name: string; token: string; go: (tab: string, section?: string, card?: string) => void; onAsk: () => void; onStory: (date: string) => void; onSignedOut: (why?: string) => void;
 }) {
   const today = state.today;
   const [week, setWeek] = useState<Sales | null>(null);
   const [salesErr, setSalesErr] = useState(false);
-  const [tables, setTables] = useState<Reservation[] | null>(null);
+  const [tables, setTables] = useState<ReservationsScreen | null>(null);
+  const insights = useInsights(token, onSignedOut);
   const [clock, setClock] = useState<ClockScreen | null>(null);
   const [open, setOpen] = useState<"soup" | "soldout" | null>(null);
   const [now, setNow] = useState(() => tehachapiNow(new Date()).minutes);
@@ -49,7 +54,7 @@ export default function OwnerHome({ state, run, busy, name, token, go, onSignedO
       setNow(tehachapiNow(new Date()).minutes);
       window.clearTimeout(timer);
       sales();
-      fetchReservations(token, today).then((r) => { if (alive) setTables(r.list); }).catch(failed);
+      fetchReservations(token, today).then((r) => { if (alive) setTables(r); }).catch(failed);
       fetchClock(token).then((c) => { if (alive) setClock(c); }).catch(failed);
     };
     load();
@@ -58,14 +63,13 @@ export default function OwnerHome({ state, run, busy, name, token, go, onSignedO
   }, [token, today, onSignedOut]);
 
   const needs = needsYou(state) as Need[];
-  const next = comingUp(state, tables ?? [], now) as Next[];
+  const next = comingUp(state, tables?.list ?? [], now) as Next[];
   const orders = openOrders(state);
   const toMake = orders.filter((o: State["orders"][number]) => o.status === "new").length;
   const sold = state.menu.flatMap((s) => s.items).filter((d) => d.soldOut).length;
   const tonight = state.reservations;
   const days = (week?.days ?? []).map((d) => ({ date: d.date, total: d.store + d.online + d.catering, read: d.read || !week?.clover }));
-  const todays = days.find((d) => d.date === today);
-  const lastWeek = days.find((d) => d.date === addDays(today, -7));
+  const lastNight = days.filter((d) => d.date < today && d.read && d.total > 0).at(-1);
   const paused = state.live.paused;
 
   const need = (n: Need) => {
@@ -76,27 +80,34 @@ export default function OwnerHome({ state, run, busy, name, token, go, onSignedO
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:gap-6">
-      <div>
+      <div className="grid items-end gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+        <div>
         <p className="m-0 font-display text-[2rem] leading-tight text-ink lg:text-[2.4rem]">{greeting(now)}, {name}</p>
         <p className="m-0 mt-1 text-[1.05rem] text-ink-soft">
           {/^We.re closed today/.test(state.slots.message) ? "We're closed today." : needs.some((n) => n.tone !== "info") ? "Here's what needs you today." : "Everything is running smoothly."}
         </p>
+        </div>
+        <button type="button" onClick={onAsk} className="flex min-h-15 w-full cursor-pointer items-center gap-3 rounded-2xl border border-ink/20 bg-white px-4 py-2 text-left shadow-[var(--k-shadow)] hover:border-ink focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-gold-ink">
+          <IconMessageQuestion size={27} stroke={1.6} className="shrink-0 text-gold-ink" aria-hidden="true" />
+          <span className="text-[1.05rem] leading-tight font-semibold text-ink">Ask a question<span className="mt-0.5 block text-[0.94rem] font-normal text-ink-soft">Like “How did we do last week?”</span></span>
+        </button>
       </div>
 
+      <TonightHero data={insights.data} failed={insights.failed} state={state} onSales={() => go("history", "overview")} onStory={onStory} />
+
       <section aria-label="Today at a glance" className="grid grid-cols-2 gap-3 lg:gap-4 xl:grid-cols-4">
-        <Glance dark label={week && !week.clover ? "Online sales today" : "Sales today"} onClick={() => go("history", "overview")}
-          value={todays ? (todays.read ? usd(todays.total) : "…") : salesErr ? "—" : "…"}
-          sub={salesErr && !todays ? "Couldn't load just now" : lastWeek?.read && lastWeek.total > 0 ? `Last ${weekday(today)}, all day: ${usd(lastWeek.total)}` : "Before tax and tips"} />
         <Glance label="Online orders" onClick={() => go("tonight")} Icon={IconPaperBag} value={String(state.orders.filter((o) => o.status !== "cancelled").length)}
           sub={paused ? "Paused for tonight" : toMake ? `${toMake} still to make` : orders.length ? `${orders.length} waiting for pickup` : "Nothing waiting"} warn={paused} />
         <Glance label="Reservations" onClick={() => go("reservations", "book")} Icon={IconCalendarUser} value={String(tonight?.tonight ?? 0)}
           sub={tonight?.tonight ? `${tonight.guests} guests tonight` : "None for tonight"} />
         <Glance label="Working now" onClick={() => go("employees")} Icon={IconClockHour4} value={clock ? String(clock.onClock.length) : "…"}
           sub={clock?.onClock.length ? clock.onClock.map((p) => p.name.split(" ")[0]).join(", ") : clock ? "Nobody clocked in" : ""} />
+        <Glance label={lastNight && lastNight.date !== addDays(today, -1) ? `Last ${weekday(lastNight.date)}` : "Last night"} onClick={() => (lastNight ? onStory(lastNight.date) : go("history", "overview"))} Icon={IconMoonStars}
+          value={lastNight ? usd(lastNight.total) : week || salesErr ? "—" : "…"} sub={lastNight ? "See how it went" : salesErr && !week ? "Couldn't load just now" : ""} />
       </section>
 
+      {/* On a phone, what needs doing comes first, then the numbers. On a computer, two columns */}
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:gap-6 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:gap-6">
           <Card title={needs.length ? `Needs you (${needs.length})` : "Needs you"}>
             {needs.length ? (
               <ul className="m-0 -mt-1 list-none divide-y divide-ink/10 p-0">
@@ -118,10 +129,6 @@ export default function OwnerHome({ state, run, busy, name, token, go, onSignedO
               <p className="m-0 flex items-center gap-3 text-[1.05rem] text-ink"><IconCircleCheck size={30} stroke={1.6} className="shrink-0 text-veg" aria-hidden="true" /> You're all caught up. New things show up here by themselves.</p>
             )}
           </Card>
-          <Week days={days.filter((d) => d.date !== addDays(today, -7))} today={today} error={salesErr} onlineOnly={!!week && !week.clover} onOpen={() => go("history", "overview")} />
-        </div>
-
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:gap-6">
           <Card title="Quick buttons">
             <div className="grid grid-cols-2 gap-2.5">
               <Quick Icon={IconCalendarPlus} onClick={() => go("reservations", "add")}>Add a reservation</Quick>
@@ -135,6 +142,7 @@ export default function OwnerHome({ state, run, busy, name, token, go, onSignedO
               </Quick>
             </div>
           </Card>
+          <div className="xl:order-1">
           <Card title="Coming up tonight">
             {next.length ? (
               <ol className="m-0 -mt-1 list-none divide-y divide-ink/10 p-0">
@@ -155,7 +163,11 @@ export default function OwnerHome({ state, run, busy, name, token, go, onSignedO
             ) : <p className="m-0 text-ink-soft">{tables ? "No orders or reservations waiting." : "Loading…"}</p>}
             {next.length > 7 && <p className="m-0 mt-2 text-[0.94rem] text-ink-soft">And {next.length - 7} more after that.</p>}
           </Card>
-        </div>
+          </div>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:gap-6">
+          <Week days={days.filter((d) => d.date !== addDays(today, -7))} today={today} error={salesErr} onlineOnly={!!week && !week.clover} onOpen={() => go("history", "overview")} />
+          {insights.data && <WeekAhead data={insights.data} week={tables?.week ?? []} state={state} onDay={() => go("reservations", "book")} />}
+          </div>
       </div>
 
       {open === "soup" && <Dialog title="Tonight's soup" onClose={close}><SoupTonight state={state} run={run} busy={busy} /></Dialog>}
@@ -165,17 +177,17 @@ export default function OwnerHome({ state, run, busy, name, token, go, onSignedO
 }
 
 /** A big number that opens its tab */
-function Glance({ label, value, sub, onClick, dark, warn, Icon }: { label: string; value: string; sub: string; onClick: () => void; dark?: boolean; warn?: boolean; Icon?: Icon }) {
+function Glance({ label, value, sub, onClick, warn, Icon }: { label: string; value: string; sub: string; onClick: () => void; warn?: boolean; Icon: Icon }) {
   return (
     <button type="button" onClick={onClick} className={cn(
-      "group flex min-h-36 cursor-pointer flex-col rounded-2xl border p-4 text-left shadow-[var(--k-shadow)] transition-colors focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-gold-ink lg:p-5",
-      dark ? "border-ink bg-ink text-cream hover:bg-char-2" : "border-ink/10 bg-white text-ink hover:border-ink/40"
+      "flex min-h-36 cursor-pointer flex-col rounded-2xl border p-4 text-left shadow-[var(--k-shadow)] transition-colors focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-gold-ink lg:p-5",
+      "border-ink/10 bg-white text-ink hover:border-ink/40"
     )}>
-      <span className={cn("flex w-full items-center justify-between gap-2 text-[1rem] leading-tight font-semibold", dark ? "text-gold-2" : "text-ink-soft")}>
-        {label} {Icon ? <Icon size={22} stroke={1.6} className="shrink-0 text-gold-ink max-sm:hidden" aria-hidden="true" /> : <IconChevronRight size={20} className="shrink-0" aria-hidden="true" />}
+      <span className={cn("flex w-full items-center justify-between gap-2 text-[1rem] leading-tight font-semibold text-ink-soft")}>
+        {label} <Icon size={22} stroke={1.6} className="shrink-0 text-gold-ink max-sm:hidden" aria-hidden="true" />
       </span>
       <span className={cn("mt-auto pt-3 leading-none font-semibold tabular-nums", value.length > 6 ? "text-[min(1.9rem,7vw)] sm:text-[2.3rem]" : "text-[min(2.5rem,8.8vw)] sm:text-[2.5rem]")}>{value}</span>
-      <span className={cn("mt-2 text-[0.94rem] leading-snug", dark ? "text-cream/80" : warn ? "font-semibold text-tomato-ink" : "text-ink-soft")}>{sub}</span>
+      <span className={cn("mt-2 text-[0.94rem] leading-snug", warn ? "font-semibold text-tomato-ink" : "text-ink-soft")}>{sub}</span>
     </button>
   );
 }
@@ -207,10 +219,10 @@ function Week({ days, today, error, onlineOnly, onOpen }: { days: { date: string
               <li key={d.date} className="flex min-w-0 flex-1 flex-col items-center">
                 <span className="sr-only">{weekday(d.date)}: {d.read ? usd(d.total) : "still loading"}</span>
                 <span aria-hidden="true" className="flex w-full flex-1 flex-col items-center justify-end">
-                  <span className={cn("mb-1 text-[0.86rem] font-semibold whitespace-nowrap tabular-nums", d.total ? "text-ink" : "text-ink-soft")}>{!d.read ? "…" : d.total ? short(d.total) : "–"}</span>
+                  <span className={cn("mb-1 text-[min(0.86rem,3.3vw)] font-semibold whitespace-nowrap tabular-nums", d.total ? "text-ink" : "text-ink-soft")}>{!d.read ? "…" : d.total ? short(d.total) : "–"}</span>
                   <span className={cn("w-full max-w-16 rounded-t-lg", d.date === today ? "bg-gold" : "bg-ink")} style={{ height: d.total ? `${Math.max(3, (d.total / max) * 82)}%` : 2, opacity: d.total ? 1 : 0.2 }} />
                 </span>
-                <span aria-hidden="true" className={cn("mt-2 text-[0.92rem]", d.date === today ? "font-semibold text-ink" : "text-ink-soft")}>{d.date === today ? "Today" : weekday(d.date, "short")}</span>
+                <span aria-hidden="true" className={cn("mt-2 text-[min(0.92rem,3.4vw)]", d.date === today ? "font-semibold text-ink" : "text-ink-soft")}>{d.date === today ? "Today" : weekday(d.date, "short")}</span>
               </li>
             ))}
           </ol>

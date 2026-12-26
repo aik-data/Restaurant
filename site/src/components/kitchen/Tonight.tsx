@@ -9,13 +9,14 @@
  * also see a note here when reservations come in (the Reservations tab's log).
  */
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
-import { IconAlertTriangle, IconCalendarUser, IconCheck, IconClock, IconCopy, IconExternalLink, IconPhone, IconPrinter, IconReceipt, IconSearch, IconToolsKitchen2Off, IconTruckDelivery, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCalendarUser, IconCheck, IconClock, IconCopy, IconExternalLink, IconLayoutBoard, IconPhone, IconPrinter, IconReceipt, IconSearch, IconToolsKitchen2Off, IconTruckDelivery, IconX } from "@tabler/icons-react";
 import { optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Delivery, Order, State } from "./api";
 import type { Run } from "./KitchenApp";
-import { Btn, Card, Choice, Dialog, fieldClass, Toggle } from "./ui";
+import { Btn, Card, Choice, Dialog, fieldClass, Toggle, useSection } from "./ui";
+import KitchenBoard from "./KitchenBoard";
 import { ask, copyText } from "./confirm";
 import soupPhoto from "@/assets/img/soup-of-the-day.webp";
 
@@ -30,6 +31,8 @@ export default function Tonight({ state, run, busy, onPrint, onReservations }: {
   const { live, slots } = state;
   const owner = state.role === "owner";
   const [view, setView] = useState<"todo" | "done">("todo");
+  const [screen, setScreen] = useSection("tonight", ["orders", "board"] as const, "orders");
+  const closeBoard = useCallback(() => setScreen("orders"), [setScreen]);
   const [rushSeen, setRushSeen] = useState<number | null>(null); // "Not now" hides it until the number of checks changes
   const todo = state.orders.filter((o) => o.status === "new" || o.status === "ready");
   const done = state.orders.filter((o) => o.status === "picked_up" || o.status === "cancelled");
@@ -113,9 +116,12 @@ export default function Tonight({ state, run, busy, onPrint, onReservations }: {
         </section>
       )}
 
+      {screen === "board" && <KitchenBoard state={state} run={run} busy={busy} onClose={closeBoard} />}
+
       <section aria-labelledby="orders-title" className="@container min-w-0">
         <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2.5 px-1">
           <h2 id="orders-title" className="m-0 font-sans text-[1.3rem] font-semibold text-ink">Tonight's orders</h2>
+          <Btn kind="light" onClick={() => setScreen("board")}><IconLayoutBoard size={20} stroke={1.7} aria-hidden="true" /> Kitchen board</Btn>
           <p className="m-0 ml-auto text-[1rem] text-ink-soft tabular-nums sm:order-last">{state.orders.length}{owner ? ` · ${cash(sales)}` : ` order${state.orders.length === 1 ? "" : "s"}`}</p>
         <div className="flex gap-2 max-sm:basis-full">
           <Choice label="Show" value={view} onChange={setView} options={[{ value: "todo", label: `To do (${todo.length})` }, { value: "done", label: `Done (${done.length})` }]} />
