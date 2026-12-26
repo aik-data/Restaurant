@@ -6,6 +6,7 @@ import { test, expect, scrollThrough, setNow, resetEmails, WORKER, PRICES } from
 for (const path of ["", "pickup", "reserve", "reservation.html?r=1&t=x", "order.html", "events.html", "privacy.html", "terms.html", "join.html", "gift-cards", "email.html?a=unsubscribe&c=1&t=x", "pay.html?l=AAAAAAAAAAAAAAAAAAAAAAAA", "404.html", PRICES, PRICES + "order.html"]) {
   test(`no accessibility problems on /${path}`, async ({ page }) => {
     await page.goto(path);
+    await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true))); // the folded parts too
     await scrollThrough(page);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(600);
