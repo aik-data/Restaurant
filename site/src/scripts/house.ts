@@ -69,12 +69,12 @@ const file = (name: string) => files[`../assets/house/${name}.webp`];
 const FS = `#version 300 es
 precision highp float;precision highp sampler2D;out vec4 o;
 uniform vec2 R;uniform vec4 V;uniform float T,PA,PF,ST,AR,WA,CL;uniform float K[7];uniform sampler2D A0,A1,A2,A3,A4,A5,A6,AX,RT;uniform vec3 Z,H,AM,SK,CC;uniform vec4 SU,MO;uniform vec3 HB[7];uniform vec2 CH,CR;
-vec2 C(vec2 t){return vec2((t.x-CR.x)/CR.y,t.y);}
+vec2 C(vec2 t){return vec2((t.x-CR.x)/CR.y,1.-t.y);}
 float h1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
 float fb(vec2 p){float a=0.,w=.5;for(int i=0;i<5;i++){a+=w*ns(p);p=p*2.03+17.;w*=.5;}return a;}
 vec3 L(sampler2D s,vec2 u){return pow(textureGrad(s,C(u),vec2(V.z/CR.y,0.),vec2(0.,V.w)).rgb,vec3(2.4));}
-vec3 lights(vec2 t,float tw){return K[0]*SK*L(A0,t)+K[1]*L(A1,t)+K[2]*L(A2,t)+K[3]*L(A3,t)+K[4]*L(A4,t)+K[5]*L(A5,t)+K[6]*L(A6,t)*tw;}
+vec3 lights(vec2 t,float tw){vec3 c=K[0]*SK*L(A0,t)+K[3]*L(A3,t)+K[4]*L(A4,t);if(K[1]>0.)c+=K[1]*L(A1,t);if(K[2]>0.)c+=K[2]*L(A2,t);if(K[5]>0.)c+=K[5]*L(A5,t);if(K[6]>0.)c+=K[6]*L(A6,t)*tw;return c;}
 vec3 tm(vec3 x){float m=max(x.r,max(x.g,x.b))+1e-6;vec3 y=(1.-exp(-1.35*m))*(x/m),z=1.-exp(-1.35*x);x=.45*y+.55*z;return mix(12.92*x,1.055*pow(max(x,1e-6),vec3(1./2.4))-.055,step(.0031308,x));}
 float star5(vec2 p,float r){float a=atan(p.x,p.y),k=6.28319/5.;a=abs(mod(a+k*.5,k)-k*.5);p=length(p)*vec2(sin(a),cos(a));vec2 e=vec2(sin(k*.5)*.5,cos(k*.5)*.5-1.);p.y-=r;float t=clamp(dot(p,e*r)/dot(e*r,e*r),0.,1.);vec2 d=p-e*r*t;return length(d)*sign(d.x*(-e.y)-d.y*(-e.x));}
 float bl(vec2 p,float x,float y,float a,float b){float l=length((p-vec2(x,y))/vec2(a,b));return exp(-pow(l*1.05,3.2));}
@@ -83,8 +83,10 @@ float luna(vec2 p){float w=fb(p*2.1+3.),v=fb(p*2.1+11.);vec2 q=p+.26*(vec2(w,v)-
  m=1.-exp(-1.25*m);float a=1.-.36*m*(.72+.60*fb(p*6.));a+=.11*(fb(p*12.+5.)-.5);vec2 t=p-vec2(-.14,-.69);float g=length(t),k=atan(t.y,t.x);a+=.16*smoothstep(.10,.02,g)+.075*exp(-g*1.9)*pow(.5+.5*sin(k*9.+3.*sin(k*3.)),3.)*(1.-.4*m);a+=.17*smoothstep(.11,.01,length(p-vec2(-.33,.17)))+.10*smoothstep(.08,.01,length(p-vec2(-.60,.14)))+.14*smoothstep(.06,.01,length(p-vec2(-.68,.40)));return clamp(a,.4,1.10);}
 void main(){
  vec2 u=vec2((gl_FragCoord.x-V.x)*V.z,(gl_FragCoord.y-V.y)*V.w),q=vec2((u.x-.5)*AR,u.y);float px=V.w;
- // ---- sky
+ vec2 t=clamp(u,vec2(.001),vec2(.999));if(u.x<.0015)t.x=.998+min(u.x,0.);/* left of the picture: the empty table from its right */vec4 ax=textureGrad(AX,C(t),vec2(V.z/CR.y,0.),vec2(0.,V.w));float al=ax.r;
+ // ---- sky, only where the house and the hills leave it open
  float k=clamp((u.y-.42)/.95,0.,1.);vec3 s=mix(H,Z,pow(k,.62));
+ if(al<.996){
  if(ST>.002){vec2 g=q*13.;vec2 c=floor(g);float r=h1(c);if(r>.62){vec2 pos=.2+.6*vec2(h1(c+3.1),h1(c+7.7));vec2 d=g-c-pos;float big=step(.94,r),tw=.65+.35*sin(T*(1.+3.*h1(c+1.3))+r*40.);float a=big>.5?smoothstep(px*13.,-px*13.,star5(d*mat2(.96,.28,-.28,.96),.085)):smoothstep(.035+px*9.,.012,length(d))*(.35+.65*h1(c+5.));s=mix(s,vec3(1.,.93,.76),a*tw*ST*smoothstep(.0,.35,k+.08));}}
  {vec2 d=q-MO.xy;float r=.040,l=length(d);if(MO.w>.002&&l<r*4.){vec3 n=vec3(d/r,0.);n.z=sqrt(max(0.,1.-dot(n.xy,n.xy)));float an=MO.z*6.28319;vec3 li=vec3(sin(an),.10,-cos(an));float lit=smoothstep(-.08,.22,dot(n,normalize(li)));float m=smoothstep(r+px,r-px,l);vec3 mz=vec3(1.,.955,.86)*(.90+.10*n.z)*luna(d/r);s=mix(s,mix(s*.75+vec3(.030,.030,.040),mz,lit),m*MO.w);s+=vec3(1.,.93,.78)*.16*MO.w*(1.-m)*exp(-(l-r)/.045)*(.5-.5*cos(an));}}
  // the sun: a bright disc, a warm glow and slow soft rays; white gold when high, deep orange near the horizon
@@ -94,13 +96,13 @@ void main(){
  if(CL>.0){vec2 c=vec2(q.x*1.5-T*.0055,q.y*3.4);float f=fb(c+fb(c*2.)*.35);float m=smoothstep(.54,.80,f)*smoothstep(.46,.66,u.y)*CL;float sh=smoothstep(.50,.86,fb(c+vec2(.06,.16)));s=mix(s,CC*(1.-.30*sh),m*.85);}
  // ---- steam out of the rigatoni chimney
  if(ST>-1.&&WA>.01){vec2 d=q-CH;float hgt=d.y;if(hgt>-.01&&hgt<.34){float x=d.x-.10*hgt-.050*sin(hgt*14.-T*.8)*hgt*3.;float w=.013+hgt*.17;float f=fb(vec2(x*20.,hgt*13.-T*.75)+fb(vec2(x*10.,hgt*7.-T*.5))*1.3);float a=exp(-x*x/(w*w))*smoothstep(-.005,.02,hgt)*smoothstep(.34,.05,hgt)*smoothstep(.30,.74,f);s=mix(s,min(AM*.9+vec3(.10,.085,.07),vec3(1.)),a*.62*WA);}}
+ }
  // ---- the house, every lamp its own picture
- vec2 t=clamp(u,vec2(.001),vec2(.999));if(u.x<.0015)t.x=.998+min(u.x,0.);/* left of the picture: the empty table from its right */vec4 ax=textureGrad(AX,C(t),vec2(V.z/CR.y,0.),vec2(0.,V.w));float al=ax.r;
  float tw=.80+.34*h1(floor(t*vec2(190.,120.))+floor(T*1.6+h1(floor(t*vec2(190.,120.)))*9.));
  vec3 c=lights(t,tw);
  if(u.x>0.&&u.x<.10&&u.y<.285)c=mix(c,lights(vec2(.998-u.x,t.y),tw),(1.-smoothstep(0.,.10,u.x))*smoothstep(.285,.265,u.y));
  {float ib=step(.545,t.x)*step(t.x,.604)*step(.365,t.y)*step(t.y,.430);vec3 nt=texture(A5,C(t)).rgb;float tube=ib*smoothstep(.62,.93,max(nt.r,max(nt.g,nt.b))),lit=clamp(K[5]/.35,0.,1.);c=mix(c,dot(c,vec3(.34,.46,.20))*vec3(.44,.45,.48),smoothstep(.50,.80,max(nt.r,max(nt.g,nt.b)))*ib*step(t.y,.4215)*(1.-lit));c+=(pow(nt,vec3(2.4))*tube*2.3+pow(textureLod(A5,C(t),2.6).rgb,vec3(2.2))*ib*.75+pow(textureLod(A5,C(t),4.2).rgb,vec3(2.2))*.55)*lit;}
- float lay=0.;if(PA>.001){float n=fb(t*vec2(AR,1.)*26.)*.62+ns(t*vec2(AR,1.)*190.)*.38;lay=smoothstep(1.02-PA*.95,1.16-PA*.95,n+.42*ax.g)*smoothstep(.12,.5,ax.g);vec3 rt=pow(texture(RT,t).rgb,vec3(2.))*6.;c*=mix(vec3(1.),rt*(.80+.34*ns(t*vec2(AR,1.)*330.)),lay*.96);}
+ float lay=0.;if(PA>.001){float n=fb(t*vec2(AR,1.)*26.)*.62+ns(t*vec2(AR,1.)*190.)*.38;lay=smoothstep(1.02-PA*.95,1.16-PA*.95,n+.42*ax.g)*smoothstep(.12,.5,ax.g);vec3 rt=pow(texture(RT,vec2(t.x,1.-t.y)).rgb,vec3(2.))*6.;c*=mix(vec3(1.),rt*(.80+.34*ns(t*vec2(AR,1.)*330.)),lay*.96);}
  vec3 im=tm(c*1.6);
  vec3 col=im+s*(1.-al);
  for(int i=0;i<7;i++){vec2 d=q-vec2((HB[i].x-.5)*AR,HB[i].y);float ln=HB[i].z*AR,r=length(d);if(r<ln){float a=atan(d.x,d.y)-T*(.55+.12*float(i%3))-float(i)*.9;a=mod(a,2.0944)-1.0472;a=abs(abs(a)-1.0472);float w=.0034*(1.-.72*r/ln);float b=smoothstep(w+px,w-px*.6,r*sin(min(a,1.57)))*smoothstep(ln,ln-px*2.,r);b=max(b,smoothstep(.0052+px,.0052-px,r));col=mix(col,min(AM*vec3(.98,.92,.80)+.02,vec3(1.)),b*.95);}}
@@ -159,51 +161,82 @@ export function initHouse() {
   let program: WebGLProgram;
   const U = (n: string) => (spots[n] ??= gl!.getUniformLocation(program, n));
   const held: WebGLTexture[] = [];
-  function texture(unit: number, name: string, source: TexImageSource | null) {
+  /** From now on, this is the picture drawn with */
+  function use(unit: number, name: string, tex: WebGLTexture) {
     const g = gl!;
     if (held[unit]) g.deleteTexture(held[unit]);
-    g.activeTexture(g.TEXTURE0 + unit); g.bindTexture(g.TEXTURE_2D, held[unit] = g.createTexture()!);
-    if (source) g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, source);
-    else g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array([200, 200, 200, 255]));
-    g.generateMipmap(g.TEXTURE_2D);
+    g.activeTexture(g.TEXTURE0 + unit); g.bindTexture(g.TEXTURE_2D, held[unit] = tex);
     g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR);
     g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
     g.uniform1i(U(name), unit);
   }
-  const picture = async (name: string) => { const i = new Image(); i.src = file(name); await i.decode(); return i; };
-
-  const all = (size: string | number) => Promise.all([...LIGHTS, "aux"].map((n) => picture(`${n}-${size}`)));
+  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  /** Slices of a picture, unpacked away from the page's own work: a whole one at once would stop the scrolling */
+  const SLICE = 200;
+  type Sliced = { w: number; h: number; slices: ImageBitmap[] };
+  async function picture(name: string): Promise<Sliced> {
+    const res = await fetch(file(name));
+    if (!res.ok) throw Error(name);
+    const whole = await createImageBitmap(await res.blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+    const { width: w, height: h } = whole, slices: ImageBitmap[] = [];
+    for (let y = 0; y < h; y += SLICE) slices.push(await createImageBitmap(whole, 0, y, w, Math.min(SLICE, h - y)));
+    whole.close();
+    return { w, h, slices };
+  }
+  /** One slice per frame */
+  async function upload(unit: number, name: string, { w, h, slices }: Sliced) {
+    const g = gl!, levels = Math.floor(Math.log2(Math.max(w, h))) + 1, fresh = g.createTexture()!;
+    const on = () => { g.activeTexture(g.TEXTURE15); g.bindTexture(g.TEXTURE_2D, fresh); }; // aside, so drawing can go on
+    on(); g.texStorage2D(g.TEXTURE_2D, levels, g.RGBA8, w, h);
+    for (let i = 0; i < slices.length; i++) {
+      await frame(); on();
+      g.texSubImage2D(g.TEXTURE_2D, 0, 0, i * SLICE, g.RGBA, g.UNSIGNED_BYTE, slices[i]); slices[i].close();
+    }
+    await frame(); on(); g.generateMipmap(g.TEXTURE_2D);
+    return () => use(unit, name, fresh);
+  }
   const slot = (i: number) => (i < 7 ? `A${i}` : "AX");
+  /** Every picture in this size, one after another (so a phone never holds them all unpacked twice), shown together */
+  async function all(size: string | number) {
+    const show: (() => void)[] = [], names = [...LIGHTS, "aux"];
+    for (let i = 0; i < names.length; i++) show.push(await upload(i, slot(i), await picture(`${names[i]}-${size}`)));
+    return () => show.forEach((f) => f());
+  }
   const part = () => gl!.uniform2f(U("CR"), middle ? MIDDLE[0] : 0, middle ? MIDDLE[1] : 1);
   let middle = false, widening = false; // only the middle of the pictures is loaded
   /** A phone turned on its side shows more than the middle */
   async function widen() {
     if (widening) return;
     widening = true;
-    const pictures = await all(WIDE).catch(() => null);
+    const show = await all(WIDE).catch(() => null);
     widening = false;
-    if (!pictures || gl!.isContextLost()) return;
-    pictures.forEach((p, i) => texture(i, slot(i), p));
-    middle = false; part(); fit();
+    if (!show || gl!.isContextLost()) return;
+    show(); middle = false; part(); fit();
   }
 
   async function load() {
     gl = canvas!.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "low-power" });
     if (!gl) throw Error("no webgl2");
     middle = window.innerWidth <= NARROW;
-    const pictures = await all(middle ? "phone" : WIDE);
     program = gl.createProgram()!;
     for (const [type, code] of [[gl.VERTEX_SHADER, "#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}"], [gl.FRAGMENT_SHADER, FS]] as const) {
       const s = gl.createShader(type)!;
       gl.shaderSource(s, code); gl.compileShader(s); gl.attachShader(program, s);
     }
     gl.linkProgram(program);
+    // Asking about it too early would make the page wait until it's done
+    const later = gl.getExtension("KHR_parallel_shader_compile");
+    for (const from = performance.now(); later && !gl.getProgramParameter(program, later.COMPLETION_STATUS_KHR) && performance.now() - from < 8000; ) await frame();
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error("shader");
-    gl.useProgram(program); gl.bindVertexArray(gl.createVertexArray()); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    // One picture per frame, so scrolling doesn't hitch
-    for (let i = 0; i < pictures.length; i++) { texture(i, slot(i), pictures[i]); await new Promise((r) => requestAnimationFrame(r)); }
-    texture(8, "RT", null); part();
+    gl.useProgram(program); gl.bindVertexArray(gl.createVertexArray());
+    (await all(middle ? "phone" : WIDE))();
+    use(8, "RT", gl.createTexture()!); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([200, 200, 200, 255])); gl.generateMipmap(gl.TEXTURE_2D);
+    part();
     gl.uniform1f(U("AR"), RATIO); gl.uniform3fv(U("HB"), new Float32Array(HUBS.flat())); gl.uniform2f(U("CH"), (CHIMNEY[0] - 0.5) * RATIO, CHIMNEY[1]);
+    // The first drawing is the slow one: a single dot, before anyone sees it
+    await frame();
+    gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, 1, 1); draw(look(Date.now()), 0); gl.disable(gl.SCISSOR_TEST);
+    await frame();
   }
 
   let shown: Look | null = null;
@@ -253,20 +286,22 @@ export function initHouse() {
   }
 
   let grating = false, ready = false, visible = false, running = false, last = 0, spent = 0, stopAt = 0;
+  let lastY = 0, speed = 0; // px per ms: while the page flies by, scrolling comes first
   let slow = 0, frames = 0, sum = 0; // how this device keeps up: 0 fine, 1 and 2 a bit coarser, 3 hardly moving (and sharp again)
   function tick(now: number) {
     if (!visible || document.hidden) { running = false; return; }
     requestAnimationFrame(tick);
     if (shown && document.documentElement.classList.contains("is-slurping")) { last = now; return; } // the noodle needs every frame
     const gap = now - last; last = now; spent += gap;
+    speed = mix(speed, Math.abs(window.scrollY - lastY) / Math.max(8, gap), 0.4); lastY = window.scrollY;
     if (gap < 1000 && ++frames > 8) sum += gap;
     if (frames === 32) {
       const mean = sum / 24;
-      if (mean > 42 && slow < 3) { slow = Math.min(3, slow + (mean > 90 ? 2 : 1)); ease = [1, 0.75, 0.56, 0.75][slow]; fit(); }
+      if (mean > 36 && slow < 3) { slow = Math.min(3, slow + (mean > 90 ? 2 : 1)); ease = [1, 0.75, 0.56, 0.75][slow]; fit(); }
       frames = 0; sum = 0;
     }
     const want = goal(), busy = Math.abs(want - offset) > 0.5 || grating || fall > 0.02;
-    if (spent < (still ? 1000 : slow > 2 ? (busy ? 200 : 2000) : 31)) return;
+    if (spent < (still ? 1000 : slow > 2 ? (busy ? 200 : 2000) : speed > 1.2 ? 80 : busy ? 31 : 45)) return;
     const d = Math.min(spent / 1000, 0.25); spent = 0;
     offset = Math.abs(want - offset) < 0.5 ? want : offset + (want - offset) * (1 - Math.exp(-d * 6));
     fall = mix(fall, grating ? 1 : 0, 1 - Math.exp(-d * (grating ? 5 : 2.2)));
@@ -275,7 +310,7 @@ export function initHouse() {
     shown = shown ? blend(shown, s, still ? 1 : 1 - Math.exp(-d * 8)) : s;
     words(ms, shown); draw(shown, now);
   }
-  const wake = () => { if (ready && visible && !running) { running = true; last = performance.now(); frames = 0; sum = 0; requestAnimationFrame(tick); } };
+  const wake = () => { if (ready && visible && !running) { running = true; last = performance.now(); lastY = window.scrollY; frames = 0; sum = 0; requestAnimationFrame(tick); } };
 
   /* ---------- "say when" ---------- */
   if (cheese && !still) {
@@ -283,7 +318,7 @@ export function initHouse() {
     const say = (t: string) => { cheese.textContent = t; window.clearTimeout(word); };
     const start = () => {
       window.clearTimeout(wait);
-      if (!cheeseReady) { cheeseReady = true; picture("ratio").then((p) => texture(8, "RT", p)).catch(() => {}); }
+      if (!cheeseReady) { cheeseReady = true; picture("ratio").then((p) => upload(8, "RT", p)).then((show) => show()).catch(() => {}); }
       grating = true; from = performance.now(); say("Say when");
     };
     const stop = () => {
@@ -319,6 +354,6 @@ export function initHouse() {
       canvas.addEventListener("webglcontextlost", photo, { once: true });
       ready = true; root.dataset.ready = ""; if (cheese && !still) cheese.hidden = false; wake();
     }).catch(photo);
-  }, { rootMargin: "1200px 0px" });
+  }, { rootMargin: "3000px 0px" });
   near.observe(root);
 }

@@ -191,27 +191,32 @@ export function initNoodle() {
       P.push([p[0], p[1], p[2] ?? 0, p[3] ?? 1, j]);
     }));
     const raw = { x: [] as number[], y: [] as number[], z: [] as number[], s: [] as number[], j: [] as number[] };
-    const cr = (p: number[][], t: number, a: number) => {
-      const d = (u: number[], v: number[]) => Math.max(1e-3, Math.hypot(u[0] - v[0], u[1] - v[1]) ** 0.5);
-      const [p0, p1, p2, p3] = p, t1 = d(p0, p1), t2 = t1 + d(p1, p2), t3 = t2 + d(p2, p3), T = t1 + (t2 - t1) * t;
-      const A1 = ((t1 - T) / t1) * p0[a] + (T / t1) * p1[a], A2 = ((t2 - T) / (t2 - t1)) * p1[a] + ((T - t1) / (t2 - t1)) * p2[a], A3 = ((t3 - T) / (t3 - t2)) * p2[a] + ((T - t2) / (t3 - t2)) * p3[a];
-      const B1 = ((t2 - T) / t2) * A1 + (T / t2) * A2, B2 = ((t3 - T) / (t3 - t1)) * A2 + ((T - t1) / (t3 - t1)) * A3;
-      return ((t2 - T) / (t2 - t1)) * B1 + ((T - t1) / (t2 - t1)) * B2;
-    };
     for (let i = 0; i < P.length - 1; i++) {
       const p1 = P[i], p2 = P[i + 1], p0 = P[i - 1] || [2 * p1[0] - p2[0], 2 * p1[1] - p2[1]], p3 = P[i + 2] || [2 * p2[0] - p1[0], 2 * p2[1] - p1[1]];
+      const d = (u: number[], v: number[]) => Math.max(1e-3, Math.hypot(u[0] - v[0], u[1] - v[1]) ** 0.5);
+      const t1 = d(p0, p1), t2 = t1 + d(p1, p2), t3 = t2 + d(p2, p3);
       const m = Math.max(3, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 3));
       for (let k = 0; k < m; k++) {
         const t = k / m;
-        raw.x.push(cr([p0, p1, p2, p3], t, 0)); raw.y.push(cr([p0, p1, p2, p3], t, 1));
+        const T = t1 + (t2 - t1) * t, a1 = T / t1, a2 = (T - t1) / (t2 - t1), a3 = (T - t2) / (t3 - t2), b1 = T / t2, b2 = (T - t1) / (t3 - t1);
+        for (const [a, o] of [[0, raw.x], [1, raw.y]] as const) {
+          const A2 = mix(p1[a], p2[a], a2);
+          o.push(mix(mix(mix(p0[a], p1[a], a1), A2, b1), mix(A2, mix(p2[a], p3[a], a3), b2), a2));
+        }
         raw.z.push(p1[2]); raw.s.push(mix(p1[3], p2[3], t)); raw.j.push(p2[4]);
       }
     }
     let q = even(raw);
-    for (let k = 0; k < 90; k++) for (const c of [q.x, q.y]) {
-      let o = c[0];
-      for (let i = 1; i < c.length - 1; i++) { const v = c[i]; c[i] = v + q.s[i] * 0.5 * ((o + c[i + 1]) / 2 - v); o = v; }
-    }
+    const soft = Float64Array.from(q.s, (v) => v * 0.5);
+    const softened = (from: number[]) => {
+      const c = Float64Array.from(from), last = c.length - 1;
+      for (let k = 0; k < 90; k++) {
+        let o = c[0], v = c[1];
+        for (let i = 1; i < last; i++) { const next = c[i + 1]; c[i] = v + soft[i] * ((o + next) / 2 - v); o = v; v = next; }
+      }
+      return Array.from(c);
+    };
+    q.x = softened(q.x); q.y = softened(q.y);
     q = even(q);
     n = q.x.length;
     [X, Y, NX, NY, VT, PX, PY, dis, vel] = Array.from({ length: 9 }, () => new Float32Array(n));
@@ -484,9 +489,15 @@ export function initNoodle() {
     if (ok) { document.documentElement.classList.add("has-noodle"); if (slurp) beginSlurp(); wake(); }
   };
   // Phones change the window's height while you scroll: only a new width or a longer page needs a new strand
+  // (and not in the middle of scrolling, unless that goes on and on)
+  let waiting = 0, scrolled = -1e9;
   const again = () => {
     window.clearTimeout(timer);
+    waiting ||= performance.now();
     timer = window.setTimeout(() => {
+      const now = performance.now();
+      if (now - scrolled < 120 && now - waiting < 800) return again();
+      waiting = 0;
       VH = window.innerHeight;
       if (document.documentElement.clientWidth !== width || Math.abs(document.documentElement.scrollHeight - height) > 2) start();
       else wake();
@@ -494,7 +505,7 @@ export function initNoodle() {
   };
   window.addEventListener("resize", again);
   new ResizeObserver(again).observe(document.body);
-  window.addEventListener("scroll", wake, { passive: true });
+  window.addEventListener("scroll", () => { scrolled = performance.now(); wake(); }, { passive: true });
   if (!still) {
     window.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") pluck(e.pageX, e.pageY); }, { passive: true });
     document.querySelector("[data-noodle-slurp]")?.addEventListener("click", () => { if (!slurp) beginSlurp(); });
