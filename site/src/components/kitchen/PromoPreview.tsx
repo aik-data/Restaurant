@@ -21,7 +21,7 @@ export const ideas = (openDays: number[]): Idea[] => [
 export function PromoIdeas({ openDays, onPick }: { openDays: number[]; onPick: (i: Idea) => void }) {
   return (
     <Card title="Not sure what to write?" hint="Pick one to fill in the email, then make it yours.">
-      <div className="grid gap-2.5 sm:grid-cols-3">
+      <div className="grid gap-2.5 room-sm:grid-cols-3">
         {ideas(openDays).map((i) => (
           <button key={i.title} type="button" onClick={() => onPick(i)} className="flex min-h-24 cursor-pointer flex-col items-start gap-2 rounded-xl border border-ink/12 bg-paper p-3.5 text-left hover:border-ink focus-visible:outline-3 focus-visible:outline-gold-ink">
             <IconBulb size={24} stroke={1.6} className="text-gold-ink" aria-hidden="true" />

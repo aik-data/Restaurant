@@ -9,10 +9,11 @@
  * section of their own: made from Clover items, each with the dishes it goes
  * with, and offered and charged on the pickup page. So is the Caesar salad
  * upgrade (priced by Clover's Caesar Upgrade item), and the salad dressings
- * are kept here too.
+ * are kept here too. The owners' specials (tonight's, and the nights to come),
+ * the specials board, and the limited menu.
  */
 import type { Page } from "@playwright/test";
-import { WORKER, expect, openSection, openTab, resetEmails, setNow, test, sure } from "./helpers";
+import { WORKER, expect, openSection, openTab, resetEmails, sentEmails, setNow, test, sure } from "./helpers";
 
 const OWNER = "975310";
 const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -414,21 +415,32 @@ test("the Caesar salad upgrade: priced from Clover, offered in place of the hous
   await expect(page.getByRole("tabpanel")).toContainText("Served with garlic bread and a house salad or soup · Upgrade to a Caesar salad +$4");
 });
 
-test("saved specials and the limited menu: a special runs again in one tap; online pickup switches to a short menu that prints as Limited Menu", async ({ page }) => {
+/** The Menu tab with Clover's menu read, on one of its sections */
+async function menuFromClover(page: Page, section: string) {
+  await openTab(page, "Menu", "Clover");
+  await page.getByRole("button", { name: "Refresh from Clover" }).click();
+  await saved(page, "Refreshed the menu from Clover (15 items)");
+  await openSection(page, section);
+}
+
+test("your specials: one without its Clover item is finished first, then each runs in one tap, tonight or on a night to come", async ({ page }) => {
   await resetEmails();
   await setNow(page);
   await signIn(page);
-  await openTab(page, "Menu");
-  await openSection(page, "Clover");
-  await page.getByRole("button", { name: "Refresh from Clover" }).click();
-  await saved(page, "Refreshed the menu from Clover (15 items)");
-  await openSection(page, "Specials");
+  await menuFromClover(page, "Specials");
 
-  // The specials list starts with the specials moved off the menu; one without its Clover item opens to be finished
-  const special = card(page, "Tonight's specials");
-  const list = special.getByRole("list", { name: "Your specials" });
-  await expect(list.getByRole("button")).toHaveCount(11);
-  await list.getByRole("button", { name: /^Vodka Sausage/ }).click();
+  // They start with the specials moved off the menu: eight to begin with, the rest a tap away
+  const tonight = card(page, "Tonight's specials");
+  const yours = card(page, "Your specials");
+  const list = yours.getByRole("list", { name: "Your specials" });
+  const one = (name: string) => list.getByRole("listitem").filter({ hasText: name });
+  await expect(list.getByRole("listitem")).toHaveCount(8);
+  await yours.getByRole("button", { name: "Show all 11" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(11);
+  await yours.getByLabel("Find a special").fill("vodka");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  // One without its Clover item opens to be finished
+  await list.getByRole("button", { name: /^Finish it ?: Vodka Sausage$/ }).click();
   const edit = card(page, "Edit Vodka Sausage");
   await expect(edit.getByRole("alert")).toContainText("Choose Vodka Sausage's item in Clover");
   await expect(edit.getByLabel(/Description/)).toHaveValue(/Creamy vodka sauce/);
@@ -436,58 +448,188 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
   await edit.getByRole("button", { name: /^Special · Specials\s*price at register/ }).click();
   await expect(edit).toContainText("Special in Clover has no set price");
   await edit.getByLabel("Price", { exact: true }).fill("26");
+  // The board beside it reads as it's typed
+  const board = page.getByRole("region", { name: "What customers see" });
+  await expect(board).toContainText("Vodka Sausage $26");
   await edit.getByRole("button", { name: "Run it tonight" }).click();
   await saved(page, "Running Vodka Sausage tonight: $26");
-  await expect(special).toContainText("Vodka Sausage $26");
-  await expect(list.getByRole("button", { name: /^Vodka Sausage/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(tonight).toContainText("Vodka Sausage $26");
+  await expect(one("Vodka Sausage")).toContainText("On tonight");
   // A new one, saved for later
-  await special.getByRole("button", { name: "New special" }).click();
+  await tonight.getByRole("button", { name: "New special" }).click();
   const fresh = card(page, "New special");
   await fresh.getByLabel("Dish", { exact: true }).fill("Osso Buco");
   await fresh.getByRole("button", { name: /^Osso Buco · Specials \$32/ }).click();
   await fresh.getByRole("button", { name: "Save for later" }).click();
   await saved(page, "Added Osso Buco to the specials list");
-  await expect(special).toContainText("Vodka Sausage $26");
+  await expect(tonight).toContainText("Vodka Sausage $26");
+  await expect(tonight).not.toContainText("Osso Buco");
   // One tap runs it tonight
-  await list.getByRole("button", { name: /^Osso Buco/ }).click();
+  await yours.getByLabel("Find a special").fill("osso");
+  await list.getByRole("button", { name: /^Run it tonight ?: Osso Buco$/ }).click();
   await saved(page, "Running Osso Buco tonight: $32 from Clover");
-  await expect(list.getByRole("button", { name: /^Osso Buco/ })).toHaveAttribute("aria-pressed", "true");
-  await expect(special).toContainText("Osso Buco $32");
-  // Taken off the list from Edit the list
-  await special.getByRole("button", { name: "Edit the list" }).click();
-  await list.getByRole("button", { name: "Edit Pasta Perfetto" }).click();
-  await card(page, "Edit Pasta Perfetto").getByRole("button", { name: "Take it off the list" }).click();
-  await saved(page, "Took Pasta Perfetto off the specials list");
-  await expect(list.getByRole("button", { name: /Pasta Perfetto/ })).toHaveCount(0);
-  await special.getByRole("button", { name: "Done" }).click();
+  await expect(one("Osso Buco")).toContainText("On tonight");
+  await expect(tonight).toContainText("Osso Buco $32");
+  await expect(page.getByRole("radio", { name: "Tonight: Vodka Sausage, Osso Buco" })).toBeVisible();
 
-  // The limited menu: choose its dishes, switch online pickup to it, print it
-  await openSection(page, "Limited menu");
-  const limited = card(page, "Limited menu");
+  // Another night: one that's on tonight is kept through it, and a new one is planned for it alone
+  await page.getByRole("radio", { name: "Friday, December 4: no specials" }).click();
+  await expect(card(page, "Friday's specials")).toContainText("Nothing set for that night yet.");
+  await list.getByRole("button", { name: /^Keep through Fri ?: Osso Buco$/ }).click();
+  await saved(page, "Running Osso Buco through Fri, Dec 4");
+  await expect(card(page, "Friday's specials").getByRole("listitem")).toContainText("Tonight through Fri, Dec 4. It comes off by itself after that.");
+  await card(page, "Friday's specials").getByRole("button", { name: "New special" }).click();
+  await fresh.getByLabel("Dish", { exact: true }).fill("Lamb Piccata");
+  await fresh.getByRole("button", { name: /^Special · Specials\s*price at register/ }).click();
+  await fresh.getByLabel("Price", { exact: true }).fill("34");
+  await expect(fresh).toContainText("Fri, Dec 4 only, once you run it.");
+  await fresh.getByRole("button", { name: "Plan it for Fri, Dec 4" }).click();
+  await saved(page, "Planned Lamb Piccata for Fri, Dec 4: $34");
+  await expect(page.getByRole("radio", { name: "Friday, December 4: Osso Buco, Lamb Piccata" })).toBeVisible();
+  // Moved up a day on its card
+  const lamb = card(page, "Friday's specials").getByRole("listitem").filter({ hasText: "Lamb Piccata" });
+  await lamb.getByLabel("First night").fill("2026-12-03");
+  await lamb.getByRole("button", { name: "Save Lamb Piccata's nights" }).click();
+  await saved(page, "Planned Lamb Piccata for Thu, Dec 3 through Fri, Dec 4");
+  // Tonight hasn't got it, on the app or on the website
+  await page.getByRole("radio", { name: /^Tonight:/ }).click();
+  await expect(tonight).not.toContainText("Lamb Piccata");
+  await page.goto("./");
+  await expect(page.locator("[data-live-special]")).toContainText("Osso Buco");
+  await expect(page.locator("[data-live-special]")).not.toContainText("Lamb Piccata");
+
+  // On Thursday it's there by itself. A dish that's on more than tonight is asked about before it comes off.
+  await setNow(page, "2026-12-03T23:00:00Z");
+  await page.goto("kitchen#menu/specials");
+  await expect(tonight).toContainText("Lamb Piccata $34");
+  await tonight.getByRole("button", { name: /^Take it off ?: Lamb Piccata$/ }).click();
+  await sure(page, "Take Lamb Piccata off?");
+  await saved(page, "Took Lamb Piccata off the specials (it was running through Fri, Dec 4)");
+  await expect(tonight).not.toContainText("Lamb Piccata");
+  // Off the owners' list for good
+  await yours.getByLabel("Find a special").fill("pasta perf");
+  await list.getByRole("button", { name: /^(Finish it|Edit) ?: Pasta Perfetto$/ }).first().click();
+  await card(page, "Edit Pasta Perfetto").getByRole("button", { name: "Take it off the list" }).click();
+  await sure(page, "Take Pasta Perfetto off your list?");
+  await saved(page, "Took Pasta Perfetto off the specials list");
+  await yours.getByLabel("Find a special").fill("pasta perf");
+  await expect(yours).toContainText("No special called “pasta perf”.");
+});
+
+test("the specials board: on a screen, printed for the door and the tables, and as an email to customers", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await menuFromClover(page, "Specials");
+  const tonight = card(page, "Tonight's specials");
+  await tonight.getByRole("button", { name: "New special" }).click();
+  const fresh = card(page, "New special");
+  await fresh.getByLabel("Dish", { exact: true }).fill("Osso Buco");
+  await fresh.getByLabel(/Description/).fill("Braised veal shank, saffron risotto");
+  await fresh.getByRole("button", { name: /^Osso Buco · Specials \$32/ }).click();
+  await fresh.getByRole("button", { name: "Run it tonight" }).click();
+  await expect(tonight).toContainText("Osso Buco $32");
+
+  // Over the whole screen, for a TV or tablet customers can see: a chalkboard or a paper menu
+  const see = page.getByRole("region", { name: "What customers see" });
+  await see.getByRole("button", { name: "Show it on a screen" }).click();
+  await expect(page).toHaveURL(/#menu\/board$/);
+  const board = page.getByRole("dialog", { name: "Specials board" });
+  await expect(board).toContainText("Tonight's special");
+  await expect(board).toContainText("Osso Buco $32");
+  await expect(board).toContainText("Braised veal shank, saffron risotto");
+  const fills = async () => {
+    const [box, size] = [await board.boundingBox(), page.viewportSize()!];
+    expect([box!.width, box!.height]).toEqual([size.width, size.height]);
+    expect(await board.evaluate((el) => [...el.querySelectorAll("div")].some((d) => d.scrollHeight > d.clientHeight + 2 && getComputedStyle(d).overflow === "hidden")), "all of it shows").toBe(false);
+  };
+  await fills();
+  await board.getByRole("radio", { name: "Paper menu" }).click();
+  await expect(board.getByRole("radio", { name: "Paper menu" })).toHaveAttribute("aria-checked", "true");
+  await fills();
+  // It keeps up with the app: sold out is crossed off by itself
+  const token = await page.evaluate(() => JSON.parse(localStorage.getItem("perfetto-kitchen-pass") || "{}").token as string);
+  const special = (await (await fetch(WORKER + "/status", { headers: { Origin: "http://localhost:8788" } })).json()).specials[0];
+  await fetch(WORKER + "/kitchen/action", {
+    method: "POST", headers: { Authorization: "Bearer " + token, Origin: "http://localhost:8788", "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "soldOut.tonight", id: special.id, value: true }),
+  });
+  await expect(board).toContainText("Sold out", { timeout: 30_000 });
+  await board.getByRole("button", { name: /^Close/ }).click();
+  await expect(board).toHaveCount(0);
+  await expect(page).toHaveURL(/#menu\/specials$/);
+  // With nothing left to sell there's nothing to print or email
+  await expect(see.getByRole("button", { name: "Print a page" })).toBeDisabled();
+  await expect(see.getByRole("button", { name: "Email it to customers" })).toBeDisabled();
+  await tonight.getByRole("switch", { name: "Osso Buco Sold out" }).click();
+  await saved(page, /Osso Buco/);
+  await expect(see.getByRole("button", { name: "Print a page" })).toBeEnabled();
+
+  // On paper: one big page, or four cards for the tables
+  await page.evaluate(() => { window.print = () => { document.title = `${document.querySelectorAll("#print-sheet li").length} · ${document.querySelector("#print-sheet")?.textContent}`; }; });
+  await see.getByRole("button", { name: "Print a page" }).click();
+  await expect(page).toHaveTitle(/^1 · Perfetto.*Tuesday, December 1.*Osso Buco \$32/);
+  await see.getByRole("button", { name: "Print cards for the tables" }).click();
+  await expect(page).toHaveTitle(/^4 · /);
+
+  // By email: written for them in Promos, to look over and send
+  await see.getByRole("button", { name: "Email it to customers" }).click();
+  await expect(page).toHaveURL(/#promos/);
+  await expect(page.getByLabel("Subject")).toHaveValue("Tonight at Perfetto: Osso Buco");
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue(/Osso Buco, \$32\nBraised veal shank, saffron risotto/);
+  expect(await sentEmails(), "nothing is sent until they send it").toHaveLength(0);
+  // One that's being written isn't lost without asking
+  await openTab(page, "Menu", "Specials");
+  await see.getByRole("button", { name: "Email it to customers" }).click();
+  const box = page.getByRole("alertdialog", { name: "Replace the email you're writing?" });
+  await box.getByRole("button", { name: "Keep mine" }).click();
+  await expect(page).toHaveURL(/#menu\/specials$/);
+});
+
+test("the limited menu: online pickup has only its dishes tonight, on the days it's planned for, or until it's switched back", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await menuFromClover(page, "Limited menu");
+  const limited = card(page, "Limited menu"), dishes = card(page, "Pick its dishes");
+  const phone = page.getByRole("region", { name: "The pickup page with the limited menu" });
   await expect(limited).toContainText("Off: online pickup has the full menu.");
   await expect(limited.getByRole("button", { name: "Switch to the limited menu" })).toBeDisabled();
-  await limited.getByRole("button", { name: "Choose the dishes" }).click();
-  const chooser = page.locator("[data-dish-editor]");
-  await chooser.locator("summary").filter({ hasText: "Entrées" }).click();
-  await chooser.getByLabel("Chicken Marsala").check();
-  await chooser.locator("summary").filter({ hasText: "Desserts" }).click();
-  await chooser.getByLabel("Tiramisu").check();
-  await chooser.getByRole("button", { name: "Save" }).click();
+  await expect(limited).toContainText("Pick its dishes first.");
+  await expect(phone).toContainText("Pick some dishes");
+
+  // Its dishes, by section; the picture beside them is what customers will see
+  const pick = async (section: string, dish: string) => {
+    const box = dishes.getByRole("checkbox", { name: dish, exact: true });
+    if (!(await box.isVisible())) await dishes.locator("summary").filter({ hasText: section }).click();
+    await box.check();
+  };
+  await pick("Entrées", "Chicken Marsala");
+  await pick("Desserts", "Tiramisu");
+  await expect(dishes).toContainText("2 picked");
+  await expect(dishes).toContainText("2 changes not saved");
+  await expect(phone).toContainText("Chicken Marsala");
+  await expect(phone).not.toContainText("Bolognese Lasagna");
+  await dishes.getByRole("button", { name: "Save", exact: true }).click();
   await saved(page, "Saved the limited menu: 2 dishes");
-  await expect(limited).toContainText("On it (2): Chicken Marsala, Tiramisu");
+  await expect(dishes).not.toContainText("not saved");
+
+  // Just for tonight: the full menu is back by itself in the morning
+  await expect(limited.getByRole("radio", { name: "Just tonight" })).toHaveAttribute("aria-checked", "true");
   await limited.getByRole("button", { name: "Switch to the limited menu" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("Customers can order only these 2 dishes (and tonight's specials) for the rest of tonight.");
   await sure(page, "Switch online pickup to the limited menu?");
-  await saved(page, "Switched online pickup to the limited menu (2 dishes)");
+  await saved(page, "Switched online pickup to the limited menu for tonight (2 dishes)");
   await expect(limited).toContainText("On: online pickup has only the limited menu (2 dishes).");
+  await expect(limited).toContainText("The full menu is back by itself tomorrow.");
   await openSection(page, "Dishes");
   await expect(card(page, "Menu").getByRole("listitem").filter({ hasText: "Tiramisu" })).toContainText("Limited");
   await openTab(page, "Orders");
   await expect(page.getByText("Limited menu:", { exact: false })).toBeVisible();
 
-  // The pickup page: only those dishes and tonight's special, and it says why
+  // The pickup page: only those dishes, and it says why
   await page.goto("pickup");
   await expect(page.getByText("Limited menu tonight.")).toBeVisible();
-  await expect(page.locator("#pm-special")).toContainText("Osso Buco");
   await expect(page.locator("#pm-desserts")).toContainText("Tiramisu");
   await expect(page.locator("#pm-pasta")).toHaveCount(0);
 
@@ -500,12 +642,40 @@ test("saved specials and the limited menu: a special runs again in one tap; onli
   await expect(printed).not.toContainText("Bolognese Lasagna");
   await expect(printed.locator(".pm-page")).toHaveCount(1); // one side
 
-  // Back to the full menu
-  await page.goto("kitchen");
-  await openTab(page, "Menu", "Limited menu");
-  await card(page, "Limited menu").getByRole("button", { name: "Back to the full menu" }).click();
+  // Back to the full menu, then planned for New Year's Eve
+  await page.goto("kitchen#menu/limited");
+  await limited.getByRole("button", { name: "Back to the full menu" }).click();
   await saved(page, "Switched online pickup back to the full menu");
+  await limited.getByRole("radio", { name: "Pick the days" }).click();
+  await limited.getByLabel("First day").fill("2026-12-31");
+  await expect(limited.getByLabel("Last day")).toHaveValue("2026-12-31");
+  await limited.getByRole("button", { name: "Plan it for Thu, Dec 31" }).click();
+  await saved(page, "Planned the limited menu for Thu, Dec 31 (2 dishes)");
+  await expect(limited).toContainText("Planned: Thu, Dec 31 (2 dishes).");
+  await expect(limited).toContainText("It has the full menu until then, and again after it.");
   await page.goto("pickup");
   await expect(page.locator("#pm-pasta")).toContainText("Bolognese Lasagna");
   await expect(page.getByText("Limited menu tonight.")).toHaveCount(0);
+
+  // That night it's on by itself; the night after, off again
+  await setNow(page, "2026-12-31T23:00:00Z");
+  await page.goto("pickup");
+  await expect(page.getByText("Limited menu tonight.")).toBeVisible();
+  await expect(page.locator("#pm-pasta")).toHaveCount(0);
+  await page.goto("kitchen#menu/limited");
+  await expect(limited).toContainText("On: online pickup has only the limited menu (2 dishes).");
+  // Moving it to a later day would take it off tonight: it asks first
+  await limited.getByRole("button", { name: "Change the days" }).click();
+  await limited.getByRole("radio", { name: "Pick the days" }).click();
+  await limited.getByLabel("First day").fill("2027-01-08");
+  await limited.getByRole("button", { name: "Plan it for Fri, Jan 8" }).click();
+  const later = page.getByRole("alertdialog", { name: "Plan it for Fri, Jan 8?" });
+  await expect(later).toContainText("it goes off right away");
+  await later.getByRole("button", { name: "Keep it on" }).click();
+  await expect(limited).toContainText("On: online pickup has only the limited menu (2 dishes).");
+  await setNow(page, "2027-01-02T23:00:00Z");
+  await page.reload();
+  await expect(limited).toContainText("Off: online pickup has the full menu.");
+  await page.goto("pickup");
+  await expect(page.locator("#pm-pasta")).toContainText("Bolognese Lasagna");
 });

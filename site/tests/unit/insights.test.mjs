@@ -1,7 +1,8 @@
 /*
  * The kitchen app's insights: what's worked out from every night's sales (src/lib/insights.js:
- * tonight against a usual night, the week ahead, the year, the menu, a night's story, typed
- * questions), the backend's /kitchen/insights, and the sandbox's made-up sales.
+ * tonight against a usual night, the year, the busy hours, what's selling, a night's story, typed
+ * questions), the menu map's shapes (treemap.js), the backend's /kitchen/insights, and the
+ * sandbox's made-up sales. Only what happened: nothing guesses at a night still to come.
  */
 import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
@@ -10,7 +11,8 @@ import worker from "../../../worker/src/index.js";
 import { sampleDays } from "../../../worker/src/sample.js";
 import { database, saveCloverDays } from "../../../worker/src/store.js";
 import { addDays } from "../../src/lib/pickup.js";
-import { answer, findDish, menuCoach, nightStory, readDates, records, tonight, understand, usualNight, wages, weekAhead, weekdayOf, yearCalendar } from "../../src/lib/insights.js";
+import { answer, busyTimes, findDish, menuCoach, nightStory, readDates, records, tonight, understand, usualNight, weekdayOf, yearCalendar } from "../../src/lib/insights.js";
+import { treemap } from "../../src/lib/treemap.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
 const test = nodeTest;
@@ -25,11 +27,11 @@ function nights(until = addDays(TODAY, -1)) {
   for (let d = "2026-06-16"; d <= until; d = addDays(d, 1)) {
     if (!openOn(d)) continue;
     const n = (weekdayOf(d) - 2) * 500 + 1000;
-    out.push({ date: d, store: n, online: 0, catering: 0, checks: n / 50, tips: n / 5, hours: { 17: n / 4, 18: n / 2, 19: n / 4 }, labor: n / 4, minutes: 600 });
+    out.push({ date: d, store: n, online: 0, catering: 0, checks: n / 50, tips: n / 5, hours: { 17: n / 4, 18: n / 2, 19: n / 4 } });
   }
   return out;
 }
-const night = (date, store, hours, more = {}) => ({ date, store, online: 0, catering: 0, checks: 10, tips: 50, hours, labor: 0, minutes: 0, ...more });
+const night = (date, store, hours, more = {}) => ({ date, store, online: 0, catering: 0, checks: 10, tips: 50, hours, ...more });
 const data = (days = nights()) => ({ today: TODAY, days });
 const ask = (q, days, extra = {}, dishes = ["Lasagna", "Veggie Lasagna", "Rigatoni", "Chicken Marsala"]) => {
   const plan = understand(q, TODAY, dishes);
@@ -48,22 +50,28 @@ test("tonight against a usual Wednesday: ahead, behind, on track, before opening
   const ahead = at(600, { 17: 600 }, 18 * 60);
   assert.equal(ahead.phase, "open");
   assert.equal(ahead.headline, "$225 ahead of a usual Wednesday");
-  assert.ok(ahead.finish > 1500 && ahead.finish < 2400, `heading for ${ahead.finish}`);
+  assert.equal(ahead.detail, "Last Wednesday made $1,500 by the end of the night.");
+  assert.ok(!("finish" in ahead), "what tonight will end up at isn't guessed");
   assert.equal(ahead.line.find((p) => p.minute === 18 * 60).usual, 375);
   assert.equal(ahead.line.find((p) => p.minute === 18 * 60).sales, 600);
   assert.equal(ahead.line.find((p) => p.minute === 19 * 60).sales, null, "nothing drawn past now");
   assert.equal(at(200, { 17: 200 }, 18 * 60).headline, "$175 behind a usual Wednesday");
   assert.equal(at(380, { 17: 380 }, 18 * 60).headline, "Right on track for a Wednesday");
-  assert.equal(tonight(data(), 12 * 60, HOURS).headline, "A usual Wednesday brings in about $1,500");
+  assert.equal(tonight(data(), 12 * 60, HOURS).headline, "Last Wednesday made $1,500");
+  assert.equal(tonight(data(nights().filter((d) => d.date !== "2026-12-09")), 12 * 60, HOURS).headline, "Wednesday, December 2 made $1,500", "closed last week");
   assert.equal(at(1800, { 17: 800, 18: 1000 }, 22 * 60).headline, "$300 better than a usual Wednesday");
   assert.equal(tonight(data(), 18 * 60, null).phase, "closed");
   assert.equal(tonight(data([night(TODAY, 90, { 17: 90 })]), 18 * 60, HOURS).usual, null, "a new restaurant has nothing to compare with");
 });
 
-test("the week ahead leaves out closed days", () => {
-  const w = weekAhead(nights(), TODAY, openOn);
-  assert.deepEqual(w.map((d) => d.sales), [2000, 2500, 3000, null, null, 1000, 1500]);
-  assert.deepEqual(w.filter((d) => !d.open).map((d) => d.date), ["2026-12-20", "2026-12-21"]);
+test("busy times: each hour of each weekday, over the nights it was open", () => {
+  const days = [night("2026-12-05", 1000, { 17: 400, 18: 600 }), night("2026-12-12", 2000, { 17: 800, 18: 1200 }), night("2026-12-08", 500, { 16: 100, 18: 400 }), night("2026-11-01", 9000, { 18: 9000 })];
+  const b = busyTimes(days, "2026-12-01", "2026-12-15");
+  assert.deepEqual([b.nights, b.hours], [3, [16, 17, 18]]);
+  assert.deepEqual(b.days.map((d) => [d.name, d.nights, d.average]), [["Tuesday", 1, 500], ["Saturday", 2, 1500]]);
+  assert.deepEqual(b.days[1].by, { 17: 600, 18: 900 });
+  assert.deepEqual([b.top.name, b.top.hour, b.top.sales, b.best.name], ["Saturday", 18, 900, "Saturday"]);
+  assert.equal(busyTimes(days, "2026-12-13", "2026-12-15"), null, "nothing sold");
 });
 
 test("records and the year's calendar", () => {
@@ -86,7 +94,7 @@ test("records and the year's calendar", () => {
   assert.equal(records([], TODAY), null);
 });
 
-test("the menu: a slow month doesn't make every dish slip; Clover's odds and ends aren't called dishes to drop", () => {
+test("what's selling: a slow month doesn't make every dish slip; Clover's odds and ends aren't called dishes to drop", () => {
   const d = (name, store, before, kind = "food") => ({ name, store, online: 0, amount: store * 20, before, kind });
   const c = menuCoach({
     dishes: [d("Lasagna", 50, 100), d("Rigatoni", 45, 40), d("Salmon", 5, 60), d("Coke", 90, 90, "drink"), d("Osso Buco", 1, 3)],
@@ -99,15 +107,42 @@ test("the menu: a slow month doesn't make every dish slip; Clover's odds and end
   assert.deepEqual(c.quiet.map((x) => x.name), ["Veal", "Osso Buco"]);
 });
 
-test("wages: cents of every dollar, only from nights with hours", () => {
-  const w = wages([night("2026-12-01", 1000, {}, { labor: 300, minutes: 600 }), night("2026-12-02", 5000, {})]);
-  assert.deepEqual([w.share, w.sales, w.nights], [0.3, 1000, 1]);
-  assert.equal(wages([night("2026-12-02", 5000, {})]), null);
+test("what's selling: the totals, the change on each dish, and food, drinks or one section", () => {
+  const d = (name, section, store, online, before, more = {}) => ({ name, id: name.toLowerCase(), section, store, online, amount: (store + online) * 10, before, beforeAmount: before * 10, kind: "food", ...more });
+  const sales = {
+    dishes: [d("Lasagna", "Pasta", 30, 10, 20), d("Rigatoni", "Pasta", 6, 0, 4), d("Caesar", "Salads", 5, 5, 10), d("Coke", "Drinks", 9, 0, 9, { kind: "drink" }), d("Veal Special", "", 2, 0, 0, { id: undefined })],
+    unsold: [{ name: "Ravioli", section: "Pasta", kind: "food", before: 6, beforeAmount: 60, site: true }, { name: "Open Item", kind: "food", before: 0 }],
+  };
+  const food = menuCoach(sales);
+  assert.deepEqual([food.qty, food.online, food.amount, food.before, food.beforeAmount], [58, 15, 580, 40, 400], "with what sold before and not since");
+  assert.deepEqual([food.sold, food.offered], [3, 4], "of the website's dishes");
+  assert.deepEqual(food.list.map((x) => x.change), [1, null, 0, null], "too few before to say");
+  assert.deepEqual(menuCoach(sales, { kind: "drink" }).list.map((x) => x.name), ["Coke"]);
+  assert.equal(menuCoach(sales, { kind: "all" }).qty, 67);
+  const pasta = menuCoach(sales, { section: "Pasta" });
+  assert.deepEqual([pasta.list.map((x) => x.name), pasta.unsold.map((x) => x.name)], [["Lasagna", "Rigatoni"], ["Ravioli"]]);
+  assert.deepEqual(menuCoach({ ...sales, unread: 3 }).unsold, [], "days still being read: not sold may only be not counted yet");
+});
+
+test("what's selling: a dish is in one trouble list, not two", () => {
+  const c = menuCoach({ dishes: [{ name: "Rigatoni", store: 200, online: 0, amount: 1, before: 200 }, { name: "Zucchini", store: 2, online: 0, amount: 1, before: 9 }], unsold: [] });
+  assert.deepEqual([c.falling.map((x) => x.name), c.quiet.map((x) => x.name)], [["Zucchini"], []]);
+});
+
+test("the menu map: each tile as big as its share, all of the room used, nothing overlapping", () => {
+  const values = [40, 25, 12, 9, 6, 4, 3, 1], tiles = treemap(values, 600, 400);
+  const area = (t) => t.w * t.h;
+  tiles.forEach((t, i) => {
+    assert.ok(Math.abs(area(t) - (values[i] / 100) * 600 * 400) < 1, `tile ${i}`);
+    assert.ok(t.x >= -0.01 && t.y >= -0.01 && t.x + t.w <= 600.01 && t.y + t.h <= 400.01);
+    for (const u of tiles.slice(i + 1)) assert.ok(t.x + t.w <= u.x + 0.01 || u.x + u.w <= t.x + 0.01 || t.y + t.h <= u.y + 0.01 || u.y + u.h <= t.y + 0.01);
+  });
+  assert.deepEqual(treemap([], 600, 400), []);
 });
 
 test("a night's story, a card at a time", () => {
   const cards = nightStory(data(), "2026-12-12", { dishes: [{ name: "Lasagna", store: 9, online: 2, kind: "food" }] }, { parties: 1, guests: 4 });
-  assert.deepEqual(cards.map((c) => c.id), ["sales", "dish", "hour", "guests", "team"]);
+  assert.deepEqual(cards.map((c) => c.id), ["sales", "dish", "hour", "guests"]);
   assert.equal(cards[0].text, "About what a usual Saturday brings in.");
   assert.equal(cards[1].text, "11 orders.");
   assert.equal(cards[2].big, "6 to 7 PM");
@@ -142,7 +177,13 @@ test("questions get a straight answer", () => {
   assert.match(ask("this month vs last month").detail, /the same days of November/, "a month part way through is compared with the same days");
   assert.equal(ask("what's our busiest hour?").say, "6 to 7 PM is the busiest in the last 4 weeks.");
   assert.equal(ask("average saturday").say, "$3,000 on an average Saturday.");
-  assert.equal(ask("How busy will this Saturday be?").say, "Expect about $3,000 on Saturday, December 19.");
+  // A night to come: who has booked and what the last ones made, not a guess
+  const saturday = ask("How busy will this Saturday be?", undefined, { reservations: { list: [{ status: "booked", party: 6, label: "6:00 PM", name: "Tom" }] } });
+  assert.equal(saturday.say, "1 reservation so far on Saturday, December 19, 6 guests.");
+  assert.equal(saturday.detail, "The last 4 Saturdays made this much.");
+  assert.deepEqual(saturday.bars.map((b) => b.value), [3000, 3000, 3000, 3000]);
+  assert.equal(ask("How busy will next week be?").say, "Nobody can know that yet.");
+  assert.equal(ask("when are we busiest?").say, "Saturdays from 6 to 7 PM.");
   assert.match(ask("will we be busy on monday").say, /closed/);
   assert.match(ask("how did we do in march").say, /further back/);
   assert.match(ask("best night").say, /^(Saturday).*\$3,000\.$/);
@@ -154,7 +195,7 @@ test("questions get a straight answer", () => {
 });
 
 test("things to do aren't taken for questions", () => {
-  for (const q of ["soup", "add a reservation", "close for a holiday", "gift card bonus", "pause online orders", "print menu", "lasagna", "sales", ""]) assert.equal(understand(q, TODAY, ["Lasagna"]), null, q);
+  for (const q of ["wages last week", "soup", "add a reservation", "close for a holiday", "gift card bonus", "pause online orders", "print menu", "lasagna", "sales", ""]) assert.equal(understand(q, TODAY, ["Lasagna"]), null, q);
   assert.deepEqual(findDish("how many chicken marsalas", ["Chicken Marsala", "Chicken Parmesan"]).names, ["Chicken Marsala"]);
   assert.equal(findDish("how many", ["Lasagna"]), null);
 });
@@ -170,7 +211,7 @@ async function call(e, path, pin) {
   return { status: r.status, body: await r.json() };
 }
 
-dbTest("/kitchen/insights: owners only; Clover's days, online orders and wages by day", async () => {
+dbTest("/kitchen/insights: owners only; Clover's days and online orders by day, and nothing about wages", async () => {
   const e = env();
   const d = await database(e);
   await saveCloverDays(e, [{ date: "2026-12-12", done: true, data: { v: 1, sales: 200000, checks: 40, tips: 30000, hours: { 18: [40, 200000] }, dishes: {}, tenders: {} } }]);
@@ -180,7 +221,7 @@ dbTest("/kitchen/insights: owners only; Clover's days, online orders and wages b
   assert.equal((await call(e, "/kitchen/insights", "246810")).status, 403);
   const { body } = await call(e, "/kitchen/insights", "975310");
   assert.equal(body.sample, false);
-  assert.deepEqual(body.days, [{ date: "2026-12-12", store: 2000, online: 0, catering: 0, checks: 40, tips: 300, hours: { 18: 2000 }, labor: 100, minutes: 300 }]);
+  assert.deepEqual(body.days, [{ date: "2026-12-12", store: 2000, online: 0, catering: 0, checks: 40, tips: 300, hours: { 18: 2000 } }]);
 });
 
 dbTest("the sandbox's sales are made up, say so, stay the same, and are never saved", async () => {
@@ -192,7 +233,8 @@ dbTest("the sandbox's sales are made up, say so, stay the same, and are never sa
   const sat = body.days.find((x) => x.date === "2026-12-12");
   const report = (await call(e, "/kitchen/sales?from=2026-12-12&to=2026-12-12", "975310")).body;
   assert.equal(report.sample, true);
-  assert.equal(report.now.sales, sat.store, "every screen has the same numbers");
+  assert.deepEqual([report.now.store.sales, report.now.online.sales], [sat.store, sat.online], "every screen has the same numbers");
+  assert.ok(sat.online > 0 && sat.online < sat.store);
   assert.ok(report.dishes.length > 10);
   assert.equal((await (await database(e)).prepare("SELECT COUNT(*) AS n FROM clover_days").first()).n, 0);
   const early = sampleDays(TODAY, TODAY, new Date("2026-12-17T00:00:00Z")).get(TODAY).data;

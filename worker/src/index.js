@@ -47,7 +47,7 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import * as EST from "../../site/src/lib/estimate.js";
 import { requestDishes } from "../../site/src/lib/estimate.js";
 import { quotePdfBase64 } from "./quote-pdf.js";
-import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, detailsTableHtml, layout, sendEmail, senderFor, allowedOrigin, respond, nowFor, isDate, clientKey } from "./shared.js";
+import { TIME_ZONE, clean, oneLine, escapeHtml, money, todayInTehachapi, detailsTableHtml, layout, sendEmail, senderFor, allowedOrigin, respond, nowFor, isDate, formatDate, clientKey } from "./shared.js";
 import { liveStatus } from "./live.js";
 import { recentSends, recordSend, insertRequest, hasDatabase } from "./store.js";
 import { notify, inBackground } from "./push.js";
@@ -71,16 +71,6 @@ export const REQUESTS_PER_HOUR = 6;
 const LIMITS = { eventType: 80, date: 10, time: 5, name: 100, phone: 40, email: 200, address: 300, notes: 2000 };
 
 /* ---------- helpers ---------- */
-
-
-
-
-function formatDate(ymd) {
-  const [y, m, d] = ymd.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
-    weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC",
-  });
-}
 
 /** "Q-20261203-K7MQ": the date in Tehachapi and four random letters/digits */
 function quoteNumber() {
@@ -482,7 +472,7 @@ async function handleRequest(request, env, origin, ctx) {
     const rows = detailRows(order, est).concat(order.dishes.length ? [["Dishes they'd like", order.dishes.join(", ")]] : []);
     const record = {
       kind: "catering", event_date: order.date, name: order.name, phone: order.phone, email: order.email, guests: est.guests,
-      title: order.eventType, notes: order.notes, total: null, quote: number, details: { rows, lines: [], chafers: false, dishes: order.dishes },
+      title: order.eventType, notes: order.notes, total: null, quote: number, details: { rows, lines: [], chafers: false, dishes: order.dishes, time: order.time },
     };
     return sendAndSave(env, ctx, who, origin, record, [restaurantRequestEmail(order, est, number), customerRequestEmail(order, est, number), []]);
   }
@@ -501,7 +491,7 @@ async function handleRequest(request, env, origin, ctx) {
   const record = {
     kind: "catering", event_date: order.date, name: order.name, phone: order.phone, email: order.email, guests: est.guests,
     title: order.eventType, notes: order.notes, total: est.hasFood ? est.total : null, quote: quote.number,
-    details: { rows: detailRows(order, est), lines: est.lines, chafers: order.chafers },
+    details: { rows: detailRows(order, est), lines: est.lines, chafers: order.chafers, time: order.time },
   };
   return sendAndSave(env, ctx, who, origin, record, [restaurantEmail(order, est, quote), customerEmail(order, est, quote), attachments]);
 }

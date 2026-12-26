@@ -1,17 +1,15 @@
 /*
  * What the owners' smart screens are built on: every night's sales for the last 400 days, in one small
  * answer (GET /kitchen/insights, owners only). The app works out the rest itself (site/src/lib/insights.js):
- * how tonight compares with a usual one, the week ahead, the year, and the answers to typed questions.
+ * how tonight compares with a usual one, the year, when it's busy, and the answers to typed questions.
  *
  * Each day: store and online sales (food and drink before tax and tips, as on the Sales tab), catering
- * payments, checks, tips, sales by hour, and wages (hours clocked x each person's rate). In dollars.
- * Days with nothing at all are left out.
+ * payments, checks, tips, and sales by hour. In dollars. Days with nothing at all are left out.
  */
 import { addDays, toMinutes } from "../../site/src/lib/pickup.js";
-import { localDay, readDays, salesOn } from "./sales.js";
+import { localDay, onlineRows, readDays, salesOn } from "./sales.js";
 import { sampleDays, sampleSales } from "./sample.js";
-import { database, getSettings, onlineSalesRows, paidPayLinks } from "./store.js";
-import { laborByDay } from "./timesheet.js";
+import { database, getSettings, paidPayLinks } from "./store.js";
 
 const DAYS = 400;
 const dollars = (c) => Math.round(c) / 100;
@@ -32,12 +30,12 @@ export async function insights(env, now) {
   const s = await getSettings(env);
   // Tonight's checks so far (the older days are read by the schedule and the Sales tab)
   const read = await readDays(env, [today], now, { size: s.salesReadAhead?.size });
-  const [store, online, catering, labor] = await Promise.all([
-    storeDays(env, from, today, now), onlineSalesRows(env, from, today), paidPayLinks(env, from, today), laborByDay(env, from, today, now),
+  const [store, online, catering] = await Promise.all([
+    storeDays(env, from, today, now), onlineRows(env, from, today, now), paidPayLinks(env, from, today),
   ]);
   const days = new Map();
   const day = (d) => {
-    if (!days.has(d)) days.set(d, { date: d, store: 0, online: 0, catering: 0, checks: 0, tips: 0, hours: {}, labor: 0, minutes: 0 });
+    if (!days.has(d)) days.set(d, { date: d, store: 0, online: 0, catering: 0, checks: 0, tips: 0, hours: {} });
     return days.get(d);
   };
   const hour = (x, h, c) => { x.hours[h] = (x.hours[h] || 0) + c; };
@@ -46,7 +44,6 @@ export async function insights(env, now) {
     const y = day(d);
     y.store += x.sales; y.checks += x.checks; y.tips += x.tips;
     for (const [h, [, c]] of Object.entries(x.hours)) hour(y, h, c);
-    if (x.labor) { y.labor += x.labor.cents; y.minutes += x.labor.minutes; }
   }
   for (const o of online) {
     const y = day(o.pickup_date), food = cents(o.subtotal) - cents(o.discount);
@@ -54,12 +51,11 @@ export async function insights(env, now) {
     hour(y, Math.floor(toMinutes(o.pickup_time) / 60), food);
   }
   for (const l of catering) day(l.paid_date).catering += cents(l.paid);
-  if (!sampleSales(env)) for (const [d, x] of labor) { const y = days.get(d); if (y) { y.labor += x.cents; y.minutes += x.minutes; } }
   return {
     today, at: now.toISOString(),
     clover: salesOn(env), sample: sampleSales(env), error: read.error,
     days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)).map((d) => ({
-      ...d, store: dollars(d.store), online: dollars(d.online), catering: dollars(d.catering), tips: dollars(d.tips), labor: dollars(d.labor),
+      ...d, store: dollars(d.store), online: dollars(d.online), catering: dollars(d.catering), tips: dollars(d.tips),
       hours: Object.fromEntries(Object.entries(d.hours).map(([h, c]) => [h, dollars(c)])),
     })),
   };

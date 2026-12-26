@@ -2,7 +2,8 @@
  * "Find anything" (owners): ask a question about the restaurant in plain words and get the
  * answer right there, or type what you want to do and go straight to it. The tasks are in
  * lib/kitchen-tasks.js; the answers are worked out here on the device from the app's own
- * numbers (lib/insights.js). Opens from the header or Home, or with Ctrl/⌘ + K.
+ * numbers (lib/insights.js). Opens from the header, or with Ctrl/⌘ + K. A question about one
+ * dish leads to that dish's own page.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { IconChevronRight, IconLoader2, IconMessageQuestion, IconPlayerPlay, IconSearch, IconVolume, IconVolumeOff, IconX } from "@tabler/icons-react";
@@ -17,12 +18,12 @@ import { fieldClass } from "./ui";
 import { loadInsights } from "./useInsights";
 
 export type Task = { do: string; tab: string; section?: string; card?: string; words: string };
-type Ask = { topic: string; need: string; dates: { from: string; to: string } | null };
+type Ask = { topic: string; need: string; dates: { from: string; to: string; only?: number } | null; dish?: { names: string[] } | "" };
 type Answer = { say: string; detail: string; bars: Bar[]; list?: { label: string; text: string }[]; go: [string, string, string] | null; story?: string; more: string[]; sample?: boolean };
 
-export default function Finder({ onClose, onPick, where, state, token, go, onStory, onSignedOut }: {
+export default function Finder({ onClose, onPick, where, state, token, go, onStory, onDish, onSignedOut }: {
   onClose: () => void; onPick: (t: Task) => void; where: (tab: string) => string;
-  state: State | null; token: string; go: (tab: string, section?: string) => void; onStory: (date: string) => void; onSignedOut: (why?: string) => void;
+  state: State | null; token: string; go: (tab: string, section?: string) => void; onStory: (date: string) => void; onDish: (name: string) => void; onSignedOut: (why?: string) => void;
 }) {
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
@@ -59,12 +60,14 @@ export default function Finder({ onClose, onPick, where, state, token, go, onSto
           if (plan.need === "clock") return { clock: await fetchClock(token) };
           if (plan.need === "reservations") return { reservations: await fetchReservations(token, plan.dates!.from) };
           if (plan.need !== "sales") return {};
-          let sales: Sales = await fetchSales(token, plan.dates!.from, plan.dates!.to);
-          for (let i = 0; alive && sales.pending > 0 && !sales.error && i < 60; i++) sales = await fetchSales(token, plan.dates!.from, plan.dates!.to);
+          // "On Saturdays": those days only
+          const read = () => fetchSales(token, plan.dates!.from, plan.dates!.to, false, plan.dates!.only ?? null);
+          let sales: Sales = await read();
+          for (let i = 0; alive && sales.pending > 0 && !sales.error && i < 60; i++) sales = await read();
           return { sales };
         })()]);
         const s = latest.current;
-        if (alive) setGot({ q, a: { ...(answer(plan, data, extra, (d: string) => !s || !!hoursOn(d, s.schedule, s.live)) as Answer), sample: data.sample && !["clock", "reservations"].includes(plan.need) && plan.topic !== "gifts" } });
+        if (alive) setGot({ q, a: { ...(answer(plan, data, extra, (d: string) => !s || !!hoursOn(d, s.schedule, s.live)) as Answer), sample: data.sample && !["working", "who", "gifts"].includes(plan.topic) } });
       } catch (e) {
         if (!alive) return;
         if (e instanceof SignedOut) onSignedOut(e.message);
@@ -89,11 +92,13 @@ export default function Finder({ onClose, onPick, where, state, token, go, onSto
     setTalking(true);
     speak([a.say, a.detail, ...(a.list ?? []).map((x) => `${x.label}, ${x.text}.`)].join(" ").replace(/¢/g, " cents"), () => setTalking(false));
   };
+  // One dish asked about: its own page has the rest
+  const one = plan?.topic === "dish" && plan.dish && plan.dish.names.length === 1 ? plan.dish.names[0] : "";
   const chip = "min-h-11 cursor-pointer rounded-full border border-ink/20 bg-white px-4 py-1.5 text-left text-[0.98rem] leading-tight font-medium text-ink hover:border-ink focus-visible:outline-3 focus-visible:outline-gold-ink";
   return (
-    <div className="fixed inset-0 z-50 flex justify-center bg-ink/55 backdrop-blur-[2px] sm:px-4 sm:py-[7vh]" onKeyDown={onKey} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-label="Find anything" className="flex w-full max-w-[700px] flex-col overflow-hidden bg-white pt-[env(safe-area-inset-top)] sm:max-h-[84vh] sm:self-start sm:rounded-3xl">
-        <div className="flex items-center gap-2 border-b border-ink/10 p-3 sm:p-4">
+    <div className="fixed inset-0 z-50 flex justify-center bg-ink/55 backdrop-blur-[2px] room-sm:px-4 room-sm:py-[7vh]" onKeyDown={onKey} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-label="Find anything" className="flex w-full max-w-[700px] flex-col overflow-hidden bg-white pt-[env(safe-area-inset-top)] room-sm:max-h-[84vh] room-sm:self-start room-sm:rounded-3xl">
+        <div className="flex items-center gap-2 border-b border-ink/10 p-3 room-sm:p-4">
           <div className="relative min-w-0 flex-1">
             <IconSearch size={22} stroke={1.8} className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-ink-soft" aria-hidden="true" />
             <input
@@ -105,23 +110,24 @@ export default function Finder({ onClose, onPick, where, state, token, go, onSto
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!q.trim() && (
-            <section aria-label="Questions to try" className="px-4 pt-4 sm:px-6">
+            <section aria-label="Questions to try" className="px-4 pt-4 room-sm:px-6">
               <h2 className="m-0 mb-2.5 flex items-center gap-2 font-sans text-[1rem] font-semibold text-ink-soft"><IconMessageQuestion size={21} stroke={1.7} className="text-gold-ink" aria-hidden="true" /> Ask about the restaurant</h2>
               <div className="flex flex-wrap gap-2">{(EXAMPLES as string[]).map((x) => <button key={x} type="button" onClick={() => pose(x)} className={chip}>{x}</button>)}</div>
             </section>
           )}
           {asking && (
-            <section aria-label="Answer" aria-live="polite" className="border-b border-ink/10 bg-paper px-5 py-5 sm:px-7 sm:py-6">
+            <section aria-label="Answer" aria-live="polite" className="border-b border-ink/10 bg-paper px-5 py-5 room-sm:px-7 room-sm:py-6">
               {a === undefined ? <p className="m-0 flex items-center gap-2.5 text-[1.05rem] text-ink-soft"><IconLoader2 className="animate-spin" size={22} aria-hidden="true" /> Looking that up…</p>
                 : !a ? <p className="m-0 text-[1.05rem] text-ink">Couldn't look that up just now. Try again in a minute.</p> : (
                   <div key={got!.q} className="k-rise">
-                    <p className="m-0 text-[1.6rem] leading-tight font-semibold text-balance text-ink sm:text-[1.9rem]">{a.say}</p>
+                    <p className="m-0 text-[1.6rem] leading-tight font-semibold text-balance text-ink room-sm:text-[1.9rem]">{a.say}</p>
                     {a.detail && <p className="m-0 mt-2 text-[1.08rem] leading-snug text-ink-soft">{a.detail}</p>}
                     {a.bars.length > 0 && <div className="mt-5"><Bars bars={a.bars} /></div>}
                     {!!a.list?.length && <ul className="m-0 mt-4 list-none divide-y divide-ink/10 p-0">{a.list.map((x, i) => <li key={i} className="flex gap-4 py-2 text-[1.05rem]"><strong className="w-24 shrink-0 font-semibold tabular-nums">{x.label}</strong><span>{x.text}</span></li>)}</ul>}
                     {a.sample && <SampleNote className="mt-4" />}
                     <div className="mt-5 flex flex-wrap gap-2">
                       {a.story && <button type="button" onClick={() => onStory(a.story!)} className="inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-xl bg-ink px-4 text-[1rem] font-semibold text-cream"><IconPlayerPlay size={18} aria-hidden="true" /> See that night's story</button>}
+                      {one && <button type="button" onClick={() => onDish(one)} className="inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-xl bg-ink px-4 text-[1rem] font-semibold text-cream">See this dish's page <IconChevronRight size={18} aria-hidden="true" /></button>}
                       {canSpeak() && <button type="button" onClick={say} aria-pressed={talking} className="inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-xl border border-ink/20 bg-white px-4 text-[1rem] font-semibold text-ink">{talking ? <IconVolumeOff size={20} aria-hidden="true" /> : <IconVolume size={20} aria-hidden="true" />} {talking ? "Stop" : "Read it to me"}</button>}
                       {a.go && <button type="button" onClick={() => go(a.go![0], a.go![1])} className="inline-flex min-h-12 cursor-pointer items-center gap-1.5 rounded-xl border border-ink/20 bg-white px-4 text-[1rem] font-semibold text-ink">{a.go[2]} <IconChevronRight size={18} aria-hidden="true" /></button>}
                     </div>
@@ -132,8 +138,8 @@ export default function Finder({ onClose, onPick, where, state, token, go, onSto
           )}
           {found.length ? (
             <>
-              {(!q.trim() || asking) && <h2 className="m-0 px-6 pt-5 pb-1 font-sans text-[1rem] font-semibold text-ink-soft sm:px-7">{asking ? "Or go to" : "Or find something to do"}</h2>}
-              <ul ref={list} className="m-0 list-none p-2 sm:p-3" aria-label="Things to do">
+              {(!q.trim() || asking) && <h2 className="m-0 px-6 pt-5 pb-1 font-sans text-[1rem] font-semibold text-ink-soft room-sm:px-7">{asking ? "Or go to" : "Or find something to do"}</h2>}
+              <ul ref={list} className="m-0 list-none p-2 room-sm:p-3" aria-label="Things to do">
                 {found.map((t, i) => (
                   <li key={t.do}>
                     <button type="button" onClick={() => onPick(t)} onPointerMove={() => setAt(i)}

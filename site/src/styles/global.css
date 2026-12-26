@@ -20,6 +20,16 @@
 @font-face { font-family: "Hanken Grotesk Variable"; font-style: normal; font-display: swap; font-weight: 300 700; src: url("../assets/fonts/hanken-grotesk.woff2") format("woff2"); }
 
 @custom-variant dark (&:is(.dark *));
+/* The kitchen app's own sm: to xl:, and their opposites. Its words can be made bigger, so its layouts go by how much
+   fits across the window at that size, which kitchen/room.ts keeps on <html data-room> */
+@custom-variant tight-xl (:where(html:not([data-room~="xl"])) &);
+@custom-variant tight-lg (:where(html:not([data-room~="lg"])) &);
+@custom-variant tight-md (:where(html:not([data-room~="md"])) &);
+@custom-variant tight-sm (:where(html:not([data-room~="sm"])) &);
+@custom-variant room-sm (:where(html[data-room~="sm"]) &);
+@custom-variant room-md (:where(html[data-room~="md"]) &);
+@custom-variant room-lg (:where(html[data-room~="lg"]) &);
+@custom-variant room-xl (:where(html[data-room~="xl"]) &);
 
 /* ---------- Perfetto theme: evening (default) ---------- */
 :root {

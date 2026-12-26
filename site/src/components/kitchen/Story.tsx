@@ -10,6 +10,7 @@ import { dayName, dollars, hourName, nightStory } from "@/lib/insights.js";
 import { fetchReservations, fetchSales, SignedOut, type Insights, type Sales } from "./api";
 import { SampleNote } from "./insight-ui";
 import { hush, speak, canSpeak } from "./speak";
+import { useOverlay } from "./ui";
 import { loadInsights } from "./useInsights";
 
 type StoryCard = { id: string; kicker: string; big: string; text: string; note?: string; usual?: number | null; value?: number; hours?: Record<string, number> };
@@ -40,27 +41,12 @@ export default function Story({ token, date, onClose, onSignedOut }: { token: st
 
   const total = cards?.length ?? 0;
   const move = useCallback((by: number) => { hush(); setTalking(false); setAt((i) => Math.max(0, Math.min(total - 1, i + by))); }, [total]);
+  useOverlay(box, onClose);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      if (e.key === "ArrowRight") move(1);
-      if (e.key === "ArrowLeft") move(-1);
-      // Tab stays in here: the page behind is covered
-      if (e.key === "Tab" && box.current) {
-        const all = [...box.current.querySelectorAll<HTMLElement>("button:not(:disabled)")], i = all.indexOf(document.activeElement as HTMLElement);
-        e.preventDefault();
-        all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length]?.focus();
-      }
-    };
+    const key = (e: KeyboardEvent) => { if (e.key === "ArrowRight") move(1); if (e.key === "ArrowLeft") move(-1); };
     window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [move, onClose]);
-  useEffect(() => {
-    const was = document.activeElement as HTMLElement | null, y = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    box.current?.focus();
-    return () => { hush(); document.body.style.overflow = y; was?.focus?.({ preventScroll: true }); };
-  }, []);
+    return () => { window.removeEventListener("keydown", key); hush(); };
+  }, [move]);
 
   const c = cards?.[at];
   const say = () => {
@@ -102,9 +88,9 @@ export default function Story({ token, date, onClose, onSignedOut }: { token: st
 
       <div className="mx-auto flex w-full max-w-[60rem] flex-wrap items-center gap-2.5 px-5">
         <button type="button" onClick={() => move(-1)} disabled={!at} className={cn(round, "border border-cream/30 text-cream hover:border-cream disabled:opacity-35")}><IconArrowLeft size={22} aria-hidden="true" /> Back</button>
-        {canSpeak() && c && <button type="button" onClick={say} aria-pressed={talking} className={cn(round, "border border-cream/30 text-cream hover:border-cream max-sm:px-4")}>{talking ? <IconVolumeOff size={22} aria-hidden="true" /> : <IconVolume size={22} aria-hidden="true" />}<span className="max-sm:sr-only">{talking ? "Stop" : "Read it to me"}</span></button>}
-        {at < total - 1 ? <button type="button" onClick={() => move(1)} className={cn(round, "ml-auto flex-1 bg-gold text-[#1A120B] hover:bg-gold-2 sm:max-w-56")}>Next <IconArrowRight size={22} aria-hidden="true" /></button>
-          : <button type="button" onClick={onClose} className={cn(round, "ml-auto flex-1 bg-gold text-[#1A120B] hover:bg-gold-2 sm:max-w-56")}>Done</button>}
+        {canSpeak() && c && <button type="button" onClick={say} aria-pressed={talking} className={cn(round, "border border-cream/30 text-cream hover:border-cream tight-sm:px-4")}>{talking ? <IconVolumeOff size={22} aria-hidden="true" /> : <IconVolume size={22} aria-hidden="true" />}<span className="tight-sm:sr-only">{talking ? "Stop" : "Read it to me"}</span></button>}
+        {at < total - 1 ? <button type="button" onClick={() => move(1)} className={cn(round, "ml-auto flex-1 bg-gold text-[#1A120B] hover:bg-gold-2 room-sm:max-w-56")}>Next <IconArrowRight size={22} aria-hidden="true" /></button>
+          : <button type="button" onClick={onClose} className={cn(round, "ml-auto flex-1 bg-gold text-[#1A120B] hover:bg-gold-2 room-sm:max-w-56")}>Done</button>}
       </div>
     </div>
   );
@@ -113,7 +99,7 @@ export default function Story({ token, date, onClose, onSignedOut }: { token: st
 function Against({ value, usual }: { value: number; usual: number }): ReactNode {
   const max = Math.max(value, usual);
   return (
-    <div className="mt-7 grid max-w-[36rem] gap-2.5 text-[1.05rem]">
+    <div className="mt-7 grid grid-cols-[minmax(0,1fr)] max-w-[36rem] gap-2.5 text-[1.05rem]">
       {[["This night", value, "bg-gold"], ["A usual one", usual, "bg-cream/40"]].map(([label, n, tone]) => (
         <p key={String(label)} className="m-0 grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-3">
           <span>{label}</span><span aria-hidden="true" className="h-5"><span className={cn("k-grow block h-full rounded-r-[4px]", String(tone))} style={{ width: `${(Number(n) / max) * 100}%` }} /></span><span className="tabular-nums">{dollars(Number(n))}</span>

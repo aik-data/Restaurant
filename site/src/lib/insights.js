@@ -1,12 +1,13 @@
 /*
  * What the kitchen app works out from every night's sales (GET /kitchen/insights,
- * worker/src/insights.js): how tonight compares with a usual one, the week ahead, the
- * records, the year, which dishes are catching on, and the answers to typed questions.
+ * worker/src/insights.js): how tonight compares with a usual one, the records, the year,
+ * when it's busy, which dishes are catching on, and the answers to typed questions.
  *
- * It's all arithmetic, done on the phone or computer itself: no AI service, and
- * nothing is sent anywhere. Pure functions, tested in tests/unit/insights.test.mjs.
+ * Only what happened: nothing here guesses at a night still to come. It's all arithmetic,
+ * done on the phone or computer itself: no AI service, and nothing is sent anywhere. Pure
+ * functions, tested in tests/unit/insights.test.mjs.
  *
- * A day: { date, store, online, catering, checks, tips, hours: { 17: 412.5 }, labor, minutes }.
+ * A day: { date, store, online, catering, checks, tips, hours: { 17: 412.5 } }.
  * Days without any sales (closed) aren't in the list.
  */
 import { addDays } from "./pickup.js";
@@ -68,7 +69,7 @@ function runningAt(hours, minute, opens, soFar = Infinity) {
 
 /**
  * Tonight against a usual night: the usual evening's line (with the range most nights fall in),
- * tonight's own line so far, where it's likely to finish, and that in words.
+ * tonight's own line so far, and that in words, with what the last night like it made.
  * minute: minutes since midnight; hours: { open, close } "16:30" (null: closed today).
  */
 export function tonight(data, minute, hours) {
@@ -91,40 +92,29 @@ export function tonight(data, minute, hours) {
   }
   const now = phase === "before" ? null : { minute: at, sales };
   const byNow = usual ? median(like.map((d) => runningAt(d.hours, at, opens))) : 0;
-  // Where it's heading: tonight's pace, trusted more as the evening goes on
-  const share = usual && usual.sales ? Math.min(1, byNow / usual.sales) : 0;
-  const pace = byNow > 0 ? Math.min(2, Math.max(0.4, sales / byNow)) : 1;
-  const finish = usual && phase === "open" ? Math.max(sales, usual.sales * (1 + (pace - 1) * share)) : null;
   const ahead = phase === "before" ? 0 : sales - (phase === "after" && usual ? usual.sales : byNow);
   const base = phase === "after" && usual ? usual.sales : byNow;
   const busiest = usual ? Object.entries(like.reduce((o, d) => { for (const [h, c] of Object.entries(d.hours)) o[h] = (o[h] || 0) + c; return o; }, {})).sort((a, b) => b[1] - a[1])[0] : null;
   const same = base > 0 && Math.abs(ahead) < base * 0.06;
+  // The last night like this one, when it was last week's (after a holiday it can be longer ago)
+  const last = like.at(-1), lastMade = last ? `${last.date === addDays(data.today, -7) ? "Last " + name : dayName(last.date, data.today)} made ${dollars(dinner(last))}` : "";
   let headline, detail = "";
   if (phase === "before") {
-    headline = usual ? `A usual ${name} brings in about ${dollars(roundTo(usual.sales, 50))}` : "Ready for tonight";
-    detail = usual && busiest ? `The busiest time is usually ${hourSpan(Number(busiest[0]))}.` : "";
+    headline = lastMade || "Ready for tonight";
+    detail = usual && busiest ? `The busiest time on a ${name} is usually ${hourSpan(Number(busiest[0]))}.` : "";
   } else if (!usual) {
     headline = `${dollars(sales)} so far`;
     detail = `Once there are three ${name}s to go by, tonight is compared with a usual one here.`;
   } else if (phase === "open") {
     headline = base < usual.sales * 0.05 ? "The evening is just starting" : same ? `Right on track for a ${name}` : `${dollars(Math.abs(ahead))} ${ahead > 0 ? "ahead of" : "behind"} a usual ${name}`;
-    detail = `Heading for about ${dollars(roundTo(finish, 50))} by the end of the night.`;
+    detail = `${lastMade} by the end of the night.`;
   } else {
     headline = same ? `A usual ${name}` : `${dollars(Math.abs(ahead))} ${ahead > 0 ? "better than" : "under"} a usual ${name}`;
-    detail = `A usual ${name} is about ${dollars(roundTo(usual.sales, 50))}.`;
+    detail = `${lastMade}.`;
   }
-  return { phase, sales, usual, name, line, now, ahead, same, finish, busiest: busiest ? Number(busiest[0]) : null, headline, detail };
+  return { phase, sales, usual, name, line, now, ahead, same, headline, detail };
 }
 const roundTo = (n, step) => Math.round(n / step) * step;
-
-/** The next seven days: { date, open, sales, low, high } (expected dinner sales; null with too few nights to go by) */
-export function weekAhead(days, today, openOn, count = 7) {
-  return Array.from({ length: count }, (_, i) => {
-    const date = addDays(today, i + 1), open = openOn(date);
-    const u = open ? usualNight(days, date) : null;
-    return { date, open, sales: u ? u.sales : null, low: u ? u.low : null, high: u ? u.high : null };
-  });
-}
 
 /** Best nights ever (of the last 400 days), and by month: what the year's screen shows on top */
 export function records(days, today) {
@@ -162,34 +152,56 @@ export function yearCalendar(days, today, count = 12) {
   return { months: out, cuts };
 }
 
-/** Wages as a share of dinner sales over some days: { sales, labor, minutes, share }, or null with none recorded */
-export function wages(days) {
-  const list = days.filter((d) => d.labor > 0 && dinner(d) > 0);
-  if (!list.length) return null;
-  const sales = sum(list, dinner), labor = sum(list, (d) => d.labor);
-  return { nights: list.length, sales, labor, minutes: sum(list, (d) => d.minutes), share: labor / sales };
+/**
+ * When it's busy: what each hour of each weekday brings in on average, over the nights open from one
+ * date to another: { nights, hours: [17, 18, ...], days: [{ day, name, nights, average, by: { 17: 412 } }],
+ * top: the busiest hour { day, name, hour, sales }, best: the best day }, or null with no nights.
+ */
+export function busyTimes(days, from, to) {
+  const list = days.filter((d) => d.date >= from && d.date <= to && dinner(d) > 0), seen = new Set();
+  const out = DAYS.map((name, day) => {
+    const nights = list.filter((d) => weekdayOf(d.date) === day), by = {};
+    for (const d of nights) for (const [h, c] of Object.entries(d.hours)) if (c > 0) { by[h] = (by[h] || 0) + c / nights.length; seen.add(Number(h)); }
+    return { day, name, nights: nights.length, average: nights.length ? sum(nights, dinner) / nights.length : 0, by };
+  }).filter((x) => x.nights);
+  if (!seen.size) return null;
+  const top = out.flatMap((d) => Object.entries(d.by).map(([h, sales]) => ({ day: d.day, name: d.name, hour: Number(h), sales }))).reduce((a, b) => (b.sales > a.sales ? b : a));
+  return { nights: list.length, hours: [...seen].sort((a, b) => a - b), days: out, top, best: out.reduce((a, b) => (b.average > a.average ? b : a)) };
 }
 
 /* ---------- which dishes are working ---------- */
 
 /**
- * Four weeks of the menu next to the four before (a /kitchen/sales answer): the favorites, the
- * ones catching on, the ones slipping, and the website dishes hardly anyone orders.
- * Compared by share of everything sold, so a slow month doesn't make every dish look worse.
+ * What sold, next to the stretch it's compared with (a /kitchen/sales answer): food, drinks or
+ * everything ("all"), and one section of the menu or all of it. Every dish with its counts and
+ * money; the favorites, the ones catching on, the ones slipping, and the ones hardly ordered.
+ * change: how many more or fewer sold than before (0.25: a quarter more), null when too few sold
+ * before to say. Catching on and slipping are also measured by share of everything sold, so a
+ * slow month doesn't make every dish look worse.
  */
-export function menuCoach(sales) {
-  const food = sales.dishes.filter((d) => (d.kind || "food") === "food").map((d) => ({ name: d.name, qty: d.store + d.online, before: d.before || 0, amount: d.amount }));
-  const now = sum(food, (d) => d.qty), was = sum(food, (d) => d.before) + sum(sales.unsold || [], (d) => d.before || 0);
-  const scale = was > 0 && now > 0 ? now / was : 1;
-  for (const d of food) d.change = d.before >= 5 ? d.qty / (d.before * scale) - 1 : null;
-  const stars = food.slice(0, 5);
-  const rising = food.filter((d) => d.change != null && d.change >= 0.25 && d.qty - d.before * scale >= 5).sort((a, b) => b.change - a.change).slice(0, 4);
-  const falling = food.filter((d) => d.change != null && d.change <= -0.25 && d.before * scale - d.qty >= 5).sort((a, b) => a.change - b.change).slice(0, 4);
+export function menuCoach(sales, { kind = "food", section = "" } = {}) {
+  const wanted = (d) => (kind === "all" || (d.kind || "food") === kind) && (!section || d.section === section);
+  const list = sales.dishes.filter(wanted).map((d) => ({
+    name: d.name, id: d.id || null, section: d.section || "", kind: d.kind || "food", store: d.store, online: d.online, qty: d.store + d.online, amount: d.amount,
+    before: d.before || 0, beforeAmount: d.beforeAmount || 0, change: d.before >= 5 ? (d.store + d.online) / d.before - 1 : null,
+  }));
+  // While Clover's days are still being read, a dish that hasn't sold yet may only not be counted yet
+  const unsold = sales.unread ? [] : (sales.unsold || []).filter(wanted).map((d) => ({ name: d.name, section: d.section || "", kind: d.kind || "food", before: d.before || 0, beforeAmount: d.beforeAmount || 0, site: !!d.site }));
+  const add = (f, g) => sum(list, f) + (g ? sum(unsold, g) : 0);
+  const qty = add((d) => d.qty), before = add((d) => d.before, (d) => d.before);
+  const scale = before > 0 && qty > 0 ? qty / before : 1;
+  const share = (d) => (d.before >= 5 ? d.qty / (d.before * scale) - 1 : 0);
+  const rising = list.filter((d) => share(d) >= 0.25 && d.change > 0 && d.qty - d.before * scale >= 5).sort((a, b) => share(b) - share(a)).slice(0, 4);
+  const falling = list.filter((d) => share(d) <= -0.25 && d.change < 0 && d.before * scale - d.qty >= 5).sort((a, b) => share(a) - share(b)).slice(0, 4);
   const quiet = [
-    ...(sales.unsold || []).filter((d) => d.kind === "food" && d.site).map((d) => ({ name: d.name, qty: 0, before: d.before || 0, amount: 0, change: null })),
-    ...food.filter((d) => d.qty > 0 && d.qty <= Math.max(3, now * 0.004)).reverse(),
+    ...unsold.filter((d) => d.site).map((d) => ({ ...d, id: null, store: 0, online: 0, qty: 0, amount: 0, change: null })),
+    ...list.filter((d) => d.qty > 0 && d.qty <= Math.max(3, qty * 0.004) && !falling.includes(d)).reverse(),
   ].slice(0, 6);
-  return { sold: now, stars, rising, falling, quiet };
+  const sold = list.filter((d) => d.id).length;
+  return {
+    list, unsold, qty, before, amount: add((d) => d.amount), beforeAmount: add((d) => d.beforeAmount, (d) => d.beforeAmount), online: add((d) => d.online),
+    sold, offered: sold + unsold.filter((d) => d.site).length, stars: list.slice(0, 5), rising, falling, quiet,
+  };
 }
 
 /* ---------- a night's story ---------- */
@@ -219,7 +231,6 @@ export function nightStory(data, date, sales, guests) {
     id: "guests", kicker: "Served", big: plural(day.checks, "check"), text: `About ${dollars(n / Math.max(1, day.checks))} each, and ${dollars(day.tips)} in tips.`,
     note: guests?.parties ? `${plural(guests.parties, "reservation")}, ${plural(guests.guests, "guest")}.` : "",
   });
-  if (day.labor > 0) cards.push({ id: "team", kicker: "The team", big: `${Math.round((day.labor / n) * 100)}¢ of every dollar`, text: `went to wages: ${dollars(day.labor)}, ${plural(day.minutes / 60, "hour")} of work.`, note: "" });
   return cards;
 }
 
@@ -287,8 +298,9 @@ export function readDates(question, today) {
 const TOPICS = [
   ["who", /\b(whos|who is|who are|anyone|how many (people|guests|reservations|tables))\b.*\b(coming|booked|reserv\w*|guests|tables|people|tonight|tomorrow)\b|\breservations?\b/],
   ["working", /\b(whos|who is|who are|anyone)\b.*\b(working|here|on the clock|clocked)\b/],
-  ["forecast", /\b(will|expect\w*|forecast|predict\w*|going to be|how busy|should (i|we))\b|\bnext (week|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b|\bcoming (week|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/],
-  ["hour", /\b(what time|hours?|when are we busy|when is it busy)\b|\bbusiest (time|hour)\b/],
+  ["ahead", /\b(will|expect\w*|forecast|predict\w*|going to be|how busy|should (i|we))\b|\bnext (week|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b|\bcoming (week|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/],
+  ["busy", /\bwhen\b.*\b(busy|busiest|slow|slowest|quiet|quietest)\b/],
+  ["hour", /\b(what time|hours?)\b|\bbusiest (time|hour)\b/],
   ["gifts", /\bgift ?cards?\b/],
   ["wages", /\b(wages?|labor|labour|payroll|staff cost|paid (the )?staff|cost of staff)\b/],
   ["tips", /\btips?\b/],
@@ -341,24 +353,26 @@ export function understand(question, today, dishNames = []) {
   const dates = readDates(q, today);
   const looksAsked = /\?\s*$/.test(question.trim()) || /^(how|what|whats|when|who|whos|which|did|do|are|is|was|were|will|compare|show|tell|best|worst|busiest|slowest|top|average)\b/.test(q);
   let topic = (TOPICS.find(([, re]) => re.test(q)) || [""])[0];
-  const dish = ["", "sales", "best", "checks", "forecast", "average"].includes(topic) || topic === "dishes" ? findDish(q, dishNames) : null;
+  const dish = ["", "sales", "best", "checks", "ahead", "average"].includes(topic) || topic === "dishes" ? findDish(q, dishNames) : null;
   if (dish && (/\b(how many|sold|sell|sells|orders?|much)\b/.test(q) || !dates || topic === "")) {
     if (!looksAsked && !dates) return null; // "lasagna" on its own is looking for the dish, not its sales
     const d = dates && !dates.future ? dates : { from: addDays(today, -29), to: today, label: "in the last 30 days" };
     return { topic: "dish", dates: d, dish, need: "sales" };
   }
-  if (!topic && dates && (looksAsked || dates)) topic = dates.future ? "forecast" : "sales";
+  if (topic === "wages") return null; // not an answer yet: the things to do on Employees come up instead
+  if (!topic && dates && (looksAsked || dates)) topic = dates.future ? "ahead" : "sales";
   if (!topic || (!looksAsked && !dates)) return null;
-  if (dates?.future && !["who", "forecast"].includes(topic)) topic = "forecast";
+  if (dates?.future && !["who", "ahead"].includes(topic)) topic = "ahead";
   const month = { from: firstOfMonth(today), to: today, label: "this month" };
   const four = { from: addDays(today, -27), to: today, label: "in the last 4 weeks" };
   const long = { from: addDays(today, -364), to: today, label: "in the last year" };
   if (topic === "working") return { topic, dates: null, dish: "", need: "clock" };
   if (topic === "gifts") return { topic, dates: { from: today, to: today, label: "today" }, dish: "", need: "sales" };
   if (topic === "who") return { topic, dates: dates || { from: today, to: today, label: "tonight", one: true }, dish: "", need: "reservations" };
-  if (topic === "forecast") return { topic, dates: dates || { from: addDays(today, 1), to: addDays(today, 7), label: "in the next 7 days", future: true }, dish: "", need: "" };
+  if (topic === "ahead") return { topic, dates: dates || { from: addDays(today, 1), to: addDays(today, 7), label: "in the next 7 days", future: true }, dish: "", need: dates?.one ? "reservations" : "" };
   if (topic === "dishes" || topic === "quiet") return { topic, dates: dates || four, dish: "", need: "sales" };
   if (topic === "hour") return { topic, dates: dates || four, dish: "", need: "" };
+  if (topic === "busy") return { topic, dates: dates && !dates.one ? dates : { from: addDays(today, -84), to: today, label: "in the last 12 weeks" }, dish: "", need: "" };
   if (topic === "average" && dates?.one) return { topic, dates: { from: addDays(today, -83), to: today, only: weekdayOf(dates.from), label: `on ${DAYS[weekdayOf(dates.from)]}s in the last 12 weeks` }, dish: "", need: "" };
   if (topic === "average") return { topic, dates: dates || { from: addDays(today, -83), to: today, label: "in the last 12 weeks" }, dish: "", need: "" };
   if (topic === "best" || topic === "worst") return { topic, dates: dates && !dates.one ? dates : long, dish: "", need: "" };
@@ -411,24 +425,24 @@ export function answer(ask, data, extra = {}, openOn = (d) => !!d) {
     const guests = sum(people, (x) => x.party), go = ["reservations", "book", "Open Reservations"];
     if (r.from < today) return out("Past reservations are in the book.", "Open Reservations and pick the day.", { go });
     if (!people.length) return out(`No reservations ${r.label} yet.`, "", { go });
-    return out(`${plural(people.length, "reservation")} ${r.label}, ${plural(guests, "guest")}.`, "", { list: people.slice(0, 12).map((x) => ({ label: x.label, text: `${x.name}, ${plural(x.party, "guest")}` })), go, more: ["How busy will this week be?"] });
+    return out(`${plural(people.length, "reservation")} ${r.label}, ${plural(guests, "guest")}.`, "", { list: people.slice(0, 12).map((x) => ({ label: x.label, text: `${x.name}, ${plural(x.party, "guest")}` })), go, more: [`What's an average ${DAYS[weekdayOf(r.from)]}?`] });
   }
   if (ask.topic === "gifts") {
     const g = extra.sales?.gifts?.outstanding;
     return g ? out(`${dollars(g.balance)} is still on gift cards.`, `On ${plural(g.cards, "card")} customers haven't finished using.`, { go: ["gifts", "all", "See every card"] }) : out("Couldn't look up the gift cards just now.");
   }
-  if (ask.topic === "forecast") {
-    const from = r.from > today ? r.from : today, ahead = [];
-    for (let d = from; d <= r.to && ahead.length < 31; d = addDays(d, 1)) ahead.push(d);
-    const nights = ahead.filter((d) => openOn(d) && (r.only == null || weekdayOf(d) === r.only)).map((d) => ({ date: d, u: usualNight(days, d) })).filter((x) => x.u);
-    if (r.one && !openOn(r.from)) return out(`We're closed ${r.label}.`);
-    if (!nights.length) return out("There aren't enough past nights to guess from yet.");
-    if (nights.length === 1) {
-      const { date, u } = nights[0];
-      return out(`Expect about ${dollars(roundTo(u.sales, 50))} ${r.one ? r.label : `on ${dayName(date, today)}`}.`, `Most ${DAYS[weekdayOf(date)]}s come in between ${dollars(roundTo(u.low, 50))} and ${dollars(roundTo(u.high, 50))}. That's from the last ${u.nights}.`, { more: ["Who's coming tomorrow?", "How busy will next week be?"] });
+  // A day still to come: nobody knows, so who has booked, and what the last ones like it made
+  if (ask.topic === "ahead") {
+    if (!r.one) {
+      const week = days.filter((d) => d.date >= addDays(today, -7) && d.date < today && dinner(d) > 0);
+      return out("Nobody can know that yet.", week.length ? `The last 7 days made ${dollars(sum(week, dinner))}.` : "", { bars: week.map((d) => ({ label: short(d.date), value: dinner(d) })), go: ["reservations", "book", "Open Reservations"], more: ["Who's coming tonight?", "When are we busiest?"] });
     }
-    const top = nights.reduce((a, b) => (b.u.sales > a.u.sales ? b : a));
-    return out(`Expect about ${dollars(roundTo(sum(nights, (x) => x.u.sales), 100))} ${r.label}.`, `${DAYS[weekdayOf(top.date)]} should be the busiest. It's a guess from the last couple of months.`, { bars: nights.slice(0, 7).map((x) => ({ label: short(x.date), value: x.u.sales, strong: x === top })) });
+    if (!openOn(r.from)) return out(`We're closed ${r.label}.`);
+    const name = DAYS[weekdayOf(r.from)], past = alike(days, r.from).slice(-4);
+    const people = (extra.reservations?.list || []).filter((x) => ["booked", "seated"].includes(x.status));
+    const booked = people.length ? `${plural(people.length, "reservation")} so far ${r.label}, ${plural(sum(people, (x) => x.party), "guest")}.` : `No reservations ${r.label} yet.`;
+    if (!past.length) return out(booked, "", { go: ["reservations", "book", "Open Reservations"] });
+    return out(booked, `${past.length === 1 ? `The last ${name}` : `The last ${past.length} ${name}s`} made ${past.length === 1 ? dollars(dinner(past[0])) : "this much"}.`, { bars: past.map((d) => ({ label: short(d.date), value: dinner(d) })), go: ["reservations", "book", "Open Reservations"], more: [`What sells best on ${name}s?`] });
   }
   if (ask.topic === "dish") {
     const list = (extra.sales?.dishes || []).filter((x) => ask.dish.names.includes(x.name)).map((x) => ({ name: x.name, qty: x.store + x.online, before: x.before || 0, amount: x.amount }));
@@ -455,13 +469,18 @@ export function answer(ask, data, extra = {}, openOn = (d) => !!d) {
     if (!order.length) return none();
     return out(`${dayName(order[0].date, today)}: ${dollars(dinner(order[0]))}.`, `The ${ask.topic === "best" ? "best" : "slowest"} night ${r.label}, from ${plural(order[0].checks, "check")}.${partial}`, { bars: order.map((d, i) => ({ label: short(d.date), value: dinner(d), strong: !i })), story: order[0].date, go: ["history", "year", "See the whole year"], more: [ask.topic === "best" ? "What was our slowest night?" : "What was our best night?", "What's our busiest hour?"] });
   }
+  if (ask.topic === "busy") {
+    const b = busyTimes(days, r.from, r.to);
+    if (!b) return none();
+    return out(`${b.top.name}s from ${hourSpan(b.top.hour)}.`, `About ${dollars(b.top.sales)} in that hour, more than any other ${r.label}.${partial}`, { bars: b.days.map((d) => ({ label: d.name.slice(0, 3), value: d.average, strong: d.day === b.best.day })), go: ["history", "busy", "See every hour"], more: ["What was our best night?"] });
+  }
   if (ask.topic === "hour") {
     const by = {};
     for (const d of nights) for (const [h, c] of Object.entries(d.hours)) by[h] = (by[h] || 0) + c / nights.length;
     const hours = Object.entries(by).map(([h, c]) => ({ h: Number(h), c })).sort((a, b) => a.h - b.h);
     if (!hours.length) return none();
     const top = hours.reduce((a, b) => (b.c > a.c ? b : a));
-    return out(`${cap(hourSpan(top.h))} is the busiest ${r.label}.`, r.one ? `${dollars(top.c)} in that hour.` : `About ${dollars(top.c)} in that hour on a usual night.`, { bars: hours.map((x) => ({ label: hourName(x.h), value: x.c, strong: x === top })), go: sales });
+    return out(`${cap(hourSpan(top.h))} is the busiest ${r.label}.`, r.one ? `${dollars(top.c)} in that hour.` : `About ${dollars(top.c)} in that hour on a usual night.`, { bars: hours.map((x) => ({ label: hourName(x.h), value: x.c, strong: x === top })), go: r.one ? sales : ["history", "busy", "See every hour"] });
   }
   if (ask.topic === "average") {
     const done = nights.filter((d) => d.date < today);
@@ -470,11 +489,6 @@ export function answer(ask, data, extra = {}, openOn = (d) => !!d) {
     const by = DAYS.map((name, i) => ({ name, l: done.filter((d) => weekdayOf(d.date) === i) })).filter((x) => x.l.length).map((x) => ({ label: x.name.slice(0, 3), value: sum(x.l, dinner) / x.l.length }));
     const top = by.reduce((a, b) => (b.value > a.value ? b : a));
     return out(r.only != null ? `${dollars(avg)} on an average ${DAYS[r.only]}.` : `${dollars(avg)} on an average night ${r.label}.`, `From ${r.only != null ? `the last ${done.length}` : plural(done.length, "night")}. The average check is ${dollars(sum(done, dinner) / Math.max(1, sum(done, (d) => d.checks)))}.${partial}`, { bars: by.length > 1 ? by.map((b) => ({ ...b, strong: b === top })) : [], go: sales });
-  }
-  if (ask.topic === "wages") {
-    const w = wages(list);
-    if (!w) return out(`No wages recorded ${r.label}.`, "They count once employees clock in and have an hourly rate.", { go: ["employees", "", "Open Employees"] });
-    return out(`Wages were ${dollars(w.labor)} ${r.label}.`, `That's ${Math.round(w.share * 100)}¢ of every dollar in sales, for ${plural(w.minutes / 60, "hour")} of work.`, { go: ["employees", "", "Open Employees"] });
   }
 
   // Sales, or a part of them: this stretch next to a usual day, or the stretch before
@@ -491,7 +505,7 @@ export function answer(ask, data, extra = {}, openOn = (d) => !!d) {
     const d = list[0];
     const more = r.from === today ? ["How did we do last week?", "Who's coming tonight?"] : ["What sold best last week?", "What was our best night?"];
     if (!u) return out(say, `From ${plural(d.checks, "check")}.`, { story: r.from, go: sales, more });
-    const c = r.from === today ? `A usual ${name} ends around ${dollars(roundTo(u.sales, 50))}.` : `That's ${upDown(dinner(d), u.sales)} a usual ${name}.`;
+    const c = r.from === today ? `A usual ${name} makes about ${dollars(roundTo(u.sales, 50))} by the end of the night.` : `That's ${upDown(dinner(d), u.sales)} a usual ${name}.`;
     return out(say, `${c} ${plural(d.checks, "check")}, ${dollars(d.tips)} in tips.`, { bars: [{ label: `Usual ${name.slice(0, 3)}`, value: u.sales }, { label: r.from === today ? "Today" : short(r.from), value: dinner(d), strong: true }], story: r.from, go: sales, more });
   }
   const other = ask.other || (r.one ? null : before(r, today));
@@ -502,4 +516,4 @@ export function answer(ask, data, extra = {}, openOn = (d) => !!d) {
 }
 
 /** Questions to start from */
-export const EXAMPLES = ["How did we do last week?", "What sells best?", "How busy will this Saturday be?", "Who's coming tonight?", "What was our best night?", "Compare this month and last month"];
+export const EXAMPLES = ["How did we do last week?", "What sells best?", "Who's coming tonight?", "What was our best night?", "When are we busiest?", "Compare this month and last month"];

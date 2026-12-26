@@ -17,6 +17,7 @@ import type { Delivery, Order, State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, Dialog, fieldClass, Toggle, useSection } from "./ui";
 import KitchenBoard from "./KitchenBoard";
+import { printTicket } from "./print";
 import { ask, copyText } from "./confirm";
 import soupPhoto from "@/assets/img/soup-of-the-day.webp";
 
@@ -27,7 +28,7 @@ const STATUS: Record<Order["status"], { label: string; cls: string }> = {
   cancelled: { label: "Cancelled", cls: "bg-ink/10 text-ink-soft line-through" },
 };
 
-export default function Tonight({ state, run, busy, onPrint, onReservations }: { state: State; run: Run; busy: boolean; onPrint: (lines: string[]) => void; onReservations: () => void }) {
+export default function Tonight({ state, run, busy, onReservations }: { state: State; run: Run; busy: boolean; onReservations: () => void }) {
   const { live, slots } = state;
   const owner = state.role === "owner";
   const [view, setView] = useState<"todo" | "done">("todo");
@@ -51,7 +52,7 @@ export default function Tonight({ state, run, busy, onPrint, onReservations }: {
 
   return (
     // Everything in one look: the status, the soup, sold out and ready time in a row (each opens over the page), then the orders
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:gap-5">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 room-lg:gap-5">
       {news.length > 0 && (
         <button
           type="button" onClick={onReservations}
@@ -67,7 +68,7 @@ export default function Tonight({ state, run, busy, onPrint, onReservations }: {
       )}
       <Card >
         <h2 className="sr-only">Online orders</h2>
-        <div className="grid items-center gap-x-8 gap-y-3 md:grid-cols-[minmax(0,1fr)_minmax(0,25rem)]">
+        <div className="grid items-center gap-x-8 gap-y-3 room-md:grid-cols-[minmax(0,1fr)_minmax(0,25rem)]">
         <div>
         <p className={cn("m-0 flex items-center gap-3 text-[1.3rem] leading-tight font-semibold", headline.tone)}>
           <span className={cn("size-3.5 shrink-0 rounded-full", headline.dot)} aria-hidden="true" />
@@ -79,7 +80,7 @@ export default function Tonight({ state, run, busy, onPrint, onReservations }: {
             : slots.message}
         </p>
         </div>
-        <div className="border-t border-ink/10 pt-2 md:border-t-0 md:border-l md:pt-0 md:pl-8">
+        <div className="border-t border-ink/10 pt-2 room-md:border-t-0 room-md:border-l room-md:pt-0 room-md:pl-8">
           <Toggle
             label="Pause online orders tonight"
             detail={live.paused ? "Customers are asked to call instead. Turns back on by itself tomorrow." : "Stops new online orders if the kitchen gets slammed."}
@@ -122,14 +123,14 @@ export default function Tonight({ state, run, busy, onPrint, onReservations }: {
         <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2.5 px-1">
           <h2 id="orders-title" className="m-0 font-sans text-[1.3rem] font-semibold text-ink">Tonight's orders</h2>
           <Btn kind="light" onClick={() => setScreen("board")}><IconLayoutBoard size={20} stroke={1.7} aria-hidden="true" /> Kitchen board</Btn>
-          <p className="m-0 ml-auto text-[1rem] text-ink-soft tabular-nums sm:order-last">{state.orders.length}{owner ? ` · ${cash(sales)}` : ` order${state.orders.length === 1 ? "" : "s"}`}</p>
-        <div className="flex gap-2 max-sm:basis-full">
+          <p className="m-0 ml-auto text-[1rem] text-ink-soft tabular-nums room-sm:order-last">{state.orders.length}{owner ? ` · ${cash(sales)}` : ` order${state.orders.length === 1 ? "" : "s"}`}</p>
+        <div className="flex gap-2 tight-sm:basis-full">
           <Choice label="Show" value={view} onChange={setView} options={[{ value: "todo", label: `To do (${todo.length})` }, { value: "done", label: `Done (${done.length})` }]} />
         </div>
         </div>
         {shown.length ? (
-          <ol className="m-0 grid list-none items-start gap-3 p-0 @min-[700px]:grid-cols-2 @min-[1080px]:grid-cols-3">
-            {shown.map((o) => <OrderCard key={o.id} o={o} owner={owner} run={run} busy={busy} onPrint={onPrint} link={state.deliveryLink} />)}
+          <ol className="m-0 grid list-none items-start gap-3 p-0 @min-[41rem]:grid-cols-2 @min-[63.5rem]:grid-cols-3">
+            {shown.map((o) => <OrderCard key={o.id} o={o} owner={owner} run={run} busy={busy} link={state.deliveryLink} />)}
           </ol>
         ) : (
           <p className="rounded-xl border border-dashed border-ink/20 px-5 py-8 text-center text-ink-soft">
@@ -159,7 +160,7 @@ function Controls({ state, run, busy }: { state: State; run: Run; busy: boolean 
   const slow = !!state.live.busyMinutes;
   const limit = state.role === "owner" ? state.live.slotLimit : 0;
   return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(6.4rem,100%),1fr))] gap-2.5 sm:gap-4">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(6.4rem,100%),1fr))] gap-2.5 room-sm:gap-4">
       <Tile title="Soup of the day" now={soup || "Not set"} todo={!soup} onOpen={() => setOpen("soup")}
         // Stock photo (Pexels photo 1703272, free to use under the Pexels license), cut to a band
         media={<img src={soupPhoto.src} width={soupPhoto.width} height={soupPhoto.height} alt="" decoding="async" className="size-full object-cover object-[35%_55%]" />} />
@@ -178,12 +179,12 @@ const PANEL: Record<Panel, string> = { soup: "Tonight's soup", soldout: "Sold ou
 
 function Tile({ title, now, detail, todo, warn, media, onOpen }: { title: string; now: string; detail?: string; todo?: boolean; warn?: boolean; media: ReactNode; onOpen: () => void }) {
   return (
-    <section className="relative flex min-w-0 flex-col gap-2 rounded-2xl border border-ink/10 bg-white p-3 shadow-[var(--k-shadow)] focus-within:border-ink hover:border-ink/40 sm:flex-row sm:items-center sm:gap-4 sm:p-4">
-      <span aria-hidden="true" className="grid h-11 w-full shrink-0 place-items-center overflow-hidden rounded-xl bg-paper-2 text-gold-ink sm:size-16">{media}</span>
+    <section className="relative flex min-w-0 flex-col gap-2 rounded-2xl border border-ink/10 bg-white p-3 shadow-[var(--k-shadow)] focus-within:border-ink hover:border-ink/40 room-sm:flex-row room-sm:items-center room-sm:gap-4 room-sm:p-4">
+      <span aria-hidden="true" className="grid h-11 w-full shrink-0 place-items-center overflow-hidden rounded-xl bg-paper-2 text-gold-ink room-sm:size-16">{media}</span>
       <span className="min-w-0 flex-1">
         <h2 className="m-0 font-sans text-[0.92rem] leading-tight font-semibold tracking-normal text-ink-soft">{title}</h2>
-        <span className={cn("mt-1 line-clamp-2 text-[1.08rem] leading-tight font-semibold sm:text-[1.2rem]", warn ? "text-tomato-ink" : todo ? "text-gold-ink" : "text-ink")}>{now}</span>
-        {detail && <span className="mt-0.5 block truncate text-[0.88rem] text-ink-soft max-sm:hidden">{detail}</span>}
+        <span className={cn("mt-1 line-clamp-2 text-[1.08rem] leading-tight font-semibold room-sm:text-[1.2rem]", warn ? "text-tomato-ink" : todo ? "text-gold-ink" : "text-ink")}>{now}</span>
+        {detail && <span className="mt-0.5 block truncate text-[0.88rem] text-ink-soft tight-sm:hidden">{detail}</span>}
       </span>
       {/* The whole tile is the button */}
       <button type="button" onClick={onOpen} className="absolute inset-0 cursor-pointer rounded-2xl bg-transparent focus-visible:outline-3 focus-visible:outline-gold-ink"><span className="sr-only">Change: {title}</span></button>
@@ -194,7 +195,7 @@ function Tile({ title, now, detail, todo, warn, media, onOpen }: { title: string
 function ReadyTime({ state, run, busy }: { state: State; run: Run; busy: boolean }) {
   const { live } = state;
   return (
-    <div className="max-sm:[&_[role=radio]]:px-2">{/* each row of choices on one line on a phone */}
+    <div className="tight-sm:[&_[role=radio]]:px-2">{/* each row of choices on one line on a phone */}
       <p className="m-0 mb-4 text-ink-soft">"As soon as possible" orders and the first pickup time are this far from now. Goes back to normal tomorrow.</p>
       <Choice
         label="Ready in" value={live.busyMinutes || 0} disabled={busy} onChange={(v) => run({ action: "busy", minutes: v })}
@@ -471,7 +472,7 @@ function ManualDelivery({ d, o, owner, run, busy, link }: { d: Delivery; o: Orde
     if (await run({ action: "delivery.manual", id: o.id, step: "booked", cost: cost.trim(), trackingUrl: track.trim() })) setForm(false);
   };
   const bookedForm = (
-    <form onSubmit={send} className="mt-2 grid gap-2" aria-label={`Booked ${o.number} on DoorDash`}>
+    <form onSubmit={send} className="mt-2 grid grid-cols-[minmax(0,1fr)] gap-2" aria-label={`Booked ${o.number} on DoorDash`}>
       <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-[0.84rem] text-ink-soft">What DoorDash charged
           <span className="flex items-center gap-1 text-ink"><span aria-hidden="true">$</span><input inputMode="decimal" required className={cn(fieldClass, "h-11 w-24")} value={cost} onChange={(e) => setCost(e.target.value)} placeholder="7.99" /></span>
@@ -542,7 +543,7 @@ function ManualDelivery({ d, o, owner, run, busy, link }: { d: Delivery; o: Orde
   );
 }
 
-function OrderCard({ o, owner, run, busy, onPrint, link }: { o: Order; owner: boolean; run: Run; busy: boolean; onPrint: (lines: string[]) => void; link?: string }) {
+function OrderCard({ o, owner, run, busy, link }: { o: Order; owner: boolean; run: Run; busy: boolean; link?: string }) {
   const [ticket, setTicket] = useState(false);
   const st = STATUS[o.status];
   const set = (status: Order["status"]) => run({ action: "order.status", id: o.id, status });
@@ -595,7 +596,7 @@ function OrderCard({ o, owner, run, busy, onPrint, link }: { o: Order; owner: bo
         <div className="mt-3">
           <pre className="m-0 overflow-x-auto rounded-lg bg-paper p-3.5 font-mono text-[0.8rem] leading-relaxed text-ink">{o.ticket.join("\n")}</pre>
           <div className="mt-2 flex flex-wrap justify-between gap-2">
-            <Btn kind="light" onClick={() => onPrint(o.ticket)}><IconPrinter size={18} stroke={1.6} /> Print</Btn>
+            <Btn kind="light" onClick={() => printTicket(o.ticket)}><IconPrinter size={18} stroke={1.6} /> Print</Btn>
             {owner && o.status !== "cancelled" && o.status !== "picked_up" && (
               <Btn kind="danger" disabled={busy} onClick={async () => {
                 if (await ask({

@@ -73,13 +73,13 @@ export function CustomerHistory({ d }: { d: CustomerDetail }) {
   const o = s.orders, r = s.reservations;
   const usual = [s.usual.day ? `${s.usual.day}s` : "", s.usual.time ? `around ${s.usual.time}` : ""].filter(Boolean).join(", ");
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {d.tags.length > 0 && (
         <ul className={PILLS} aria-label="Tags">
           {d.tags.map((t) => <Pill key={t.key} tone={t.tone}>{t.label}</Pill>)}
         </ul>
       )}
-      <dl className="m-0 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <dl className="m-0 grid grid-cols-2 gap-2 room-sm:grid-cols-4">
         <Tile label="Online orders" value={o.count} sub={o.count ? `${cash(o.average)} on average` : "None yet"} />
         <Tile label="Spent online" value={cash(o.spent)} sub={s.rank ? `${ordinal(s.rank.place)} of ${s.rank.of} customers` : undefined} />
         <Tile label="Visits" value={r.seated} sub={r.lastVisit ? `Last ${shortDate(r.lastVisit)}` : r.count ? plural(r.count, "reservation") : "No reservations yet"} />

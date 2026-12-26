@@ -15,9 +15,11 @@
  *
  * GET /kitchen/sales?from&to (kitchen.js) answers with what has been read so far
  * and `pending`, the days still to read from Clover; the app asks again until it's 0.
- * &refresh=1 (the owners pressed Refresh) reads the days shown again.
- * Dishes: everything that sold, with how many sold in the earlier stretch, each marked
- * food, drink or add-on; and the menu's dishes that didn't sell at all (`unsold`).
+ * &refresh=1 (the owners pressed Refresh) reads the days shown again. &day=6 counts one day
+ * of the week only (0 Sunday to 6 Saturday), in both stretches.
+ * Dishes: everything that sold, with how many sold (and for how much) in the earlier stretch, each
+ * marked food, drink or add-on; and the menu's dishes that didn't sell at all (`unsold`).
+ * One dish's own page, week by week, is dish.js.
  * The Worker's schedule reads ahead too (older days, a week at a time), so the tab is
  * usually ready at once.
  *
@@ -35,7 +37,7 @@ import { deliveryTally } from "./deliveries.js";
 import { cloverDayStatus, cloverDays, cloverItems, getSettings, menuLinks, rereadCloverDays, onlineSalesRows, paidPayLinks, saveCloverDays, setSetting, websiteCloverIds } from "./store.js";
 import { TIME_ZONE, isDate } from "./shared.js";
 import { giftOutstanding, giftTotals } from "./giftcards.js";
-import { sampleDays, sampleSales } from "./sample.js";
+import { sampleDays, sampleOrders, sampleSales } from "./sample.js";
 
 const MAX_DAYS = 400; // the longest stretch the tab shows at once
 const READ_AHEAD_DAYS = 400; // how far back the schedule fills in
@@ -181,6 +183,8 @@ export function addUp({ payments, refunds, orders }, website, dates) {
 const cloverOn = (env) => !!(env.CLOVER_MERCHANT_ID && env.CLOVER_API_TOKEN);
 /** Are there in-store sales to show: from Clover, or the sandbox's made-up ones (sample.js)? */
 export const salesOn = (env) => cloverOn(env) || sampleSales(env);
+/** The online orders that count; in the sandbox, some made-up ones with them */
+export const onlineRows = async (env, from, to, now) => [...await onlineSalesRows(env, from, to), ...(sampleSales(env) ? sampleOrders(from, to, now) : [])];
 const storeDays = (env, from, to, now) => (sampleSales(env) ? sampleDays(from, to, now) : cloverDays(env, from, to));
 const finalAt = (date) => startOfDay(addDays(date, 1)) + LATE_TIPS_MS;
 const MAX_FAILS = 4; // reads that may fail in one go while narrowing down a day Clover can't send
@@ -292,7 +296,7 @@ export async function readAhead(env, now = new Date()) {
  * Which website dish a Clover item is, by the Menu tab's links: Clover ref -> dish id.
  * With each dish's menu section and each Clover item's category, to tell drinks and add-ons from food.
  */
-async function dishNames(env, s) {
+export async function dishNames(env, s) {
   const menu = withMenu(DATA, s.menuOverlay || null);
   const name = new Map(), section = new Map();
   for (const sec of menu.menu) for (const it of sec.items) { name.set(it.id, it.name); section.set(it.id, { id: sec.id, title: sec.title }); }
@@ -311,7 +315,7 @@ async function dishNames(env, s) {
   const byName = new Map();
   for (const [id, n] of name) if (!byName.has(normName(n))) byName.set(normName(n), id);
   const unlinked = new Set([...links.entries()].filter(([, l]) => l.ref === "").map(([slot]) => slot));
-  return { name, section, category, clover, out: new Set(outOfStock(s)), byRef, byName: (n) => { const id = byName.get(normName(n)); return id && !unlinked.has(id) ? id : null; } };
+  return { name, section, category, clover, items, menu, out: new Set(outOfStock(s)), byRef, byName: (n) => { const id = byName.get(normName(n)); return id && !unlinked.has(id) ? id : null; } };
 }
 
 // Drinks and add-ons, told apart from food by the menu section, else Clover's category, else the name
@@ -365,23 +369,23 @@ function dishReport(now, before, names) {
   const sold = [...now.entries()].filter(([, x]) => qty(x) > 0)
     .sort(([, a], [, b]) => qty(b) - qty(a) || b.amount - a.amount)
     .slice(0, 300)
-    .map(([key, x]) => ({ ...x, amount: dollars(x.amount), before: qty(before.get(key)) }));
+    .map(([key, x]) => ({ ...x, amount: dollars(x.amount), before: qty(before.get(key)), beforeAmount: dollars(before.get(key)?.amount || 0), ...(key.startsWith("dish:") ? { id: key.slice(5) } : {}) }));
   const unsold = new Map();
   for (const [id, name] of names.name) {
     const key = "dish:" + id;
     if (qty(now.get(key)) || names.out.has(id)) continue;
     const sec = names.section.get(id);
-    unsold.set(key, { name, section: sec.title, kind: kindOf(sec.id, "", name), before: qty(before.get(key)), site: true });
+    unsold.set(key, { name, section: sec.title, kind: kindOf(sec.id, "", name), before: qty(before.get(key)), beforeAmount: dollars(before.get(key)?.amount || 0), site: true });
   }
   for (const it of names.clover) {
     const key = "clover:" + it.ref;
     if (names.byRef.has(it.ref) || names.byName(it.name) || qty(now.get(key))) continue; // counts with a website dish, or sold
-    unsold.set(key, { name: it.name, section: it.category.split(",")[0].trim(), kind: kindOf("", it.category, it.name), before: qty(before.get(key)) });
+    unsold.set(key, { name: it.name, section: it.category.split(",")[0].trim(), kind: kindOf("", it.category, it.name), before: qty(before.get(key)), beforeAmount: dollars(before.get(key)?.amount || 0) });
   }
   for (const [key, x] of before) {
     // Website dishes and Clover items are above (ones taken off since are left out); this is the rest, e.g. an open-priced item
     if (key.startsWith("dish:") || key.startsWith("clover:item:") || !qty(x) || qty(now.get(key))) continue;
-    unsold.set(key, { name: x.name, section: x.section, kind: x.kind, before: qty(x) });
+    unsold.set(key, { name: x.name, section: x.section, kind: x.kind, before: qty(x), beforeAmount: dollars(x.amount) });
   }
   return { dishes: sold, unsold: [...unsold.values()].sort((a, b) => b.before - a.before || a.name.localeCompare(b.name)) };
 }
@@ -470,23 +474,24 @@ function summarize(dates, store, online, catering, detail) {
 
 /**
  * The Sales tab for from..to (both included, not past today), next to the stretch it's compared with.
- * Reads what it can from Clover first (see readDays).
+ * Reads what it can from Clover first (see readDays). day: one day of the week only (0 to 6).
  */
-export async function salesReport(env, from, to, now, { refresh = false } = {}) {
+export async function salesReport(env, from, to, now, { refresh = false, day = null } = {}) {
   const today = localDay(now.getTime()).date;
   if (to > today) to = today;
   if (from > to) from = to;
   if (daysFrom(from, to).length > MAX_DAYS) throw new RangeError("Look at up to a year at a time.");
   const cmp = compareRange(from, to);
-  const dates = daysFrom(from, to), before = daysFrom(cmp.from, cmp.to);
+  const only = (list) => (day == null ? list : list.filter((d) => weekday(d) === day));
+  const dates = only(daysFrom(from, to)), before = only(daysFrom(cmp.from, cmp.to));
   const s = await getSettings(env);
   // Refresh: the days shown (the latest month of them) are marked to read from Clover again;
   // their numbers stay on screen until they're read (the app asks again until nothing's pending)
-  if (refresh && cloverOn(env) && !sampleSales(env)) await rereadCloverDays(env, dates.slice(-REFRESH_DAYS)[0], to);
+  if (refresh && dates.length && cloverOn(env) && !sampleSales(env)) await rereadCloverDays(env, dates.slice(-REFRESH_DAYS)[0], to);
   const read = await readDays(env, [...dates, ...before], now, { size: s.salesReadAhead?.size });
   const [store, storeBefore, online, onlineBefore, catering, cateringBefore, names, giftsNow, giftsBefore, giftsLeft] = await Promise.all([
     storeDays(env, from, to, now), storeDays(env, cmp.from, cmp.to, now),
-    onlineSalesRows(env, from, to), onlineSalesRows(env, cmp.from, cmp.to),
+    onlineRows(env, from, to, now), onlineRows(env, cmp.from, cmp.to, now),
     paidPayLinks(env, from, to), paidPayLinks(env, cmp.from, cmp.to), dishNames(env, s),
     giftTotals(env, from, to), giftTotals(env, cmp.from, cmp.to), giftOutstanding(env),
   ]);

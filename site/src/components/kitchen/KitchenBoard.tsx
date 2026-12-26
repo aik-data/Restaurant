@@ -13,6 +13,7 @@ import { optionsText, tehachapiNow, timeLabel, toMinutes } from "@/lib/pickup.js
 import type { Order, State } from "./api";
 import type { Run } from "./KitchenApp";
 import { AllergyFlag } from "./Tonight";
+import { useOverlay, useStayOn } from "./ui";
 
 type Left = { tone: "calm" | "soon" | "late"; text: string };
 const TONES = { calm: "bg-[#DCEBDD] text-[#1E4D2C]", soon: "bg-gold text-[#1A120B]", late: "bg-tomato text-white" };
@@ -21,20 +22,12 @@ export default function KitchenBoard({ state, run, busy, onClose }: { state: Sta
   const [now, setNow] = useState(() => tehachapiNow(new Date()));
   const [last, setLast] = useState<{ id: number; number: string; name: string; from: Order["status"]; to: Order["status"] } | null>(null);
   const board = useRef<HTMLDivElement>(null);
-  useEffect(() => { board.current?.focus(); }, []);
+  useOverlay(board, onClose);
+  useStayOn();
   useEffect(() => {
     const id = window.setInterval(() => setNow(tehachapiNow(new Date())), 10_000);
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", esc);
-    const y = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    // Keep the screen on; asked for again when the app comes back to the front
-    let lock: WakeLockSentinel | null = null, open = true;
-    const stay = () => { if (document.visibilityState === "visible") navigator.wakeLock?.request("screen").then((l) => { if (open) lock = l; else l.release(); }).catch(() => {}); };
-    stay();
-    document.addEventListener("visibilitychange", stay);
-    return () => { open = false; window.clearInterval(id); window.removeEventListener("keydown", esc); document.removeEventListener("visibilitychange", stay); document.body.style.overflow = y; lock?.release().catch(() => {}); };
-  }, [onClose]);
+    return () => window.clearInterval(id);
+  }, []);
   // Undo stays up a while, then gets out of the way
   useEffect(() => {
     if (!last) return;
@@ -54,14 +47,14 @@ export default function KitchenBoard({ state, run, busy, onClose }: { state: Sta
 
   return (
     <div ref={board} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Kitchen board" className="fixed inset-0 z-40 flex flex-col bg-char pt-[env(safe-area-inset-top)] text-cream outline-none">
-      <header className="flex items-center justify-between gap-4 border-b border-cream/15 px-4 py-3 md:px-6">
+      <header className="flex items-center justify-between gap-4 border-b border-cream/15 px-4 py-3 room-md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">
-        <p className="m-0 text-[2rem] leading-none font-semibold whitespace-nowrap tabular-nums md:text-[2.6rem]">{timeLabel(now.minutes)}</p>
-        <p className="m-0 text-[1.05rem] leading-tight text-cream/85 md:text-[1.25rem]"><strong className="text-cream">{make.length}</strong> to make <span aria-hidden="true">·</span> <strong className="text-cream">{ready.length}</strong> ready</p>
+        <p className="m-0 text-[2rem] leading-none font-semibold whitespace-nowrap tabular-nums room-md:text-[2.6rem]">{timeLabel(now.minutes)}</p>
+        <p className="m-0 text-[1.05rem] leading-tight text-cream/85 room-md:text-[1.25rem]"><strong className="text-cream">{make.length}</strong> to make <span aria-hidden="true">·</span> <strong className="text-cream">{ready.length}</strong> ready</p>
         </div>
         <button type="button" onClick={onClose} className="inline-flex shrink-0 min-h-13 cursor-pointer items-center gap-2 rounded-xl border border-cream/30 px-4 text-[1.05rem] font-semibold hover:border-cream focus-visible:outline-3 focus-visible:outline-gold"><IconX size={24} aria-hidden="true" /> Close<span className="sr-only"> the board</span></button>
       </header>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-6 overflow-y-auto p-4 pb-28 md:p-6 md:pb-28 lg:grid-cols-[minmax(0,1fr)_19rem]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-6 overflow-y-auto p-4 pb-28 room-md:p-6 room-md:pb-28 room-lg:grid-cols-[minmax(0,1fr)_19rem]">
         <section aria-labelledby="board-make" className="min-w-0">
           <h2 id="board-make" className={cn(heading, "mb-3")}>Make next</h2>
           {make.length ? (
@@ -70,7 +63,7 @@ export default function KitchenBoard({ state, run, busy, onClose }: { state: Sta
             </ol>
           ) : <p className="m-0 flex items-center gap-4 rounded-2xl border border-dashed border-cream/30 p-8 text-[1.25rem] text-cream/85"><IconToolsKitchen2 size={36} stroke={1.5} className="shrink-0" aria-hidden="true" /> Nothing to make. New orders show up here by themselves, with a chime.</p>}
         </section>
-        <aside className="grid content-start gap-6">
+        <aside className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
           <section aria-labelledby="board-prep">
             <h2 id="board-prep" className={cn(heading, "mb-3")}>All together</h2>
             {prep.length ? <ul className="m-0 list-none divide-y divide-cream/12 rounded-2xl bg-white/7 px-4 py-1">{prep.map((d) => <li key={d.name} className="flex items-baseline gap-3 py-2.5 text-[1.15rem] leading-snug"><strong className="min-w-9 text-[1.6rem] leading-none text-gold-2 tabular-nums">{d.qty}</strong>{d.name}</li>)}</ul> : <p className="m-0 text-cream/75">Nothing yet.</p>}
@@ -78,7 +71,7 @@ export default function KitchenBoard({ state, run, busy, onClose }: { state: Sta
           <section aria-labelledby="board-ready">
             <h2 id="board-ready" className={cn(heading, "mb-3")}>Ready to go</h2>
             {ready.length ? (
-              <ul className="m-0 grid list-none gap-3 p-0">
+              <ul className="m-0 grid grid-cols-[minmax(0,1fr)] list-none gap-3 p-0">
                 {ready.map((o) => (
                   <li key={o.id} className="rounded-2xl bg-white p-3.5 text-ink">
                     <p className="m-0 text-[1.2rem] leading-tight font-semibold">{o.name}</p>
@@ -92,7 +85,7 @@ export default function KitchenBoard({ state, run, busy, onClose }: { state: Sta
         </aside>
       </div>
       {last && (
-        <div role="status" className="absolute inset-x-0 bottom-0 flex items-center gap-4 bg-gold px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] text-[#1A120B] md:px-6">
+        <div role="status" className="absolute inset-x-0 bottom-0 flex items-center gap-4 bg-gold px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] text-[#1A120B] room-md:px-6">
           <p className="m-0 min-w-0 flex-1 text-[1.1rem] leading-snug"><strong>{last.name}</strong> ({last.number}) is {last.to === "ready" ? "ready" : "gone"}.</p>
           {canUndo && <button type="button" disabled={busy} onClick={undo} className="inline-flex min-h-13 cursor-pointer items-center gap-2 rounded-xl bg-[#1A120B] px-5 text-[1.1rem] font-semibold text-cream focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1A120B]"><IconArrowBackUp size={22} aria-hidden="true" /> Undo</button>}
         </div>

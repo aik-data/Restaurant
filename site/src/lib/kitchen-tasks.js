@@ -4,6 +4,8 @@
  * with that title. words: other things people call it.
  */
 export const TASKS = [
+  { do: "Choose what's on Home", tab: "home", section: "setup", words: "customize arrange buttons hide show my dashboard" },
+
   { do: "See tonight's online orders", tab: "tonight", words: "pickup to go takeout ready" },
   { do: "Pause online orders tonight", tab: "tonight", card: "Online orders", words: "stop turn off busy slammed close" },
   { do: "Give the kitchen more time per order", tab: "tonight", card: "Ready time", words: "slow down busy minutes wait limit" },
@@ -13,20 +15,23 @@ export const TASKS = [
 
   { do: "Add a reservation", tab: "reservations", section: "add", words: "book table party phone call guest" },
   { do: "See who's coming tonight", tab: "reservations", section: "book", words: "reservations book tables seated no-show" },
+  { do: "Check guests in at the door", tab: "reservations", section: "door", words: "door list host arrived here seated no-show tonight" },
 
   { do: "Answer a catering request", tab: "catering", words: "party event private quote customer" },
   { do: "Send a catering payment link", tab: "catering", words: "deposit invoice pay charge event" },
-  { do: "Mark a day fully booked for catering", tab: "catering", card: "Catering: fully booked days", words: "block date unavailable full" },
+  { do: "Add a catering job from a phone call", tab: "catering", section: "add", words: "new party event private write down book" },
+  { do: "See the catering calendar", tab: "catering", section: "calendar", card: "Catering calendar", words: "month events parties dates" },
+  { do: "Mark a day fully booked for catering", tab: "catering", section: "calendar", card: "Catering calendar", words: "block date unavailable full" },
 
   { do: "See sales", tab: "history", section: "overview", words: "money revenue today week month tips tax report how much" },
-  { do: "See what's selling", tab: "history", section: "overview", card: "What's selling", words: "popular best dishes top" },
-  { do: "See the busiest days and hours", tab: "history", section: "overview", card: "Busiest times", words: "when rush peak" },
+  { do: "See the busiest days and hours", tab: "history", section: "busy", card: "When you're busy", words: "when rush peak quiet slow times" },
   { do: "See the whole year, night by night", tab: "history", section: "year", card: "Every night, by how busy it was", words: "calendar best record month compare history" },
   { do: "Find a past online order", tab: "history", section: "orders", words: "search customer refund old receipt number" },
 
   { do: "Use a customer's gift card", tab: "gifts", section: "use", card: "Look up a gift card", words: "balance code redeem check" },
   { do: "Sell or give a gift card", tab: "gifts", section: "use", card: "Sell a gift card", words: "new comp free counter" },
-  { do: "See every gift card", tab: "gifts", section: "all", card: "All gift cards", words: "list lost code void refund" },
+  { do: "Print a gift card", tab: "gifts", section: "use", card: "Sell a gift card", words: "paper envelope code card" },
+  { do: "See every gift card", tab: "gifts", section: "all", card: "All gift cards", words: "list lost code void refund never used owed money left" },
   { do: "Set a gift card bonus offer", tab: "gifts", section: "bonus", card: "Bonus offer", words: "holiday promotion christmas extra" },
   { do: "Reset the gift card bonus offer", tab: "gifts", section: "bonus", card: "Bonus offer", words: "clear start over new holiday promotion" },
 
@@ -35,10 +40,17 @@ export const TASKS = [
   { do: "Look up a promo code", tab: "promos", section: "codes", card: "Promo codes", words: "coupon customer lost used" },
   { do: "See customers and the email list", tab: "promos", section: "people", words: "guest regulars phone address subscribers" },
 
+  { do: "See what's selling", tab: "menu", section: "working", words: "popular best dishes top seller favorites slipping map how many sold" },
   { do: "Change a dish: name, description or price", tab: "menu", section: "dishes", card: "Menu", words: "edit menu photo add-ons cost" },
   { do: "Take a dish off the menu", tab: "menu", section: "dishes", card: "Menu", words: "remove hide out of stock delete" },
   { do: "Set tonight's specials", tab: "menu", section: "specials", card: "Tonight's specials", words: "special osso buco fish of the day" },
+  { do: "Plan a special for another night", tab: "menu", section: "specials", words: "specials later ahead weekend friday saturday tomorrow" },
+  { do: "See how each special sold", tab: "menu", section: "specials", card: "Your specials", words: "specials last time ran how many popular" },
+  { do: "Show the specials on a screen", tab: "menu", section: "board", words: "specials board chalkboard tv display tablet window" },
+  { do: "Print the specials", tab: "menu", section: "specials", card: "Tonight's specials", words: "specials paper table cards page" },
+  { do: "Email the specials to customers", tab: "menu", section: "specials", card: "Tonight's specials", words: "specials send newsletter tonight" },
   { do: "Switch to the limited menu", tab: "menu", section: "limited", card: "Limited menu", words: "short staff small few dishes" },
+  { do: "Plan a limited menu for certain days", tab: "menu", section: "limited", card: "Limited menu", words: "short holiday new year's eve christmas valentine's print ahead" },
   { do: "Get the latest prices from Clover", tab: "menu", section: "clover", card: "Prices from Clover", words: "update sync refresh price register" },
   { do: "Add a new dish from Clover", tab: "menu", section: "clover", card: "In Clover, not on the website", words: "new item menu" },
 

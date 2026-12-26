@@ -11,7 +11,6 @@
  *                   house salad): its price from Clover, and offered or not
  *   DressingEditor  the salad dressings: the list (each offered or not, in
  *                   order) and the dishes that come with a choice of one
- *   LimitedEditor   the dishes on the limited menu
  *   GlutenFreeEditor  the gluten-free upcharge: its price from Clover, and the
  *                   dishes that can be made gluten-free
  * A dish (from menu-data.js or added from Clover) can be deleted: off every
@@ -168,9 +167,9 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
       {missing ? (
         <p className="m-0 text-ink-soft">This dish isn't on the menu anymore.</p>
       ) : (
-        <div className="grid gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           {target.kind === "new" && <AsChoice target={target} onOpen={onOpen} />}
-          <div className="grid gap-3">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
             <div>
               <Label htmlFor={id + "-name"}>Name on the menu</Label>
               <input id={id + "-name"} className={fieldClass} maxLength={80} value={w.name} onChange={(e) => setW({ ...w, name: e.target.value })} />
@@ -191,7 +190,7 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
             {clover ? (
               <PriceLine st={cloverStatus(clover)} />
             ) : (
-              <div className="grid gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
                 {slots.map((s) => (
                   <div key={s.slot}>
                     <SlotLine slot={s} st={status.get(s.slot)!} label={slots.length === 1 ? "" : s.kind === "size" ? s.slot.split("|")[1] : s.label} />
@@ -350,7 +349,7 @@ export function AddOnEditor({ target, rows, data, byRef, status, act, working, i
       {missing ? (
         <p className="m-0 text-ink-soft">This add-on isn't on the website anymore.</p>
       ) : (
-        <div className="grid gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           {target.kind === "new" && <AsChoice target={target} onOpen={onOpen} />}
           <div>
             <Label htmlFor={id + "-name"}>Name on the menu</Label>
@@ -425,7 +424,7 @@ export function UpgradeEditor({ target, data, byRef, status, act, working, inlin
       {!u ? (
         <p className="m-0 text-ink-soft">This upgrade isn't on the website anymore.</p>
       ) : (
-        <div className="grid gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <Group title="Price">
             {slot && (
               <>
@@ -507,10 +506,10 @@ export function DressingEditor({ target, rows, data, act, working, inline, onClo
         <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
       </>}
     >
-      <div className="grid gap-5">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
         <Group title="Dressings">
           {list.length ? (
-            <ul className="m-0 grid list-none gap-2 p-0">
+            <ul className="m-0 grid grid-cols-[minmax(0,1fr)] list-none gap-2 p-0">
               {list.map((x, i) => (
                 <li key={x.key} className="flex items-center gap-1.5">
                   <input
@@ -569,45 +568,6 @@ export function DressingEditor({ target, rows, data, act, working, inline, onClo
   );
 }
 
-/* ---------- the limited menu ---------- */
-
-/**
- * The dishes on the limited menu, all at once: the pickup page has only these
- * while the owners have it on (MenuManager's Limited menu card), and the
- * printed Limited Menu has them (wine and beer too, though they're never online).
- */
-export function LimitedEditor({ target, rows, data, act, working, inline, onClose }: EditorProps) {
-  const [dishes, setDishes] = useState<string[]>(() => rows.filter((r) => r.limited).map((r) => r.id));
-  const [err, setErr] = useState("");
-  const id = idOf(target);
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    setErr("");
-    const m = await act({ action: "limited", ids: dishes }, true);
-    if (m) setErr(m); else onClose();
-  }
-  return (
-    <Shell
-      id={id}
-      title="Dishes on the limited menu"
-      sub={`${dishes.length} chosen`}
-      inline={inline}
-      onClose={onClose}
-      onSubmit={save}
-      err={err}
-      footer={<>
-        <Btn type="submit" kind="dark" disabled={working}>Save</Btn>
-        <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
-      </>}
-    >
-      <div className="grid gap-3">
-        <DishPicker id={id} rows={rows} sections={data.sections} value={dishes} onChange={setDishes} wine />
-        <Hint>When you switch online pickup to the limited menu, only these dishes (and tonight's specials) can be ordered. Choose drinks too if you'll sell them. The printed Limited Menu lists these.</Hint>
-      </div>
-    </Shell>
-  );
-}
-
 /* ---------- gluten-free ---------- */
 
 /** The gluten-free upcharge: its price from Clover, and the dishes that can be made gluten-free */
@@ -640,7 +600,7 @@ export function GlutenFreeEditor({ target, rows, data, byRef, status, act, worki
       {!slot ? (
         <p className="m-0 text-ink-soft">The gluten-free option isn't on the website.</p>
       ) : (
-        <div className="grid gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <Group title="Upcharge">
             <SlotLine slot={slot} st={st} label="" />
             <SlotPicker slot={slot} clover={data.clover} byRef={byRef} act={actHere} busy={working} />
@@ -657,7 +617,7 @@ export function GlutenFreeEditor({ target, rows, data, byRef, status, act, worki
 }
 
 /** Which dishes an add-on goes with (or which come with a choice of dressing): a section at a time, each with All and None */
-function DishPicker({ id, rows, sections, value, onChange, wine }: { id: string; rows: Row[]; sections: MenuScreen["sections"]; value: string[]; onChange: (ids: string[]) => void; wine?: boolean }) {
+function DishPicker({ id, rows, sections, value, onChange }: { id: string; rows: Row[]; sections: MenuScreen["sections"]; value: string[]; onChange: (ids: string[]) => void }) {
   const on = new Set(value);
   // The sections with a dish chosen start open; the rest open with a tap
   const [opened] = useState(() => new Set(rows.filter((r) => on.has(r.id)).map((r) => r.section)));
@@ -667,9 +627,9 @@ function DishPicker({ id, rows, sections, value, onChange, wine }: { id: string;
     onChange([...next]);
   };
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
       {sections.map((s) => {
-        const list = rows.filter((r) => r.section === s.id && (wine || !r.alcohol));
+        const list = rows.filter((r) => r.section === s.id && !r.alcohol);
         if (!list.length) return null;
         const ids = list.map((r) => r.id);
         const n = ids.filter((x) => on.has(x)).length;

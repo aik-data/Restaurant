@@ -15,7 +15,7 @@ type Month = { month: string; name: string; sales: number; cells: Cell[] };
 type Records = { best: { date: string; sales: number }; bestMonth: { month: string; sales: number } | null; streak: number; bestDay: { name: string; average: number } | null } | null;
 
 /** Slow to busy: gold to deep brown, with ink that reads on each */
-const SHADES = ["", "bg-[#F6E9CC] text-ink", "bg-[#E9CA8D] text-ink", "bg-[#C99A45] text-ink", "bg-[#8A5F1E] text-white", "bg-[#4E3209] text-white"];
+export const SHADES = ["", "bg-[#F6E9CC] text-ink", "bg-[#E9CA8D] text-ink", "bg-[#C99A45] text-ink", "bg-[#8A5F1E] text-white", "bg-[#4E3209] text-white"];
 
 export default function YearView({ token, onSignedOut, onStory }: { token: string; onSignedOut: (why?: string) => void; onStory: (date: string) => void }) {
   const { data, failed } = useInsights(token, onSignedOut);
@@ -29,7 +29,7 @@ export default function YearView({ token, onSignedOut, onStory }: { token: strin
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       {data.sample && <SampleNote />}
-      <section aria-label="Records" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <section aria-label="Records" className="grid grid-cols-2 gap-3 room-xl:grid-cols-4">
         <Record Icon={IconTrophy} label="Best night" big={dollars(r.best.sales)} text={dayName(r.best.date, data.today)} onClick={() => onStory(r.best.date)} />
         {r.bestMonth && <Record Icon={IconCalendarMonth} label="Best month" big={dollars(r.bestMonth.sales)} text={`${MONTHS[Number(r.bestMonth.month.slice(5)) - 1]} ${r.bestMonth.month.slice(0, 4)}`} />}
         {r.bestDay && <Record Icon={IconCalendarStar} label="Best day of the week" big={r.bestDay.name} text={`${dollars(r.bestDay.average)} on average`} />}
@@ -43,7 +43,7 @@ export default function YearView({ token, onSignedOut, onStory }: { token: strin
           ))}
           <li className="inline-flex items-center gap-2"><span aria-hidden="true" className="size-5 rounded-md border border-ink/20" /> Closed</li>
         </ul>
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-x-7 gap-y-7 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-x-7 gap-y-7 room-sm:grid-cols-2 room-xl:grid-cols-3">
           {shown.map((m) => <MonthGrid key={m.month} m={m} today={data.today} onStory={onStory} />)}
         </div>
         {!wide && <button type="button" onClick={() => setAll(!all)} aria-expanded={all} className="mt-5 min-h-12 w-full cursor-pointer rounded-xl border border-ink/20 bg-white text-[1rem] font-semibold text-ink">{all ? "Show fewer months" : "Show all 12 months"}</button>}
@@ -74,9 +74,9 @@ function MonthGrid({ m, today, onStory }: { m: Month; today: string; onStory: (d
 function Record({ Icon, label, big, text, onClick }: { Icon: Icon; label: string; big: string; text: string; onClick?: () => void }) {
   const inside = <>
     <span className="flex items-center gap-2 text-[0.98rem] leading-tight font-semibold text-ink-soft"><Icon size={22} stroke={1.7} className="shrink-0 text-gold-ink" aria-hidden="true" /> {label}</span>
-    <span className="mt-3 block text-[min(1.9rem,7.4vw)] leading-none font-semibold text-ink tabular-nums sm:text-[2rem]">{big}</span>
+    <span className="mt-3 block text-[min(1.9rem,7.4vw)] leading-none font-semibold text-ink tabular-nums room-sm:text-[2rem]">{big}</span>
     <span className="mt-1.5 block text-[0.94rem] leading-snug text-ink-soft">{text}{onClick && <span className="mt-1 block font-semibold text-gold-ink">See its story</span>}</span>
   </>;
-  const box = "rounded-2xl border border-ink/10 bg-white p-4 text-left shadow-[var(--k-shadow)] lg:p-5";
+  const box = "rounded-2xl border border-ink/10 bg-white p-4 text-left shadow-[var(--k-shadow)] room-lg:p-5";
   return onClick ? <button type="button" onClick={onClick} className={cn(box, "cursor-pointer hover:border-ink/40 focus-visible:outline-3 focus-visible:outline-gold-ink")}>{inside}</button> : <div className={box}>{inside}</div>;
 }

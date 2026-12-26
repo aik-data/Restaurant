@@ -617,7 +617,7 @@ dbTest("the limited menu: the owners choose its dishes, switch online pickup to 
   let [code, s] = await menuAct(token, { action: "limitedMenu", on: true });
   assert.equal(code, 400);
   assert.match(s.error, /Choose the dishes first/);
-  assert.deepEqual(s.limitedMenu ?? (await call("GET", "/kitchen/menu", null, token))[1].limitedMenu, { on: false, at: "", who: "" });
+  assert.deepEqual(s.limitedMenu ?? (await call("GET", "/kitchen/menu", null, token))[1].limitedMenu, { on: false, at: "", who: "", from: "", until: "" });
   // Chosen all at once (Fettuccine Alfredo has no price, so it can't be ordered online anyway)
   [code, s] = await menuAct(token, { action: "limited", ids: ["chicken-marsala", "tiramisu", "fettuccine-alfredo", "not-a-dish"] });
   assert.equal(code, 200);
@@ -670,6 +670,67 @@ dbTest("the limited menu: the owners choose its dishes, switch online pickup to 
   assert.equal(s.added[0].limited, true, "saving it again keeps it");
   [, s] = await menuAct(token, { action: "limited", ids: ["tiramisu"] });
   assert.equal(s.added[0].limited, undefined);
+});
+
+dbTest("the limited menu by the day: just tonight, planned for a day to come, or until it's switched back; the full menu comes back by itself", async () => {
+  const token = await login();
+  await menuAct(token, { action: "sync" });
+  await menuAct(token, { action: "limited", ids: ["chicken-marsala", "tiramisu"] });
+  const on = async () => (await status()).limited;
+  const day = (iso) => { env.TEST_NOW = iso; };
+  day("2026-12-19T01:00:00Z"); // Fri Dec 18, 5 PM
+  // Just tonight
+  let [code, s] = await menuAct(token, { action: "limitedMenu", on: true, until: "2026-12-18" });
+  assert.equal(code, 200, JSON.stringify(s));
+  assert.equal(s.done, "Switched online pickup to the limited menu for tonight (2 dishes)");
+  assert.deepEqual([s.limitedMenu.on, s.limitedMenu.from, s.limitedMenu.until, s.limitedMenu.who], [true, "", "2026-12-18", "Mom"]);
+  assert.equal(await on(), true);
+  const since = s.limitedMenu.at;
+  // Longer, without switching it off: when it was switched on stays
+  day("2026-12-19T03:00:00Z");
+  [, s] = await menuAct(token, { action: "limitedMenu", on: true, until: "2026-12-19" });
+  assert.equal(s.done, "The limited menu is on through Sat, Dec 19");
+  assert.equal(s.limitedMenu.at, since);
+  day("2026-12-20T01:00:00Z");
+  assert.equal(await on(), true, "still on, on its last day");
+  // The next morning the full menu is back by itself
+  day("2026-12-20T17:00:00Z");
+  assert.equal(await on(), false);
+  assert.equal((await call("GET", "/kitchen/menu", null, token))[1].limitedMenu.on, false);
+  assert.equal((await menuAct(token, { action: "limitedMenu", on: false }))[0], 400, "nothing to switch back");
+
+  // Planned for New Year's Eve: the full menu until then
+  [code, s] = await menuAct(token, { action: "limitedMenu", on: true, from: "2026-12-31", until: "2026-12-31" });
+  assert.equal(s.done, "Planned the limited menu for Thu, Dec 31 (2 dishes)");
+  assert.deepEqual([s.limitedMenu.on, s.limitedMenu.from, s.limitedMenu.until], [false, "2026-12-31", "2026-12-31"]);
+  assert.equal(await on(), false);
+  [code, s] = await menuAct(token, { action: "limited", ids: [] });
+  assert.equal(code, 400);
+  assert.match(s.error, /planned for Thu, Dec 31/);
+  day("2026-12-31T20:00:00Z");
+  assert.equal(await on(), true);
+  day("2027-01-02T01:00:00Z");
+  assert.equal(await on(), false);
+  // Taken off the plan
+  await menuAct(token, { action: "limitedMenu", on: true, from: "2027-01-08", until: "2027-01-09" });
+  [, s] = await menuAct(token, { action: "limitedMenu", on: false });
+  assert.equal(s.done, "Took the limited menu off the plan (it was for Fri, Jan 8 through Sat, Jan 9)");
+  // Days that make no sense
+  for (const bad of [{ from: "2026-12-30" }, { until: "2026-12-30" }, { from: "2027-01-09", until: "2027-01-08" }, { from: "2027-06-01" }, { until: "soon" }]) {
+    assert.equal((await menuAct(token, { action: "limitedMenu", on: true, ...bad }))[0], 400, JSON.stringify(bad));
+  }
+  assert.equal(await on(), false);
+  // On tonight, then planned for later instead: the full menu is back until then, and it says so
+  await menuAct(token, { action: "limitedMenu", on: true, until: "2027-01-01" });
+  assert.equal(await on(), true);
+  [, s] = await menuAct(token, { action: "limitedMenu", on: true, from: "2027-01-08", until: "2027-01-08" });
+  assert.equal(s.done, "Planned the limited menu for Fri, Jan 8 (2 dishes), with the full menu until then");
+  assert.equal(await on(), false);
+  await menuAct(token, { action: "limitedMenu", on: false });
+  // Until it's switched back
+  await menuAct(token, { action: "limitedMenu", on: true });
+  day("2027-03-01T20:00:00Z");
+  assert.equal(await on(), true);
 });
 
 dbTest("gluten-free for a set price from Clover, sides on the pickup page, deleting a dish and putting it back, and a food allergy on the order", async () => {

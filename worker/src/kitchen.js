@@ -21,12 +21,15 @@
  *
  *   POST /kitchen/login   { pin, name, unlock? } -> { token, name, role, expires }
  *   GET  /kitchen/state                     -> everything the app shows
- *   POST /kitchen/action  { action, ... }   -> the new state (catering payment links too:
- *                                              request.payLink, .email, .off; owner, paylinks.js)
+ *   POST /kitchen/action  { action, ... }   -> the new state (catering too: request.add, .edit and .status,
+ *                                              and payment links, request.payLink, .email, .off; owner, paylinks.js)
  *   GET  /kitchen/history?from&to&q         -> past pickup orders with daily totals (owner)
- *   GET  /kitchen/sales?from&to[&refresh=1] -> the whole restaurant's sales, in store (Clover) and
+ *   GET  /kitchen/sales?from&to[&refresh=1][&day=6] -> the whole restaurant's sales, in store (Clover) and
  *                                              online, next to an earlier stretch (owner, sales.js)
- *   GET  /kitchen/insights                  -> every night's sales for 400 days, for Home, Ask, the year and the night's story (owner, insights.js)
+ *   GET  /kitchen/dish?name                 -> one dish's last half year, week by week (owner, dish.js)
+ *   GET  /kitchen/specials                  -> how each of the owners' specials sold when it ran (owner, dish.js)
+ *   GET  /kitchen/log?before&kind&who&q     -> who changed what, all the way back, a page at a time (owner)
+ *   GET  /kitchen/insights                  -> every night's sales for 400 days, for Home, questions, the year and the night's story (owner, insights.js)
  *   GET  /kitchen/clover                    -> are the Clover keys saved, and do they work? (owner)
  *   GET  /kitchen/customers?q&filter        -> customers and the email list (owner, promos.js)
  *   GET  /kitchen/customer?id               -> one customer's orders, codes and emails (owner)
@@ -57,10 +60,10 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, pickupMenu, pickupSlots, pickupHours, daysText, stockList, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, outOfStock, soupsFrom, tonightSoldOut } from "./live.js";
-import { cloverItem, database, menuEdits, getSettings, setSetting, addLog, recentLog, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
+import { cloverItem, database, menuEdits, getSettings, setSetting, addLog, recentLog, logLines, logPeople, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, addRequest, changeRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
 import { MAX_LINK, emailPayLink, linkForOwners, linkWords, makePayLink } from "./paylinks.js";
 import { notify, readSubscription, vapidKeys } from "./push.js";
-import { clean, oneLine, respond, nowFor, readJson, isDate, money } from "./shared.js";
+import { clean, oneLine, respond, nowFor, readJson, isDate, isEmail, isPhone, formatDate, money } from "./shared.js";
 import { refundPayment, checkClover, recentOrders, cloverReady } from "./clover.js";
 import { doordashReady, deliveryQuote, usPhone, webhookKey } from "./doordash.js";
 import { addressSuggestions } from "./address.js";
@@ -70,8 +73,10 @@ import { uberReady, uberTestQuote } from "./uber.js";
 import { sendTrackingEmail, ticketLines, removeGiftFromClover, restoreGiftInClover } from "./pickup-orders.js";
 import { customersData, customerData, promosData, promoAction, promoForCancelled } from "./promos.js";
 import { addOnList, menuScreen, menuChange } from "./menu.js";
-import { keepSpecial, MAX_RUN_DAYS, MAX_TONIGHT, savedSpecials, specialId, specialPrice, specialsScreen, tonightSpecials } from "./specials.js";
+import { fullNight, keepSpecial, MAX_RUN_DAYS, MAX_TONIGHT, plannedSpecials, savedSpecials, specialId, specialPrice, specialsScreen, tonightSpecials } from "./specials.js";
 import { salesReport } from "./sales.js";
+import { changeKind } from "../../site/src/lib/changes.js";
+import { dishPage, specialsRecord } from "./dish.js";
 import { insights } from "./insights.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
@@ -174,6 +179,7 @@ function cateringForKitchen(requests, today) {
         rows: (r.details.rows || []).filter(([k]) => k !== "Budget"),
         lines: (r.details.lines || []).map((l) => ({ label: l.label, sub: !!l.sub })),
         chafers: !!r.details.chafers,
+        time: r.details.time || "",
       },
     }));
 }
@@ -246,8 +252,9 @@ async function state(env, { who, role }) {
     orders: orders.map((o) => ({ ...o, ticket: ticketLines(o) })),
     requests: await withPayLinks(env, await listRequests(env)),
     log: await recentLog(env, 30),
-    // The specials saved to pick from (specials.js)
+    // The specials saved to pick from, and the ones planned for a later night (specials.js)
     specials: await specialsScreen(env, settings),
+    planned: plannedSpecials(settings, live.date).map(({ saved, name, from, until }) => ({ saved, name, from, until })),
     // So the owners' settings can say whether the staff really are kept out of them
     ownerPin: !!env.OWNER_PIN,
     staffPinChanged: !!(await storedStaffPin(env)),
@@ -295,6 +302,7 @@ const KITCHEN_CAN = new Set(["order.status", "pause", "busy", "soldOut.tonight",
 const MAX_SOUPS = 60; // the soups kept to pick from (the oldest drop off)
 const SPECIAL_DESC = 300; // as long as a dish's description
 const MAX_SPECIAL_PRICE = 500;
+const MAX_JOB = 50000; // a catering job's price, in dollars
 class NotAllowed extends Error {}
 
 async function apply(env, { who, role }, a, today) {
@@ -313,6 +321,35 @@ async function apply(env, { who, role }, a, today) {
       return sp ? { id, name: sp.name, special: true } : null;
     }
     return stockList(DATA, live).flatMap((sec) => sec.items).find((it) => it.id === id) || null;
+  };
+  // A catering job or private event from the app's form, checked. was: the one it changes (one from the website keeps what they sent)
+  const readJob = (was = null) => {
+    const kind = was ? was.kind : a.kind === "event" ? "event" : "catering";
+    const date = String(a.date || ""), time = String(a.time || ""), guests = Number(a.guests);
+    const name = oneLine(clean(a.name, 100)), phone = oneLine(clean(a.phone, 40)), email = oneLine(clean(a.email, 200)).toLowerCase();
+    const title = oneLine(clean(a.title, 80)) || (kind === "event" ? "Private event" : "Catering order");
+    if (!isDate(date)) refuse("Choose the date.");
+    if (date < today && date !== was?.event_date) refuse("That date has passed.");
+    if (date > addDays(today, 730)) refuse("Choose a date within the next two years.");
+    if (time && !HHMM.test(time)) refuse("Choose the time, or leave it empty.");
+    if (!Number.isInteger(guests) || guests < 1 || guests > 2000) refuse("Enter how many guests.");
+    if (!name) refuse("Enter the customer's name.");
+    if (phone && !isPhone(phone)) refuse("That phone number looks too short.");
+    if (email && !isEmail(email)) refuse("That email address doesn't look right.");
+    if (!phone && !email) refuse("Enter a phone number (or an email address) to reach them.");
+    const typed = String(a.total ?? "").trim();
+    const total = typed ? Math.round(Number(typed) * 100) / 100 : null;
+    if (total !== null && !(total >= 0 && total <= MAX_JOB)) refuse(`Enter the price in dollars, up to $${MAX_JOB.toLocaleString("en-US")}, or leave it empty.`);
+    // The lines they sent say the new date, time and guests too: the kitchen cooks from them
+    const now = { Event: title, Date: formatDate(date) + (time ? " at " + timeLabel(toMinutes(time)) : ""), "Preferred date": formatDate(date), Guests: String(guests), ...(time && { "Time of day": timeLabel(toMinutes(time)) }) };
+    const details = {
+      ...(was?.details || { by: who }), time,
+      ...(was?.details.rows && { rows: was.details.rows.map(([k, v]) => [k, now[k] ?? v]) }),
+      ...(was && { changed: who }),
+      // A price they agreed on, not the website's estimate
+      priced: total !== null && (!was || !!was.details.priced || total !== was.total),
+    };
+    return { kind, event_date: date, name, phone, email, guests, title, notes: clean(a.notes, 2000), total, details };
   };
   // A special from its editor, checked: { sp: what's saved, cost: tonight's price, fixed: the price is Clover's }
   const readSpecial = async () => {
@@ -344,33 +381,47 @@ async function apply(env, { who, role }, a, today) {
     await setSetting(env, "specials", { list: kept.list });
     return kept.entry;
   };
-  // Tonight's specials; one more can run while there are fewer than MAX_TONIGHT (checked before
-  // anything is saved: id is the saved special's, "" for a new one)
-  const tonight = tonightSpecials(s, today);
-  const roomFor = (id) => {
-    if (tonight.length >= MAX_TONIGHT && !tonight.some((y) => y.saved === id)) refuse(`${MAX_TONIGHT} specials are running tonight already. Take one off first.`);
-  };
-  // A special's last day from the app: tonight through MAX_RUN_DAYS ahead ("" or none: keep, null)
-  const readUntil = () => {
-    if (a.until == null || a.until === "") return null;
-    const until = String(a.until);
+  // Tonight's specials, and the ones planned for a later night. A special has one run at a time.
+  const tonight = tonightSpecials(s, today), planned = plannedSpecials(s, today);
+  const saveRuns = (now, later) => setSetting(env, "special", now.length || later.length ? { date: today, list: [...now, ...later] } : null);
+  // A special's nights from the app: from tonight or a night to come, through its last day, up to
+  // MAX_RUN_DAYS ahead. until: null when none came (keep the one it has, or just the first night)
+  const readNights = () => {
     const last = addDays(today, MAX_RUN_DAYS);
-    if (!isDate(until) || until < today || until > last) refuse(`Pick a last day from tonight to ${shortDate(last)}.`);
-    return until;
+    const day = (v, first, what) => {
+      if (v == null || v === "") return null;
+      if (!isDate(String(v)) || v < first || v > last) refuse(`Pick a ${what} from ${first > today ? shortDate(first) : "tonight"} to ${shortDate(last)}.`);
+      return String(v);
+    };
+    const from = day(a.from, today, "first night") || today;
+    return { from, until: day(a.until, from, "last day") };
   };
-  // "tonight" or "through Sun, Dec 21"
-  const runWords = (until) => (until > today ? `through ${shortDate(until)}` : "tonight");
-  // Runs a saved special from tonight through its last day (until; null: the one it has, or tonight
-  // only for a new one), or brings a running one up to date with it. Returns { fresh: new tonight, until }.
-  const runTonight = async (x, wanted = null) => {
-    const i = tonight.findIndex((y) => y.saved === x.id);
-    const until = wanted || (i >= 0 ? tonight[i].until : today);
-    const entry = { name: x.name, desc: x.desc, ref: x.ref, price: x.price, sides: x.sides, addOns: x.addOns, saved: x.id, until };
-    await setSetting(env, "special", { date: today, list: i >= 0 ? tonight.map((y, k) => (k === i ? entry : y)) : [...tonight, entry] });
+  // Room for one more on each of its nights (checked before anything is saved: id is the saved
+  // special's, "" for a new one), and one that's running can't also be planned
+  const roomFor = (id, { from, until }) => {
+    const on = tonight.find((y) => y.saved === id);
+    if (id && on && from > today) refuse(`${on.name} is running ${on.until > today ? `through ${shortDate(on.until)}` : "tonight"}. Give it a later last day, or plan it once it's done.`);
+    const full = fullNight(tonight, planned, today, from, until || from, id);
+    if (full) refuse(full === today ? `${MAX_TONIGHT} specials are running tonight already. Take one off first.` : `${MAX_TONIGHT} specials are set for ${shortDate(full)} already. Take one off first.`);
+  };
+  // "tonight", "through Sun, Dec 21", "on Fri, Dec 4" or "on Fri, Dec 4 through Sat, Dec 5"
+  const runWords = (until, from = today) => (from > today ? `on ${shortDate(from)}${until > from ? ` through ${shortDate(until)}` : ""}` : until > today ? `through ${shortDate(until)}` : "tonight");
+  // Runs a saved special from its first night (tonight or one to come) through its last (until; null:
+  // the one it has, or the first night only), or brings one running or planned up to date with it.
+  // Returns { fresh: new tonight, or newly planned; from; until }.
+  const runSpecial = async (x, { from, until: wanted }) => {
+    const had = [...tonight, ...planned].find((y) => y.saved === x.id);
+    const until = wanted || (had && (had.from || today) === from ? had.until : from);
+    const entry = { name: x.name, desc: x.desc, ref: x.ref, price: x.price, sides: x.sides, addOns: x.addOns, saved: x.id, from, until };
+    const now = tonight.some((y) => y.saved === x.id) ? tonight.map((y) => (y.saved === x.id ? entry : y)) : from > today ? tonight : [...tonight, entry];
+    const later = planned.filter((y) => y.saved !== x.id);
+    await saveRuns(now, from > today ? [...later, entry] : later);
     // A special starts out available tonight (it may have sold out before it was taken off)
-    if (i < 0) await clearSpecialSoldOut(env, s, today, [specialId(entry)]);
-    return { fresh: i < 0, until };
+    const fresh = from > today ? !had : !tonight.some((y) => y.saved === x.id);
+    if (fresh && from <= today) await clearSpecialSoldOut(env, s, today, [specialId(entry)]);
+    return { fresh, from, until };
   };
+  const ranWords = ({ fresh, from, until }, name, still) => (from > today ? `Planned ${name} ${runWords(until, from).replace(/^on /, "for ")}` : `${fresh ? "Running" : still} ${name} ${runWords(until)}`);
   const priceWords = (cost, fixed) => `${money(cost)}${fixed ? " from Clover" : ""}`;
   const setStock = async (dish, stock) => {
     const tonight = new Set(tonightSoldOut(s, today)), out = new Set(outOfStock(s));
@@ -429,26 +480,31 @@ async function apply(env, { who, role }, a, today) {
     }
     case "special": {
       if (a.clear) {
-        // Every special off tonight
-        await setSetting(env, "special", null);
+        // Every special off tonight (what's planned for later stays)
+        await saveRuns([], planned);
         await clearSpecialSoldOut(env, s, today);
         return log(tonight.length > 1 ? "Took all of tonight's specials off" : "Removed tonight's special");
       }
       // One of tonight's specials, kept on the specials list (saved: the one on the list it was opened
       // from). It comes with a house salad or soup (as entrées do), or not, and has the add-ons chosen.
-      // It runs from tonight through the last day chosen (none: the one it has, or tonight only).
+      // It runs from tonight, or a night to come (from), through the last day chosen (none: the one it
+      // has, or that night only).
       const { sp, cost, fixed } = await readSpecial();
-      const wanted = readUntil();
-      roomFor(String(a.saved || ""));
-      const { fresh, until } = await runTonight(await keepOnList(await savedSpecials(env, s), sp, { id: String(a.saved || ""), front: true }), wanted);
-      return log(`${fresh ? "Running" : "Saved"} ${sp.name} ${runWords(until)}: ${priceWords(cost, fixed)}`);
+      const nights = readNights();
+      roomFor(String(a.saved || ""), nights);
+      const ran = await runSpecial(await keepOnList(await savedSpecials(env, s), sp, { id: String(a.saved || ""), front: true }), nights);
+      return log(`${ranWords(ran, sp.name, "Saved")}: ${priceWords(cost, fixed)}`);
     }
     case "special.off": {
-      // One special off (id: the saved special's), tonight and any days left in its run; the others keep running
-      const x = tonight.find((y) => y.saved === String(a.id || ""));
+      // One special off (id: the saved special's), tonight and any days left in its run, or the nights it was planned for; the others stay
+      const id = String(a.id || ""), later = planned.find((y) => y.saved === id);
+      if (later) {
+        await saveRuns(tonight, planned.filter((y) => y !== later));
+        return log(`Took ${later.name} off the plan (it was ${runWords(later.until, later.from)})`);
+      }
+      const x = tonight.find((y) => y.saved === id);
       if (!x) refuse("That special isn't running tonight.");
-      const rest = tonight.filter((y) => y !== x);
-      await setSetting(env, "special", rest.length ? { date: today, list: rest } : null);
+      await saveRuns(tonight.filter((y) => y !== x), planned);
       await clearSpecialSoldOut(env, s, today, [specialId(x)]);
       return log(x.until > today ? `Took ${x.name} off the specials (it was running through ${shortDate(x.until)})` : `Took ${x.name} off tonight's specials`);
     }
@@ -457,24 +513,26 @@ async function apply(env, { who, role }, a, today) {
       const x = tonight.find((y) => y.saved === String(a.id || ""));
       if (!x) refuse("That special isn't running tonight.");
       if (a.until == null || a.until === "") refuse("Pick the last day.");
-      const until = readUntil();
-      await setSetting(env, "special", { date: today, list: tonight.map((y) => (y === x ? { ...y, until } : y)) });
+      const { until } = readNights();
+      roomFor(x.saved, { from: today, until });
+      await saveRuns(tonight.map((y) => (y === x ? { ...y, until } : y)), planned);
       return log(`Running ${x.name} ${until > today ? `through ${shortDate(until)}` : "tonight only"}`);
     }
     case "special.pick": {
-      // One tap on the specials list: that one runs tonight too, just as it was saved
+      // One tap on the specials list: that one runs tonight too (or from the night chosen, from, through until), just as it was saved
       const list = await savedSpecials(env, s);
       const x = list.find((y) => y.id === String(a.id || ""));
       if (!x) refuse("That special isn't on the list anymore.");
-      roomFor(x.id);
+      const nights = readNights();
+      roomFor(x.id, nights);
       const c = await cloverItem(env, x.ref);
       const cost = specialPrice(c, x.price);
       if (cost == null) {
         refuse(!c || c.gone || c.kind !== "item" ? `${x.name} doesn't have its item in Clover yet. Tap Edit and choose it.` : `${c.name} has no set price in Clover. Tap Edit and type ${x.name}'s price.`);
       }
       const fixed = c.priceType === "FIXED" && c.price > 0;
-      const { fresh, until } = await runTonight(await keepOnList(list, { ...x, price: fixed ? null : x.price, addOns: await knownAddOns(x.addOns) }, { id: x.id, front: true }));
-      return log(`${fresh ? "Running" : "Still running"} ${x.name} ${runWords(until)}: ${priceWords(cost, fixed)}`);
+      const ran = await runSpecial(await keepOnList(list, { ...x, price: fixed ? null : x.price, addOns: await knownAddOns(x.addOns) }, { id: x.id, front: true }), nights);
+      return log(`${ranWords(ran, x.name, "Still running")}: ${priceWords(cost, fixed)}`);
     }
     case "special.keep": {
       // A special saved or changed on the list without making it tonight's (unless it already is)
@@ -482,16 +540,18 @@ async function apply(env, { who, role }, a, today) {
       const list = await savedSpecials(env, s);
       const entry = await keepOnList(list, sp, { id: String(a.saved || "") });
       const had = list.some((y) => y.id === entry.id);
-      const running = tonight.some((y) => y.saved === entry.id);
-      if (running) await runTonight(entry);
-      return log(`${had ? "Saved" : "Added"} ${sp.name} ${had ? "on" : "to"} the specials list${running ? ", and tonight's" : ""}`);
+      const running = tonight.some((y) => y.saved === entry.id), later = planned.find((y) => y.saved === entry.id);
+      if (running || later) await runSpecial(entry, { from: later?.from || today, until: later?.until || null });
+      return log(`${had ? "Saved" : "Added"} ${sp.name} ${had ? "on" : "to"} the specials list${running ? ", and tonight's" : later ? `, and the one planned for ${shortDate(later.from)}` : ""}`);
     }
     case "special.forget": {
       const list = await savedSpecials(env, s);
       const x = list.find((y) => y.id === String(a.id || ""));
       if (!x) refuse("That special was already taken off the list.");
       await setSetting(env, "specials", { list: list.filter((y) => y.id !== x.id) });
-      return log(`Took ${x.name} off the specials list`);
+      const later = planned.find((y) => y.saved === x.id);
+      if (later) await saveRuns(tonight, planned.filter((y) => y !== later));
+      return log(`Took ${x.name} off the specials list${later ? ` (and off the plan for ${shortDate(later.from)})` : ""}`);
     }
     case "soup": {
       // Tonight's soup: one from the list, or a new one (kept on the list for next time)
@@ -694,6 +754,29 @@ async function apply(env, { who, role }, a, today) {
       await vaultSet(env, "staffPin", { salt, hash: await sha256(salt + ":" + pin), at: new Date().toISOString() });
       return log("Changed the staff PIN (kitchen devices sign in again with the new one)");
     }
+    case "request.add": {
+      const r = readJob();
+      await addRequest(env, { ...r, status: a.status === "new" ? "new" : "confirmed" });
+      return log(`Added ${r.kind === "event" ? "a private event" : "catering"} for ${r.name}: ${shortDate(r.event_date)}${r.details.time ? ` at ${timeLabel(toMinutes(r.details.time))}` : ""}, ${r.guests} guests`);
+    }
+    case "request.edit": {
+      const was = await getRequest(env, Number(a.id));
+      if (!was) refuse("That request wasn't found.");
+      const r = readJob(was);
+      const time = (d) => (d.time ? timeLabel(toMinutes(d.time)) : "no set time");
+      const changed = [
+        r.event_date !== was.event_date && `now ${shortDate(r.event_date)}`,
+        r.details.time !== (was.details.time || "") && time(r.details),
+        r.guests !== was.guests && `${r.guests} guests`,
+        r.total !== was.total && (r.total === null ? "no price" : money(r.total)),
+        r.notes !== was.notes && "the notes",
+        r.title !== was.title && `“${r.title}”`,
+        (r.name !== was.name || r.phone !== was.phone || r.email !== was.email) && "how to reach them",
+      ].filter(Boolean);
+      if (!changed.length) return log(`Nothing to change on ${was.name}'s ${was.kind === "event" ? "event" : "catering"}`);
+      await changeRequest(env, was.id, r);
+      return log(`Changed ${r.name}'s ${r.kind === "event" ? "event" : "catering"} (${shortDate(was.event_date)}): ${changed.join(", ")}`);
+    }
     case "request.status": {
       const r = await getRequest(env, Number(a.id));
       if (!r) refuse("That request wasn't found.");
@@ -808,6 +891,23 @@ async function history(env, url, today) {
     delivery: deliveryTally(list.filter((o) => o.status !== "cancelled")),
     dishes: [...dishes.values()].sort((a, b) => b.qty - a.qty || b.amount - a.amount).slice(0, 10).map((d) => ({ ...d, amount: d.amount / 100 })),
   };
+}
+
+/* ---------- who changed what ---------- */
+
+const LOG_PAGE = 40, LOG_LOOK = 600; // the lines sent at a time, and looked through for them
+
+/**
+ * The activity log, newest first: before (a line's id: the ones older than it), about one kind of
+ * thing (changes.js; none: every change, without the sign-ins), by one person, with these words.
+ * next: what to send as before for the ones before these (0: that's all); people: who's in it.
+ */
+async function changesScreen(env, params) {
+  const kind = params.get("kind") || "", before = Math.max(0, Math.floor(Number(params.get("before"))) || 0);
+  const rows = await logLines(env, { before, who: clean(params.get("who"), 80), q: oneLine(clean(params.get("q"), 60)), limit: LOG_LOOK });
+  const wanted = rows.map((r) => ({ ...r, kind: changeKind(r.action) })).filter((r) => (kind ? r.kind === kind : r.kind !== "signin"));
+  const list = wanted.slice(0, LOG_PAGE);
+  return { list, next: wanted.length > LOG_PAGE ? list.at(-1).id : rows.length === LOG_LOOK ? rows.at(-1).id : 0, people: await logPeople(env) };
 }
 
 /* ---------- routes ---------- */
@@ -929,11 +1029,28 @@ export async function handleKitchen(request, env, origin, path, ctx) {
     if (!isDate(from) || !isDate(to)) return respond(400, { error: "Choose the dates to look at." }, origin);
     if (from > to) [from, to] = [to, from];
     try {
-      return respond(200, await salesReport(env, from, to, now, { refresh: url.searchParams.get("refresh") === "1" }), origin);
+      const day = url.searchParams.get("day");
+      return respond(200, await salesReport(env, from, to, now, { refresh: url.searchParams.get("refresh") === "1", day: /^[0-6]$/.test(day || "") ? Number(day) : null }), origin);
     } catch (err) {
       if (err instanceof RangeError) return respond(400, { error: err.message }, origin);
       throw err;
     }
+  }
+
+  // One dish: the last half year, week by week (dish.js)
+  if (path === "/kitchen/dish" && request.method === "GET") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can see sales." }, origin);
+    const dish = await dishPage(env, oneLine(clean(new URL(request.url).searchParams.get("name"), 120)), nowFor(env));
+    return dish ? respond(200, dish, origin) : respond(404, { error: "That dish isn't on the menu, and it hasn't sold." }, origin);
+  }
+  // The specials: how each one sold when it ran (dish.js)
+  if (path === "/kitchen/specials" && request.method === "GET") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can see sales." }, origin);
+    return respond(200, await specialsRecord(env, nowFor(env)), origin);
+  }
+  if (path === "/kitchen/log" && request.method === "GET") {
+    if (user.role !== "owner") return respond(403, { error: "Only the owners can see who changed what." }, origin);
+    return respond(200, await changesScreen(env, new URL(request.url).searchParams), origin);
   }
 
   // Reservations: both views (the kitchen answers the phone); the settings are the owners' (reservations.js)
@@ -1005,7 +1122,7 @@ export async function handleKitchen(request, env, origin, path, ctx) {
   if (path === "/kitchen/giftcards") {
     const now = nowFor(env);
     const url = new URL(request.url);
-    const view = (o) => ({ date: String(o.date || ""), all: o.all === true || o.all === "1", kind: String(o.kind || ""), limit: Number(o.limit) || 0 });
+    const view = (o) => ({ date: String(o.date || ""), show: String(o.show || ""), kind: String(o.kind || ""), limit: Number(o.limit) || 0 });
     if (request.method === "GET") return respond(200, await giftCardsScreen(env, user.role, url.searchParams.get("q") || "", now, view(Object.fromEntries(url.searchParams))), origin);
     if (request.method === "POST") {
       const body = await readJson(request, 4000);

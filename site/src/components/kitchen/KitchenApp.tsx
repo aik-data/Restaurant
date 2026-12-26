@@ -6,10 +6,11 @@
  *     adding phone bookings), upcoming catering, and the timesheet (employees
  *     clock in and out with their own 4-digit PIN).
  *   - Owner view (owner PIN): opens on Home (what needs them, tonight at a glance: OwnerHome.tsx),
- *     with "Find anything" (Finder.tsx: questions answered, and every task) at the top; that, plus sales, the employees (names, PINs,
- *     each pay period's hours, emailing them to the accountant), the menu, hours,
- *     promotions (customers, promo emails, codes), the website notice, catering
- *     statuses, cancelling orders and the staff PIN.
+ *     with "Find anything" (Finder.tsx: questions answered, and every task) at the top; that, plus
+ *     sales, the menu and what's selling, the employees (names, PINs, each pay period's hours,
+ *     emailing them to the accountant), hours, promotions (customers, promo emails, codes), the
+ *     website notice, catering statuses, cancelling orders and the staff PIN. A night's story and
+ *     a dish's own page open over any of them.
  * On the kitchen tablet, "Owner" unlocks the owner view with the owner PIN;
  * it locks again after 10 minutes without a tap, or with "Lock".
  * The backend (worker/src/kitchen.js) checks the PIN and every change, so a
@@ -20,11 +21,13 @@ import { IconAlertTriangle, IconCircleCheck, IconMailCheck, IconBell, IconCalend
 import { act, fetchState, getPass, setPass, SignedOut, type Pass, type State } from "./api";
 import { longDate, pointOut, readHash, useWide, writeHash } from "./ui";
 import { OwnerUnlock, SignIn } from "./SignIn";
+import DishPage from "./DishPage";
 import Finder, { type Task } from "./Finder";
 import OwnerHome from "./OwnerHome";
+import { PrintHost } from "./print";
 import Story from "./Story";
 import Tonight from "./Tonight";
-import MenuTab from "./MenuTab";
+import MenuManager from "./MenuManager";
 import HoursTab from "./HoursTab";
 import WebsiteTab from "./WebsiteTab";
 import HistoryTab from "./HistoryTab";
@@ -48,11 +51,11 @@ const TABS: readonly { id: string; label: string; short?: string; Icon: Icon; ki
   { id: "tonight", label: "Orders", Icon: IconBell, kitchen: true, group: "Today", note: "Tonight's online orders, the soup, sold out" },
   { id: "reservations", label: "Reservations", short: "Tables", Icon: IconCalendarUser, kitchen: true, group: "Today", note: "Who's coming, and adding a booking" },
   { id: "catering", label: "Catering", Icon: IconConfetti, kitchen: true, group: "Today", note: "Catering and private event requests" },
-  { id: "history", label: "Sales", Icon: IconChartBar, kitchen: false, group: "Business", note: "How much came in, and what's selling" },
+  { id: "history", label: "Sales", Icon: IconChartBar, kitchen: false, group: "Business", note: "How much came in, and when" },
   // Gift cards: look one up and use it dining in, sell one at the counter (both views); the owners' comps and every card
   { id: "gifts", label: "Gift cards", short: "Gifts", Icon: IconGift, kitchen: true, group: "Business", note: "Use, sell or look up a card" },
   { id: "promos", label: "Promos", Icon: IconTicket, kitchen: false, group: "Business", note: "Emails, codes and your customers" },
-  { id: "menu", label: "Menu", Icon: IconToolsKitchen2, kitchen: false, group: "Manage", note: "Dishes, specials and prices" },
+  { id: "menu", label: "Menu", Icon: IconToolsKitchen2, kitchen: false, group: "Manage", note: "Dishes, specials, and what's selling" },
   { id: "hours", label: "Hours", Icon: IconCalendarEvent, kitchen: false, group: "Manage", note: "Holidays, and when people can order" },
   // Clocking in and out, and each employee's own hours (the kitchen view only); the owners'
   // employees, PINs, rates and pay-period hours
@@ -98,13 +101,16 @@ export default function KitchenApp() {
   const [tab, setTab] = useState<Tab>("tonight");
   const [finding, setFinding] = useState(false);
   const [story, setStory] = useState(""); // a night's story, open over everything (its date)
+  const [dish, setDish] = useState(""); // a dish's own page, open over everything (its name)
   const [more, setMore] = useState(false);
   // The Refresh button: goes up on each tap, so the tab on screen loads its own data again too
   const [reloads, setReloads] = useState(0);
+  // The night showing under Reservations: kept through Refresh, and back to tonight on the next visit
+  const [night, setNight] = useState("");
+  useEffect(() => { if (tab !== "reservations") setNight(""); }, [tab]);
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState("");
   const [toast, setToast] = useState<Toast>(null);
-  const [printing, setPrinting] = useState<string[] | null>(null);
   const known = useRef<Set<number> | null>(null);
   const knownRequests = useRef<Set<number> | null>(null);
   // Owners: the reservations new to them, as "id:how" (a booking, then its cancellation, are two notes)
@@ -143,6 +149,7 @@ export default function KitchenApp() {
     setState(null);
     setFinding(false);
     setStory("");
+    setDish("");
     setMore(false);
     setTab(staffTab.current); // back where the kitchen was (its orders, if that was Settings)
     if (why) say("note", why);
@@ -250,7 +257,7 @@ export default function KitchenApp() {
       if (e.data?.type === "refresh") refresh(token);
       if (e.data?.type === "open") {
         const h = String(e.data.url || "").split("#")[1]?.split(/[/?]/)[0];
-        if (h && opens(h, owner)) { setTab(h); writeHash(h); setMore(false); setFinding(false); setStory(""); }
+        if (h && opens(h, owner)) { setTab(h); writeHash(h); setMore(false); setFinding(false); setStory(""); setDish(""); }
         refresh(token);
       }
     };
@@ -319,6 +326,7 @@ export default function KitchenApp() {
     setTab(t);
     setMore(false);
     setFinding(false);
+    setDish("");
     writeHash(t, section);
     window.scrollTo({ top: 0 });
     if (card) pointOut(card);
@@ -327,15 +335,8 @@ export default function KitchenApp() {
   const openStory = useCallback((date: string) => { setFinding(false); setStory(date); }, []);
   const closeFinder = useCallback(() => setFinding(false), []);
   const closeStory = useCallback(() => setStory(""), []);
-
-  // Print one ticket: only the ticket shows on paper (see the print styles in kitchen.astro)
-  useEffect(() => {
-    if (!printing) return;
-    const done = () => setPrinting(null);
-    window.addEventListener("afterprint", done, { once: true });
-    const id = window.setTimeout(() => window.print(), 50);
-    return () => { window.clearTimeout(id); window.removeEventListener("afterprint", done); };
-  }, [printing]);
+  const openDish = useCallback((name: string) => { setFinding(false); setDish(name); }, []);
+  const closeDish = useCallback(() => setDish(""), []);
 
   if (!ready) return null;
   if (!pass || !active) {
@@ -365,7 +366,7 @@ export default function KitchenApp() {
   const badge = (id: string, where: string) => (badges[id] ?? 0) > 0 && (
     <span className={cn("grid min-w-6 place-items-center rounded-full bg-tomato px-1.5 text-[0.84rem] leading-6 font-bold text-white", where)} aria-label={`${badges[id]} ${id === "employees" ? "to fix" : "new"}`}>{badges[id]}</span>
   );
-  const round = "inline-flex h-12 min-w-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-ink/15 bg-white px-3 text-[1rem] font-semibold text-ink hover:border-ink focus-visible:outline-3 focus-visible:outline-gold-ink";
+  const round = "inline-flex h-[min(3rem,13.5vw)] min-w-[min(3rem,13.5vw)] cursor-pointer items-center justify-center gap-2 rounded-xl border border-ink/15 bg-white px-[min(0.75rem,3vw)] text-[1rem] font-semibold text-ink hover:border-ink focus-visible:outline-3 focus-visible:outline-gold-ink";
   // One side of the screen or the bottom: a tab
   const side = (t: (typeof TABS)[number]) => (
     <li key={t.id}>
@@ -383,23 +384,23 @@ export default function KitchenApp() {
       </button>
     </li>
   );
-  const bottom = "relative flex h-[4.4rem] w-full cursor-pointer flex-col items-center justify-center gap-1 text-[0.84rem] font-semibold focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-gold-ink " +
+  const bottom = "relative flex h-[4.4rem] w-full cursor-pointer flex-col items-center justify-center gap-1 text-[min(0.84rem,3.7vw)] font-semibold focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-gold-ink " +
     (owner ? "text-cream/75 aria-[current=page]:text-gold-2" : "text-ink-soft aria-[current=page]:text-ink");
 
   return (
     // Phones and tablets: tabs along the bottom. Computers (1024 px and up): tabs down the left side.
     // The owner view's tabs are dark and the kitchen's are light, so it's clear which one is open
-    <div className="kitchen-screen min-h-svh pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-12 lg:pl-[17rem]" data-view={owner ? "owner" : "kitchen"}>
-      <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 backdrop-blur md:px-6 lg:px-8 lg:pt-4">
+    <div className="kitchen-screen min-h-svh pb-[calc(6rem+env(safe-area-inset-bottom))] room-lg:pb-12 room-lg:pl-[17rem]" data-view={owner ? "owner" : "kitchen"}>
+      <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 backdrop-blur room-md:px-6 room-lg:px-8 room-lg:pt-4">
         <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="m-0 truncate font-display text-[1.7rem] leading-tight text-ink lg:text-[2rem]"><span className="sr-only">Perfetto Kitchen: </span>{title}</h1>
-            <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.94rem] leading-snug text-ink-soft">{state ? longDate(state.today) : "Loading…"}{state?.live.pickupMode === "test" && <span className="rounded bg-gold-ink px-1.5 py-0.5 text-[0.8rem] font-semibold tracking-[0.04em] text-white uppercase">Test<span className="max-sm:sr-only"> mode</span></span>}</p>
+            <h1 className="m-0 truncate font-display text-[min(1.7rem,7.4vw)] leading-tight text-ink room-lg:text-[2rem]"><span className="sr-only">Perfetto Kitchen: </span>{title}</h1>
+            <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.94rem] leading-snug text-ink-soft">{state ? longDate(state.today).replace(/ (\d+)$/, "\u00a0$1") : "Loading…"}{state?.live.pickupMode === "test" && <span className="rounded bg-gold-ink px-1.5 py-0.5 text-[0.8rem] font-semibold tracking-[0.04em] text-white uppercase">Test<span className="tight-sm:sr-only"> mode</span></span>}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {owner && (
-              <button type="button" onClick={() => setFinding(true)} className={cn(round, "xl:min-w-64 xl:justify-start xl:font-normal xl:text-ink-soft")} aria-label="Find anything">
-                <IconSearch size={21} stroke={1.9} aria-hidden="true" /> <span className="hidden xl:inline">Find anything</span>
+              <button type="button" onClick={() => setFinding(true)} className={cn(round, "room-xl:min-w-64 room-xl:justify-start room-xl:font-normal room-xl:text-ink-soft")} aria-label="Find anything">
+                <IconSearch size={21} stroke={1.9} aria-hidden="true" /> <span className="hidden room-xl:inline">Find anything</span>
               </button>
             )}
             {/* Staff have only this device's settings: out of the way of their tabs */}
@@ -407,7 +408,7 @@ export default function KitchenApp() {
               <button type="button" onClick={() => go("website")} aria-current={view === "website" ? "page" : undefined} className={cn(round, "aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-cream")} aria-label="Settings"><IconSettings size={23} stroke={1.8} aria-hidden="true" /></button>
             )}
             <button type="button" onClick={() => { refresh(token); setReloads((n) => n + 1); }} className={round} aria-label="Refresh">
-              <IconRefresh size={21} stroke={1.8} aria-hidden="true" className={cn(busy && "animate-spin")} /> <span className="hidden md:inline">Refresh</span>
+              <IconRefresh size={21} stroke={1.8} aria-hidden="true" className={cn(busy && "animate-spin")} /> <span className="hidden room-md:inline">Refresh</span>
             </button>
             {unlock ? (
               <button type="button" onClick={() => lock()} className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-xl bg-gold px-4 text-[1rem] font-semibold text-[#1A120B]">
@@ -415,7 +416,7 @@ export default function KitchenApp() {
               </button>
             ) : pass.role === "kitchen" ? (
               <button type="button" onClick={() => setUnlocking(true)} className={round}>
-                <IconLock size={20} stroke={1.8} aria-hidden="true" /> <span className="max-sm:sr-only">Owner</span>
+                <IconLock size={20} stroke={1.8} aria-hidden="true" /> <span className="tight-sm:sr-only">Owner</span>
               </button>
             ) : null}
           </div>
@@ -428,23 +429,23 @@ export default function KitchenApp() {
         {offline && <p role="alert" className="mx-auto mt-3 mb-0 max-w-[1320px] rounded-xl bg-tomato/12 px-3.5 py-2.5 text-[0.96rem] font-medium text-tomato-ink">{offline}</p>}
       </header>
 
-      <main key={reloads} className={cn("mx-auto max-w-[1384px] px-4 pt-5 md:px-6 lg:px-8 lg:pt-7", narrow && "max-w-[784px]")}>
+      <main key={reloads} className={cn("mx-auto max-w-[1384px] px-4 pt-5 room-md:px-6 room-lg:px-8 room-lg:pt-7", narrow && "max-w-[784px]")}>
         {!state || (state.role === "owner") !== owner ? (
           <p className="mt-16 text-center text-ink-soft">{offline ? "Waiting for the connection…" : "Loading tonight…"}</p>
         ) : view === "home" ? (
-          <OwnerHome state={state} run={run} busy={busy} name={active.name} token={token} go={go} onAsk={() => setFinding(true)} onStory={openStory} onSignedOut={signedOutOwner} />
+          <OwnerHome state={state} run={run} busy={busy} name={active.name} token={token} go={go} onStory={openStory} onDish={openDish} onSignedOut={signedOutOwner} />
         ) : view === "tonight" ? (
-          <Tonight state={state} run={run} busy={busy} onPrint={setPrinting} onReservations={() => go("reservations")} />
+          <Tonight state={state} run={run} busy={busy} onReservations={() => go("reservations")} />
         ) : view === "reservations" ? (
           <ReservationsTab
-            token={token} owner={owner} today={state.today} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)}
+            token={token} owner={owner} today={state.today} date={night || state.today} setDate={setNight} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)}
             onSettings={() => go("website", "reservations")}
             news={(state.reservations?.unseen ?? []).map((n) => `${n.id}:${n.kind}`).join(",")}
           />
         ) : view === "gifts" ? (
           <GiftCardsTab token={token} owner={owner} say={say} onSignedOut={signedOutOwner} />
         ) : view === "website" && !owner ? (
-          <div className="grid gap-4"><DeviceSettings token={pass.token} who={active.name} role="kitchen" unlocked={false} onSignOut={() => signOut()} onDone={noted} /></div>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4"><DeviceSettings token={pass.token} who={active.name} role="kitchen" unlocked={false} onSignOut={() => signOut()} onDone={noted} /></div>
         ) : view === "timesheet" ? (
           <TimesheetTab token={token} onSignedOut={signedOutOwner} />
         ) : !owner ? (
@@ -452,11 +453,11 @@ export default function KitchenApp() {
         ) : view === "employees" ? (
           <EmployeesTab token={token} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)} />
         ) : view === "history" ? (
-          <HistoryTab token={token} today={state.today} onSignedOut={signedOutOwner} onStory={openStory} />
+          <HistoryTab token={token} today={state.today} onSignedOut={signedOutOwner} onStory={openStory} onDish={openDish} go={go} />
         ) : view === "catering" ? (
           <CateringTab state={state} run={run} busy={busy} />
         ) : view === "menu" ? (
-          <MenuTab state={state} run={run} busy={busy} token={token} onSignedOut={signedOutOwner} onMenuChanged={() => refresh(token)} say={say} />
+          <MenuManager state={state} run={run} busy={busy} token={token} onSignedOut={signedOutOwner} onChanged={() => refresh(token)} onDish={openDish} onEmail={() => go("promos", "emails")} say={say} />
         ) : view === "hours" ? (
           <HoursTab state={state} run={run} busy={busy} />
         ) : view === "promos" ? (
@@ -474,9 +475,9 @@ export default function KitchenApp() {
           {owner ? GROUPS.map((g) => (
             <div key={g} className="px-3 pb-3">
               <p id={`nav-${g}`} className="m-0 px-3.5 pb-1 text-[0.9rem] font-semibold text-cream/65">{g}</p>
-              <ul aria-labelledby={`nav-${g}`} className="m-0 grid list-none gap-0.5 p-0">{tabs.filter((t) => t.group === g).map(side)}</ul>
+              <ul aria-labelledby={`nav-${g}`} className="m-0 grid grid-cols-[minmax(0,1fr)] list-none gap-0.5 p-0">{tabs.filter((t) => t.group === g).map(side)}</ul>
             </div>
-          )) : <ul className="m-0 grid list-none gap-1.5 px-3 py-0">{tabs.map(side)}</ul>}
+          )) : <ul className="m-0 grid grid-cols-[minmax(0,1fr)] list-none gap-1.5 px-3 py-0">{tabs.map(side)}</ul>}
           <p className={cn("m-0 mt-auto px-7 py-5 text-[0.94rem] leading-snug", owner ? "text-cream/70" : "text-ink-soft")}>
             <strong className={owner ? "text-cream" : "text-ink"}>{active.name}</strong>
             <span className="block">{owner ? (unlock ? "Owner view, unlocked" : "Owner") : "Kitchen staff"}</span>
@@ -508,7 +509,7 @@ export default function KitchenApp() {
 
       {more && !computer && (
         <MoreMenu onClose={() => setMore(false)}>
-          <ul className="m-0 grid list-none gap-2.5 p-0 sm:grid-cols-2">
+          <ul className="m-0 grid list-none gap-2.5 p-0 room-sm:grid-cols-2">
             {inMore.map((t) => (
               <li key={t.id}>
                 <button type="button" onClick={() => go(t.id)} aria-current={view === t.id ? "page" : undefined}
@@ -523,13 +524,14 @@ export default function KitchenApp() {
         </MoreMenu>
       )}
       {finding && owner && <Finder onClose={closeFinder} onPick={(t: Task) => go(t.tab, t.section, t.card)} where={(id) => TABS.find((t) => t.id === id)?.label ?? ""}
-        state={state} token={token} go={go} onStory={openStory} onSignedOut={signedOutOwner} />}
+        state={state} token={token} go={go} onStory={openStory} onDish={openDish} onSignedOut={signedOutOwner} />}
+      {dish && owner && state && <DishPage key={"dish " + dish} token={token} name={dish} state={state} run={run} busy={busy} onClose={closeDish} onStory={openStory} go={go} onSignedOut={signedOutOwner} />}
       {story && owner && <Story key={story} token={token} date={story} onClose={closeStory} onSignedOut={signedOutOwner} />}
 
       <AskHost key={token} />
       <ToastView toast={toast} onClose={hush} side />
       {unlocking && <OwnerUnlock onClose={() => setUnlocking(false)} onIn={(p) => { setUnlocking(false); setState(null); staffTab.current = tab === "website" ? "tonight" : tab; setUnlock(p); go("home"); say("note", "Owner view unlocked"); }} />}
-      {printing && <pre id="print-ticket" className="hidden">{printing.join("\n")}</pre>}
+      <PrintHost />
     </div>
   );
 }
@@ -569,7 +571,7 @@ function ToastView({ toast, onClose, side }: { toast: Toast; onClose: () => void
   const title = bad ? "That didn't work" : n?.title;
   const Icon = bad || n?.warn ? IconAlertTriangle : n?.email ? IconMailCheck : IconCircleCheck;
   return (
-    <div aria-live="polite" className={cn("pointer-events-none fixed inset-x-0 top-[calc(12px+env(safe-area-inset-top))] z-[60] flex justify-center px-4", side && "lg:pl-[19rem]")}>
+    <div aria-live="polite" className={cn("pointer-events-none fixed inset-x-0 top-[calc(12px+env(safe-area-inset-top))] z-[60] flex justify-center px-4", side && "room-lg:pl-[19rem]")}>
       {toast && (
         <div
           key={toast.n}
