@@ -40,8 +40,8 @@ function Gift({ c }: { c: PaperCard }) {
         <p style={{ border: "2px solid #000", borderRadius: "11px", padding: ".12in .28in", font: '700 20pt/1 "PF Sans", sans-serif', letterSpacing: ".06em" }}>{c.code}</p>
         {dates.map((t) => <p key={t} style={{ font: '700 13pt/1.3 "PF Sans", sans-serif' }}>{t.toUpperCase()}</p>)}
         <p style={{ maxWidth: "5.9in" }}><b>{cash(c.balance)}</b> to spend at Perfetto. Dining in, show this page when you pay. For pickup, enter the code when you order at {host}.</p>
-        <p style={{ maxWidth: "5.9in", fontSize: "9pt", color: "#333" }}>See what’s left on it at {host}/gift-cards. {c.through ? BONUS_TERMS : GIFT_TERMS}</p>
-        <p style={{ fontSize: "9pt", color: "#333" }}>{D.info.name} · {D.info.address}, {D.info.city} · {D.info.phone}</p>
+        <p style={{ maxWidth: "5.9in", fontSize: "9pt", color: "#333" }}>{`See what’s left on it at ${host}/gift-cards. ${c.through ? BONUS_TERMS : GIFT_TERMS}`}</p>
+        <p style={{ fontSize: "9pt", color: "#333" }}>{`${D.info.name} · ${D.info.address}, ${D.info.city} · ${D.info.phone}`}</p>
       </div>
     </Page>
   );

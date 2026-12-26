@@ -19,7 +19,7 @@ export type Block = { id: string; title: string; sub: string; items: MenuItem[];
 /** size: the descriptions' size in points; fits: false when it doesn't all go on, even in tiny words */
 export type Fit = { size: number; fits: boolean };
 type Panel = { role: string; x: number; w: number; h: number };
-type Layout = { k: number; blocks: Block[]; cols: string[][]; fs: number[]; sp: number[]; done: boolean };
+type Layout = { k: number; blocks: Block[]; cols: string[][]; fs: number[]; sp: number[]; done: boolean; over?: boolean };
 
 const NOTE = "catering"; // the catering note's place in a plan
 const TRY = [5, 6, 7, 8, 9, 10, 11.5, 13, 15, 17.5, 20.5, 24]; // the sizes measured; the ones between are worked out from them
@@ -55,10 +55,12 @@ export default function MenuPages({ setup: s, blocks, gfPrice, shown, pagesRef, 
     for (const t of tries) {
       const box = measure.current.querySelector<HTMLElement>(`[data-columns="${t.k}"]`)!, els = [...box.querySelectorAll<HTMLElement>("[data-block]")];
       const seen = TRY.map((fs) => { box.style.fontSize = fs + "px"; return Object.fromEntries(els.map((el) => [el.dataset.block!, el.offsetHeight])); });
+      // The biggest size at which every word of a section fits its column
+      const limit = Object.fromEntries(els.map((el) => [el.dataset.block!, TRY[TRY.length - 1] * across(el)]));
       const samples: { fs: number; avail: number[]; h: Record<string, number> }[] = [];
       for (let fs = TRY[0]; fs <= most; fs += 0.25) {
         const i = Math.max(0, TRY.findIndex((x) => x >= fs) - 1), part = Math.min(1, (fs - TRY[i]) / (TRY[i + 1] - TRY[i]));
-        samples.push({ fs, avail, h: Object.fromEntries(Object.keys(seen[0]).map((id) => [id, seen[i][id] + part * (seen[i + 1][id] - seen[i][id])])) });
+        samples.push({ fs, avail, h: Object.fromEntries(Object.keys(seen[0]).map((id) => [id, fs > limit[id] ? 1e6 : seen[i][id] + part * (seen[i + 1][id] - seen[i][id])])) });
       }
       const p = planColumns({ blocks: t.blocks.map((b) => ({ id: b.id, items: b.items.length })), pages: flow.length, per: t.k, samples, last: t.blocks.at(-1)?.drinks ? t.blocks.at(-1)!.id : null, extra: s.catering ? NOTE : null });
       const fs = p.at.map((i) => samples[i].fs), least = Math.min(...fs);
@@ -74,7 +76,7 @@ export default function MenuPages({ setup: s, blocks, gfPrice, shown, pagesRef, 
   useLayoutEffect(() => {
     if (!layout || layout.done || !pagesRef.current) return;
     const panels = panelsOf(pagesRef.current).map((p) => { const box = p.querySelector<HTMLElement>(".pf-cols")!; return { box, cols: [...box.querySelectorAll<HTMLElement>(".pf-col")] }; });
-    const over = (c: HTMLElement) => c.scrollHeight > c.clientHeight + 1 || c.scrollWidth > c.clientWidth + 1;
+    const over = (c: HTMLElement) => c.scrollHeight > c.clientHeight || across(c) < 1;
     for (const p of panels) for (const c of p.cols) c.style.setProperty("--sp", "1");
     let fits = true;
     const found = panels.map((p) => {
@@ -87,7 +89,7 @@ export default function MenuPages({ setup: s, blocks, gfPrice, shown, pagesRef, 
     const filled = found.filter((_, i) => layout.cols.slice(i * layout.k, (i + 1) * layout.k).some((c) => c.length));
     const least = Math.min(...(filled.length ? filled : found));
     // Every page close to the smallest one's size, then as much smaller as they asked for
-    const fs = found.map((x) => Math.floor(((Math.min(x, least * PAGE_SPREAD) * s.size) / 100) * 20) / 20);
+    const fs = found.map((x) => Math.floor(((Math.min(x, least * PAGE_SPREAD) * s.size * 0.996) / 100) * 20) / 20); // a hair smaller: widths are measured in whole pixels
     panels.forEach((p, i) => (p.box.style.fontSize = fs[i] + "px"));
     const sp = panels.flatMap((p) => p.cols.map((c) => {
       let lo = 1, hi = MAX_SPREAD;
@@ -96,7 +98,7 @@ export default function MenuPages({ setup: s, blocks, gfPrice, shown, pagesRef, 
       c.style.setProperty("--sp", String(v));
       return v;
     }));
-    setLayout({ ...layout, fs, sp, done: true });
+    setLayout({ ...layout, fs, sp, done: true, over: !fits });
     onFit({ size: Math.min(...fs) * 1.08 * 0.75, fits });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout]);
@@ -109,7 +111,7 @@ export default function MenuPages({ setup: s, blocks, gfPrice, shown, pagesRef, 
     return (
       <>
         <Head s={s} role={p.role} width={p.w} />
-        <div className="pf-cols" style={{ gridTemplateColumns: `repeat(${k}, minmax(0, 1fr))`, columnGap: `${gap}in`, fontSize: layout ? layout.fs[i] + "px" : undefined }}>
+        <div className="pf-cols" data-over={layout?.over || undefined} style={{ gridTemplateColumns: `repeat(${k}, minmax(0, 1fr))`, columnGap: `${gap}in`, fontSize: layout ? layout.fs[i] + "px" : undefined }}>
           {Array.from({ length: k }, (_, j) => (
             <div key={j} className="pf-col" style={{ "--sp": layout?.sp[i * k + j] ?? 1 } as CSSProperties}>
               {(cols[j] ?? []).map((id) => (id === NOTE ? <CateringNote key={id} /> : byId.has(id) ? <Section key={id} b={byId.get(id)!} s={s} /> : null))}
@@ -174,6 +176,9 @@ function joined(blocks: Block[], cols: string[][]): { blocks: Block[]; cols: str
   return { blocks: [...byId.values()].filter((b) => b.items.length), cols: out };
 }
 
+/** How much of what's in it fits across: under 1 when a word sticks out (of it, or of the note's box) */
+const across = (el: HTMLElement) => Math.min(...[el, ...el.querySelectorAll(".pf-box-text")].map((e) => (e.scrollWidth > e.clientWidth ? e.clientWidth / e.scrollWidth : Infinity)));
+
 /** The panels with a menu on them, in the order they're read */
 const panelsOf = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>("[data-flow]")].sort((a, b) => Number(a.dataset.flow) - Number(b.dataset.flow));
 /** The heading and the small print keep a size of their own, by the width of the page */
@@ -235,7 +240,7 @@ function Foot({ s, role, width, marks: { veg, gf, fav }, gfPrice, turn, specials
             <div>
               {said && <p className="pf-said">{s.note}</p>}
               {s.terms && <p className="pf-terms">{terms}</p>}
-              {s.info && <p className="pf-info">{info.address} · {info.city.replace(/ \d{5}$/, "")} · {info.phone}<br />{info.hours.map((h) => `${h.days} ${h.time}`).join(" · ")}</p>}
+              {s.info && <p className="pf-info">{[info.address, info.city.replace(/ \d{5}$/, ""), info.phone].join("\u00a0· ")}<br />{info.hours.map((h) => `${h.days} ${h.time}`).join("\u00a0· ")}</p>}
             </div>
           )}
           {code && <Code code={s.qr} size={0.85} />}
@@ -249,7 +254,8 @@ function Foot({ s, role, width, marks: { veg, gf, fav }, gfPrice, turn, specials
 const CateringNote = () => (
   <div className="pf-sec pf-box">
     <p className="pf-caps pf-box-title">CATERING & PRIVATE PARTIES</p>
-    <p className="pf-box-text">From office lunches to weddings and family celebrations, we'll bring the food to you. Ask your server, or call us at {D.info.phone}.</p>
+    <p className="pf-box-text">From office lunches to weddings and family celebrations, we'll bring the food to you. Ask your server, or call us:</p>
+    <p className="pf-box-text pf-box-phone">{D.info.phone}</p>
   </div>
 );
 
@@ -268,19 +274,21 @@ function Section({ b, s }: { b: Block; s: Setup }) {
   // Wine and beer first, with glass and bottle prices lined up; then everything else
   const wine = b.drinks ? b.items.filter((it) => it.alcohol || it.prices?.length) : [], rest = b.items.filter((it) => !wine.includes(it));
   const one = (it: MenuItem, label: string) => { const p = it.prices?.find((x) => x.label === label); return p ? priceText(p.price) : ""; };
-  const byGlass = s.prices && wine.some((it) => it.prices?.length);
+  // Two columns only when a wine here has both prices. Otherwise every price lines up at the edge, and one by the glass says so
+  const two = s.prices && wine.some((it) => one(it, "Glass") && one(it, "Bottle")), bottles = s.prices && wine.some((it) => one(it, "Bottle"));
+  const single = (it: MenuItem) => (one(it, "Bottle") ? <>{one(it, "Bottle")}</> : one(it, "Glass") ? <><span className="pf-by">Glass</span> {one(it, "Glass")}</> : typeof it.price === "number" ? <>{priceText(it.price)}</> : null);
   return (
     <div className="pf-sec">
-      <h2 className={cn(b.more && "pf-more")}>{b.title}{b.more && ", continued"}<i /></h2>
+      <h2 className={cn(b.more && "pf-more")}>{b.more ? `${b.title}, continued` : b.title}<i /></h2>
       {!b.more && b.sub && <Sub text={b.sub} s={s} />}
       {wine.length > 0 && (
         <div className="pf-wine">
-          {byGlass && <><span /><span className="pf-by">Glass</span><span className="pf-by">Bottle</span></>}
+          {two ? <><span /><span className="pf-by">Glass</span><span className="pf-by">Bottle</span></> : bottles && <><span /><span className="pf-by" style={{ gridColumn: "2 / -1" }}>Bottle</span></>}
           {wine.map((it) => (
             <div key={it.id ?? it.name} className="contents">
               <div style={s.prices ? undefined : { gridColumn: "1 / -1" }}><p><Name it={it} s={s} /></p>{s.desc && it.desc && <p className="pf-grape">{it.desc}</p>}</div>
-              {s.prices && (it.prices?.length ? <><div className="pf-cell pf-price">{one(it, "Glass")}</div><div className="pf-cell pf-price">{one(it, "Bottle")}</div></>
-                : <div className="pf-cell pf-price" style={{ gridColumn: "2 / -1" }}>{typeof it.price === "number" ? priceText(it.price) : ""}</div>)}
+              {s.prices && (two && it.prices?.length ? <><div className="pf-cell pf-price">{one(it, "Glass")}</div><div className="pf-cell pf-price">{one(it, "Bottle")}</div></>
+                : <div className="pf-cell pf-price" style={{ gridColumn: "2 / -1" }}>{single(it)}</div>)}
             </div>
           ))}
         </div>

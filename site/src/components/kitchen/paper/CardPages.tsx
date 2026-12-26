@@ -21,7 +21,7 @@ export default function CardPages({ setup: s, faces, shown, pagesRef, onFit }: {
     const boxes = [...(pagesRef.current?.querySelectorAll<HTMLElement>(".pf-fit") ?? [])];
     if (!boxes.length) return;
     const most = Math.min(w, h) * IN * 0.13;
-    const bad = (size: number) => boxes.some((b) => { b.style.setProperty("--fit", size + "px"); const x = b.firstElementChild as HTMLElement; return x.offsetHeight > b.clientHeight || x.scrollWidth > x.clientWidth + 1; });
+    const bad = (size: number) => boxes.some((b) => { b.style.setProperty("--fit", size + "px"); const x = b.firstElementChild as HTMLElement; return x.offsetHeight > b.clientHeight || [x, ...x.querySelectorAll("p")].some((e) => e.scrollWidth > e.clientWidth + 1); }); // the title too, inside its band
     const biggest = () => { let lo = 4, hi = most; for (let i = 0; i < 11; i++) { const mid = (lo + hi) / 2; if (bad(mid)) hi = mid; else lo = mid; } return lo; };
     const whole = (on: boolean) => boxes.forEach((b) => b.classList.toggle("pf-whole", on));
     whole(false);
@@ -78,7 +78,7 @@ function Card({ s, face: f, at, alone }: { s: Setup; face: Face; at: { x: number
             <ul>
               {f.items.map((x) => (
                 <li key={x.key}>
-                  <p className="pf-dish-name">{x.name} {x.price && <span className="pf-dish-price">{x.price}</span>}</p>
+                  <p className="pf-dish-name">{x.name}<span className="pf-gap"> </span>{x.price && <span className="pf-dish-price">{x.price}</span>}</p>
                   {x.desc && <p className="pf-dish-desc">{x.desc}</p>}
                   {x.extra && !f.same && <p className="pf-dish-extra">{x.extra}</p>}
                 </li>

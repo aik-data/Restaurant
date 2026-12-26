@@ -46,7 +46,7 @@ export default function KitchenBoard({ state, run, busy, onClose }: { state: Sta
   const heading = "m-0 font-sans text-[1.35rem] font-semibold text-cream";
 
   return (
-    <div ref={board} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Kitchen board" className="fixed inset-0 z-40 flex flex-col bg-char pt-[env(safe-area-inset-top)] text-cream outline-none">
+    <div ref={board} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Kitchen board" className="fixed inset-0 z-40 flex flex-col bg-char shadow-[0_-8rem_0_0_var(--color-char)] pt-[env(safe-area-inset-top)] text-cream outline-none">
       <header className="flex items-center justify-between gap-4 border-b border-cream/15 px-4 py-3 room-md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">
         <p className="m-0 text-[2rem] leading-none font-semibold whitespace-nowrap tabular-nums room-md:text-[2.6rem]">{timeLabel(now.minutes)}</p>

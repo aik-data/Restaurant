@@ -133,7 +133,7 @@ export function BoardScreen({ title, when, items, soup, onClose }: { title: stri
   const pick = (l: Look) => { setLook(l); try { localStorage.setItem(LOOK_KEY, l); } catch { /* for this visit only */ } };
   const button = "inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-xl px-4 text-[1rem] font-semibold focus-visible:outline-3 focus-visible:outline-gold";
   return (
-    <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Specials board" className={cn("fixed inset-0 z-40 bg-[#14100D] outline-none", !busy && "cursor-none")}>
+    <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Specials board" className={cn("fixed inset-0 z-40 bg-[#14100D] shadow-[0_-8rem_0_0_#14100D] outline-none", !busy && "cursor-none")}>
       <Board title={title} when={when} items={items} soup={soup} look={look} empty="Ask us what's good tonight"
         fill={{ min: 14, max: Math.min(size[0] / 9, size[1] / 7), columns: size[0] > size[1] ? 2 : 1 }} className={cn("size-full", look === "chalk" && "rounded-none p-[clamp(.6rem,1.6vmin,1.5rem)] shadow-none")} />
       <div className={cn("absolute top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))] flex flex-wrap justify-end gap-2 rounded-2xl bg-[#14100D]/90 p-2 text-cream transition-opacity duration-500 has-focus-visible:opacity-100", !busy && "opacity-0")}>

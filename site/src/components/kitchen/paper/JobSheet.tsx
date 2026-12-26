@@ -14,7 +14,7 @@ function Job({ r }: { r: Request }) {
   return (
     <Page w={8.5} h={11} name="The sheet for the kitchen" setup={{ look: "classic", ink: "black" }}>
       <div style={{ position: "absolute", inset: ".55in .6in", fontSize: "18px", lineHeight: 1.35 }}>
-        <div data-fit="" style={{ height: "100%", overflow: "hidden" }}>
+        <div data-fit="" style={{ height: "100%" }}>
           <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", borderBottom: "2px solid #000", paddingBottom: ".5em" }}><div style={{ fontSize: "1.7em" }}><Mark /></div><p style={{ fontWeight: 700 }}>{r.kind === "event" ? "Private event" : "Catering"}</p></div>
           <p style={{ font: '700 2em/1.2 "PF Sans", sans-serif', marginTop: ".6em" }}>{longDate(r.event_date)}{r.details.time ? `, ${timeLabel(toMinutes(r.details.time))}` : ""}</p>
           <p style={{ fontSize: "1.35em", marginTop: ".15em" }}>{r.guests} guests · {r.title}</p>

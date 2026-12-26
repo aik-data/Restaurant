@@ -57,7 +57,7 @@ export default function Story({ token, date, onClose, onSignedOut }: { token: st
   };
   const round = "inline-flex min-h-14 cursor-pointer items-center justify-center gap-2 rounded-2xl px-5 text-[1.1rem] font-semibold focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-cream disabled:cursor-default";
   return (
-    <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`The story of ${dayName(date, "")}`} className="k-hero fixed inset-0 z-50 flex flex-col bg-night pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] text-cream outline-none"
+    <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`The story of ${dayName(date, "")}`} className="k-hero fixed inset-0 z-50 flex flex-col bg-night shadow-[0_-8rem_0_0_var(--color-night)] pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] text-cream outline-none"
       onPointerDown={(e) => { down.current = e.clientX; }} onPointerUp={(e) => { const d = down.current; down.current = null; if (d != null && Math.abs(e.clientX - d) > 60) move(e.clientX < d ? 1 : -1); }}>
       <div className="mx-auto flex w-full max-w-[60rem] items-center gap-3 px-5">
         <p className="m-0 min-w-0 flex-1 text-[1.1rem] leading-snug font-semibold text-gold-2">{dayName(date, data?.today ?? "")}</p>
