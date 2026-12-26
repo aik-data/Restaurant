@@ -24,13 +24,16 @@ const h4 = "mb-3 font-sans text-[0.74rem] font-semibold tracking-[0.22em] text-g
 <footer class="bg-night text-muted-foreground">
   <div class="bg-paper leading-[0]" data-noodle="hills" set:html={skylineSvg()} />
   <div class="bg-[#120E0B] pt-4 pb-8 max-[900px]:pb-28">
-    <div class="container-site grid grid-cols-[1.6fr_1fr_1fr_1fr] gap-8 pt-8 pb-10 text-[0.95rem] max-[900px]:grid-cols-2">
+    <div class:list={["container-site grid gap-8 pt-8 pb-10 text-[0.95rem] max-[900px]:grid-cols-2", home ? "grid-cols-[1.6fr_1fr]" : "grid-cols-[1.6fr_1fr_1fr_1fr]"]}>
       <div class="max-[900px]:col-span-2">
         <img src={asset("brand/perfetto-logo-dark.svg")} alt="Perfetto Italian Restaurant" width="190" height="182" loading="lazy" decoding="async" data-noodle="logo" class:list={["block h-auto w-[190px]", home ? "mt-2 mb-10" : "mb-4"]} />
         <p class="max-w-[24rem]">Homemade Italian in Downtown Tehachapi. Family owned and run.</p>
         {/* The noodle's end (scripts/noodle.ts): back to the top, pulling it up as it goes */}
         {home && <button type="button" data-noodle-slurp class="mt-4 cursor-pointer font-display text-[1.3rem] text-gold-2 italic underline decoration-gold/50 underline-offset-4 hover:text-cream">Slurp it back up ↑</button>}
       </div>
+      {/* The home page has the address and hours just above */}
+      {!home && (
+      <>
       <div>
         <h2 class={h4}>Visit</h2>
         <p>{D.info.address}<br />{D.info.city}<br /><a class="whitespace-nowrap text-cream no-underline hover:text-gold-2" href={D.info.phoneHref}>{D.info.phone}</a></p>
@@ -39,9 +42,11 @@ const h4 = "mb-3 font-sans text-[0.74rem] font-semibold tracking-[0.22em] text-g
         <h2 class={h4}>Dinner</h2>
         <p>Tuesday – Saturday<br />4:30 – 8:00 PM<br />Closed Sunday &amp; Monday</p>
       </div>
-      <div>
+      </>
+      )}
+      <div class={home ? "max-[900px]:col-span-2" : undefined}>
         <h2 class={h4}>Explore</h2>
-        <ul class="m-0 list-none p-0">
+        <ul class:list={["m-0 list-none p-0", home && "columns-2 gap-8"]}>
           {explore.map((l) => <li data-reserve-show={"reserve" in l ? "" : undefined}><a class="text-cream no-underline transition-colors hover:text-gold-2" href={l.href}>{l.label}</a></li>)}
         </ul>
       </div>
