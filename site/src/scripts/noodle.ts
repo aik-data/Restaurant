@@ -241,10 +241,9 @@ export function initNoodle() {
   }
 
   /** How far it should have grown at this scroll position */
-  function goal() {
-    const y = window.scrollY;
+  function goal(y = window.scrollY, line = 0.74) {
     if (y + VH >= DOC - 4) return n - 1;
-    const want = y + VH * 0.74;
+    const want = y + VH * line;
     let a = 0, b = n - 1;
     while (a < b) { const m = (a + b + 1) >> 1; if (VT[m] <= want) a = m; else b = m - 1; }
     return a;
@@ -403,6 +402,12 @@ export function initNoodle() {
   /* ---------- each frame, only while something moves ---------- */
   let ticking = false, before = 0, lastY = window.scrollY;
   let slurp: { t: number; from: number } | null = null;
+  /** Even speed, with a soft start and a softer stop */
+  const glide = (q: number) => {
+    const a = 0.16, b = 0.28, v = 1 / (1 - (a + b) / 2);
+    return q < a ? (v * q * q) / (2 * a) : q < 1 - b ? v * (q - a / 2) : 1 - (v * (1 - q) ** 2) / (2 * b);
+  };
+  const stopSlurp = () => { slurp = null; dis.fill(0); vel.fill(0); document.documentElement.classList.remove("is-slurping"); };
   function wake() { if (!ticking && n) { ticking = true; before = 0; requestAnimationFrame(frame); } }
   function frame(ms: number) {
     const gap = before ? (ms - before) / 1000 : 0.016, dt = Math.min(0.05, gap);
@@ -410,13 +415,15 @@ export function initNoodle() {
     let moving = false;
     if (still) { paint(); ticking = false; return; }
     if (slurp) {
-      slurp.t += Math.min(0.25, gap); // in real time on a slow device too
-      const q = clamp(slurp.t / SLURP);
-      L = slurp.from * (1 - q ** 1.7);
-      const k = Math.max(2, Math.floor(L));
-      for (let i = 0; i < 46 && k - i > 1; i++) dis[k - i] = w * 1.1 * Math.sin(i * 0.3 - slurp.t * 38) * Math.exp(-i / 22);
-      window.scrollTo({ top: q >= 1 ? 0 : clamp(Y[k] - VH * 0.5, 0, DOC - VH), behavior: "instant" });
-      if (q >= 1) { slurp = null; dis.fill(0); vel.fill(0); }
+      // The page glides up evenly and the strand's end follows it, the way it grew. (Never the other way round:
+      // the strand turns and loops, so a page that follows its end stops and leaps.)
+      slurp.t += Math.min(0.1, gap);
+      const q = clamp(slurp.t / SLURP), y = slurp.from * (1 - glide(q));
+      window.scrollTo({ top: y, behavior: "instant" });
+      L += (goal(y, 0.6) - L) * (1 - Math.exp(-dt * 9));
+      const k = Math.floor(clamp(L, 0, n - 1)), soft = Math.min(1, slurp.t * 2) * (1 - q);
+      for (let i = 0; i < 46 && k - i > 1; i++) dis[k - i] = w * 0.7 * soft * Math.sin(i * 0.3 - slurp.t * 15) * Math.exp(-i / 22);
+      if (q >= 1) stopSlurp();
       moving = true;
     } else {
       const want = goal();
@@ -429,7 +436,7 @@ export function initNoodle() {
     L = clamp(L, 0, n - 1);
     const dy = clamp(window.scrollY - lastY, -14, 14);
     lastY = window.scrollY;
-    if (dy) for (let i = 1; i < L; i++) if (!Z[i] && Y[i] > lastY - 100 && Y[i] < lastY + VH + 100) vel[i] -= dy * 0.006 * NY[i];
+    if (dy && !slurp) for (let i = 1; i < L; i++) if (!Z[i] && Y[i] > lastY - 100 && Y[i] < lastY + VH + 100) vel[i] -= dy * 0.006 * NY[i];
     if (swing()) moving = true;
     paint();
     if (moving) requestAnimationFrame(frame); else ticking = false;
@@ -456,7 +463,9 @@ export function initNoodle() {
   window.addEventListener("scroll", wake, { passive: true });
   if (!still) {
     window.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") pluck(e.pageX, e.pageY); }, { passive: true });
-    document.querySelector("[data-noodle-slurp]")?.addEventListener("click", () => { if (!slurp) { slurp = { t: 0, from: L }; wake(); } });
+    document.querySelector("[data-noodle-slurp]")?.addEventListener("click", () => { if (!slurp) { slurp = { t: 0, from: window.scrollY }; document.documentElement.classList.add("is-slurping"); wake(); } });
+    // Whoever scrolls or taps meanwhile takes over
+    for (const k of ["wheel", "touchstart", "pointerdown", "keydown"]) window.addEventListener(k, () => { if (slurp) stopSlurp(); }, { passive: true });
   }
   start();
   document.fonts?.ready.then(start);
