@@ -1,8 +1,8 @@
 /*
  * Menu > Specials. The nights to come across the top: tap one to set its specials ahead of time. Then
  * that night's specials, every special the owners keep (with how each sold the nights it ran), and the
- * board customers read, drawn as it's set: to show on a screen, print for the tables, or send by email
- * (SpecialsBoard.tsx).
+ * board customers read, drawn as it's set: to show on a screen, print (paper/PrintStudio.tsx), or send by
+ * email (SpecialsBoard.tsx). Which run on which night: specials-model.ts.
  *
  * Several specials can run in one night (up to MAX_TONIGHT, worker/src/specials.js). Each works like a
  * dish on the menu: its price comes from its item in Clover (or, for an item priced at the register,
@@ -18,18 +18,18 @@ import { D } from "@/lib/data";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { nameScore } from "@/lib/menu-live.js";
-import { addDays, comesWithText, hoursOn } from "@/lib/pickup.js";
-import type { Special as Tonight } from "@/lib/live";
+import { addDays, comesWithText } from "@/lib/pickup.js";
 import { fetchSpecials, SignedOut, type SavedSpecial, type SpecialsRecord, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { CloverSearch } from "./MenuClover";
 import type { SpecialMenu } from "./MenuManager";
 import { ask } from "./confirm";
 import { SampleNote } from "./insight-ui";
-import { usable } from "./menu-model";
+import { hand, usable } from "./menu-model";
 import { priceText } from "./print";
 import { startEmail } from "./PromosTab";
-import { Board, BoardScreen, extraText, printSpecials, type OnBoard } from "./SpecialsBoard";
+import { MAX_RUN_DAYS, specialsOf, weekday, type Entry } from "./specials-model";
+import { Board, BoardScreen, extraText, type OnBoard } from "./SpecialsBoard";
 import { Btn, Card, fieldClass, Label, longDate, shortDate, ShowMore, Toggle, pairs } from "./ui";
 
 /** "garlic bread and a house salad or soup": what a special served like an entrée comes with */
@@ -39,12 +39,6 @@ const DESC_MAX = 300;
 const FEW = 8;
 /** The specials that can run in one night (as worker/src/specials.js MAX_TONIGHT) */
 const MAX_TONIGHT = 6;
-/** How far ahead a special can be set, in days (as worker/src/specials.js MAX_RUN_DAYS) */
-const MAX_RUN_DAYS = 60;
-/** The nights across the top: the next ones we're open, and any with a special planned */
-const NIGHTS = 6;
-
-const weekday = (ymd: string, how: "long" | "short" = "long") => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { weekday: how, timeZone: "UTC" });
 const monthDay = (ymd: string) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 /** "Tonight only", "Tonight through Sun, Dec 21", "Fri, Dec 4 only" or "Fri, Dec 4 through Sat, Dec 5" */
 const runText = (from: string, until: string, today: string) => {
@@ -52,8 +46,6 @@ const runText = (from: string, until: string, today: string) => {
   return until > (from > today ? from : today) ? `${first} through ${shortDate(until)}` : `${first} only`;
 };
 
-/** A special on some night: running since tonight or before (live: as the website has it), or planned */
-type Entry = { saved: string; name: string; desc: string; price: number | null; sides: boolean; addOns: string[]; from: string; until: string; live?: Tonight };
 /**
  * The editor: id is the saved special it's for ("" for a new one); price is typed (for a Clover item with no
  * set price); from, until: the nights it runs (YYYY-MM-DD)
@@ -66,8 +58,8 @@ const priceField = (n: number | null | undefined) => (n == null ? "" : String(n)
 type Sort = "last" | "best" | "rested" | "name";
 
 /** menu: Clover's items and the add-ons (null while the menu loads); board: the board is over the whole screen */
-export default function Specials({ state, run, busy, menu, token, board, onBoard, onSignedOut, onEmail }: {
-  state: State; run: Run; busy: boolean; menu: SpecialMenu | null; token: string; board: boolean; onBoard: (open: boolean) => void; onSignedOut: (why: string) => void; onEmail: () => void;
+export default function Specials({ state, run, busy, menu, token, board, onBoard, onSignedOut, onEmail, onPrint }: {
+  state: State; run: Run; busy: boolean; menu: SpecialMenu | null; token: string; board: boolean; onBoard: (open: boolean) => void; onSignedOut: (why: string) => void; onEmail: () => void; onPrint: () => void;
 }) {
   const today = state.today, lastDay = addDays(today, MAX_RUN_DAYS);
   const list = useMemo(() => state.specials ?? [], [state.specials]);
@@ -83,26 +75,7 @@ export default function Specials({ state, run, busy, menu, token, board, onBoard
     return () => { on = false; };
   }, [token, onSignedOut]);
 
-  const entries: Entry[] = [
-    ...(state.live.specials ?? []).map((sp) => ({ saved: sp.saved || "", name: sp.name, desc: sp.desc, price: sp.price, sides: sp.sides, addOns: sp.addOns, from: today, until: sp.until ?? today, live: sp })),
-    ...(state.planned ?? []).map((p) => {
-      const x = list.find((y) => y.id === p.saved);
-      return { saved: p.saved, name: x?.name ?? p.name, desc: x?.desc ?? "", price: x?.cost ?? null, sides: !!x?.sides, addOns: x?.addOns ?? [], from: p.from, until: p.until };
-    }),
-  ];
-  const on = (d: string) => entries.filter((e) => e.from <= d && e.until >= d);
-  const nights = [today];
-  for (let i = 1; nights.length < NIGHTS && i < MAX_RUN_DAYS; i++) { const d = addDays(today, i); if (hoursOn(d, D.info.schedule, state.live)) nights.push(d); }
-  for (const e of entries) if (!e.live && !nights.includes(e.from)) nights.push(e.from);
-  nights.sort();
-
-  const addOnNames = (ids: string[]) => (menu?.addOns ?? []).filter((a) => ids.includes(a.id)).map((a) => a.name);
-  const soldOut = (e: Entry) => !!e.live && !!state.menu.find((s) => s.id === "special")?.items.find((it) => it.id === e.live!.id)?.soldOut;
-  const onBoardAt = (d: string): OnBoard[] => on(d).map((e) => ({ key: e.saved || e.name, name: e.name, desc: e.desc, price: e.price, extra: extraText(e.sides, addOnNames(e.addOns)), soldOut: d === today && soldOut(e) }));
-  const boardFor = (d: string, items = onBoardAt(d)) => ({
-    title: `${d === today ? "Tonight" : weekday(d)}'s special${items.length > 1 ? "s" : ""}`,
-    when: longDate(d), items, soup: d === today ? state.soups?.tonight || "" : "",
-  });
+  const { entries, on, nights, addOnNames, soldOut, onBoardAt, boardFor } = specialsOf(state, menu?.addOns ?? []);
 
   const open = (m: Mode, form: Partial<Form>, reason = "") => {
     setF({ id: "", name: "", desc: "", ref: "", price: "", sides: true, addOns: ["chicken", "shrimp"], from: night, until: night, ...form });
@@ -135,6 +108,7 @@ export default function Specials({ state, run, busy, menu, token, board, onBoard
   const here = on(night), tonight = night === today;
   const left = here.filter((e) => !(tonight && soldOut(e))); // what's sold out isn't printed or emailed
   const shown = boardFor(night);
+  const print = (card: string) => { hand.print = { kind: "specials", card, night }; onPrint(); };
   const email = async () => {
     const names = left.map((e) => e.name), when = tonight ? "Tonight" : night < addDays(today, 7) ? `This ${weekday(night)}` : longDate(night);
     const subject = `${when} at Perfetto: ${names.length > 2 ? `${names.length} specials` : names.join(" and ")}`;
@@ -182,8 +156,8 @@ export default function Specials({ state, run, busy, menu, token, board, onBoard
           <Board {...shown} empty={tonight ? "No specials tonight" : "No specials yet"} />
           <div className="grid grid-cols-2 gap-2">
             {tonight && <Btn kind="dark" className="col-span-2" onClick={() => onBoard(true)}><IconDeviceTv size={20} stroke={1.7} aria-hidden="true" /> Show it on a screen</Btn>}
-            <Btn kind="light" disabled={!left.length} onClick={() => printSpecials(shown, "page")}><IconFileText size={19} stroke={1.7} aria-hidden="true" /> Print a page</Btn>
-            <Btn kind="light" disabled={!left.length} onClick={() => printSpecials(shown, "cards")}><IconLayoutGrid size={19} stroke={1.7} aria-hidden="true" /> Print cards<span className="sr-only"> for the tables</span></Btn>
+            <Btn kind="light" disabled={!left.length} onClick={() => print("full")}><IconFileText size={19} stroke={1.7} aria-hidden="true" /> Print a page</Btn>
+            <Btn kind="light" disabled={!left.length} onClick={() => print("quarter")}><IconLayoutGrid size={19} stroke={1.7} aria-hidden="true" /> Print cards<span className="sr-only"> for the tables</span></Btn>
             <Btn kind="light" className="col-span-2" disabled={!left.length} onClick={email}><IconMail size={19} stroke={1.7} aria-hidden="true" /> Email it to customers</Btn>
           </div>
         </section>

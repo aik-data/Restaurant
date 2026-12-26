@@ -18,7 +18,8 @@ import type { PayLink, Request, State } from "./api";
 import type { Run } from "./KitchenApp";
 import CateringCalendar, { STATUS } from "./CateringCalendar";
 import JobForm from "./JobForm";
-import { JobSheet, priceText, printSheet } from "./print";
+import { priceText, printPaper } from "./print";
+import { jobPaper } from "./paper/JobSheet";
 import { Btn, Card, Choice, fieldClass, pointAt, shortDate, ShowMore, SubTabs, useSection, useWide } from "./ui";
 import { ask, copyText } from "./confirm";
 
@@ -281,7 +282,7 @@ function JobCard({ r, today, run, busy, kitchen = false, cloverPay = false, whol
         {!kitchen && next && <Btn kind={r.status === "new" ? "gold" : "dark"} disabled={busy} onClick={() => set(next.to)} className="w-full">{next.label}</Btn>}
         {!kitchen && r.status !== "declined" && !(r.links || []).length && !linking && <Btn kind="light" className={quiet} disabled={busy} onClick={() => setLinking(true)}><IconLink size={18} stroke={1.7} aria-hidden="true" /> Make a payment link</Btn>}
         {!kitchen && <Btn kind="light" className={quiet} disabled={busy} onClick={onEdit}><IconPencil size={18} stroke={1.7} aria-hidden="true" /> Change</Btn>}
-        <Btn kind="light" className={quiet} onClick={() => printSheet(<JobSheet r={r} />)}><IconPrinter size={18} stroke={1.7} aria-hidden="true" /> Print<span className="sr-only"> for the kitchen</span></Btn>
+        <Btn kind="light" className={quiet} onClick={() => printPaper(jobPaper(r))}><IconPrinter size={18} stroke={1.7} aria-hidden="true" /> Print<span className="sr-only"> for the kitchen</span></Btn>
         {!kitchen && r.status !== "new" && (
           <Btn kind="light" className={quiet} disabled={busy} onClick={() => set(r.status === "paid" ? "invoiced" : r.status === "declined" ? "new" : r.status === "invoiced" ? "confirmed" : "new")}><IconArrowBackUp size={18} stroke={1.7} aria-hidden="true" /> Undo<span className="sr-only"> ({STATUS[r.status].label.toLowerCase()})</span></Btn>
         )}

@@ -8,9 +8,9 @@
  * dishes it goes with. The list can be narrowed to one section (Appetizers,
  * Drinks, Add-ons, Dressings...), to what's sold out or needs a look, and by
  * name. Choosing a dish, an add-on, the upgrade or the dressings opens its
- * editor (MenuEditors.tsx). "Print
- * menu" opens the menu on 11 × 17 paper, front and back (print-menu.astro). Also: the
- * specials (SpecialsTab.tsx), the limited menu (LimitedMenu.tsx), Prices from Clover (MenuClover.tsx) and the Clover
+ * editor (MenuEditors.tsx). Also: the
+ * specials (SpecialsTab.tsx), the limited menu (LimitedMenu.tsx), Print (menus, cards and signs on
+ * paper, paper/PrintStudio.tsx), Prices from Clover (MenuClover.tsx) and the Clover
  * items that aren't on the website yet, which open the same editors. Deleted
  * dishes are listed under the menu, each with Put back. The gluten-free
  * upcharge is listed with the add-ons.
@@ -21,11 +21,11 @@
  * of them, beside the list, so going from dish to dish is one click each.
  * Menu changes go to /kitchen/menu (worker/src/menu.js); stock to /kitchen/action (kitchen.js).
  */
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { IconAlertTriangle, IconChevronDown, IconLeaf, IconLoader2, IconPlus, IconPrinter, IconSearch, IconStarFilled } from "@tabler/icons-react";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { money } from "@/lib/format";
-import { asset, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { fetchMenu, menuAct, SignedOut, type CloverItem, type MenuAddOn, type MenuScreen, type MenuUpgrade, type State, type Stock, type StockDish } from "./api";
 import type { Run } from "./KitchenApp";
 import { CloverCard, CloverSearch } from "./MenuClover";
@@ -38,6 +38,9 @@ import Selling from "./Selling";
 import Specials from "./SpecialsTab";
 
 export type { Say };
+
+/** Print: its own download, the first time it's opened */
+const PrintStudio = lazy(() => import("./paper/PrintStudio"));
 
 /** What tonight's special needs from the menu: Clover's items and the add-ons with their prices */
 export type SpecialMenu = { clover: CloverItem[]; byRef: Map<string, CloverItem>; addOns: { id: string; name: string; price: number | null }[] };
@@ -57,7 +60,7 @@ type UpgradeRow = { u: MenuUpgrade; st: Status; problem: string };
 type GfRow = { name: string; st: Status; problem: string; dishes: number };
 
 /** The parts of the tab (and "board": Specials with its board over the whole screen) */
-const PARTS = [{ value: "dishes", label: "Dishes" }, { value: "specials", label: "Specials" }, { value: "working", label: "What's selling" }, { value: "limited", label: "Limited menu" }, { value: "clover", label: "Clover" }] as const;
+const PARTS = [{ value: "dishes", label: "Dishes" }, { value: "specials", label: "Specials" }, { value: "working", label: "What's selling" }, { value: "limited", label: "Limited menu" }, { value: "print", label: "Print" }, { value: "clover", label: "Clover" }] as const;
 
 /** onChanged: a menu change (a dish added, moved to another page...) reloads the kitchen state, so stock follows; onEmail: to the email being written */
 export default function MenuManager({ state, run, busy, token, onSignedOut, onChanged, onDish, onEmail, say }: {
@@ -66,7 +69,8 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const [data, setData] = useState<MenuScreen | null>(null);
   const [at, setPart] = useSection("menu", [...PARTS.map((p) => p.value), "board"], "dishes");
   const part = at === "board" ? "specials" : at;
-  const special = (menu: SpecialMenu | null) => <Specials {...{ state, run, busy, menu, token, onSignedOut, onEmail }} board={at === "board"} onBoard={(open) => setPart(open ? "board" : "specials")} />;
+  const special = (menu: SpecialMenu | null) => <Specials {...{ state, run, busy, menu, token, onSignedOut, onEmail }} board={at === "board"} onBoard={(open) => setPart(open ? "board" : "specials")} onPrint={() => setPart("print")} />;
+  const print = <Suspense fallback={<Card title="Print"><IconLoader2 className="animate-spin text-ink-soft" size={20} aria-label="Loading" /></Card>}><PrintStudio {...{ state, run, busy }} onPart={setPart} /></Suspense>;
   const [loadErr, setLoadErr] = useState("");
   const [working, setWorking] = useState(false);
   const [q, setQ] = useState("");
@@ -123,7 +127,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
     return (
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
         <SubTabs label="Menu" value={part} onChange={setPart} options={[...PARTS]} />
-        {part === "specials" ? special(null) : part === "working" ? <Selling token={token} today={state.today} onDish={onDish} onSignedOut={onSignedOut} /> : (
+        {part === "specials" ? special(null) : part === "print" ? print : part === "working" ? <Selling token={token} today={state.today} onDish={onDish} onSignedOut={onSignedOut} /> : (
           <Card title={PARTS.find((p) => p.value === part)?.label}>
             {loadErr ? <p role="alert" className="m-0 text-tomato-ink">{loadErr}</p> : <IconLoader2 className="animate-spin text-ink-soft" size={20} aria-label="Loading" />}
           </Card>
@@ -230,7 +234,9 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
       {part === "working" && <Selling token={token} today={state.today} onDish={onDish} onSignedOut={onSignedOut} />}
       {part === "specials" && special({ clover: data.clover, byRef, addOns: addOnRows.map((x) => ({ id: x.a.id, name: x.a.name, price: x.st.kind === "ok" ? x.st.cp : null })) })}
 
-      {part === "limited" && <LimitedMenu {...{ rows, sections: data.sections, lm: data.limitedMenu, live: state.live, act, token, today: state.today, onSignedOut }} working={working || busy} />}
+      {part === "print" && print}
+
+      {part === "limited" && <LimitedMenu onPrint={() => setPart("print")} {...{ rows, sections: data.sections, lm: data.limitedMenu, live: state.live, act, token, today: state.today, onSignedOut }} working={working || busy} />}
 
       {part === "dishes" && <Card
         title="Menu"
@@ -342,9 +348,9 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
 
       {part === "dishes" && !inline && <Card title="Print and sold out" className="tight-xl:order-first">
         <div className="mb-3 flex flex-wrap gap-2">
-          <a href={asset("print-menu")} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-ink px-5 text-[1rem] font-semibold text-cream no-underline hover:bg-ink/90">
+          <Btn onClick={() => { hand.print = { kind: "menu" }; setPart("print"); }}>
             <IconPrinter size={18} stroke={1.7} aria-hidden="true" /> Print menu
-          </a>
+          </Btn>
           {notOnSite.length > 0 && (
             <button type="button" onClick={() => setPart("clover")} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-ink/20 bg-white px-5 text-[1rem] font-semibold text-ink no-underline hover:border-ink cursor-pointer">
               Add from Clover ({notOnSite.length})

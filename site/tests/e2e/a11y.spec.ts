@@ -94,7 +94,7 @@ test("no accessibility problems in the kitchen app", async ({ page }) => {
   await expect(nav("Home")).toBeVisible();
   await page.waitForTimeout(400);
   await check();
-  for (const [tab, section] of [["Orders"], ["Catering"], ["Menu"], ["Menu", "Specials"], ["Menu", "Limited menu"], ["Gift"], ["Gift", "All cards"], ["Gift", "Bonus offer"], ["Hours"], ["Settings"]]) {
+  for (const [tab, section] of [["Orders"], ["Catering"], ["Menu"], ["Menu", "Specials"], ["Menu", "Limited menu"], ["Menu", "Print"], ["Gift"], ["Gift", "All cards"], ["Gift", "Bonus offer"], ["Hours"], ["Settings"]]) {
     await openTab(page, tab, section);
     await page.waitForTimeout(300);
     await check();

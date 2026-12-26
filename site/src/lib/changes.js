@@ -28,7 +28,7 @@ const RULES = [
   ["reservations", /reservation|'s request for \d+ guests?|^Allowed \d+ part|^Let guests book/i],
   ["hours", /^(Set special hours|Closed |Removed special hours|Removed the closure|Set online pickup hours)/],
   ["settings", /tender to Clover/],
-  ["menu", /menu|special|off the plan|soup|sold out|out of stock|add-on|upgrade|dressing|gluten-free|not for the website|^(Running|Still running|Planned|Saved|Linked) /i],
+  ["menu", /menu|special|print setup|off the plan|soup|sold out|out of stock|add-on|upgrade|dressing|gluten-free|not for the website|^(Running|Still running|Planned|Saved|Linked) /i],
 ];
 
 /** One of CHANGE_KINDS' values */

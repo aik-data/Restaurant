@@ -122,6 +122,9 @@ export type Slots = {
   date: string; open: boolean; reason: string; message: string; busy: boolean; readyText: string;
   asap: { time: string; label: string } | null; slots: { time: string; label: string; full: boolean }[];
 };
+/** A way of printing something, kept under a name: setup is read by lib/print-paper.js cleanSetup */
+export type SavedPrint = { id: string; name: string; setup: { kind: string } & Record<string, unknown> };
+
 export type State = {
   who: string;
   role: Role;
@@ -143,6 +146,8 @@ export type State = {
   specials?: SavedSpecial[];
   /** Owners only: the specials planned for a later night, the soonest first (saved: its id on that list) */
   planned?: { saved: string; name: string; from: string; until: string }[];
+  /** Owners only: the print setups they saved, the newest first (Menu > Print, worker/src/prints.js) */
+  prints?: SavedPrint[];
   done?: string; // after a change: what was saved, in words
   ownerPin?: boolean; // owners only: is an owner PIN set, so the staff PIN opens only the kitchen view?
   staffPinChanged?: boolean;

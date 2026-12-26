@@ -7,8 +7,9 @@ import { useState } from "react";
 import { IconCheck, IconCopy, IconGift, IconMail, IconPrinter } from "@tabler/icons-react";
 import type { GiftCard, GiftScreen } from "./api";
 import { copyText } from "./confirm";
-import { CardWithBonus, GiftArt, printGiftCards, type PaperCard, type Run } from "./gift-ui";
-import { priceText } from "./print";
+import { CardWithBonus, GiftArt, type Run } from "./gift-ui";
+import { giftPaper, type PaperCard } from "./paper/GiftPaper";
+import { priceText, printPaper } from "./print";
 import { Btn, Card, Dialog, fieldClass, Label } from "./ui";
 import { cash } from "@/lib/format";
 import { bonusFor, goodDates } from "@/lib/giftcards.js";
@@ -118,7 +119,7 @@ export function Made({ made: { card, bonus }, onAgain }: { made: MadeCard; onAga
         </div>
       </div>
       <div className="mt-5 flex flex-wrap gap-2">
-        <Btn kind="gold" onClick={() => printGiftCards(paper)}><IconPrinter size={19} stroke={1.7} aria-hidden="true" /> {bonus ? "Print both cards" : "Print the card"}</Btn>
+        <Btn kind="gold" onClick={() => printPaper(giftPaper(paper))}><IconPrinter size={19} stroke={1.7} aria-hidden="true" /> {bonus ? "Print both cards" : "Print the card"}</Btn>
         <Btn kind="light" onClick={copy}>{copied ? <><IconCheck size={18} stroke={2} aria-hidden="true" /> Copied</> : <><IconCopy size={18} stroke={1.7} aria-hidden="true" /> {bonus ? "Copy both codes" : "Copy the code"}</>}</Btn>
         <Btn kind="light" onClick={onAgain}><IconGift size={18} aria-hidden="true" /> Make another</Btn>
       </div>

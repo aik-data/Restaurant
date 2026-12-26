@@ -11,11 +11,11 @@ import { D } from "@/lib/data";
 import { money } from "@/lib/format";
 import type { Live } from "@/lib/live";
 import { addDays, pickupMenu } from "@/lib/pickup.js";
-import { asset, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { fetchSales, SignedOut, type MenuScreen } from "./api";
 import { ask } from "./confirm";
 import { SampleNote } from "./insight-ui";
-import { ago, type Act, type Row } from "./menu-model";
+import { ago, hand, type Act, type Row } from "./menu-model";
 import { Btn, Card, Choice, fieldClass, Label, shortDate, useWide, pairs } from "./ui";
 
 type PickupSection = { id: string; title: string; note?: string; items: { id: string; name: string; desc: string; price: number; soldOut?: boolean }[] };
@@ -30,8 +30,8 @@ const dishes = (n: number) => `${n} dish${n === 1 ? "" : "es"}`;
 /** Dishes picked and not saved yet: kept while the app is open, so going to look at something else loses nothing */
 let unsaved: string[] | null = null;
 
-export default function LimitedMenu({ rows, sections, lm, live, act, working, token, today, onSignedOut }: {
-  rows: Row[]; sections: MenuScreen["sections"]; lm: MenuScreen["limitedMenu"]; live: Live; act: Act; working: boolean; token: string; today: string; onSignedOut: (why: string) => void;
+export default function LimitedMenu({ rows, sections, lm, live, act, working, token, today, onSignedOut, onPrint }: {
+  rows: Row[]; sections: MenuScreen["sections"]; lm: MenuScreen["limitedMenu"]; live: Live; act: Act; working: boolean; token: string; today: string; onSignedOut: (why: string) => void; onPrint: () => void;
 }) {
   const saved = rows.filter((r) => r.limited).map((r) => r.id);
   const [draft, setDraft] = useState<string[] | null>(unsaved);
@@ -156,9 +156,9 @@ export default function LimitedMenu({ rows, sections, lm, live, act, working, to
               </>
             )}
             {!changes && picked.size > 0 && (
-              <a href={asset("print-menu") + "?limited"} target="_blank" rel="noopener" className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-ink/20 bg-white px-5 text-[1rem] font-semibold text-ink no-underline hover:border-ink">
+              <Btn kind="light" onClick={() => { hand.print = { kind: "limited" }; onPrint(); }}>
                 <IconPrinter size={19} stroke={1.7} aria-hidden="true" /> Print it for the tables
-              </a>
+              </Btn>
             )}
           </div>
         </Card>

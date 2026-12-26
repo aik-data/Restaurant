@@ -117,7 +117,7 @@ test("kitchen: sell a card at the counter, pay for a pickup order with it, take 
   const code = (await shown.textContent())!.trim();
   // The card itself, to print and fold into an envelope: what it's worth, and its code
   await expect(page.getByRole("heading", { name: "The new gift card" })).toBeVisible();
-  await page.evaluate(() => { window.print = () => { document.title = document.querySelector("#print-sheet")?.textContent ?? ""; }; });
+  await page.evaluate(() => { window.print = () => { document.title = document.querySelector("#print-pages")?.textContent ?? ""; }; });
   await page.getByRole("button", { name: "Print the card" }).click();
   await expect(page).toHaveTitle(new RegExp(`\\$50.*${code}`));
 

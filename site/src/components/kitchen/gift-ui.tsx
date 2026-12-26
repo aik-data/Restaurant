@@ -1,16 +1,14 @@
 /*
  * What the gift card screens share (GiftCardsTab, GiftSell, GiftCardsAll, GiftBonus): how days and codes
- * read, the card as the customer sees it, the card on paper, and a line of a card's history.
+ * read, the card as the customer sees it, and a line of a card's history.
  */
 import type { ReactNode } from "react";
 import { IconArrowBackUp } from "@tabler/icons-react";
-import type { GiftCard, GiftScreen, GiftUse } from "./api";
+import type { GiftScreen, GiftUse } from "./api";
 import { ask } from "./confirm";
-import { printSheet, priceText } from "./print";
-import { Btn, longDate } from "./ui";
-import { D } from "@/lib/data";
+import { priceText } from "./print";
+import { Btn } from "./ui";
 import { cash } from "@/lib/format";
-import { BONUS_TERMS, GIFT_TERMS } from "@/lib/giftcards.js";
 import { cn } from "@/lib/utils";
 
 export type Run = (a: Record<string, unknown>) => Promise<GiftScreen | null>;
@@ -53,44 +51,6 @@ export function CardWithBonus({ bonus, children }: { bonus: number; children: Re
       )}
       <div className="relative">{children}</div>
     </div>
-  );
-}
-
-/** What a gift card on paper needs to know */
-export type PaperCard = Pick<GiftCard, "code" | "balance" | "source"> & Partial<GiftCard>;
-
-/**
- * Gift cards on paper, each on its own page that folds in three to fit an envelope: the card, the note,
- * and the code with how to use it. Sized for the paper, not the screen's text size.
- */
-export const printGiftCards = (cards: PaperCard[]) => printSheet(<>{cards.map((c) => <GiftPaper key={c.code} c={c} />)}</>);
-
-function GiftPaper({ c }: { c: PaperCard }) {
-  const bonus = c.source === "bonus", given = c.source === "comp";
-  const host = window.location.host.replace(/^www\./, "");
-  // A free card's last day in capitals, by its code (California: at least 10 point)
-  const dates = [c.from && `GOOD STARTING ${longDate(c.from)}, ${c.from.slice(0, 4)}`, c.through && `EXPIRES ${longDate(c.through)}, ${c.through.slice(0, 4)}`].filter(Boolean) as string[];
-  const to = c.to_name || c.buyer_name || "";
-  const from = bonus ? "" : given ? "all of us at Perfetto" : c.to_name && c.buyer_name !== c.to_name ? c.buyer_name : "";
-  const title = bonus ? (to ? `Thank you, ${to}` : "A bonus card, just for you") : given || c.to_name ? `A gift for you${to ? `, ${to}` : ""}` : to ? `Your gift card, ${to}` : "A gift card for Perfetto";
-  return (
-    <section className="relative grid h-[248mm] break-after-page grid-rows-[79mm_minmax(0,1fr)_84mm] overflow-hidden text-center text-[11pt] leading-snug text-black last:break-after-auto">
-      {[31.5, 66].map((y) => <span key={y} className="absolute inset-x-0 flex justify-between" style={{ top: `${y}%` }}><span className="w-[6mm] border-t border-black/40" /><span className="w-[6mm] border-t border-black/40" /></span>)}
-      <div className="grid place-items-center"><div className="w-[108mm]"><GiftArt amount={c.balance} bonus={bonus} to={to} from={from} /></div></div>
-      <div className="grid content-center gap-[4mm] px-[18mm]">
-        {c.test && <p className="m-0 mx-auto border-2 border-black px-[4mm] py-[1mm] text-[12pt] font-bold">TEST CARD: not paid for</p>}
-        <p className="m-0 font-display text-[25pt] leading-tight">{title}</p>
-        {c.message && <p className="m-0 font-display text-[15pt] leading-snug whitespace-pre-line italic">“{c.message}”</p>}
-        {from && <p className="m-0 text-[12pt]">From {from}</p>}
-      </div>
-      <div className="grid content-center justify-items-center gap-[3mm]">
-        <p className="m-0 rounded-[3mm] border-2 border-black px-[7mm] py-[3mm] font-mono text-[20pt] leading-none font-bold tracking-[0.06em]">{c.code}</p>
-        {dates.map((t) => <p key={t} className="m-0 text-[13pt] font-bold uppercase">{t}</p>)}
-        <p className="m-0 max-w-[150mm]"><strong>{cash(c.balance)}</strong> to spend at Perfetto. Dining in, show this page when you pay. For pickup, enter the code when you order at {host}.</p>
-        <p className="m-0 max-w-[150mm] text-[9pt] text-black/75">See what’s left on it at {host}/gift-cards. {c.through ? BONUS_TERMS : GIFT_TERMS}</p>
-        <p className="m-0 text-[9pt] text-black/75">{D.info.name} · {D.info.address}, {D.info.city} · {D.info.phone}</p>
-      </div>
-    </section>
   );
 }
 
