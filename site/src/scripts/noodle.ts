@@ -16,7 +16,7 @@ type Pt = [number, number, number?, number?];
 type Part = { pts: Pt[]; v0: number; v1: number; name?: string };
 
 const TAU = Math.PI * 2;
-const SLURP = 5.2; // seconds "Slurp it back up" takes
+const SLURP = 7.5; // seconds "Slurp it back up" takes
 const STEP = 6; // px between two nodes of the strand
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const ease = (x: number) => ((x = clamp(x)), x * x * (3 - 2 * x));
