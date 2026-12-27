@@ -44,7 +44,7 @@ export default function Choices({ item, line, editing, onSave, onRemove, onClose
   const dressing = !!item.dressings?.length && (!item.dressingWith || l.side === item.dressingWith);
   return (
     <div className="absolute inset-0 z-20 flex items-end justify-center bg-black/60 room-md:items-center room-md:p-5" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={item.name} className="k-sheet flex max-h-[94%] w-full max-w-[46rem] flex-col overflow-hidden rounded-t-3xl bg-white text-ink shadow-[0_-20px_60px_#000] outline-none room-md:rounded-3xl">
+      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={item.name} className="flex max-h-[94%] w-full max-w-[46rem] flex-col overflow-hidden rounded-t-3xl bg-white text-ink shadow-[0_-20px_60px_#000] outline-none room-md:rounded-3xl">
         <header className="flex items-start gap-3 border-b border-ink/10 px-4 py-3.5 room-md:px-5">
           <div className="min-w-0 flex-1"><h3 className="m-0 font-sans text-[1.45rem] leading-tight font-bold">{item.name}</h3>{item.desc && <p className="m-0 mt-1 text-[1rem] leading-snug text-ink-soft">{item.desc}</p>}</div>
           <button type="button" onClick={onClose} aria-label={`Close ${item.name}`} className="-mt-1 grid size-12 shrink-0 cursor-pointer place-items-center rounded-xl text-ink-soft hover:bg-paper-2 focus-visible:outline-3 focus-visible:outline-gold-ink"><IconX size={24} aria-hidden="true" /></button>

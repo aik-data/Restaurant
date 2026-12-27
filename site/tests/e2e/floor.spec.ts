@@ -23,6 +23,8 @@ test("a server's table, from saved on the Flex to paid and free again: tap it, p
   await p.getByRole("checkbox", { name: /Bolognese Lasagna/ }).click();
   await p.getByRole("button", { name: /^Print 1/ }).click();
   await expect(table(page, "Table 4")).toHaveAttribute("data-state", "print"); // the lasagna still waits
+  await expect(page.getByRole("status")).toContainText("Table 4: sent to the kitchen");
+  await expect(p.getByRole("heading", { name: "Table 4" })).toBeFocused();
   const sent = (await clover()).filter((c) => c.method === "POST");
   expect(sent.find((c) => c.body?.title?.startsWith("TABLE 4"))?.body?.title).toMatch(/ALLERGY/);
   expect(sent.find((c) => c.path.endsWith("/bulk_line_items"))?.body?.items?.map((i) => i.name)).toEqual(["Chicken Marsala"]);
@@ -159,15 +161,22 @@ test("an order with no table asks which one; a party moves to a free table", asy
   await expect(table(page, "Table 7")).toHaveAttribute("data-state", "free");
 });
 
-test("with motion turned off, the room is drawn and works the same", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+test("the room is a still picture: nothing in it moves, and it's drawn again when a table changes", async ({ page }) => {
   await start(page);
   await open(page);
+  const picture = () => page.locator("[data-room] canvas").evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  const moving = () => room(page).evaluate((el) => el.getAnimations({ subtree: true }).length);
   // The room is really drawn: not one flat color
   expect(await page.locator("[data-room] canvas").evaluate((c: HTMLCanvasElement) => { const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data, seen = new Set<number>(); for (let i = 0; i < d.length; i += 4001 * 4) seen.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]); return seen.size; })).toBeGreaterThan(25);
+  const empty = await picture();
   await table(page, "Table 6").click();
   await panel(page).getByRole("button", { name: "Seat 2" }).click();
   await expect(table(page, "Table 6")).toHaveAttribute("data-state", "seated");
+  const seated = await picture();
+  expect(seated).not.toBe(empty);
+  expect(await moving()).toBe(0);
+  await page.waitForTimeout(700);
+  expect(await picture()).toBe(seated);
 });
 
 test("if the pictures don't load, the tables still work", async ({ page }) => {

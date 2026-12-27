@@ -8,7 +8,7 @@ export type Sheet = { px: number; w: number; h: number; cols: number; x: number;
 const cells = where as unknown as Record<string, Sheet>;
 const parts = where.pieces.at as unknown as Record<string, number[]>;
 export const GUESTS = ["g1", "g2", "g3", "g4", "g5", "g6"];
-const SHEETS = [...GUESTS, "chef", "props", "ticket"];
+const SHEETS = [...GUESTS, "chef", "props"];
 
 /** The pictures, once they're all here. Kept, so opening the room again is instant */
 const loads = new Map<string, Promise<HTMLImageElement>>();
@@ -22,11 +22,10 @@ const load = (name: string) => {
 };
 
 export class Art {
-  private constructor(private img: Record<string, HTMLImageElement>, readonly room: HTMLImageElement, readonly open: HTMLImageElement, readonly doorway: number[]) {}
+  private constructor(private img: Record<string, HTMLImageElement>, readonly room: HTMLImageElement) {}
   static async load(tall: boolean) {
-    const name = tall ? "tall" : "room";
-    const all = await Promise.all([name, `${name}-open`, "pieces", ...SHEETS].map(load));
-    return new Art(Object.fromEntries(["pieces", ...SHEETS].map((n, i) => [n, all[i + 2]])), all[0], all[1], tall ? where["tall-open"] : where["room-open"]);
+    const [room, ...all] = await Promise.all([tall ? "tall" : "room", "pieces", ...SHEETS].map(load));
+    return new Art(Object.fromEntries(["pieces", ...SHEETS].map((n, i) => [n, all[i]])), room);
   }
   /** A piece of furniture ("booth-0-base") with its middle at x, y */
   piece(c: CanvasRenderingContext2D, name: string, x: number, y: number) {

@@ -1,7 +1,7 @@
 """
 Draws the dining room's pictures. Run with Blender's Python module (pip install bpy==5.3.1 pillow numpy):
 
-    python render.py <where to put the parts> [room tall pieces people props ticket]
+    python render.py <where to put the parts> [room tall pieces people props]
     python pack.py   <the same place>
 
 pack.py then trims them, packs them into src/assets/floor/*.webp and writes where each one is to
@@ -21,7 +21,7 @@ import room  # noqa: E402
 from kit import *  # noqa: E402,F403
 
 OUT = sys.argv[1]
-JOBS = sys.argv[2:] or ["room", "tall", "pieces", "people", "props", "ticket"]
+JOBS = sys.argv[2:] or ["room", "tall", "pieces", "people", "props"]
 FAST = float(os.environ.get("FAST", 1))  # below 1 for a quick look
 os.makedirs(OUT, exist_ok=True)
 index = {}
@@ -47,15 +47,6 @@ def do_room(name, W, px):
     room.build(W)
     frame(0, -940, W, 940, px * FAST)
     shoot(f"{OUT}/{name}.png", 96)
-    # The same again around the door, with it open
-    s = reset()
-    s.render.film_transparent = False
-    room_light()
-    room.build(W, open_door=True)
-    x = (525 if W == 1000 else 400) - 90
-    frame(x, -150, 180, 150, px * FAST)
-    shoot(f"{OUT}/{name}-open.png", 96)
-    note(f"{name}-open", x, 0, 180, 150, px)
 
 
 # ---------- booths, tables and chairs, unlit and under their lamp ----------
@@ -147,22 +138,19 @@ def do_people():
         sun(1.3, (1.0, 0.72, 0.45), (-8, 10))  # the lamps, from right above
         rows = []
         if who == "chef":
-            rows = [[("cook", f / 6, 90) for f in range(6)] + [("stand", 0, 0), ("stand", 0, 315)]]
-            rows += [[("walk", f / 8, d) for f in range(8)] for d in (315, 135)]
+            rows = [[("cook", 0, 90)]]
         else:
-            rows = [[("walk", f / 8, d) for f in range(8)] for d in FACES]
-            if who != "server":
-                rows += [[("sit", f, d) for d in FACES] for f in range(4)]
+            rows = [[("walk" if who == "server" else "sit", 0, d) for d in FACES]]
         for j, row in enumerate(rows):
             for i, (pose, t, d) in enumerate(row):
                 people.figure(who, (i + 0.5) * cell[0] / 100, -(j + 1) * cell[1] / 100 + FOOT / 100, -d, pose, t, tray=tray)
-        w, h = cell[0] * 8, cell[1] * len(rows)
+        w, h = cell[0] * len(rows[0]), cell[1] * len(rows)
         frame(0, -h, w, h, px * FAST)
         shoot(f"{OUT}/{sheet}.png", 28)
         note(sheet, 0, 0, w, h, px, cell=cell, foot=FOOT, rows=len(rows))
 
 
-# ---------- what goes on the tables, and the ticket ----------
+# ---------- what goes on the tables ----------
 def do_props():
     s = reset()
     room_light()
@@ -205,31 +193,6 @@ def do_props():
     frame(0, -h, w, h, px * FAST)
     shoot(f"{OUT}/props.png", 72)
     note("props", 0, 0, w, h, px, cell=(C, C), names=names)
-
-
-def do_ticket():
-    """The ticket, turning over in the air: sixteen pictures, once around"""
-    s = reset()
-    room_light()
-    px, C = 3.0, 52
-    paper, ink = mat("ticket", (0.88, 0.86, 0.80), rough=0.7, emit=((1, 0.95, 0.85), 0.25)), mat("ink", (0.02, 0.018, 0.016), rough=0.8)
-    for f in range(16):
-        x, y = (f % 8 + 0.5) * C / 100, -(f // 8 + 0.5) * C / 100
-        e = holder(x, y); e.location = (x, y, 0)
-        q = f / 16 * 2 * math.pi
-        e.rotation_euler = (0.75 * math.sin(q) + 0.25, 0.95 * math.sin(q + 1.1), 0.45 * math.sin(q + 2.2))
-        bend = lambda v: 0.035 * math.cos(v * 5 + q) + 0.05 * (v / 0.17) ** 2
-        P = np.array([[(u, v, bend(v)) for u in (-0.105, 0, 0.105)] for v in np.linspace(-0.165, 0.165, 22)])
-        o = grid("paper", P, paper, parent=e)
-        for k, (v, w) in enumerate(((0.125, 0.13), (0.075, 0.16), (0.045, 0.12), (0.005, 0.16), (-0.025, 0.09), (-0.065, 0.15), (-0.10, 0.11))):
-            t = 0.014 if k == 0 else 0.006
-            for sgn in (1, -1):
-                L = np.array([[(uu, vv, bend(vv) + 0.002 * sgn) for uu in (-0.085 if k else -w / 2, w - 0.085 if k else w / 2)] for vv in (v - t, v, v + t)])
-                grid("ink", L, ink, parent=e)
-    w, h = C * 8, C * 2
-    frame(0, -h, w, h, px * FAST)
-    shoot(f"{OUT}/ticket.png", 64)
-    note("ticket", 0, 0, w, h, px, cell=(C, C))
 
 
 for job in JOBS:

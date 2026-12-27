@@ -1,9 +1,8 @@
 /*
- * The dining room, alive (Scene.tsx, stage.ts): every table where it really stands, drawn on a canvas, with a
- * button over each one that has its number and how it's doing in words. The canvas acts out what
- * changes; the buttons are what's tapped, and what a screen reader hears.
+ * The dining room (Scene.tsx, stage.ts): every table where it really stands, drawn on a canvas, with a
+ * button over each one that has its number and how it's doing in words. The buttons are what's tapped, and
+ * what a screen reader hears.
  */
-import { useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { furniture, LIFT, roomView, spotsOf, spotState, spotWords, STATES, tableName, tablesFrom } from "@/lib/floor.js";
 import type { FloorScreen, Seat, Ticket } from "../api";
@@ -28,28 +27,25 @@ export function tablesOf(s: FloorScreen): Full[] {
 /** Always drawn with the aisles closed up: the room is the smaller part of the screen, and its tables stay big enough to tap */
 export const view = roomView(true);
 
-export default function Room({ s, tables, selected, onPick, can, covered, className }: {
+export default function Room({ s, tables, selected, onPick, can, className }: {
   s: FloorScreen; tables: Full[]; selected: string; onPick: (key: string) => void;
   /** While something is being put on a table: which ones it can go on (null: all of them, as usual) */
-  can: ((t: Full) => boolean) | null; covered: boolean; className?: string;
+  can: ((t: Full) => boolean) | null; className?: string;
 }) {
-  const still = !!useReducedMotion();
   const by = new Map(tables.map((t) => [t.key, t]));
   // Nobody tapped "Seat" but there's an order: one guest a plate, as far as the seats go, just for the picture
-  const here = (key: string): { n: number; who: string } => {
+  const party = (key: string) => {
     const t = by.get(key)!, open = t.checks.filter((c) => !c.paid);
-    if (t.seat?.kind === "seated") return { n: Math.min(t.seat.party, 12), who: t.seat.at };
+    if (t.seat?.kind === "seated") return Math.min(t.seat.party, 12);
     const plates = open.flatMap((c) => c.lines).filter((l) => l.kind === "food").reduce((n, l) => n + l.ids.length, 0);
-    return open.length ? { n: Math.max(1, Math.min(plates, t.seats)), who: open[0].id } : { n: 0, who: "" };
+    return open.length ? Math.max(1, Math.min(plates, t.seats)) : 0;
   };
-  const party = (key: string) => here(key).n;
-  const stands = (furniture(s.floor, tables, view, party) as Omit<Stand, "state" | "party" | "dishes">[]).map((f): Stand => {
+  const stands = (furniture(s.floor, tables, view, party) as Omit<Stand, "state" | "dishes">[]).map((f): Stand => {
     const t = by.get(f.key)!;
-    return { ...f, state: t.state, party: here(f.key).who, dishes: dishes(t.tickets.flatMap((x) => x.items)) };
+    return { ...f, state: t.state, dishes: dishes(t.tickets.flatMap((x) => x.items)) };
   });
-  const sent = s.tickets.map((t) => ({ id: t.id, tables: t.tables }));
   return (
-    <Scene view={view} stands={stands} sent={sent} still={still} covered={covered} className={className}>
+    <Scene view={view} stands={stands} className={className}>
       {stands.map((f) => {
         const t = by.get(f.key)!, look = LOOK[t.state], off = !!can && !can(t), I = look.Icon;
         const who = t.seat?.kind === "seated" ? `, ${t.seat.name ? `${t.seat.name}, ` : ""}${t.seat.party} ${t.seat.party === 1 ? "guest" : "guests"}` : "";
@@ -61,12 +57,12 @@ export default function Room({ s, tables, selected, onPick, can, covered, classN
         return (
           <button key={f.key} type="button" disabled={off} onClick={() => onPick(f.key)} aria-pressed={selected === f.key} data-state={t.state}
             aria-label={`${tableName(t.tables)}: ${says}${who}`}
-            className="group absolute grid -translate-1/2 cursor-pointer place-items-center rounded-[1.4rem] bg-transparent p-0 transition-[left,top,width,height,opacity] duration-700 ease-out focus-visible:outline-4 focus-visible:-outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-35 motion-reduce:transition-none"
+            className="group absolute grid -translate-1/2 cursor-pointer place-items-center rounded-[1.4rem] bg-transparent p-0 focus-visible:outline-4 focus-visible:-outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-35"
             style={{ left: `${(f.x / view.w) * 100}%`, top: `${((f.y - LIFT) / view.h) * 100}%`, width: `${(f.w / view.w) * 100}%`, height: `${(f.h / view.h) * 100}%` }}>
-            <span aria-hidden="true" className={cn("absolute inset-0 rounded-[1.4rem] border-3 border-transparent transition-colors group-hover:border-white/45", selected === f.key && "border-white bg-white/4 group-hover:border-white", can && !off && "k-throb border-gold bg-gold/15")} />
+            <span aria-hidden="true" className={cn("absolute inset-0 rounded-[1.4rem] border-3 border-transparent transition-colors group-hover:border-white/45", selected === f.key && "border-white bg-white/4 group-hover:border-white", can && !off && "border-gold bg-gold/25")} />
             <span className="relative flex flex-col items-center gap-[.5cqw] text-center" style={{ left: `${((f.top.x - f.x) / view.w) * 100}cqw`, top: `${((f.top.y - f.y) / view.w) * 100}cqw` }}>
               <span className="text-[clamp(1.25rem,4.3cqw,2.7rem)] leading-[.95] font-bold text-white tabular-nums [text-shadow:0_2px_6px_#000,0_0_14px_rgb(0_0_0/.8)]">{t.tables.join(" + ")}</span>{" "}
-              <span key={t.state} className="k-come inline-flex max-w-[26cqw] items-center gap-1 rounded-full px-[.6em] py-[.16em] text-[clamp(.74rem,2cqw,1.12rem)] leading-tight font-bold whitespace-nowrap shadow-[0_3px_10px_rgb(0_0_0/.55)]" style={{ background: look.pill, color: look.ink }}>
+              <span className="inline-flex max-w-[26cqw] items-center gap-1 rounded-full px-[.6em] py-[.16em] text-[clamp(.74rem,2cqw,1.12rem)] leading-tight font-bold whitespace-nowrap shadow-[0_3px_10px_rgb(0_0_0/.55)]" style={{ background: look.pill, color: look.ink }}>
                 {I && <I size="1.1em" stroke={2.4} aria-hidden="true" className="shrink-0 @max-[26rem]/room:hidden" />}<span className="truncate">{t.state === "next" ? <>Entrées<span className="@max-[21rem]/room:hidden"> next</span></> : words}</span>
               </span>
               {" "}

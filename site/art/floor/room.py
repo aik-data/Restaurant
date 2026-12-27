@@ -50,7 +50,7 @@ def sheet(name, pts, z, material):
     return mesh(name, [(x, y, z) for x, y in pts], [tuple(range(len(pts)))], material, smooth=False)
 
 
-def build(W=1000, H=940, open_door=False):
+def build(W=1000, H=940):
     """W: how wide the room is, in map units (narrower for the phone's picture, with everything the same size)"""
     X, Y = lambda x: x / 100, lambda y: -y / 100
     R = W - 1000  # what hangs off the right wall moves in by this much
@@ -82,7 +82,7 @@ def build(W=1000, H=940, open_door=False):
     for s in (-1, 1):
         box("post", X(door + s * 70), y0 + 0.05, 0, 0.09, 0.16, WALL, dark, r=0.012)
         # Each leaf hangs on its post, shut or swung into the room
-        hung = holder(X(door + s * 64), y0 + 0.05, s * 78 if open_door else 0)
+        hung = holder(X(door + s * 64), y0 + 0.05, 0)
         box("leaf", -s * 0.31, 0.01, 0.05, 0.56, 0.03, WALL - 0.16, glass, r=0, parent=hung)
         for dx in (-0.29, 0.29):
             box("stile", -s * 0.31 + dx, 0, 0.03, 0.05, 0.06, WALL - 0.12, dark, r=0.008, parent=hung)

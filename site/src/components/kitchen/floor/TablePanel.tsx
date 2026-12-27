@@ -4,7 +4,7 @@
  * Flex: the table says Paid by itself, until someone taps "Table is free" or it's been a while.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IconAlertTriangle, IconCheck, IconClipboardList, IconCornerDownLeft, IconLink, IconLinkOff, IconPlus, IconPrinter, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconClipboardList, IconLink, IconLinkOff, IconPlus, IconPrinter, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { howLong, joinable, STATES, tableName, tablesKey, toPrint } from "@/lib/floor.js";
 import { cash } from "@/lib/format";
@@ -19,7 +19,7 @@ import type { Full } from "./Room";
 import type { Act } from "./useFloor";
 
 export type Placing = { kind: "move"; from: string } | { kind: "assign"; order: string } | { kind: "join"; from: string };
-type Common = { s: FloorScreen; act: Act; busy: boolean; now: number; onClose: () => void; place: (p: Placing) => void; owner: boolean };
+type Common = { s: FloorScreen; act: Act; busy: boolean; now: number; onClose: () => void; place: (p: Placing) => void; /** says a table's ticket is on its way */ sent: (name: string) => void; owner: boolean };
 
 const title = "m-0 mb-2 font-sans text-[1.05rem] font-semibold text-ink", small = "m-0 font-sans text-[1rem] leading-snug font-bold text-gold-ink";
 const chip = "min-h-12 min-w-12 cursor-pointer rounded-xl border border-ink/20 bg-white px-3 text-[1.12rem] font-semibold text-ink tabular-nums hover:border-ink focus-visible:outline-3 focus-visible:outline-gold-ink disabled:cursor-wait disabled:opacity-60";
@@ -44,8 +44,8 @@ function Shell({ head, words, tone, about, actions, onClose, children, foot }: {
   );
 }
 
-/** order: opens the order pad; just: the ticket an order just sent has printed, to show it coming out */
-export default function TablePanel({ t, order, just, ...c }: Common & { t: Full; order: () => void; just: Ticket | null }) {
+/** order: opens the order pad */
+export default function TablePanel({ t, order, ...c }: Common & { t: Full; order: () => void }) {
   const { s, act, busy, place } = c;
   const name = tableName(t.tables), { state } = t, look = LOOK[state];
   const open = t.checks.filter((x) => !x.paid), check = [...open].sort((a, b) => Number(toPrint(b) > 0) - Number(toPrint(a) > 0) || a.at.localeCompare(b.at))[0];
@@ -55,8 +55,7 @@ export default function TablePanel({ t, order, just, ...c }: Common & { t: Full;
   const bookings = s.bookings.filter((b) => !b.spot);
   const lit = { pill: state === "free" ? "#ECE5D9" : look.pill, ink: state === "free" ? "#1C1612" : look.ink };
   const words = STATES[state].word;
-  const print = usePrint({ s, act, check, just }), { draft } = useDraft(draftId(t)), started = draft?.lines.reduce((n, l) => n + l.qty, 0) ?? 0;
-  if (print.slip) return <Shell head={name} words="Sent" tone={LOOK.sent} onClose={c.onClose}><Slip t={print.slip} practice={s.settings.practice} /></Shell>;
+  const print = usePrint({ s, act, check, sent: () => c.sent(name) }), { draft } = useDraft(draftId(t)), started = draft?.lines.reduce((n, l) => n + l.qty, 0) ?? 0;
   if (t.paid && state === "paid") return (
     <Shell head={name} words={words} tone={lit} onClose={c.onClose}>
       <p className="m-0 text-[1.12rem] leading-snug text-ink">They paid at {atTime(t.paid.at)}. The table is free again by itself at {atTime(t.paid.free)}, or as soon as you say so.</p>
@@ -86,7 +85,7 @@ export default function TablePanel({ t, order, just, ...c }: Common & { t: Full;
           <div className="flex flex-wrap gap-2"><Btn kind="gold" className="flex-1 whitespace-nowrap" disabled={busy} onClick={() => act({ action: "seat", table: t.key })}>They're here</Btn><Btn kind="light" className="whitespace-nowrap" disabled={busy} onClick={() => act({ action: "clear", table: t.key })}>Stop holding it</Btn></div>
         </section>
       )}
-      {check && <Pick key={check.id} check={check} print={print} s={s} more={open.length - 1} tickets={t.tickets.filter((x) => x.order === check.id)} act={act} busy={busy} />}
+      {check && <Pick key={check.id} check={check} print={print} s={s} more={open.length - 1} tickets={t.tickets.filter((x) => x.order === check.id)} act={act} sent={c.sent} busy={busy} />}
       {empty && !held && <Party most={t.seats} title="Seat guests. How many?" busy={busy} pick={(party) => act({ action: "seat", table: t.key, party })} />}
       {empty && !held && bookings.length > 0 && (
         <section>
@@ -132,12 +131,11 @@ function Party({ most, title: words, busy, pick }: { most: number; title: string
 
 /** A to-go check: the same picking and printing, without a table */
 export function TogoPanel({ check, tickets, ...c }: Common & { check: Check; tickets: Ticket[] }) {
-  const print = usePrint({ s: c.s, act: c.act, check });
-  if (print.slip) return <Shell head="To go" words="Sent" tone={LOOK.sent} onClose={c.onClose}><Slip t={print.slip} practice={c.s.settings.practice} /></Shell>;
+  const print = usePrint({ s: c.s, act: c.act, check, sent: () => c.sent("To go") });
   return (
     <Shell head="To go" words={toPrint(check) ? "Print" : "Printed"} tone={toPrint(check) ? LOOK.print : LOOK.sent} about={c.owner && check.total !== undefined && cash(check.total)} onClose={c.onClose} foot={print.rows.length > 0 && print.foot(c.busy)}
       actions={<Btn kind="light" className={top} onClick={() => c.place({ kind: "assign", order: check.id })}>Put it on a table</Btn>}>
-      <Pick key={check.id} check={check} print={print} s={c.s} more={0} tickets={tickets} act={c.act} busy={c.busy} />
+      <Pick key={check.id} check={check} print={print} s={c.s} more={0} tickets={tickets} act={c.act} sent={c.sent} busy={c.busy} />
       {c.s.settings.practice && <Practice><Btn kind="light" disabled={c.busy} onClick={() => c.act({ action: "practice", what: "pay", order: check.id })}>Take payment</Btn></Practice>}
     </Shell>
   );
@@ -146,7 +144,7 @@ export function TogoPanel({ check, tickets, ...c }: Common & { check: Check; tic
 export function Practice({ children }: { children: ReactNode }) {
   return (
     <section className="rounded-2xl border border-dashed border-ink/30 bg-paper p-3.5">
-      <h3 className="m-0 mb-2 font-sans text-[0.98rem] font-semibold text-ink-soft">Practice: do what the Flex would</h3>
+      <h3 className="m-0 mb-2 font-sans text-[0.98rem] font-semibold text-ink-soft">Practice: do what the Flex would. Nothing prints</h3>
       <div className="flex flex-wrap gap-2 *:min-h-11 *:px-3.5">{children}</div>
     </section>
   );
@@ -160,20 +158,13 @@ export const names = (list: { name: string; qty: number }[]) => list.map((i) => 
 
 type Print = ReturnType<typeof usePrint>;
 /** What's ticked: food to start with, drinks only if they ask (every). An allergy on the check comes along */
-function usePrint({ s, act, check, just = null }: { s: FloorScreen; act: Act; check?: Check; just?: Ticket | null }) {
+function usePrint({ s, act, check, sent }: { s: FloorScreen; act: Act; check?: Check; sent: () => void }) {
   const [flip, setFlip] = useState<Record<string, boolean>>({}); // only what they changed, by line
   const [every, setEvery] = useState(false), [extra, setExtra] = useState(false);
   const [allergy, setAllergy] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  const [slip, setSlip] = useState<Ticket | null>(just);
   const id = check?.id;
-  useEffect(() => { if (just) setSlip(just); }, [just]);
   useEffect(() => { setFlip({}); setAllergy(null); setNote(""); setEvery(false); setExtra(false); }, [id]);
-  useEffect(() => {
-    if (!slip) return;
-    const t = window.setTimeout(() => setSlip(null), 3200);
-    return () => window.clearTimeout(t);
-  }, [slip]);
   const whole = s.settings.way === "whole" && !check?.pad;
   const key = (l: CheckLine) => l.ids[0];
   const on = (l: CheckLine) => l.left.length > 0 && (whole || (flip[key(l)] ?? isDue(l, check!)));
@@ -186,11 +177,10 @@ function usePrint({ s, act, check, just = null }: { s: FloorScreen; act: Act; ch
     const r = await act({ action: "print", order: id, lines: picked.flatMap((l) => l.left), allergy: warn, note });
     if (!r) return;
     setFlip({}); setNote(""); setEvery(false); setExtra(false);
-    const mine = r.tickets.filter((t) => t.order === id).at(-1);
-    if (mine) setSlip(mine);
+    sent();
   };
   return {
-    on, whole, slip, rows, rest: left.filter((l) => !rows.includes(l)), more: () => setEvery(true), allergy: warn, setAllergy, note, setNote, extra,
+    on, whole, rows, rest: left.filter((l) => !rows.includes(l)), more: () => setEvery(true), allergy: warn, setAllergy, note, setNote, extra,
     toggle: (l: CheckLine) => setFlip((f) => ({ ...f, [key(l)]: !on(l) })),
     foot: (busy: boolean) => (
       <footer className={foot}>
@@ -202,7 +192,7 @@ function usePrint({ s, act, check, just = null }: { s: FloorScreen; act: Act; ch
 }
 
 /** Their check, tight enough to see all of it at once: what's still to print, a row each; what has printed; and what isn't the kitchen's */
-function Pick({ check, print, s, more, tickets, act, busy }: { check: Check; print: Print; s: FloorScreen; more: number; tickets: Ticket[]; act: Act; busy: boolean }) {
+function Pick({ check, print, s, more, tickets, act, sent, busy }: { check: Check; print: Print; s: FloorScreen; more: number; tickets: Ticket[]; act: Act; sent: (name: string) => void; busy: boolean }) {
   const { rows, rest } = print, first = useRef<HTMLInputElement>(null);
   useEffect(() => { if (print.extra) first.current?.focus(); }, [print.extra]);
   const words = (qty: number, name: string, note: string) => <span className="min-w-0 flex-1 text-[1.12rem] leading-snug break-words"><strong className="tabular-nums">{qty}</strong> <span className="font-medium">{name}</span>{note && <span className="ml-2 text-[1rem] text-ink-soft">{note}</span>}</span>;
@@ -240,7 +230,7 @@ function Pick({ check, print, s, more, tickets, act, busy }: { check: Check; pri
         <section key={t.id} aria-label={`Printed at ${atTime(t.at)}`}>
           <div className="flex items-center justify-between gap-3">
             <h3 className={small}>Printed at {atTime(t.at).replace(/ [AP]M$/, "")}{t.who && ` by ${t.who}`}</h3>
-            <button type="button" disabled={busy} onClick={() => printAgain(t, act)} className="-my-1.5 min-h-11 shrink-0 cursor-pointer rounded-lg bg-transparent px-1 text-[1rem] font-semibold text-gold-ink underline underline-offset-4 hover:text-ink focus-visible:outline-3 focus-visible:outline-gold-ink disabled:cursor-wait disabled:opacity-60">Print again</button>
+            <button type="button" disabled={busy} onClick={() => printAgain(t, act, sent)} className="-my-1.5 min-h-11 shrink-0 cursor-pointer rounded-lg bg-transparent px-1 text-[1rem] font-semibold text-gold-ink underline underline-offset-4 hover:text-ink focus-visible:outline-3 focus-visible:outline-gold-ink disabled:cursor-wait disabled:opacity-60">Print again</button>
           </div>
           {t.printed === "stuck" && <p role="alert" className="m-0 mb-1 text-[1rem] font-medium text-tomato-ink">It may not have come out of the printer. Check it has paper and is on.</p>}
           {rows.length ? <p className="m-0 text-[1.08rem] leading-snug text-ink">{names(t.items)}</p> : <ul className="m-0 list-none p-0">{t.items.map((i, k) => <li key={k} className="flex py-0.5">{words(i.qty, i.name, i.note)}</li>)}</ul>}
@@ -258,28 +248,6 @@ function Pick({ check, print, s, more, tickets, act, busy }: { check: Check; pri
   );
 }
 
-export const printAgain = async (t: Ticket, act: Act) => {
-  if (await ask({ title: `Print ${t.name}'s ticket again?`, body: "The kitchen gets a second paper marked “again”, so they know it isn't a new order.", yes: "Print it again" })) await act({ action: "reprint", ticket: t.id });
+export const printAgain = async (t: Ticket, act: Act, sent: (name: string) => void) => {
+  if (await ask({ title: `Print ${t.name}'s ticket again?`, body: "The kitchen gets a second paper marked “again”, so they know it isn't a new order.", yes: "Print it again" }) && await act({ action: "reprint", ticket: t.id })) sent(t.name);
 };
-
-/** The ticket coming out of the printer, and its stamp */
-function Slip({ t, practice }: { t: Ticket; practice: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { box.current?.focus({ preventScroll: true }); }, []);
-  return (
-    <div ref={box} tabIndex={-1} role="status" className="outline-none">
-      <div aria-hidden="true" className="relative z-1 mx-auto h-9 max-w-[19rem] rounded-xl bg-[linear-gradient(#3A3D40,#17191A)] shadow-[0_8px_14px_-6px_rgb(0_0_0/.7)]"><span className="absolute inset-x-5 bottom-2 h-1.5 rounded-full bg-black" /><span className="k-blink absolute top-2 right-4 size-2.5 rounded-full bg-[#62C985]" /></div>
-      <div className="mx-auto -mt-2 max-w-[16.5rem] overflow-hidden px-1 pb-4">
-        <div className="k-slip relative bg-[#FFFDF8] px-4 pt-6 pb-5 font-mono text-[0.98rem] text-ink shadow-[0_14px_26px_-12px_rgb(0_0_0/.45)] ring-1 ring-ink/10">
-          <p className="m-0 text-center text-[1.4rem] leading-tight font-bold">{t.name.toUpperCase()}</p>
-          {t.added && <p className="m-0 text-center font-bold">ADDED ON</p>}
-          {t.allergy && <p className="m-0 mt-2 bg-ink px-2 py-1 text-center font-bold text-white">ALLERGY: {t.allergy}</p>}
-          <ul className="m-0 mt-3 list-none border-t border-dashed border-ink/50 p-0 pt-2">{t.items.map((i, k) => <li key={k} className="py-0.5 leading-snug">{i.qty} {i.name}{i.note && <span className="block pl-4 text-[0.9rem]">{i.note}</span>}</li>)}</ul>
-          {t.note && <p className="m-0 mt-2 border-t border-dashed border-ink/50 pt-2">{t.note}</p>}
-          <p className="k-stamp m-0 mx-auto mt-4 flex w-fit -rotate-9 items-center gap-1.5 rounded-lg border-3 border-[#2F7A47] px-3 py-1 font-sans text-[1.05rem] font-bold text-[#2F7A47]"><IconCornerDownLeft size={20} aria-hidden="true" /> Sent to the kitchen</p>
-        </div>
-      </div>
-      {practice && <p className="m-0 text-center text-[0.98rem] text-ink-soft">Practice only. Nothing printed.</p>}
-    </div>
-  );
-}

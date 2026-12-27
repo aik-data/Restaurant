@@ -1,14 +1,10 @@
 /*
- * The dining room acted out on a canvas, from the 3D pictures (art.ts). It's told how the room is now
- * (show) and works out what to act: a new party walks in from the front door and takes their seats, a
- * party that moves walks over, one that has left walks out; tables slide together with their chairs; the
- * lamp over a table comes up when it's in use; a printed ticket tumbles through the air to the kitchen's
- * printer, the chef turns around, and what they ordered is on the table. Things further down the room are drawn over those behind them.
- * With motion turned off on the device (still), everything is simply where it belongs. It's all drawn on the
- * tablet, nothing is asked of the server for it; it rests while something covers the room (rest), and a
- * tablet that can't keep up gets a slightly softer picture.
+ * The dining room drawn on a canvas, from the 3D pictures (art.ts): the room, the tables and chairs, whoever is
+ * sitting at them, what's on the tables, and a ring in the color of how each one is doing. It's a still picture on
+ * purpose, so nothing pulls at the eye during service: it's drawn again only when something about a table changes, and
+ * whatever changed is simply where it belongs. Things further down the room are drawn over those behind them.
  */
-import { LIFT, roomView, route, walkIn, walkOver } from "@/lib/floor.js";
+import { LIFT, roomView } from "@/lib/floor.js";
 import type { FloorShape } from "../api";
 import { GUESTS, type Art } from "./art";
 import { LOOK, type StateName } from "./look";
@@ -20,24 +16,11 @@ export type Top = Point & { w: number; h: number; round: boolean };
 export type Stand = Point & {
   key: string; tables: string[]; shape: FloorShape; w: number; h: number; top: Top;
   tops: (Point & { id: string; turn: number })[]; chairs: (Point & { key: string; face: number })[]; guests: Seated[];
-  state: StateName; /** which party it is, "" for none */ party: string; /** what they ordered, a picture for each plate */ dishes: string[]; /** its lamp up whatever its state (arranging the tables) */ lit?: boolean;
+  state: StateName; /** what they ordered, a picture for each plate */ dishes: string[]; /** its lamp up whatever its state (arranging the tables) */ lit?: boolean;
 };
-const bright = (f: Stand) => !!f.lit || BRIGHT.includes(f.state);
-export type Sent = { id: number; tables: string[] };
-type View = ReturnType<typeof roomView>;
-type Way = ReturnType<typeof route>;
-type Draw = { z: number; draw: () => void };
-
-const QUIET = 66, SMOOTH = 15; // milliseconds between pictures: candles and steam, and when something moves (no need for 120 a second)
-const PACE = 170; // how fast people walk, in the room's units a second
-const STRIDE = 90; // how far one round of the eight walking pictures goes
-const BRIGHT = ["seated", "print", "next", "sent", "paid"];
+const BRIGHT = ["seated", "print", "next", "sent", "paid"]; // someone is there: the lamp over it is up
 const SENT = ["next", "sent"]; // what the kitchen made is on the table
-
-type Guest = { look: string; at: Point; face: number; seat: Seated | null; stand: string; way: Way | null; gone: number; wait: number; sat: number; pose: number; next: number; alpha: number };
-type Spot = { x: number; y: number; face: number; vx: number; vy: number; to: Point };
-type Paper = { from: Point; to: Point; t: number; spin: number; stand: string };
-type Bit = { x: number; y: number; vx: number; vy: number; life: number; age: number; size: number; kind: "steam" | "spark" };
+type View = ReturnType<typeof roomView>;
 
 /** What's on the plate, from the dish's name */
 export function dishFor(name: string): string {
@@ -47,43 +30,23 @@ export function dishFor(name: string): string {
   if (/parm|chicken|veal|marsala|piccata|calamari|shrimp|salmon|steak|lasagna|eggplant|ravioli/i.test(name)) return "parm";
   return "pasta";
 }
-const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
-const near = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y) < 2;
 
 export class Stage {
   private c: CanvasRenderingContext2D;
   private back = document.createElement("canvas"); // the room itself, drawn once at the screen's size
-  private soft = { warm: blob("255,190,105"), steam: blob("255,255,255"), gold: blob("255,205,90"), blue: blob("120,175,255"), shade: blob("0,0,0") };
+  private soft = { warm: blob("255,190,105"), gold: blob("255,205,90"), blue: blob("120,175,255") };
   private stands: Stand[] = [];
-  private lamps = new Map<string, number>();
-  private tops = new Map<string, Spot>();
-  private chairs = new Map<string, Spot>();
-  private guests = new Map<string, Guest>();
-  private papers: Paper[] = [];
-  private bits: Bit[] = [];
-  private known: Set<number> | null = null; // the tickets already seen
-  private door = 0; private printer = 0; private chef = { turn: 0 };
-  private clock = 0; private last = 0; private raf = 0; private scale = 1; private dirty = true; private sharp = 1; private strain: number[] = []; private took = 0;
-  private kitchen: { printer: Point; chef: Point; pot: Point; range: Point };
+  private shown = "";
+  private scale = 1;
 
-  constructor(private canvas: HTMLCanvasElement, private view: View, private art: Art, private still: boolean) {
+  constructor(private canvas: HTMLCanvasElement, private view: View, private art: Art) {
     this.c = canvas.getContext("2d")!;
-    const k = view.inKitchen;
-    this.kitchen = { printer: k(794, 853), chef: k(890, 900), pot: k(928, 877), range: k(945, 890) };
     this.size();
-    if (!still) this.raf = requestAnimationFrame(this.frame);
-  }
-  stop() { cancelAnimationFrame(this.raf); this.raf = 0; }
-
-  /** Nothing is drawn while the room is covered */
-  rest(on: boolean) {
-    if (this.still || on === !this.raf) return;
-    if (on) this.stop(); else { this.last = 0; this.raf = requestAnimationFrame(this.frame); }
   }
 
   /** Fits the canvas to its place on the screen */
   size() {
-    const wide = this.canvas.clientWidth || 600, w = Math.round(Math.min(2000, wide * Math.min(3, Math.max(1, window.devicePixelRatio || 1))) * this.sharp), h = Math.round((w * this.view.h) / this.view.w);
+    const wide = this.canvas.clientWidth || 600, w = Math.round(Math.min(2000, wide * Math.min(3, Math.max(1, window.devicePixelRatio || 1)))), h = Math.round((w * this.view.h) / this.view.w);
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
     this.scale = w / this.view.w;
     this.back.width = w; this.back.height = h;
@@ -93,235 +56,58 @@ export class Stage {
     const g = b.createRadialGradient(w / 2, h * 0.46, h * 0.2, w / 2, h * 0.5, h * 0.8);
     g.addColorStop(0, "rgba(14,10,18,.16)"); g.addColorStop(1, "rgba(10,7,14,.5)");
     b.fillStyle = g; b.fillRect(0, 0, w, h);
-    this.dirty = true;
-    if (this.still) this.paint();
-  }
-
-  /** The room as it is now */
-  show(stands: Stand[], sent: Sent[]) {
-    const first = this.known === null, calm = this.still || first;
-    this.stands = stands;
-    // The same people under another name (an order saved first, then "Seated" tapped): nobody gets up
-    const parties = new Set(stands.map((f) => f.party));
-    for (const f of stands) if (f.party && ![...this.guests.keys()].some((id) => id.startsWith(`${f.party}-`))) {
-      for (const [id, g] of [...this.guests]) if (!g.gone && f.tables.includes(g.stand) && !parties.has(id.slice(0, id.lastIndexOf("-")))) { this.guests.delete(id); this.guests.set(`${f.party}-${id.slice(id.lastIndexOf("-") + 1)}`, g); }
-    }
-    const tops = new Set<string>(), chairs = new Set<string>(), sitting = new Set<string>();
-    const place = (map: Map<string, Spot>, id: string, p: Point, face: number) => {
-      const was = map.get(id);
-      if (!was || calm) map.set(id, { x: p.x, y: p.y, face, vx: 0, vy: 0, to: { x: p.x, y: p.y } });
-      else { was.to = { x: p.x, y: p.y }; was.face = face; }
-    };
-    for (const f of stands) {
-      for (const t of f.tops) { tops.add(t.id); place(this.tops, t.id, t, t.turn); if (!this.lamps.has(t.id) || calm) this.lamps.set(t.id, bright(f) ? 1 : 0); }
-      for (const c of f.chairs) { chairs.add(c.key); place(this.chairs, c.key, c, c.face); }
-      f.guests.forEach((g, i) => { const id = `${f.party}-${i}`; sitting.add(id); this.seat(id, g, f, i, calm); });
-    }
-    for (const id of this.tops.keys()) if (!tops.has(id)) this.tops.delete(id);
-    for (const id of this.chairs.keys()) if (!chairs.has(id)) this.chairs.delete(id);
-    // Those who've gone walk back out of the front door
-    let n = 0;
-    for (const [id, g] of this.guests) {
-      if (sitting.has(id) || g.gone) continue;
-      if (calm || !g.seat) { this.guests.delete(id); continue; }
-      const table = this.tableAt(g.stand) ?? { x: g.at.x, y: g.at.y };
-      g.way = route([...walkIn(g.seat, table, this.view)].reverse()); g.gone = 1; g.sat = 0; g.wait = n++ * 0.28;
-    }
-    this.tickets(sent, calm);
-    this.dirty = true;
-    if (this.still) this.paint();
-  }
-  private tableAt(id: string) { return this.stands.find((f) => f.tables.includes(id)); }
-
-  private seat(id: string, seat: Seated, f: Stand, i: number, calm: boolean) {
-    const was = this.guests.get(id), stand = f.tables[0];
-    if (!was || was.gone) {
-      const look = GUESTS[(i + Number(f.tables[0].replace(/\D/g, "") || 0) * 2) % GUESTS.length];
-      const fresh: Guest = { look, at: { x: seat.x, y: seat.y }, face: seat.face, seat, stand, way: null, gone: 0, wait: 0, sat: 1, pose: 0, next: 2 + i * 0.7 + Math.random() * 4, alpha: 1 };
-      if (!calm) {
-        const p = walkIn(seat, f, this.view), side = (i % 2 ? 1 : -1) * 13;
-        p[1].x += side; p[2].x += side; p[3].x += side;
-        fresh.way = route(p); fresh.at = { x: p[0].x, y: p[0].y }; fresh.sat = 0; fresh.alpha = 0; fresh.wait = 0.25 + i * 0.42;
-      }
-      this.guests.set(id, fresh);
-      return;
-    }
-    if (was.seat && !near(was.seat, seat)) {
-      const from = this.tableAt(was.stand) ?? f;
-      if (calm) { was.at = { x: seat.x, y: seat.y }; was.face = seat.face; was.way = null; was.sat = 1; }
-      // Just shuffling over (tables pushed together), or off to another table
-      else if (was.stand === stand || f.tables.includes(was.stand)) { was.way = route([{ ...was.at }, { x: seat.x, y: seat.y }]); was.sat = 0; was.wait = 0; }
-      else { was.way = route([{ ...was.at }, ...walkOver(was.at, from, seat, f, this.view).slice(1)]); was.sat = 0; was.wait = i * 0.3; }
-    }
-    was.seat = seat; was.stand = stand;
-  }
-
-  /** A new ticket flies from its table to the printer */
-  private tickets(sent: Sent[], calm: boolean) {
-    const was = this.known, q = this.kitchen.printer;
-    this.known = new Set(sent.map((p) => p.id));
-    if (was && !calm) for (const p of sent) if (!was.has(p.id)) {
-      const f = this.stands.find((s) => s.tables.some((t) => p.tables.includes(t)));
-      if (f) this.papers.push({ from: { x: f.top.x, y: f.top.y - LIFT }, to: { x: q.x, y: q.y - 46 }, t: 0, spin: Math.random() * 16, stand: f.tables[0] }); else this.arrive();
-    }
-  }
-  private arrive() { this.printer = 1.8; this.chef.turn = 1.7; }
-
-  private frame = (at: number) => {
-    this.raf = requestAnimationFrame(this.frame);
-    const busy = this.papers.length > 0 || this.sliding() || [...this.guests.values()].some((g) => g.way);
-    const gap = this.last ? at - this.last : 16, every = busy || this.dirty ? SMOOTH : QUIET;
-    if (gap < every - 2) return;
-    // Behind for thirty pictures in a row, or each one keeps the tablet from answering a tap: fewer dots to fill from now on
-    this.strain.push(Math.max(gap / every / 2, this.took / 20));
-    if (this.strain.length >= 30) { if (this.strain.sort((a, b) => a - b)[15] > 1 && this.sharp > 0.5) { this.sharp *= 0.75; this.size(); } this.strain = []; }
-    const dt = Math.min(0.06, gap / 1000);
-    this.last = at; this.clock += dt; this.dirty = false;
-    const before = performance.now();
-    this.step(dt);
     this.paint();
-    this.took = performance.now() - before;
-  };
-  private sliding() { for (const m of [this.tops, this.chairs]) for (const s of m.values()) if (!near(s, s.to) || Math.abs(s.vx) + Math.abs(s.vy) > 3) return true; return false; }
-
-  private step(dt: number) {
-    for (const f of this.stands) for (const t of f.tops) {
-      const on = bright(f) ? 1 : 0, was = this.lamps.get(t.id) ?? 0;
-      this.lamps.set(t.id, was + (on - was) * Math.min(1, dt * 2.6));
-    }
-    for (const m of [this.tops, this.chairs]) for (const s of m.values()) for (const [p, v] of [["x", "vx"], ["y", "vy"]] as const) {
-      s[v] += ((s.to[p] - s[p]) * 62 - s[v] * 12.5) * dt; s[p] += s[v] * dt;
-    }
-    let atDoor = false;
-    for (const [id, g] of this.guests) {
-      if (g.wait > 0) { g.wait -= dt; if (g.wait < 0.3 && !g.gone && g.alpha === 0) atDoor = true; continue; }
-      if (g.way) {
-        const w = g.way as Way & { d?: number };
-        w.d = Math.min(w.length, (w.d ?? 0) + PACE * dt);
-        const p = w.at(w.d);
-        g.at = { x: p.x, y: p.y }; g.face = p.face;
-        if (g.gone) g.alpha = Math.min(1, (w.length - w.d) / 40); else if (g.alpha < 1) g.alpha = Math.min(1, g.alpha + dt * 5);
-        if (Math.hypot(p.x - this.view.at(525, 0).x, p.y - 50) < 95) atDoor = true;
-        if (w.d >= w.length) { g.way = null; if (g.gone) { this.guests.delete(id); continue; } g.at = { x: g.seat!.x, y: g.seat!.y }; g.face = g.seat!.face; }
-      } else {
-        g.sat = Math.min(1, g.sat + dt * 4);
-        if ((g.next -= dt) < 0) {
-          const eating = SENT.includes(this.tableAt(g.stand)?.state ?? "");
-          g.pose = g.pose ? 0 : eating && Math.random() < 0.7 ? 3 : Math.random() < 0.5 ? 1 : 2;
-          g.next = g.pose === 0 ? (eating ? 0.8 + Math.random() * 1.6 : 1.5 + Math.random() * 5) : g.pose === 3 ? 0.7 : 1.2 + Math.random() * 2;
-        }
-      }
-    }
-    this.door += ((atDoor ? 1 : 0) - this.door) * Math.min(1, dt * 7);
-    this.printer = Math.max(0, this.printer - dt); this.chef.turn = Math.max(0, this.chef.turn - dt);
-    for (const p of this.papers) {
-      p.t += dt / 1.55;
-      const q = this.inAir(p);
-      for (let i = 0; i < 2; i++) this.bits.push({ x: q.x + (Math.random() - 0.5) * 16, y: q.y + (Math.random() - 0.5) * 20, vx: (Math.random() - 0.5) * 26, vy: 12 + Math.random() * 26, life: 0.55 + Math.random() * 0.6, age: 0, size: 2 + Math.random() * 3.4, kind: "spark" });
-      if (p.t >= 1) { this.arrive(); this.sparkle(p.stand); }
-    }
-    this.papers = this.papers.filter((p) => p.t < 1);
-    // Steam over the pot and the plates
-    const puff = (x: number, y: number, rate: number, size: number) => { if (Math.random() < rate * dt) this.bits.push({ x: x + (Math.random() - 0.5) * 12, y, vx: (Math.random() - 0.5) * 7, vy: -16 - Math.random() * 12, life: 1.7 + Math.random(), age: 0, size, kind: "steam" }); };
-    puff(this.kitchen.pot.x, this.kitchen.pot.y - 46, 6, 15);
-    for (const f of this.stands) if (this.eating(f)) for (const g of f.guests) puff(g.place.x, g.place.y - LIFT - 5, 0.8, 9);
-    for (const b of this.bits) { b.age += dt; b.x += b.vx * dt; b.y += b.vy * dt; if (b.kind === "steam") b.vx += Math.sin(this.clock * 2 + b.y * 0.05) * 9 * dt; }
-    this.bits = this.bits.filter((b) => b.age < b.life);
   }
 
-  private sparkle(id: string) {
-    const f = this.tableAt(id);
-    if (f) for (const g of f.guests) for (let i = 0; i < 7; i++) { const a = Math.random() * 6.28; this.bits.push({ x: g.place.x, y: g.place.y - LIFT, vx: Math.cos(a) * 40, vy: Math.sin(a) * 26 - 12, life: 0.5 + Math.random() * 0.4, age: 0, size: 2 + Math.random() * 2.6, kind: "spark" }); }
-  }
-  /** What they ordered shows on the table once its ticket has landed at the printer */
-  private eating(f: Stand) { return SENT.includes(f.state) && f.dishes.length > 0 && !this.papers.some((p) => f.tables.includes(p.stand)); }
-  /** Where a ticket is in its flight: up off the table, over the room, down into the printer. up: how high */
-  private inAir(p: Paper) {
-    const t = ease(p.t), far = Math.hypot(p.to.x - p.from.x, p.to.y - p.from.y), up = Math.sin(Math.PI * Math.min(1, p.t * 1.02)) * (80 + far * 0.2);
-    return { x: p.from.x + (p.to.x - p.from.x) * t, y: p.from.y + (p.to.y - p.from.y) * t - up, up };
+  /** The room as it is now: drawn again only if that's different */
+  show(stands: Stand[]) {
+    const now = JSON.stringify(stands);
+    if (now === this.shown) return;
+    this.shown = now; this.stands = stands;
+    this.paint();
   }
 
   /* ---------- drawing ---------- */
   private paint() {
-    const { c, art } = this, k = this.kitchen, now = this.clock, flick = (n: number) => (this.still ? 1 : 0.86 + 0.09 * Math.sin(now * 9.1 + n * 2.3) + 0.05 * Math.sin(now * 23.7 + n));
+    const { c, art } = this, chef = this.view.inKitchen(890, 900), range = this.view.inKitchen(945, 890);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = 1; c.globalCompositeOperation = "source-over";
     c.drawImage(this.back, 0, 0);
     c.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-    if (this.door > 0.02) { const [x, y, w, h] = art.doorway; c.globalAlpha = this.door; c.drawImage(art.open, x, y, w, h); c.globalAlpha = 1; this.glow("blue", x + w / 2, 110, 120, 0.22 * this.door); }
+    const lit = (f: Stand) => !!f.lit || BRIGHT.includes(f.state);
 
     // The pools of lamplight on the floor
-    for (const f of this.stands) for (const t of f.tops) {
-      const on = this.lamps.get(t.id) ?? 0, p = this.tops.get(t.id)!, side = f.shape === "table" ? 165 : 175;
-      if (on > 0.02) this.glow("warm", p.x + (f.shape === "table" ? 0 : t.turn === 180 ? -30 : t.turn === 0 ? 30 : 0), p.y, side, 0.36 * on);
-    }
+    for (const f of this.stands) if (lit(f)) for (const t of f.tops) this.glow("warm", t.x + (f.shape === "table" ? 0 : t.turn === 180 ? -30 : t.turn === 0 ? 30 : 0), t.y, f.shape === "table" ? 165 : 175, 0.36);
 
-    const all: Draw[] = [], put = (z: number, draw: () => void) => { all.push({ z, draw }); };
-    /** A piece unlit, crossfaded to the same under its lamp */
-    const lit = (name: string, x: number, y: number, on: number) => {
-      if (on < 0.98) art.piece(c, name, x, y);
-      if (on > 0.02) { c.globalAlpha = Math.min(1, on); art.piece(c, `${name}-lit`, x, y); c.globalAlpha = 1; }
-    };
+    const all: { z: number; draw: () => void }[] = [], put = (z: number, draw: () => void) => { all.push({ z, draw }); };
     for (const f of this.stands) {
+      const on = lit(f), piece = (name: string, x: number, y: number) => art.piece(c, on ? `${name}-lit` : name, x, y);
       f.tops.forEach((t, i) => {
-        const p = this.tops.get(t.id)!, on = this.lamps.get(t.id) ?? 0, name = `${f.shape}-${f.shape === "table" ? t.turn % 180 : t.turn}`;
-        if (f.shape !== "table") { put(p.y - 98.6, () => lit(`${name}-base`, p.x, p.y, on)); put(p.y + 95, () => lit(`${name}-front`, p.x, p.y, on)); }
-        put(p.y + i * 0.01, () => lit(`${name}-table`, p.x, p.y, on));
-        if (f.shape !== "table" && on > 0.02) {
-          const [dx, dy] = candleAt(f.shape, t.turn);
-          put(p.y + 0.5, () => { this.glow("gold", p.x + dx, p.y + dy - 41, 34, 0.75 * on * flick(p.y)); });
-        }
+        const name = `${f.shape}-${f.shape === "table" ? t.turn % 180 : t.turn}`;
+        if (f.shape !== "table") { put(t.y - 98.6, () => piece(`${name}-base`, t.x, t.y)); put(t.y + 95, () => piece(`${name}-front`, t.x, t.y)); }
+        put(t.y + i * 0.01, () => piece(`${name}-table`, t.x, t.y));
+        if (f.shape !== "table" && on) { const [dx, dy] = candleAt(f.shape, t.turn); put(t.y + 0.5, () => this.glow("gold", t.x + dx, t.y + dy - 41, 34, 0.65)); }
       });
-      put(Math.max(...f.tops.map((t) => this.tops.get(t.id)!.y)) + 0.6, () => this.onTable(f)); // over every top, when tables are pushed together
+      put(Math.max(...f.tops.map((t) => t.y)) + 0.6, () => this.onTable(f)); // over every top, when tables are pushed together
       for (const q of f.chairs) {
-        const s = this.chairs.get(q.key)!, on = this.lamps.get(f.tops[0].id) ?? 0, turn = Math.round(s.face / 90) * 90 % 360;
-        put(s.y - 12, () => lit(`chair-${turn}-base`, s.x, s.y, on));
-        if (turn === 0) put(s.y + 12, () => lit(`chair-${turn}-front`, s.x, s.y, on));
+        const turn = (Math.round(q.face / 90) * 90) % 360;
+        put(q.y - 12, () => piece(`chair-${turn}-base`, q.x, q.y));
+        if (turn === 0) put(q.y + 12, () => piece(`chair-${turn}-front`, q.x, q.y));
       }
+      // The same faces at the same table each time
+      f.guests.forEach((g, i) => put(g.y, () => art.cell(c, GUESTS[(i + Number(f.tables[0].replace(/\D/g, "") || 0) * 2) % GUESTS.length], ((Math.round(g.face / 45) % 8) + 8) % 8, g.x, g.y)));
     }
-    for (const g of this.guests.values()) put(g.at.y, () => this.guest(g));
-    // The kitchen: the chef at the range, the flames
-    put(k.chef.y, () => art.cell(c, "chef", this.chef.turn > 0 ? 7 : this.still ? 0 : Math.floor(now * 5.5) % 6, k.chef.x, k.chef.y));
+    put(chef.y, () => art.cell(c, "chef", 0, chef.x, chef.y));
     all.sort((a, b) => a.z - b.z).forEach((d) => d.draw());
-    this.glow("blue", k.range.x - 17, k.range.y - 55, 24, 0.5 * flick(1)); this.glow("blue", k.range.x + 17, k.range.y - 28, 24, 0.5 * flick(4));
-    if (this.printer > 0 || this.papers.some((p) => p.t > 0.85)) {
-      this.glow("gold", k.printer.x, k.printer.y - 46, 42, 0.75 * Math.min(1, this.printer || 0.6));
-      // The paper coming out of the printer
-      const out = Math.min(1, (1.8 - this.printer) * 2.2), fade = Math.min(1, this.printer * 2);
-      if (this.printer > 0) { c.globalAlpha = fade; c.fillStyle = "#FFFDF5"; c.save(); c.translate(k.printer.x, k.printer.y - 48); c.rotate(-0.45); c.fillRect(-7, -20 * out, 14, 20 * out); c.fillStyle = "#8a8178"; for (let i = 1; i < 5; i++) if (out > i / 5) c.fillRect(-5, -20 * out + i * 3.6, 6 + (i % 3) * 2, 1.2); c.restore(); c.globalAlpha = 1; }
-    }
-    for (const b of this.bits) {
-      const t = b.age / b.life;
-      if (b.kind === "steam") { const r = b.size * (0.6 + t * 1.5); c.globalAlpha = 0.17 * Math.sin(Math.PI * t); c.drawImage(this.soft.steam, b.x - r, b.y - r, r * 2, r * 2); }
-      else this.glow("gold", b.x, b.y, b.size * 2 * (1 - t * 0.5), 0.95 * (1 - t));
-    }
-    c.globalAlpha = 1;
-    for (const p of this.papers) {
-      const q = this.inAir(p), high = Math.sin(Math.PI * p.t), size = 0.8 + high * 1.05 - (p.t > 0.86 ? (p.t - 0.86) * 4 : 0);
-      this.shade(q.x + 10, q.y + q.up + 34, 1.1 - high * 0.35, 0.34);
-      this.glow("warm", q.x, q.y, 78 * size, 0.5);
-      if (size > 0.05) art.cell(c, "ticket", Math.floor(p.spin + p.t * 26) % 16, q.x, q.y, size);
-    }
-  }
-
-  private guest(g: Guest) {
-    const { c, art } = this, seated = g.sat > 0 && !g.way, d = (g.way as (Way & { d?: number }) | null)?.d ?? 0;
-    if (g.alpha <= 0) return;
-    if (!seated || g.sat < 1) {
-      c.globalAlpha = g.alpha * (seated ? 1 - g.sat : 1);
-      this.shade(g.at.x, g.at.y, 1, 0.42 * c.globalAlpha); art.cell(c, g.look, this.facing(g.face) * 8 + (g.way ? Math.floor((d / STRIDE) * 8) % 8 : 0), g.at.x, g.at.y);
-    }
-    if (seated) { c.globalAlpha = g.alpha * g.sat; art.cell(c, g.look, (8 + g.pose) * 8 + this.facing(g.face), g.at.x, g.at.y); }
-    c.globalAlpha = 1;
+    this.glow("blue", range.x - 17, range.y - 55, 24, 0.45); this.glow("blue", range.x + 17, range.y - 28, 24, 0.45);
   }
 
   /** What a table's state puts on it: its ring, and menus, plates or only the glasses at each guest's place */
   private onTable(f: Stand) {
-    const { c, art } = this, moving = f.tops.some((t) => !near(this.tops.get(t.id)!, t));
-    if (f.state !== "free" && !moving) this.ring(f);
+    const { c, art } = this, eating = SENT.includes(f.state) && f.dishes.length > 0;
+    if (f.state !== "free") this.ring(f);
     if (!BRIGHT.includes(f.state)) return;
-    const eating = this.eating(f), here = f.guests.filter((_, i) => { const g = this.guests.get(`${f.party}-${i}`); return g && !g.way; });
-    here.forEach((g, i) => {
+    f.guests.forEach((g, i) => {
       const x = g.place.x, y = g.place.y - LIFT, side = g.face % 180 === 90 || (g.face % 90 !== 0 && f.top.round);
       if (f.state === "seated") { art.prop(c, side ? "menu-side" : "menu", x, y, 0.82); return; }
       if (eating) art.prop(c, f.dishes[i % f.dishes.length], x, y, 0.94);
@@ -331,15 +117,14 @@ export class Stage {
     });
   }
 
-  /** The ring around a table that's doing something, lit in its color. One with something to do glows on and off */
+  /** The ring around a table that's doing something, lit in its color: brightest when there's an order to print */
   private ring(f: Stand) {
-    const { c } = this, { x, w, h, round } = f.top, y = f.top.y - LIFT, busy = f.state === "print";
-    const beat = busy && !this.still ? 0.62 + 0.38 * Math.sin(this.clock * 3.6) : 1;
+    const { c } = this, { x, w, h, round } = f.top, y = f.top.y - LIFT;
     const trace = () => { c.beginPath(); if (round) c.arc(x, y, w / 2, 0, Math.PI * 2); else { c.moveTo(x, y - h / 2); c.arcTo(x + w / 2, y - h / 2, x + w / 2, y + h / 2, 7); c.arcTo(x + w / 2, y + h / 2, x - w / 2, y + h / 2, 7); c.arcTo(x - w / 2, y + h / 2, x - w / 2, y - h / 2, 7); c.arcTo(x - w / 2, y - h / 2, x + w / 2, y - h / 2, 7); c.closePath(); } };
     c.save();
     c.strokeStyle = LOOK[f.state].glow; c.lineJoin = "round"; c.lineCap = "round";
     c.globalCompositeOperation = "lighter";
-    for (const [wide, a] of [[20, 0.07], [13, 0.12], [8, 0.2]]) { c.lineWidth = wide; c.globalAlpha = a * (busy ? 0.5 + beat : 0.75); trace(); c.stroke(); }
+    for (const [wide, a] of [[20, 0.07], [13, 0.12], [8, 0.2]]) { c.lineWidth = wide; c.globalAlpha = a * (f.state === "print" ? 1.5 : 0.75); trace(); c.stroke(); }
     c.globalCompositeOperation = "source-over";
     c.lineWidth = 3.6; c.globalAlpha = 0.95;
     if (f.state === "held") c.setLineDash([9, 8]);
@@ -347,14 +132,11 @@ export class Stage {
     c.restore();
   }
 
-  private facing(face: number) { return ((Math.round(face / 45) % 8) + 8) % 8; }
   private glow(kind: keyof Stage["soft"], x: number, y: number, r: number, a: number) {
-    if (a <= 0 || r <= 0) return;
-    this.c.globalCompositeOperation = "lighter"; this.c.globalAlpha = Math.min(1, a);
+    this.c.globalCompositeOperation = "lighter"; this.c.globalAlpha = a;
     this.c.drawImage(this.soft[kind], x - r, y - r, r * 2, r * 2);
     this.c.globalCompositeOperation = "source-over"; this.c.globalAlpha = 1;
   }
-  private shade(x: number, y: number, size: number, a = 0.42) { const was = this.c.globalAlpha; this.c.globalAlpha = a; this.c.drawImage(this.soft.shade, x - 27 * size, y - 13 * size, 58 * size, 30 * size); this.c.globalAlpha = was; }
 }
 
 /** Where a booth's candle stands, from its middle */

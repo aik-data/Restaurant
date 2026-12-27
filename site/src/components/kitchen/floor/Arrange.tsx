@@ -26,7 +26,7 @@ export default function Arrange({ floor: was, usual, busy, save, onClose }: { fl
   useOverlay(box, leave);
   const change = (to: Partial<FloorTable>) => setFloor((l) => l.map((x) => (x.id === id ? { ...x, ...to } : x)));
   const move = (table: FloorTable, x: number, y: number, pull?: number) => { const p = snap(floor, table, x, y, pull); setFloor((l) => l.map((o) => (o.id === table.id ? { ...o, ...p } : o))); };
-  const stands = (furniture(floor, spotsOf(floor), view, () => 0) as Omit<Stand, "state" | "party" | "dishes">[]).map((f): Stand => ({ ...f, state: "free", party: "", dishes: [], lit: f.tables[0] === id }));
+  const stands = (furniture(floor, spotsOf(floor), view, () => 0) as Omit<Stand, "state" | "dishes">[]).map((f): Stand => ({ ...f, state: "free", dishes: [], lit: f.tables[0] === id }));
   const at = (e: React.PointerEvent) => { const r = room.current!.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * view.w, y: ((e.clientY - r.top) / r.height) * view.h }; };
   const rename = (v: string) => {
     const to = v.trim().toUpperCase();
@@ -50,7 +50,7 @@ export default function Arrange({ floor: was, usual, busy, save, onClose }: { fl
       <div className={cn("min-h-0 flex-1 gap-4", beside ? "grid grid-cols-[minmax(0,1fr)_21rem] overflow-hidden p-4" : "flex flex-col overflow-y-auto p-3 *:shrink-0")}>
         <div className={cn(beside && "@container-size grid min-h-0 place-items-center")}>
           <div style={{ width: beside ? `min(100cqw, calc(100cqh * ${view.w / view.h}))` : "100%" }}>
-            <Scene ref={room} view={view} stands={stands} still className="w-full">
+            <Scene ref={room} view={view} stands={stands} className="w-full">
               {stands.map((f) => {
                 const table = floor.find((x) => x.id === f.tables[0])!;
                 return (

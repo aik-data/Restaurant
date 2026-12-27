@@ -227,8 +227,6 @@ export const spotWords = (state, spot) => (state === "held" ? spot.seat.label ||
 export const TOP = 92;
 /** How far up the screen a tabletop is drawn from the spot on the floor under it: the room is seen from a little in front */
 export const LIFT = 33;
-/** Where guests come in, just inside the door */
-export const DOOR = { x: 525, y: 40 };
 
 /**
  * The room as it's drawn: as the owners set it up, or for a phone with the aisles closed up, so the
@@ -324,44 +322,4 @@ export function furniture(floor, spots, view, party) {
       ...laid(tabletop("table", deg, row.length), order.filter((o) => taken.has(o.i)).map((o) => turn(o.p))),
     };
   });
-}
-
-/* ---------- walking around it ---------- */
-
-const CROSS = [146, 862]; // where there's room to cross from one aisle to the other: by the door, and by the kitchen
-/** The aisle to reach a seat from: the one beside its booth, or on the chair's own side of a middle table */
-const aisleOf = (p, table, view) => {
-  const [left, right] = view.aisles;
-  return table.x < left ? left : table.x > right ? right : p.x < table.x ? left : right;
-};
-/** The way from the door to a seat, down the aisle beside it: points to walk through */
-export function walkIn(seat, table, view) {
-  const door = view.at(DOOR.x, DOOR.y), aisle = aisleOf(seat, table, view);
-  return [door, { x: door.x, y: CROSS[0] }, { x: aisle, y: CROSS[0] }, { x: aisle, y: seat.y }, { x: seat.x, y: seat.y }];
-}
-/** From one table to another, by the aisles */
-export function walkOver(from, table, seat, to, view) {
-  const a = aisleOf(from, table, view), b = aisleOf(seat, to, view), y = (from.y + seat.y) / 2 < view.h / 2 ? CROSS[0] : CROSS[1];
-  return [{ x: from.x, y: from.y }, { x: a, y: from.y }, ...(a === b ? [] : [{ x: a, y }, { x: b, y }]), { x: b, y: seat.y }, { x: seat.x, y: seat.y }];
-}
-/** A walk along points with its corners rounded off: how long it is, and at(d): where that far along, and which way it's heading (degrees; 0 is up) */
-export function route(points, round = 34) {
-  const p = points.filter((q, i) => !i || Math.hypot(q.x - points[i - 1].x, q.y - points[i - 1].y) > 1), line = [p[0]];
-  for (let i = 1; i < p.length - 1; i++) {
-    const cut = (to) => { const d = Math.hypot(to.x - p[i].x, to.y - p[i].y), k = Math.min(round, d / 2) / d; return { x: p[i].x + (to.x - p[i].x) * k, y: p[i].y + (to.y - p[i].y) * k }; };
-    const a = cut(p[i - 1]), b = cut(p[i + 1]);
-    for (let t = 0; t <= 6; t++) { const v = t / 6, u = 1 - v; line.push({ x: u * u * a.x + 2 * u * v * p[i].x + v * v * b.x, y: u * u * a.y + 2 * u * v * p[i].y + v * v * b.y }); }
-  }
-  if (p.length > 1) line.push(p[p.length - 1]);
-  const far = [0];
-  for (let i = 1; i < line.length; i++) far.push(far[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y));
-  const length = far[far.length - 1];
-  const at = (d) => {
-    if (line.length < 2) return { x: line[0].x, y: line[0].y, face: 180 };
-    let i = 1;
-    while (i < line.length - 1 && far[i] < d) i++;
-    const a = line[i - 1], b = line[i], k = Math.min(1, Math.max(0, (d - far[i - 1]) / (far[i] - far[i - 1] || 1)));
-    return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, face: ((Math.atan2(b.x - a.x, a.y - b.y) * 180) / Math.PI + 360) % 360 };
-  };
-  return { length, at };
 }

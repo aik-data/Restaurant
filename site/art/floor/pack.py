@@ -72,12 +72,9 @@ def no_underside(im, behind):
     return Image.fromarray(a)
 
 
-# The room, and the same around the door with it open
+# The room
 for name in ("room", "tall"):
     save(Image.open(f"{SRC}/{name}.png").convert("RGB"), name, 84)
-    save(Image.open(f"{SRC}/{name}-open.png").convert("RGB"), name + "-open", 84)
-    n = index[name + "-open"]
-    art[name + "-open"] = [n["x"], 0, n["w"], n["h"]]
 
 # Furniture: [left, top, width, height in the sheet, then where its corner goes from the piece's middle, in map units]
 parts = []
