@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconAlertTriangle, IconCheck, IconClipboardList, IconCornerDownLeft, IconLink, IconLinkOff, IconPlus, IconPrinter, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import { joinable, STATES, tableName, tablesKey, toPrint } from "@/lib/floor.js";
+import { howLong, joinable, STATES, tableName, tablesKey, toPrint } from "@/lib/floor.js";
 import { cash } from "@/lib/format";
 import type { Check, CheckLine, FloorScreen, Ticket } from "../api";
 import { ask } from "../confirm";
@@ -66,7 +66,7 @@ export default function TablePanel({ t, order, just, ...c }: Common & { t: Full;
     </Shell>
   );
   const guests = (n: number) => `${n} ${n === 1 ? "guest" : "guests"}`;
-  const about = [seated?.name, seated && guests(seated.party), (seated || open.length > 0) && `since ${atTime(seated?.at ?? open[0].at).replace(/ [AP]M$/, "")}`, c.owner && check?.total !== undefined && cash(check.total)].filter(Boolean).join(" · ");
+  const about = [seated?.name, seated && guests(seated.party), (seated || open.length > 0) && `since ${atTime(seated?.at ?? open[0].at).replace(/ [AP]M$/, "")}`, state === "seated" && howLong(seated!.at, c.now), c.owner && check?.total !== undefined && cash(check.total)].filter(Boolean).join(" · ");
   const finish = `Finish the order (${started})`, printing = print.rows.length > 0;
   return (
     <Shell head={name} words={words} tone={lit} about={about} onClose={c.onClose}

@@ -99,6 +99,11 @@ test("what needs doing, the most pressing first, and who's coming in", () => {
   assert.deepEqual(F.comingIn({ s, orders, minutes: 19 * 60 + 5 }).map((x) => [x.time, x.name, x.what, x.where]), [["19:15", "Lopez", "4 guests", "Table 3"], ["19:30", "Cruz", "1 guest", "Tables 8 + 9"], ["20:15", "Rivera", "2 guests", "No table yet"], ["20:30", "Sam", "online order", "Pickup"]]);
 });
 
+test("how long guests have been seated, in words", () => {
+  assert.deepEqual([0.5, 1, 12, 60, 65].map((m) => F.howLong(ago(m), NOW)), ["just now", "1 min", "12 min", "1 hr", "1 hr 5 min"]);
+  assert.equal(F.howLong(ago(-3), NOW), "just now", "a clock that's off");
+});
+
 test("names for tables", () => {
   assert.equal(F.tableName(["4"]), "Table 4");
   assert.equal(F.tableName(["8", "9"]), "Tables 8 + 9");

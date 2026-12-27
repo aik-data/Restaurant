@@ -58,7 +58,7 @@ someone taps Print. An order that isn't sent yet waits on that tablet. Whether f
 Settings > Dining room. Not tried yet with the restaurant's own Clover, Flex and printer: do that before
 turning it on there.
 
-A table with only drinks or appetizers on its check says **Entrées next**, from the pad or the Flex, until the entrées are
+Next to when guests sat down is how long ago that was, until their order is in. A table with only drinks or appetizers on its check says **Entrées next**, from the pad or the Flex, until the entrées are
 in (its button opens the pad right there) or someone taps **No entrées**. What counts as an entrée is what isn't under
 appetizers, salads, sides or drinks on the menu, or in a category named like those in Clover; a dessert counts too.
 
