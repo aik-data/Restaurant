@@ -447,6 +447,61 @@ export async function savedChecks(env, since) {
   return list;
 }
 
+const CHECK = "expand=lineItems.taxRates,lineItems.discounts,lineItems.modifications,discounts,serviceCharge,payments";
+/** One check with everything on it, or null when it isn't there anymore */
+export async function getCheck(env, id) {
+  try {
+    return await rest(env, "GET", `/orders/${encodeURIComponent(id)}?${CHECK}`);
+  } catch (err) {
+    if (err.status === 404) return null;
+    throw err;
+  }
+}
+export const setCheck = (env, id, fields) => rest(env, "POST", `/orders/${encodeURIComponent(id)}`, fields);
+
+/**
+ * A table's check, made in one call from Clover's own items: Clover works out its tax and total (an "atomic
+ * order"), and it's open on every Clover device, to pay like any other. Returns it as Clover has it.
+ */
+export async function createCheck(env, { title, note, items }) {
+  const made = await rest(env, "POST", "/atomic_order/orders", { orderCart: { currency: "USD", title: title.slice(0, 127), ...(note ? { note: note.slice(0, 500) } : {}), groupLineItems: false, lineItems: items } });
+  if (!made.id) throw new CloverError("Clover didn't make the check");
+  const o = await getCheck(env, made.id);
+  if (!o) throw new CloverError("Clover didn't keep the check");
+  // It only shows on the Flex while it's open, and by its name
+  const fix = { ...(String(o.state || "").toLowerCase() !== "open" ? { state: "open" } : {}), ...(o.title !== title ? { title: title.slice(0, 127) } : {}) };
+  if (Object.keys(fix).length) await setCheck(env, o.id, fix);
+  return { ...o, ...fix };
+}
+
+/** Adds lines to an open check (up to 100, all or none). Its total is the caller's to set (checkTotal) */
+export const addCheckLines = (env, id, items) => rest(env, "POST", `/orders/${encodeURIComponent(id)}/bulk_line_items`, { items });
+
+/**
+ * What a check comes to in cents, as Clover adds it up (docs.clover.com, Calculate order totals): each line
+ * with its extras, less its discounts; less the check's discounts; the service charge; then each tax on
+ * everything it's charged on together.
+ */
+export function checkTotal(o) {
+  const list = (x) => x?.elements || (Array.isArray(x) ? x : []);
+  const off = (amount, discounts) => {
+    let left = amount;
+    for (const d of list(discounts)) if (d.percentage) left -= Math.round((amount * d.percentage) / 100);
+    for (const d of list(discounts)) if (!d.percentage && d.amount) left -= Math.abs(d.amount);
+    return Math.max(0, left);
+  };
+  const lines = list(o.lineItems).filter((l) => !l.refunded && !l.exchanged).map((l) => {
+    const each = (Number(l.price) || 0) + list(l.modifications).reduce((n, m) => n + (Number(m.amount) || 0), 0);
+    return { amount: off(l.unitQty ? Math.round((each * l.unitQty) / 1000) : each, l.discounts), taxes: list(l.taxRates) };
+  });
+  const sub = lines.reduce((n, l) => n + l.amount, 0), after = off(sub, o.discounts), share = sub ? after / sub : 0;
+  const charge = o.serviceCharge?.percentageDecimal ? Math.round((after * o.serviceCharge.percentageDecimal) / 1e6) : o.serviceCharge?.percentage ? Math.round((after * o.serviceCharge.percentage) / 100) : 0;
+  const by = new Map();
+  if (!o.taxRemoved) for (const l of lines) for (const t of l.taxes) if (t.rate) by.set(t.id, { rate: Number(t.rate), on: (by.get(t.id)?.on || 0) + l.amount * share });
+  const tax = [...by.values()].reduce((n, t) => n + Math.round((t.on * t.rate) / 1e7), 0);
+  return after + charge + tax;
+}
+
 /**
  * A ticket for the kitchen: an order of its own in Clover with only the dishes picked, at $0, to print
  * and then delete (tables.js tidyTickets), since Clover prints whole orders only. The check itself

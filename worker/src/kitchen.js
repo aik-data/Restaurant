@@ -43,6 +43,7 @@
  *                                              the kitchen's tickets (both views; tables.js)
  *   POST /kitchen/tables  { action, ... }   -> seat, hold, move or join tables; print a ticket; ready and
  *                                              served; its settings and layout (owner)
+ *   GET  /kitchen/tables/menu               -> the order pad's menu, each dish with its Clover price (pad.js)
  *   GET  /kitchen/timesheet                 -> who's on the clock (both views; timesheet.js)
  *   POST /kitchen/timesheet { kind, pin }   -> an employee clocks in or out with their own PIN
  *   POST /kitchen/timesheet/hours { pin }   -> an employee's own shifts, this pay period and the last
@@ -85,7 +86,7 @@ import { insights } from "./insights.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
 import { clockScreen, employeeAction, employeesScreen, missingClockOuts, myHours, punch } from "./timesheet.js";
-import { floorSettings, tableAction, tablesScreen, ticketOrders, tidyTickets } from "./tables.js";
+import { floorSettings, tableAction, tablesMenu, tablesScreen, ticketOrders, tidyTickets } from "./tables.js";
 import { codeEnd, giftCardAction, giftCardsScreen, releaseGift, takeFromCard } from "./giftcards.js";
 
 const PASS_DAYS = 180;
@@ -1102,7 +1103,7 @@ export async function handleKitchen(request, env, origin, path, ctx) {
       return respond(200, await tablesScreen(env, user.role, now), origin);
     }
     if (request.method === "POST") {
-      const body = await readJson(request, 12000);
+      const body = await readJson(request, 40000); // an order for a big table, with its notes
       if (!body || typeof body.action !== "string") return respond(400, { error: "Invalid request." }, origin);
       let done;
       try {
@@ -1112,9 +1113,11 @@ export async function handleKitchen(request, env, origin, path, ctx) {
         if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
         throw err;
       }
-      return respond(200, { ...(await tablesScreen(env, user.role, now)), done }, origin);
+      return respond(200, { ...(await tablesScreen(env, user.role, now)), ...(typeof done === "string" ? { done } : done) }, origin);
     }
   }
+
+  if (path === "/kitchen/tables/menu" && request.method === "GET") return respond(200, await tablesMenu(env, nowFor(env)), origin);
 
   // The timesheet: anyone clocks in and out with their own PIN; employees and hours are the owners' (timesheet.js)
   if (path === "/kitchen/timesheet") {

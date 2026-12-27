@@ -2,39 +2,8 @@
  * The dining room: the map of the real tables, printing what's saved on the Flex (a fake Clover, server.mjs),
  * the kitchen's tickets beside it, pushing the middle tables together, and the owners' settings for it.
  */
-import { AxeBuilder } from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
-import { expect, openTab, resetEmails, setNow, sure, test, WORKER } from "./helpers";
-
-const wide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 700;
-const room = (page: Page) => page.getByRole("dialog", { name: "Dining room" });
-const table = (page: Page, name: string) => room(page).getByRole("button", { name: new RegExp(`^${name.replace("+", "\\+")}:`) });
-const panel = (page: Page) => page.getByRole("region", { name: "The table you tapped" });
-const checks = (body: Record<string, unknown>) => fetch(WORKER + "/__clover/checks", { method: "POST", body: JSON.stringify(body) });
-const clover = async () => (await (await fetch(WORKER + "/__clover")).json()).calls as { method: string; path: string; body: { title?: string; items?: { name: string }[] } | null }[];
-/** Minutes on: the page's clock and the Worker's, so Clover is read again */
-const later = (page: Page, min: number) => setNow(page, new Date(Date.parse("2026-12-02T03:00:00Z") + min * 60e3).toISOString());
-
-async function start(page: Page, { on = true, pin = "246810", sample = false } = {}) {
-  await resetEmails();
-  await setNow(page, "2026-12-02T03:00:00Z");
-  if (sample) await fetch(WORKER + "/__sample", { method: "POST", body: JSON.stringify({ on: true }) });
-  const call = async (path: string, body: unknown, token = "") => (await fetch(WORKER + path, { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788", ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify(body) })).json();
-  const { token } = await call("/kitchen/login", { pin: "975310", name: "Mom" });
-  if (on && !sample) await call("/kitchen/tables", { action: "settings", on: true }, token);
-  await page.goto("kitchen");
-  await page.getByLabel("Your name").fill("Ana");
-  await page.getByLabel("PIN", { exact: true }).fill(pin);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("navigation", { name: "Kitchen app" })).toBeVisible();
-}
-async function open(page: Page) {
-  await page.getByRole("button", { name: /^Dining room/ }).click();
-  await expect(table(page, "Table 4")).toBeVisible();
-  await expect(page.locator("[data-room=on]")).toBeVisible();
-}
-/** The kitchen's side: beside or under the map, or on a phone a tap away */
-const kitchen = async (page: Page, show = true) => { if (!wide(page)) await room(page).getByRole("radio", { name: show ? /^Kitchen/ : /^Tables/ }).click(); };
+import { checks, clover, fine, kitchen, later, open, panel, room, start, table } from "./floor-helpers";
+import { expect, openTab, sure, test } from "./helpers";
 
 test("a server's table, from saved on the Flex to paid: tap it, print it, the kitchen makes it, it goes out", async ({ page }) => {
   await start(page);
@@ -192,24 +161,13 @@ for (const [name, width, height, text] of [["a computer", 1440, 900, "normal"], 
     await page.setViewportSize({ width, height });
     await page.addInitScript((t) => localStorage.setItem("perfetto-kitchen-text", t), text);
     await start(page, { sample: true });
-    const check = async (where: string) => {
-      const out = await page.evaluate(() => {
-        const wide = document.documentElement.scrollWidth - innerWidth;
-        const cut = [...document.querySelectorAll<HTMLElement>("[role=dialog] button, [role=dialog] h2, [role=dialog] h3")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.left < -1 || r.right > innerWidth + 1); }).map((e) => e.textContent);
-        const small = [...document.querySelectorAll<HTMLElement>("[role=dialog] button")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.width < 40 || r.height < 40); }).map((e) => e.textContent);
-        return { wide, cut, small };
-      });
-      expect(out, where).toEqual({ wide: 0, cut: [], small: [] });
-      const { violations } = await new AxeBuilder({ page: page as never }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).disableRules(["region"]).analyze();
-      expect(violations.map((v) => `${where}: ${v.id} (${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")})`)).toEqual([]);
-    };
     await open(page);
     await page.waitForTimeout(900);
-    await check("the map");
+    await fine(page, "the map");
     await table(page, "Table 4").click();
     await page.waitForTimeout(700);
-    await check("a table");
+    await fine(page, "a table");
     await page.keyboard.press("Escape");
-    if (width < 700) { await kitchen(page); await page.waitForTimeout(1700); await check("the kitchen"); }
+    if (width < 700) { await kitchen(page); await page.waitForTimeout(1700); await fine(page, "the kitchen"); }
   });
 }

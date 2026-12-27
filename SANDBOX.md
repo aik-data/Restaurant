@@ -49,6 +49,14 @@ that table, and a tap prints what's picked on the kitchen's printer (Clover can'
 that's a $0 order of its own, deleted about ten minutes later). Owners arrange the tables, turn it on or off and choose what prints in
 **Settings > Dining room**. It starts off on the real site.
 
+**Take the order** on a table opens the order pad: the server taps what each guest wants (the menu and prices are
+Clover's), reads it back and sends it. That saves the check in Clover, named for the table ("Table 4"), to be
+paid on the Flex or the register, and prints only what the kitchen makes. The drinks, side salads, soup and
+garlic bread are a list for the server to tick off. **Starters first** holds the dinners until someone taps
+Print. An order that isn't sent yet waits on that tablet. Who makes the full salads, soup and desserts is in
+Settings > Dining room. Not tried yet with the restaurant's own Clover, Flex and printer: do that before
+turning it on there.
+
 In the sandbox it starts on, with a pretend evening: nothing is read from Clover or printed. The **Practice**
 buttons do what the Flex would (save an order, add dessert, take payment) and start the evening over.
 

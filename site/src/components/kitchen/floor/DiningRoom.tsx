@@ -9,16 +9,17 @@ import { IconArmchair, IconPaperBag, IconToolsKitchen2, IconX } from "@tabler/ic
 import { cn } from "@/lib/utils";
 import { joinable, minutesSince, roomView, tablesFrom, tableName, toPrint } from "@/lib/floor.js";
 import { tehachapiNow, timeLabel } from "@/lib/pickup.js";
-import type { Check, FloorScreen, State } from "../api";
+import type { Check, FloorScreen, State, Ticket } from "../api";
 import { chime } from "../chime";
 import type { Run } from "../KitchenApp";
 import { ask } from "../confirm";
 import { Btn, useOverlay, useStayOn, useWide } from "../ui";
 import KitchenLine from "./KitchenLine";
+import OrderPad from "./OrderPad";
 import { LOOK, type StateName } from "./look";
 import Room, { tablesOf, type Full } from "./Room";
 import TablePanel, { Practice, TogoPanel, type Placing } from "./TablePanel";
-import { useFloor, type Act } from "./useFloor";
+import { useFloor, usePad, type Act } from "./useFloor";
 
 const NUDGE_MIN = 3; // an order nobody has printed after this long chimes
 const LOOSE_MIN = 120; // a check with no table stops asking after this long
@@ -32,8 +33,11 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
   const [at, setAt] = useState(""); // the table (any one of its numbers) or "check:<id>" that's open
   const [placing, setPlacing] = useState<Placing | null>(null);
   const [side, setSide] = useState<"room" | "kitchen">("room");
+  const [pad, setPad] = useState(""); // the table whose order is being taken, on top of its panel
+  const [just, setJust] = useState<Ticket | null>(null);
+  const card = usePad(token, pad);
   const box = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => setAt(""), []);
+  const close = useCallback(() => { setAt(""); setJust(null); }, []);
   // Escape steps back one thing at a time
   const back = useCallback(() => { if (placing) setPlacing(null); else if (at) close(); else onClose(); }, [placing, at, close, onClose]);
   useOverlay(box, back);
@@ -63,11 +67,13 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
   const count = (...names: StateName[]) => tables.filter((t) => names.includes(t.doing.state)).length;
   const toMake = s ? s.tickets.filter((t) => t.status !== "served").length + state.orders.filter((o) => o.status === "new" || o.status === "ready").length : 0;
   const common = s && { s, act, busy, now, onClose: close, place, owner };
-  const panel = common && (table ? <TablePanel key={table.tables[0]} t={table} {...common} /> : togo ? <TogoPanel key={togo.id} check={togo} tickets={s.tickets.filter((t) => t.order === togo.id)} {...common} /> : null);
+  const panel = common && (table ? <TablePanel key={table.tables[0]} t={table} {...common} just={just} order={() => { setJust(null); setPad(table.tables[0]); }} /> : togo ? <TogoPanel key={togo.id} check={togo} tickets={s.tickets.filter((t) => t.order === togo.id)} {...common} /> : null);
   // Paid and gone while it was open, or put on a table: nothing left to show
   useEffect(() => { if (at && s && !panel) setAt(""); });
 
-  const kitchen = s && <KitchenLine s={s} orders={state.orders} now={now} act={act} run={run} busy={busy} owner={owner} onTable={(t) => { show(t.tables[0]); }} />;
+  const taking = pad && s ? tables.find((t) => t.tables.includes(pad)) : undefined;
+
+  const kitchen = s && <KitchenLine s={s} orders={state.orders} now={now} act={act} run={run} busy={busy} owner={owner} open={at} onTable={(t) => { show(t.tables[0]); }} />;
   const loose = s && <Loose s={s} now={now} act={act} busy={busy} place={place} open={(id) => show(`check:${id}`)} />;
   const view = roomView(!tablet);
   const map = s && <Room s={s} tables={tables} tall={!tablet} selected={table?.key ?? ""} onPick={pick} can={can} wait={s.settings.wait} className="w-full" />;
@@ -130,6 +136,8 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
           )}
         </>
       )}
+      {taking && s && <OrderPad key={pad} t={taking} s={s} menu={card.menu} menuError={card.error} act={act} busy={busy} onClose={() => setPad("")}
+        onSent={(ticket, warn) => { setPad(""); setJust(ticket); if (warn) say("err", warn); else if (!ticket) say("ok", "It's on their check"); }} />}
     </div>
   );
 }
