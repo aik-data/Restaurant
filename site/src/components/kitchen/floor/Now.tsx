@@ -6,7 +6,7 @@
 import { IconAlertTriangle, IconCircleCheck, IconPaperBag } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { comingIn, needsDoing, tableName } from "@/lib/floor.js";
+import { comingIn, howLong, needsDoing, tableName } from "@/lib/floor.js";
 import { priceText } from "@/lib/menu-live.js";
 import { tehachapiNow, timeLabel, toMinutes } from "@/lib/pickup.js";
 import type { Check, FloorScreen, Order, State, Ticket } from "../api";
@@ -35,7 +35,7 @@ export default function Now({ state, now, list, ...c }: Common & { state: State;
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-5">
       <section aria-labelledby="floor-now">
         <h3 id="floor-now" className={heading}>What needs doing</h3>
-        {list.length ? <ul className={cn(card, "list-none divide-y divide-ink/12 py-1")}>{list.map((x) => <Job key={x.key} x={x} {...c} />)}</ul>
+        {list.length ? <ul className={cn(card, "list-none divide-y divide-ink/12 py-1")}>{list.map((x) => <Job key={x.key} x={x} now={now} {...c} />)}</ul>
           : <p className="m-0 flex items-center gap-2.5 rounded-2xl border border-cream/25 px-4 py-3 text-[1.1rem] text-cream/85"><IconCircleCheck size={24} stroke={1.8} className="shrink-0 text-[#62C985]" aria-hidden="true" /> Nothing right now</p>}
       </section>
       <Tonight state={state} s={c.s} now={now} />
@@ -44,7 +44,7 @@ export default function Now({ state, now, list, ...c }: Common & { state: State;
 }
 
 /** One thing to do: whose it is in the room's own color, what it is, and its button. Tapping the words opens the table */
-function Job({ x, s, act, run, busy, say, open, take }: Common & { x: Todo }) {
+function Job({ x, now, s, act, run, busy, say, open, take }: Common & { x: Todo; now: number }) {
   const { table: t, check, ticket, order: o } = x, started = useDraft(t ? draftId(t) : "none").draft?.lines.length ?? 0;
   const due = check?.lines.filter((l) => isDue(l, check)) ?? [], n = due.reduce((sum, l) => sum + l.left.length, 0);
   const print = async () => {
@@ -56,7 +56,7 @@ function Job({ x, s, act, run, busy, say, open, take }: Common & { x: Todo }) {
     stuck: () => ({ what: "The ticket may not have printed. Check the printer has paper.", button: btn("Print again", () => printAgain(ticket!, act), true) }),
     print: () => ({ what: check!.lines.some((l) => l.printed) ? "More to print" : "New order", more: names(due.map((l) => ({ name: l.name, qty: l.left.length }))), button: btn(`Print ${n}`, print, true) }),
     next: () => ({ what: `${check!.lines.some((l) => !["drink", "part"].includes(l.kind)) ? "Appetizers" : "Drinks"} in at ${short(atTime(x.at))}`, more: names(t!.checks.flatMap((c) => c.lines).filter((l) => l.kind !== "part").map((l) => ({ name: l.name, qty: l.ids.length }))), button: btn(started ? "Finish the order" : "Take the entrées", () => take(t!)) }),
-    order: () => ({ what: `${guests(t!.seat!.party)}, seated at ${short(atTime(x.at))}`, button: btn(started ? "Finish the order" : "Take the order", () => take(t!)) }),
+    order: () => ({ what: <>{guests(t!.seat!.party)}, seated at {short(atTime(x.at))}<span className="whitespace-nowrap text-ink-soft"> · {howLong(x.at, now)}</span></>, button: btn(started ? "Finish the order" : "Take the order", () => take(t!)) }),
     seat: () => ({ what: `${t!.seat!.name || "Reserved"}, ${guests(t!.seat!.party)} at ${clock(x.at)}`, button: btn("They're here", () => act({ action: "seat", table: t!.key })) }),
     online: () => ({ what: `${o!.name}, ${o!.status === "ready" ? "ready" : `for ${clock(o!.pickup_time)}`}${o!.test ? " (test)" : ""}`, more: names(o!.items), button: btn(o!.delivery ? "Driver took it" : "Picked up", () => run({ action: "order.status", id: o!.id, status: "picked_up" }, true)) }),
     paid: () => ({ what: `Paid at ${short(atTime(x.at))}`, button: btn("Table is free", () => act({ action: "clear", table: t!.key })) }),

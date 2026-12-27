@@ -9,6 +9,7 @@
  * four tables down the middle, the kitchen in the corner at the bottom right.
  */
 import { toMinutes } from "./pickup.js";
+import { minutesText } from "./reservations.js";
 
 export const ROOM = { w: 1000, h: 940 };
 
@@ -166,6 +167,8 @@ export const STATES = {
   free: { word: "Free" }, held: { word: "Reserved" }, seated: { word: "Seated" }, print: { word: "Print" }, next: { word: "Entrées next" }, sent: { word: "Ordered" }, paid: { word: "Paid" },
 };
 export const minutesSince = (iso, now) => Math.max(0, Math.floor((now - Date.parse(iso)) / 60e3));
+/** How long ago, in words: "just now", "12 min", "1 hr 5 min" */
+export const howLong = (iso, now) => minutesText(minutesSince(iso, now)) || "just now";
 
 /**
  * Food on the check that hasn't gone to the kitchen (drinks and add-ons by themselves don't wait on

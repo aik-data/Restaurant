@@ -108,6 +108,26 @@ test("what a server gets asked is beside the map: the soup, what's sold out, and
   await expect(tonight).toContainText("No more reservations tonight");
 });
 
+test("how long guests have been seated shows until their order is in", async ({ page }) => {
+  await start(page, { menu: true });
+  await open(page);
+  await table(page, "Table 4").click();
+  await panel(page).getByRole("button", { name: "Seat 3", exact: true }).click();
+  await expect(panel(page)).toContainText(/3 guests · since 7:00 · just now/);
+  await later(page, 12);
+  await expect(panel(page)).toContainText(/since 7:00 · 12 min/);
+  await page.keyboard.press("Escape");
+  await kitchen(page);
+  await expect(todo(page).getByRole("listitem")).toContainText(/Table 4\s*3 guests, seated at 7:00 · 12 min/);
+  await checks({ checks: [{ id: "A", title: "4", lines: ["Fresh Iced Tea"] }] });
+  await later(page, 13);
+  await expect(todo(page).getByRole("listitem")).toContainText("Drinks in at 7:12");
+  await kitchen(page, false);
+  await table(page, "Table 4").click();
+  await expect(panel(page)).toContainText("3 guests · since 7:00");
+  await expect(panel(page)).not.toContainText(/\d min/);
+});
+
 test("the middle tables pushed together for 8, and apart after", async ({ page }) => {
   await start(page);
   await open(page);

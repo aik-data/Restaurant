@@ -76,6 +76,7 @@ async function opening(env, date, now) {
   seat("1", "seated", 4, "", "", 28);
   add("10", 4, ["tea", "tea", "chianti", "lemonade"], null); // drinks only: their entrées are next
   seat("10", "seated", 4, "", "", 8);
+  seat("11", "seated", 3, "", "", 6); // nobody has taken their order yet
   add("6", 48, ORDERS[4], { min: 45 });
   pay(orders.at(-1), ago(2));
   seat("6", "seated", 2, "", "", 55);
