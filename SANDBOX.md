@@ -41,6 +41,19 @@ can be tried. They say "Sample numbers" wherever they show, are never saved,
 and Clover's payments aren't read. Tonight's orders, reservations, catering
 jobs and gift cards are the sandbox's own. Never set it on the live Worker.
 
+## The dining room
+
+In the kitchen app, **Orders > Dining room**: a map of the restaurant's tables with the kitchen's tickets
+beside it. A server saves an order on the Clover Flex with the table's number as its name ("4"); it shows on
+that table, and a tap prints what's picked on the kitchen's printer (Clover can't print part of a check, so
+that's a $0 order of its own, deleted about ten minutes later). Owners arrange the tables, turn it on or off and choose what prints in
+**Settings > Dining room**. It starts off on the real site.
+
+In the sandbox it starts on, with a pretend evening: nothing is read from Clover or printed. The **Practice**
+buttons do what the Flex would (save an order, add dessert, take payment) and start the evening over.
+
+The pictures are made in 3D: see site/art/floor/README.md.
+
 ## Printing menus, cards and signs
 
 In the kitchen app's owner view, **Menu > Print**: the full menu, the limited menu, wine and drinks, the

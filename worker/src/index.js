@@ -53,6 +53,7 @@ import { recentSends, recordSend, insertRequest, hasDatabase } from "./store.js"
 import { notify, inBackground } from "./push.js";
 import { handlePickup, handleCheckout, handleCloverWebhook, expireCheckouts, findMissedPayments } from "./pickup-orders.js";
 import { handleKitchen } from "./kitchen.js";
+import { tidyTickets } from "./tables.js";
 import { handlePromos, sendPromoEmails } from "./promos.js";
 import { syncMenu } from "./menu.js";
 import { readAhead } from "./sales.js";
@@ -586,6 +587,8 @@ export default {
       ctx.waitUntil(findMissedPayments(env, ctx).catch((err) => console.error("Looking for missed Clover payments failed:", err.message)));
       // DoorDash deliveries on their way, in case a notice didn't come (deliveries.js; never fails)
       ctx.waitUntil(refreshDeliveries(env, nowFor(env)));
+      // Kitchen tickets for the tables: one that didn't print, and the orders made to print them (tables.js; never fails)
+      ctx.waitUntil(tidyTickets(env, nowFor(env)));
       return;
     }
     ctx.waitUntil(sendPromoEmails(env).catch((err) => console.error("Promo emails failed:", err.message)));

@@ -4,7 +4,7 @@
  */
 import { useCallback, useState } from "react";
 import {
-  IconCalendarEvent, IconCalendarOff, IconCalendarPlus, IconChalkboard, IconChartTreemap, IconCheck, IconConfetti, IconDeviceTablet, IconDoorEnter, IconGift, IconListCheck,
+  IconArmchair, IconCalendarEvent, IconCalendarOff, IconCalendarPlus, IconChalkboard, IconChartTreemap, IconCheck, IconConfetti, IconDeviceTablet, IconDoorEnter, IconGift, IconListCheck,
   IconMail, IconPencil, IconPlayerPause, IconSoup, IconSpeakerphone, IconStar, IconToolsKitchen2Off, type Icon,
 } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
@@ -32,6 +32,7 @@ export const QUICK: readonly QuickButton[] = [
   { id: "holiday", label: "Close for a holiday", Icon: IconCalendarOff, go: ["hours", "", "Holidays and special hours"] },
   { id: "pause", label: "Pause online orders", Icon: IconPlayerPause, act: "pause" },
   { id: "door", label: "Door list", Icon: IconDoorEnter, go: ["reservations", "door"] },
+  { id: "floor", label: "Dining room", Icon: IconArmchair, go: ["tonight", "floor"] },
   { id: "board", label: "Kitchen board", Icon: IconDeviceTablet, go: ["tonight", "board"] },
   { id: "chalk", label: "Specials board", Icon: IconChalkboard, go: ["menu", "board"] },
   { id: "selling", label: "What's selling", Icon: IconChartTreemap, go: ["menu", "working"] },

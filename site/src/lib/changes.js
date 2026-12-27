@@ -6,6 +6,7 @@
 export const CHANGE_KINDS = [
   { value: "menu", label: "The menu and specials" },
   { value: "orders", label: "Orders and delivery" },
+  { value: "tables", label: "The dining room" },
   { value: "reservations", label: "Reservations" },
   { value: "catering", label: "Catering" },
   { value: "gifts", label: "Gift cards" },
@@ -20,6 +21,7 @@ export const CHANGE_KINDS = [
 const RULES = [
   ["signin", /^(Signed in to|Unlocked the owner settings)/],
   ["settings", /^(Set|Removed) the home page notice|sales email|^Changed the staff PIN/],
+  ["tables", /^(Turned (on|off) (the dining room|notifications when a table)|Set (food to show late|a check named with|kitchen tickets to|checks from every)|Said which Clover device|(Changed|Put) the table layout|(Printed|Held) (Tables? |To go))/],
   ["emails", /^(Sent|Scheduled|Stopped) (a test of )?"|promo code|email list|thank-you offer|welcome code/],
   ["gifts", /gift card/i],
   ["orders", /^(Marked P-|Paused online|Turned online orders|Set pickup times|Limited pickup|Removed the limit on pickup|Set delivery fees|Turned (on|off) delivery|Deliveries are booked)|^(Booked|Changed|Marked) .*delivery/],

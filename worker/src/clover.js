@@ -437,6 +437,44 @@ export async function printOrder(env, cloverOrderId) {
   return rest(env, "POST", "/print_event", { orderRef: { id: cloverOrderId } });
 }
 
+/* ---------- the dining room (tables.js) ---------- */
+
+/** Checks rung up since a timestamp, on the Flex or the register, with their dishes, extras and payments (up to 400, the newest first) */
+export async function savedChecks(env, since) {
+  const q = (offset) => `/orders?filter=${encodeURIComponent(`createdTime>=${since}`)}&expand=lineItems.modifications,payments&orderBy=${encodeURIComponent("createdTime DESC")}&limit=200&offset=${offset}`;
+  const list = (await rest(env, "GET", q(0))).elements || [];
+  if (list.length === 200) list.push(...((await rest(env, "GET", q(200))).elements || []));
+  return list;
+}
+
+/**
+ * A ticket for the kitchen: an order of its own in Clover with only the dishes picked, at $0, to print
+ * and then delete (tables.js tidyTickets), since Clover prints whole orders only. The check itself
+ * isn't touched. items: [{ name, note }], one for each plate. Returns its id.
+ */
+export async function makeTicket(env, { title, note, items }) {
+  const made = await rest(env, "POST", "/orders", { state: "open", currency: "USD", total: 0, title: title.slice(0, 127), note: note.slice(0, 500) });
+  if (!made.id) throw new CloverError("Clover didn't make the ticket.");
+  try {
+    const lines = items.map((l) => ({ name: String(l.name).slice(0, 120), price: 0, ...(l.note ? { note: String(l.note).slice(0, NOTE_MAX) } : {}) }));
+    for (let i = 0; i < lines.length; i += 100) await rest(env, "POST", `/orders/${encodeURIComponent(made.id)}/bulk_line_items`, { items: lines.slice(i, i + 100) });
+  } catch (err) {
+    await deleteOrder(env, made.id).catch(() => {});
+    throw err;
+  }
+  return made.id;
+}
+
+/** How a print is doing: "CREATED", "PRINTING" or "FAILED"; "PRINTED" once Clover has let it go (it forgets a print that's done) */
+export async function printState(env, eventId) {
+  try {
+    return String((await rest(env, "GET", `/print_event/${encodeURIComponent(eventId)}`)).state || "").toUpperCase();
+  } catch (err) {
+    if (err.status === 404) return "PRINTED";
+    throw err;
+  }
+}
+
 /* ---------- refunds ---------- */
 
 /**

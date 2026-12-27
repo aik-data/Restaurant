@@ -39,6 +39,10 @@
  *                                              the settings, a night's tables and Got it in the
  *                                              reservation log (owner). Past the limits:
  *                                              409 { error, over } unless override: true
+ *   GET  /kitchen/tables                    -> the dining room: the tables, tonight's open Clover checks and
+ *                                              the kitchen's tickets (both views; tables.js)
+ *   POST /kitchen/tables  { action, ... }   -> seat, hold, move or join tables; print a ticket; ready and
+ *                                              served; its settings and layout (owner)
  *   GET  /kitchen/timesheet                 -> who's on the clock (both views; timesheet.js)
  *   POST /kitchen/timesheet { kind, pin }   -> an employee clocks in or out with their own PIN
  *   POST /kitchen/timesheet/hours { pin }   -> an employee's own shifts, this pay period and the last
@@ -81,6 +85,7 @@ import { insights } from "./insights.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
 import { clockScreen, employeeAction, employeesScreen, missingClockOuts, myHours, punch } from "./timesheet.js";
+import { floorSettings, tableAction, tablesScreen, ticketOrders, tidyTickets } from "./tables.js";
 import { codeEnd, giftCardAction, giftCardsScreen, releaseGift, takeFromCard } from "./giftcards.js";
 
 const PASS_DAYS = 180;
@@ -201,7 +206,8 @@ async function rush(env, settings, now, live, slots, orders) {
   if (!kept || now.getTime() - Date.parse(kept.at) >= RUSH_EVERY_MS) {
     try {
       const website = new Set(orders.map((o) => o.clover_order_id).filter(Boolean));
-      checks = (await recentOrders(env, now.getTime() - RUSH_MINUTES * 60e3)).filter((id) => !website.has(id)).length;
+      const tickets = await ticketOrders(env, live.date); // the $0 orders made to print a table's ticket
+      checks = (await recentOrders(env, now.getTime() - RUSH_MINUTES * 60e3)).filter((id) => !website.has(id) && !tickets.has(id)).length;
     } catch (err) {
       console.error("Couldn't read recent checks from Clover:", err.message);
       checks = 0;
@@ -243,6 +249,8 @@ async function state(env, { who, role }) {
     deliveryMode: deliveryMode(env, settings),
     deliveryCourier: courierFor(deliveryMode(env, settings)),
     deliveryLink: bookingLink(settings),
+    // The dining room (tables.js): on, or off until the owners turn it on. The tables come from /kitchen/tables
+    floor: { on: floorSettings(env, settings).on },
   };
   if (role === "kitchen") {
     return { ...common, orders: orders.map(forKitchen), requests: cateringForKitchen(await listRequests(env), live.date), log: [] };
@@ -1082,6 +1090,29 @@ export async function handleKitchen(request, env, origin, path, ctx) {
       }
       const date = isDate(String(body.show || "")) ? body.show : isDate(String(body.date || "")) ? body.date : "";
       return respond(200, { ...(await reservationsScreen(env, user.role, date, now)), done }, origin);
+    }
+  }
+
+  // The dining room: both views run it; its settings and layout are the owners' (tables.js)
+  if (path === "/kitchen/tables") {
+    const now = nowFor(env);
+    if (request.method === "GET") {
+      const tidying = tidyTickets(env, now);
+      if (ctx?.waitUntil) ctx.waitUntil(tidying); else await tidying;
+      return respond(200, await tablesScreen(env, user.role, now), origin);
+    }
+    if (request.method === "POST") {
+      const body = await readJson(request, 12000);
+      if (!body || typeof body.action !== "string") return respond(400, { error: "Invalid request." }, origin);
+      let done;
+      try {
+        done = await tableAction(env, user, body, refuse, now);
+      } catch (err) {
+        if (err instanceof OverLimit) return respond(409, { error: err.message }, origin);
+        if (err instanceof Refusal) return respond(400, { error: err.message }, origin);
+        throw err;
+      }
+      return respond(200, { ...(await tablesScreen(env, user.role, now)), done }, origin);
     }
   }
 

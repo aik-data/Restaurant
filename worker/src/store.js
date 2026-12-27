@@ -37,6 +37,11 @@
  *                   (bought, spent online or dining in, undone, cashed out), and gift_card_buys
  *                   the cards being paid for on Clover's payment page (the code is made only
  *                   once Clover confirms the payment)
+ *   table_seats     tonight's dining room (tables.js): guests seated at a table, or one held for a reservation
+ *   table_checks    which table the staff said a Clover check is for (when its name doesn't say)
+ *   table_tickets   what was printed for the kitchen from a check, and whether it's ready and served
+ *   table_seen      the open checks as last read from Clover (so many screens open ask Clover once),
+ *                   and the sandbox's pretend ones (practice.js)
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -118,6 +123,11 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS gift_card_buys (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, amount INTEGER NOT NULL, data TEXT NOT NULL, session_id TEXT, href TEXT, status TEXT NOT NULL DEFAULT 'open', code TEXT, payment_id TEXT, checked_at TEXT)",
   "CREATE INDEX IF NOT EXISTS gift_card_buys_by_session ON gift_card_buys (session_id)",
   "CREATE TABLE IF NOT EXISTS delivery_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, address TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', pickup_time TEXT NOT NULL, order_value REAL NOT NULL, fee INTEGER NOT NULL, charge REAL NOT NULL, dropoff_at TEXT, used_at TEXT)",
+  "CREATE TABLE IF NOT EXISTS table_seats (date TEXT NOT NULL, spot TEXT NOT NULL, kind TEXT NOT NULL, reservation_id INTEGER, name TEXT NOT NULL DEFAULT '', party INTEGER NOT NULL DEFAULT 0, time TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (date, spot))",
+  "CREATE TABLE IF NOT EXISTS table_checks (order_id TEXT PRIMARY KEY, date TEXT NOT NULL, spot TEXT NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS table_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, order_id TEXT NOT NULL, spot TEXT NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL, lines TEXT NOT NULL, items TEXT NOT NULL, allergy TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', status_at TEXT NOT NULL, printed TEXT NOT NULL, clover_id TEXT, event_id TEXT)",
+  "CREATE INDEX IF NOT EXISTS table_tickets_date ON table_tickets (date, order_id)",
+  "CREATE TABLE IF NOT EXISTS table_seen (key TEXT PRIMARY KEY, at TEXT NOT NULL, data TEXT NOT NULL)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there

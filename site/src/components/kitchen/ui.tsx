@@ -228,7 +228,7 @@ export function readHash() {
 }
 let here = location.hash;
 /** Sections that open over the screen: once closed, the phone's Back arrow doesn't open them again */
-const OVER = /\/(add|setup|door|board)$/;
+const OVER = /\/(add|setup|door|board|floor)$/;
 export function writeHash(tab: string, section = "") {
   const to = `#${tab}${section ? "/" + section : ""}`;
   // A step the phone's Back arrow can undo

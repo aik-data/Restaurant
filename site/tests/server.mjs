@@ -19,6 +19,8 @@
  *          A fake Clover answers the Worker's Clover requests, and its payment page is
  *          GET /__clover/pay/<session>: "Pay" sends the Worker Clover's signed payment
  *          notice and returns to the website; "Cancel" returns without paying.
+ *          POST /__clover/checks {"checks": [{"id": "A", "title": "4", "lines": ["Chicken Marsala"], "minutes": 5}], "paid": ["A"]}
+ *          saves checks as the Flex would (minutes ago; note and device too), and pays them (for the dining room).
  *          GET /__clover lists what the Worker asked Clover for (checkouts, prints, refunds).
  *          POST /__clover/menu {"price": {"Chicken Marsala": 2900}, "remove": ["Tiramisu"], "add": {"House Wine Glass": 800}} changes the fake Clover menu.
  */
@@ -120,6 +122,7 @@ function fakeClover(u, opts) {
   if (u.pathname === m + "/items" && opts.method === "POST") return json({ id: "ITEM-GIFT", ...body }); // the Gift card item (giftcards.js)
   if (u.pathname === m + "/items") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.items });
   if (u.pathname === m + "/modifier_groups") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.groups });
+  if (u.pathname.startsWith(m + "/print_event/")) return json({ message: "Not found" }, 404); // Clover forgets a print that's done
   if (u.pathname.startsWith(m + "/orders/")) return json({ id: u.pathname.slice(m.length + 8), ...body });
   // Gift cards (giftcards.js): Clover's own "External Gift Card" tender (as at the restaurant), and its payments recorded on orders
   if (u.pathname === m + "/tenders") return (opts.method || "GET") === "POST" ? json({ id: "TENDER-GIFT", ...body }) : json({ elements: [{ id: "TENDER-CASH", label: "Cash" }, { id: "TENDER-EXT", label: "External Gift Card" }] });
@@ -330,6 +333,13 @@ http
       for (const it of clover.menu.items) if (change.price && it.name in change.price) it.price = change.price[it.name];
       clover.menu.items = clover.menu.items.filter((it) => !(change.remove || []).includes(it.name));
       for (const [name, price] of Object.entries(change.add || {})) clover.menu.items.push({ id: "I-" + name.toUpperCase().replace(/\W+/g, "-"), name, price, priceType: "FIXED", categories: { elements: [{ name: "Drinks" }] } });
+      res.writeHead(204);
+      return res.end();
+    }
+    if (req.url === "/__clover/checks" && req.method === "POST") {
+      const { checks = [], paid = [] } = JSON.parse(body || "{}"), now = env.TEST_NOW ? Date.parse(env.TEST_NOW) : Date.now();
+      for (const c of checks) clover.store.orders.unshift({ id: c.id, title: c.title || "", note: c.note || "", state: "open", total: 5000, createdTime: now - (c.minutes || 0) * 60e3, device: { id: c.device || "FLEX-1" }, lineItems: { elements: c.lines.map((l, i) => ({ ...line(null, l, 2500), id: `${c.id}-${i}` })) } });
+      for (const o of clover.store.orders) if (paid.includes(o.id)) Object.assign(o, { paymentState: "PAID", state: "locked", payments: { elements: [{ id: `PAY-${o.id}`, amount: o.total, result: "SUCCESS", createdTime: now }] } });
       res.writeHead(204);
       return res.end();
     }

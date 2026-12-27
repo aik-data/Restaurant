@@ -1,12 +1,13 @@
 /*
  * Settings (owners only; staff have just DeviceSettings.tsx). This device; the notice above the home
- * page headline; reservations (ReservationSettings.tsx); delivery by DoorDash: on or off, the fees by
+ * page headline; the dining room's table map (floor/FloorSettings.tsx);
+ * reservations (ReservationSettings.tsx); delivery by DoorDash: on or off, the fees by
  * distance (booked by hand on DoorDash's website), and where DoorDash keys are saved (only the
  * sandbox) the choice to book automatically and a test DoorDash delivery quote; card payments
  * (Clover) and the nightly sales email; the staff PIN; and who changed what (Changes.tsx).
  */
 import { useEffect, useState, type FormEvent } from "react";
-import { IconAlertTriangle, IconCalendarUser, IconArrowRight, IconChevronLeft, IconChevronRight, IconCreditCard, IconHistory, IconKey, IconSpeakerphone, IconTruckDelivery, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconPlus, IconX, type Icon } from "@tabler/icons-react";
+import { IconArmchair, IconAlertTriangle, IconCalendarUser, IconArrowRight, IconChevronLeft, IconChevronRight, IconCreditCard, IconHistory, IconKey, IconSpeakerphone, IconTruckDelivery, IconCheck, IconCircleCheck, IconCircleX, IconCopy, IconDeviceMobile, IconLoader2, IconPlus, IconX, type Icon } from "@tabler/icons-react";
 import { changeKind } from "@/lib/changes.js";
 import { cn } from "@/lib/utils";
 import { AddressInput } from "@/components/ui/address-input";
@@ -16,6 +17,7 @@ import { Btn, Card, fieldClass, Label, shortDate, Toggle, useSection, useWide } 
 import { ask, copyText } from "./confirm";
 import DeviceSettings from "./DeviceSettings";
 import ReservationSettings from "./ReservationSettings";
+import FloorSettings from "./floor/FloorSettings";
 import Changes from "./Changes";
 
 const LINKS = [
@@ -30,7 +32,7 @@ const LINKS = [
 ];
 const MAX = 90;
 
-const SECTIONS = ["device", "notice", "reservations", "delivery", "payments", "access", "log"] as const;
+const SECTIONS = ["device", "notice", "floor", "reservations", "delivery", "payments", "access", "log"] as const;
 type Section = (typeof SECTIONS)[number];
 
 /**
@@ -48,6 +50,7 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
   const list: { id: Section; Icon: Icon; title: string; now: string }[] = [
     { id: "device", Icon: IconDeviceMobile, title: "This device", now: "Notifications, text size, sign out" },
     { id: "notice", Icon: IconSpeakerphone, title: "Website notice", now: state.live.notice ? `“${state.live.notice.text}”` : "Nothing showing" },
+    { id: "floor", Icon: IconArmchair, title: "Dining room", now: state.floor?.on ? "The table map is on" : "The table map is off" },
     { id: "reservations", Icon: IconCalendarUser, title: "Reservations", now: state.reservations?.on ? "Guests can book online" : "Online booking is off" },
     { id: "delivery", Icon: IconTruckDelivery, title: "Delivery", now: state.deliveryOn ? "On" : "Off: pickup only" },
     { id: "payments", Icon: IconCreditCard, title: "Payments and sales email", now: state.live.pickupMode === "live" ? "Taking cards" : "Test mode: no cards charged" },
@@ -84,6 +87,7 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
           </>}
           {section === "device" && <DeviceSettings token={deviceToken} who={who} role="owner" unlocked={unlocked} onSignOut={onSignOut} onDone={onDone} />}
           {section === "reservations" && <ReservationSettings token={token} today={state.today} say={say} onSignedOut={onSignedOut} onChanged={onChanged} />}
+          {section === "floor" && <FloorSettings token={token} onSignedOut={onSignedOut} onChanged={onChanged} say={say} />}
           {section === "access" && <StaffAccess state={state} run={run} busy={busy} />}
           {section === "payments" && <>
             <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />
