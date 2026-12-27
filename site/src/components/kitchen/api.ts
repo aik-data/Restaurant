@@ -397,8 +397,8 @@ export type FloorTable = { id: string; shape: FloorShape; x: number; y: number; 
 /** One line of a check: ids are its plates in Clover, left the ones not printed for the kitchen yet */
 /** kind "food": the kitchen makes it. From the order pad too: "server" (on the check, never printed) and "part" (an extra, in its dish's own line); cook: what the kitchen reads */
 export type CheckLine = { name: string; note: string; kind: "food" | "drink" | "addon" | "server" | "part"; ids: string[]; printed: number; left: string[]; cook?: string };
-/** An open Clover check. tables: ["4"], ["8", "9"], ["togo"], or [] when its name didn't say; register: rung up there, which prints its own; pad: taken on the order pad; total: owners only */
-export type Check = { id: string; pad: boolean; title: string; note: string; at: string; paid: boolean; paidAt: string | null; register: boolean; tables: string[]; lines: CheckLine[]; allergy: string; total?: number };
+/** An open Clover check. tables: ["4"], ["8", "9"], ["togo"], or [] when its name didn't say; register: rung up there, which prints its own; pad: taken on the order pad; next: drinks or appetizers, and no entrées yet; total: owners only */
+export type Check = { id: string; pad: boolean; title: string; note: string; at: string; paid: boolean; paidAt: string | null; register: boolean; next?: boolean; tables: string[]; lines: CheckLine[]; allergy: string; total?: number };
 /** printed: "sent" to the printer, "printed", "stuck" (it hasn't come out) or "practice" */
 export type Ticket = {
   id: number; order: string; at: string; who: string; tables: string[]; name: string; items: { name: string; qty: number; note: string }[]; allergy: string; note: string;
@@ -411,7 +411,7 @@ export type FloorScreen = {
   on: boolean; settings: FloorSettings; floor: FloorTable[]; usual: boolean; now: string; at: string; error: string;
   joined: string[]; seats: Seat[]; bookings: FloorBooking[]; checks: Check[]; tickets: Ticket[];
   /** Tables that paid (at), until somebody says they're free, or they are by themselves (free) */ paid: { spot: string; tables: string[]; at: string; free: string }[];
-  /** Changes when the pad's menu does */ menu: string;
+  /** Changes when the pad's menu does */ menu: string; /** What's sold out tonight and only in Clover, by name (the rest is in State) */ soldOut?: string[];
   devices?: { id: string; checks: number; at: string; title: string; dish: string }[]; done?: string; warn?: string;
 };
 /** A dish on the order pad (worker/src/pad.js) */

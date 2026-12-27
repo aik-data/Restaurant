@@ -31,7 +31,8 @@ type Draw = { z: number; draw: () => void };
 const QUIET = 66, SMOOTH = 15; // milliseconds between pictures: candles and steam, and when something moves (no need for 120 a second)
 const PACE = 170; // how fast people walk, in the room's units a second
 const STRIDE = 90; // how far one round of the eight walking pictures goes
-const BRIGHT = ["seated", "print", "sent", "paid"];
+const BRIGHT = ["seated", "print", "next", "sent", "paid"];
+const SENT = ["next", "sent"]; // what the kitchen made is on the table
 
 type Guest = { look: string; at: Point; face: number; seat: Seated | null; stand: string; way: Way | null; gone: number; wait: number; sat: number; pose: number; next: number; alpha: number };
 type Spot = { x: number; y: number; face: number; vx: number; vy: number; to: Point };
@@ -205,7 +206,7 @@ export class Stage {
       } else {
         g.sat = Math.min(1, g.sat + dt * 4);
         if ((g.next -= dt) < 0) {
-          const eating = this.tableAt(g.stand)?.state === "sent";
+          const eating = SENT.includes(this.tableAt(g.stand)?.state ?? "");
           g.pose = g.pose ? 0 : eating && Math.random() < 0.7 ? 3 : Math.random() < 0.5 ? 1 : 2;
           g.next = g.pose === 0 ? (eating ? 0.8 + Math.random() * 1.6 : 1.5 + Math.random() * 5) : g.pose === 3 ? 0.7 : 1.2 + Math.random() * 2;
         }
@@ -233,7 +234,7 @@ export class Stage {
     if (f) for (const g of f.guests) for (let i = 0; i < 7; i++) { const a = Math.random() * 6.28; this.bits.push({ x: g.place.x, y: g.place.y - LIFT, vx: Math.cos(a) * 40, vy: Math.sin(a) * 26 - 12, life: 0.5 + Math.random() * 0.4, age: 0, size: 2 + Math.random() * 2.6, kind: "spark" }); }
   }
   /** What they ordered shows on the table once its ticket has landed at the printer */
-  private eating(f: Stand) { return f.state === "sent" && f.dishes.length > 0 && !this.papers.some((p) => f.tables.includes(p.stand)); }
+  private eating(f: Stand) { return SENT.includes(f.state) && f.dishes.length > 0 && !this.papers.some((p) => f.tables.includes(p.stand)); }
   /** Where a ticket is in its flight: up off the table, over the room, down into the printer. up: how high */
   private inAir(p: Paper) {
     const t = ease(p.t), far = Math.hypot(p.to.x - p.from.x, p.to.y - p.from.y), up = Math.sin(Math.PI * Math.min(1, p.t * 1.02)) * (80 + far * 0.2);

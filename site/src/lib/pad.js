@@ -50,6 +50,12 @@ export const inCourses = (rows) => [...rows].sort((a, b) => courseOf(a.item.sect
 /** What goes out before the entrées do: what's made now when the rest is held */
 export const isStarter = (section) => courseOf(section) === 0;
 
+/**
+ * Is their dinner in? Not while there's only drinks, appetizers, salads, soup or sides on the check: then the table's
+ * entrées are next (lib/floor.js). Dessert counts, for guests who came for that.
+ */
+export const isDinner = (name, section) => !["appetizers", "salads", "sides", "drinks"].includes(section) && !ALWAYS_SERVER.test(String(name).trim()) && !isSoupDish(name);
+
 /** Does this dish, this way, need a dressing chosen? */
 const dressed = (item, side) => !!item.dressings?.length && (!item.dressingWith || side === item.dressingWith);
 

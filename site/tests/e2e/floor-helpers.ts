@@ -35,8 +35,9 @@ export async function open(page: Page) {
   await expect(table(page, "Table 4")).toBeVisible();
   await expect(page.locator("[data-room=on]")).toBeVisible();
 }
-/** The kitchen's side: beside or under the map, or on a phone a tap away */
-export const kitchen = async (page: Page, show = true) => { if (!wide(page)) await room(page).getByRole("radio", { name: show ? /^Kitchen/ : /^Tables/ }).click(); };
+/** What needs doing: beside or under the map, or on a phone a tap away */
+export const todo = (page: Page) => room(page).getByRole("region", { name: "What needs doing" });
+export const kitchen = async (page: Page, show = true) => { if (!wide(page)) await room(page).getByRole("radio", { name: show ? /^To do/ : /^Tables/ }).click(); };
 
 /** What's open fits the screen, is big enough to tap, and passes the accessibility checks. data-slides: a row that's meant to run off the side */
 export async function fine(page: Page, where: string) {

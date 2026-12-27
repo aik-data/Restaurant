@@ -28,11 +28,12 @@ import { canJoin, cleanFloor, DEFAULT_FLOOR, has, MAX_JOIN, spotsOf, tableName, 
 import { addLog, cloverItems, database, getSettings, setSetting, websiteCloverIds } from "./store.js";
 import { CloverError, deleteOrder, lineNote, makeTicket, paymentWentThrough, printOrder, printState, savedChecks, startOfDay } from "./clover.js";
 import { kindOf } from "./sales.js";
+import { tonightSoldOut } from "./live.js";
 import { reservationAction, reservationsOn } from "./reservations.js";
 import { clean, oneLine } from "./shared.js";
 import { practiceAction, practiceChecks, practicing } from "./practice.js";
-import { kept as keptOf, MAX_UNITS, padMenu, placeLines, readLines, unitsOf } from "./pad.js";
-import { inCourses, MAKES, makesFrom } from "../../site/src/lib/pad.js";
+import { cloverOnlyId, kept as keptOf, MAX_UNITS, padMenu, placeLines, placeOf, readLines, unitsOf } from "./pad.js";
+import { inCourses, isDinner, MAKES, makesFrom } from "../../site/src/lib/pad.js";
 
 const READ_EVERY_MS = 6000;
 const TIDY_AFTER_MIN = 10; // a ticket's own order in Clover is deleted this long after it printed
@@ -55,17 +56,30 @@ export function floorSettings(env, s) {
   };
 }
 const layoutOf = (s) => cleanFloor(s.floorPlan) || DEFAULT_FLOOR;
+/** Tonight's checks somebody said "No entrées" for: just drinks or an appetizer, and that's all they're having */
+const doneOf = (s, date) => (s.tableDone?.date === date && Array.isArray(s.tableDone.orders) ? s.tableDone.orders.map(String) : []);
 const joinsOf = (s, date, floor) => (s.tableJoins?.date === date && Array.isArray(s.tableJoins.groups) ? s.tableJoins.groups.filter((g) => Array.isArray(g) && canJoin(floor, g)) : []);
 
 /* ---------- Clover's checks ---------- */
 
-/** Food, drink or add-on, for a line on a check: by the item's category in Clover, else the menu, else its name */
+/** For a line on a check, food, drink or add-on, and is it their dinner: by the menu, else the item's category in Clover, else its name */
 async function kinds(env) {
-  if (kept?.db !== env.DB || Date.now() - kept.at > 60e3) kept = { db: env.DB, at: Date.now(), category: new Map((await cloverItems(env)).map((i) => [i.ref, i.category])) };
+  if (kept?.db !== env.DB || Date.now() - kept.at > 60e3) {
+    const items = await cloverItems(env);
+    kept = { db: env.DB, at: Date.now(), items, category: new Map(items.map((i) => [i.ref, i.category])) };
+  }
   const { category } = kept;
-  return (name, itemId) => kindOf(SECTION.get(normName(name)), category.get(`item:${itemId}`) || "", name);
+  return (name, itemId) => {
+    const section = SECTION.get(normName(name)), cat = category.get(`item:${itemId}`) || "", kind = kindOf(section, cat, name);
+    return { kind, dinner: kind === "food" && isDinner(name, section || placeOf(cat || name)) };
+  };
 }
-let kept = null; // Clover's categories, looked up once a minute
+let kept = null; // Clover's items, looked up once a minute
+/** What's sold out tonight that's only in Clover, by name: the app knows the website's dishes itself (State.stock) */
+function goneTonight(s, date) {
+  const ids = tonightSoldOut(s, date).filter((id) => id.startsWith("clover-"));
+  return ids.length ? (kept?.items || []).filter((i) => ids.includes(cloverOnlyId(i.ref))).map((i) => i.name) : [];
+}
 const SECTION = new Map(DATA.menu.flatMap((sec) => sec.items.map((it) => [normName(it.name), sec.id])));
 
 const iso = (ms) => new Date(Number(ms) || 0).toISOString();
@@ -87,7 +101,7 @@ export function readCheck(o, kind) {
   const out = new Map();
   for (const li of lines) {
     const mods = (li.modifications?.elements || []).map((m) => text(m.name, 40)).filter(Boolean).join(", ");
-    const l = { name: text(li.name, 80), note: [mods, text(li.note, 120)].filter(Boolean).join(" · "), kind: kind(String(li.name), li.item?.id) };
+    const l = { name: text(li.name, 80), note: [mods, text(li.note, 120)].filter(Boolean).join(" · "), ...kind(String(li.name), li.item?.id) };
     const key = JSON.stringify([l.name, l.note]);
     if (!out.has(key)) out.set(key, { ...l, ids: [] });
     out.get(key).ids.push(String(li.id));
@@ -95,7 +109,7 @@ export function readCheck(o, kind) {
   return {
     id: String(o.id), device: String(o.device?.id || ""), title: text(o.title, 60), note, at: iso(o.createdTime), total: total / 100, paid: isPaid,
     paidAt: isPaid ? iso(Math.max(0, ...paid.map((p) => Number(p.createdTime) || 0)) || o.modifiedTime || o.createdTime) : null,
-    lines: [...out.values()], allergy: [note, ...lines.map((li) => text(li.note, 120))].find(saysAllergy) || "",
+    lines: [...out.values()], allergy: [note, ...lines.map((li) => text(li.note, 120))].find(saysAllergy)?.replace(/^allerg(y|ies)\s*[:-]\s*/i, "") || "", // the ticket says "ALLERGY:" itself
   };
 }
 
@@ -225,8 +239,9 @@ async function look(env, now, fresh = false) {
     const printed = new Set(tickets.filter((t) => t.order_id === c.id).flatMap((t) => t.lines));
     // Rung up on the register in the kitchen, which prints its own ticket
     const pad = padded.has(c.id), register = !pad && !!settings.flex && !!c.device && c.device !== settings.flex;
-    const know = (l) => { const m = about.get(l.ids[0]); return m ? { kind: m.extra ? "part" : m.maker === "kitchen" ? "food" : l.kind === "drink" ? "drink" : "server", cook: m.cook } : {}; };
-    return { ...c, pad, register, tables, lines: c.lines.map((l) => ({ ...l, ...know(l), printed: l.ids.filter((x) => printed.has(x)).length, left: l.ids.filter((x) => !printed.has(x)) })) };
+    const know = (l) => { const m = about.get(l.ids[0]); return m ? { kind: m.extra ? "part" : m.maker === "kitchen" ? "food" : l.kind === "drink" ? "drink" : "server", cook: m.cook, dinner: !m.extra && (m.dinner ?? l.dinner) } : {}; };
+    const lines = c.lines.map((l) => ({ ...l, ...know(l), printed: l.ids.filter((x) => printed.has(x)).length, left: l.ids.filter((x) => !printed.has(x)) }));
+    return { ...c, pad, register, tables, dinner: lines.some((l) => l.dinner), lines: lines.map(({ dinner: _dinner, ...l }) => l) };
   });
   // Pushed together by hand, or a check named "8+9"
   const groups = [...joinsOf(s, date, floor), ...checks.filter((c) => !c.paid && c.tables.length > 1 && canJoin(floor, c.tables)).map((c) => c.tables)];
@@ -257,6 +272,12 @@ async function look(env, now, fresh = false) {
     const done = kind === "seated" ? paidAt(spot) : "";
     if (done >= at && freeAt(done) <= now.toISOString()) continue;
     seats.push({ spot: spot.key, tables: tablesFrom(r.spot), kind, at, name: res?.name || r.name, party: res?.party || r.party, time: res?.time || r.time, reservation: r.reservation_id || null, label: kind === "held" ? heldFor(res?.name || r.name, res?.time || r.time) : "" });
+  }
+  // Drinks or appetizers are in and their entrées aren't, on this check or another of theirs (one that party already paid counts too)
+  const done = new Set(doneOf(s, date));
+  for (const c of checks) if (!c.paid && c.tables.length && !["togo", "hide"].includes(c.tables[0])) {
+    const seat = seats.find((x) => x.kind === "seated" && x.tables.some((t) => c.tables.includes(t)));
+    c.next = !checks.some((x) => x.tables.some((t) => c.tables.includes(t)) && (x.paid ? x.dinner && (seat ? x.paidAt >= seat.at : freeAt(x.paidAt) > c.at) : x.dinner || done.has(x.id)));
   }
   // Paid, and not free yet: nobody has said so, and nobody else has sat down since
   const paid = spots.flatMap((x) => {
@@ -291,9 +312,9 @@ export async function tablesScreen(env, role, now, fresh = false) {
   return {
     on: r.on, settings, floor: r.floor, usual: !r.s.floorPlan, now: now.toISOString(), at: r.at, error: r.error,
     joined: r.spots.filter((x) => x.tables.length > 1).map((x) => x.key),
-    seats: r.seats, paid: r.paid, bookings: r.bookings, menu: r.on ? menuStamp(r.s) : "",
+    seats: r.seats, paid: r.paid, bookings: r.bookings, menu: r.on ? menuStamp(r.s) : "", soldOut: r.on ? goneTonight(r.s, r.date) : [],
     checks: r.checks.filter((c) => c.tables[0] !== "hide" && !c.paid)
-      .map(({ total, note, device, ...c }) => ({ ...c, note: note.slice(0, 120), ...(role === "owner" ? { total } : {}) })),
+      .map(({ total, note, device, dinner, ...c }) => ({ ...c, note: note.slice(0, 120), ...(role === "owner" ? { total } : {}) })),
     tickets: r.tickets.map(({ id, order_id, at, who, tables, name, items, allergy, note, added, printed }) => ({ id, order: order_id, at, who, tables, name, items, allergy, note, added, printed })),
     // For the owners to say which one is the Flex: the devices tonight's checks came from, each with its last one
     ...(role === "owner" ? { devices: devicesOf(r.checks) } : {}),
@@ -471,6 +492,13 @@ export async function tableAction(env, user, a, refuse, now) {
       if (busy(x)) refuse(`${tableName(x.tables)} still ${has(x.tables)} an open check. Close it on the Flex first, or move it.`);
       await free(x);
       return (`${tableName(x.tables)} ${x.tables.length > 1 ? "are" : "is"} free`);
+    }
+    case "done": {
+      // Drinks or an appetizer, and that's all: the table doesn't ask for its entrées
+      const x = spot(a.table), theirs = r.checks.filter((c) => c.next && c.tables.some((t) => x.tables.includes(t)));
+      if (!theirs.length) refuse(`${tableName(x.tables)} isn't waiting to order entrées.`);
+      await setSetting(env, "tableDone", { date: r.date, orders: [...new Set([...doneOf(s, r.date), ...theirs.map((c) => c.id)])] });
+      return `${tableName(x.tables)}: no entrées`;
     }
     case "move": {
       const from = spot(a.table), to = spot(a.to);

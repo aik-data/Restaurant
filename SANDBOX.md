@@ -44,7 +44,8 @@ jobs and gift cards are the sandbox's own. Never set it on the live Worker.
 ## The dining room
 
 In the kitchen app, **Orders > Dining room**: a map of the restaurant's tables, and beside it, larger, the table
-that's tapped or the kitchen's tickets. A server saves an order on the Clover Flex with the table's number as its name ("4"); it shows on
+that's tapped, or with none tapped **What needs doing** (each thing with the one button that does it: Print, Take the
+entrées, Table is free, Picked up) and **Tonight** (the special, the soup, what's sold out, who's coming in). A server saves an order on the Clover Flex with the table's number as its name ("4"); it shows on
 that table, and a tap prints what's picked on the kitchen's printer (Clover can't print part of a check, so
 that's a $0 order of its own, deleted about ten minutes later). Owners arrange the tables, turn it on or off and choose what prints in
 **Settings > Dining room**. It starts off on the real site.
@@ -56,6 +57,10 @@ side salads, soup and garlic bread are on the check but not on the ticket. **App
 someone taps Print. An order that isn't sent yet waits on that tablet. Whether full salads, soup and desserts print is in
 Settings > Dining room. Not tried yet with the restaurant's own Clover, Flex and printer: do that before
 turning it on there.
+
+A table with only drinks or appetizers on its check says **Entrées next**, from the pad or the Flex, until the entrées are
+in (its button opens the pad right there) or someone taps **No entrées**. What counts as an entrée is what isn't under
+appetizers, salads, sides or drinks on the menu, or in a category named like those in Clover; a dessert counts too.
 
 What the pad offers and its prices are Clover's. A dish's choices (salad or soup, dressings, sauces) and
 descriptions are the website's: **Menu > Dishes**. A dish marked sold out or out of stock there turns off on every open

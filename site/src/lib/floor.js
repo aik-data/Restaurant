@@ -8,6 +8,8 @@
  * it: booths down both walls (two of them horseshoes on the left, one on the right by the kitchen),
  * four tables down the middle, the kitchen in the corner at the bottom right.
  */
+import { toMinutes } from "./pickup.js";
+
 export const ROOM = { w: 1000, h: 940 };
 
 /**
@@ -161,7 +163,7 @@ export function spotsOf(floor, groups = []) {
 
 /** What each state is called on the map and what it means (the key under the map) */
 export const STATES = {
-  free: { word: "Free" }, held: { word: "Reserved" }, seated: { word: "Seated" }, print: { word: "Print" }, sent: { word: "Ordered" }, paid: { word: "Paid" },
+  free: { word: "Free" }, held: { word: "Reserved" }, seated: { word: "Seated" }, print: { word: "Print" }, next: { word: "Entrées next" }, sent: { word: "Ordered" }, paid: { word: "Paid" },
 };
 export const minutesSince = (iso, now) => Math.max(0, Math.floor((now - Date.parse(iso)) / 60e3));
 
@@ -172,17 +174,48 @@ export const minutesSince = (iso, now) => Math.max(0, Math.floor((now - Date.par
 export const toPrint = (check) => (check.paid || check.register ? 0 : check.lines.filter((l) => l.kind === "food").reduce((n, l) => n + l.ids.length - l.printed, 0));
 
 /**
- * How a table is doing, the most pressing first: an order to print, one that's been sent, paid, seated, reserved or free.
+ * How a table is doing, the most pressing first: an order to print, drinks or appetizers in but no entrées yet, one that's all in, paid, seated, reserved or free.
  * Nobody says when food is ready or served, so the room doesn't either.
  * @param {{ seat?: any, checks?: any[], paid?: any }} spot
  */
 export function spotState({ seat, checks = [], paid }) {
   if (checks.some((c) => toPrint(c) > 0)) return "print";
-  if (checks.some((c) => !c.paid)) return "sent";
+  if (checks.some((c) => !c.paid)) return checks.some((c) => c.next) ? "next" : "sent";
   return paid ? "paid" : seat?.kind === "seated" ? "seated" : seat?.kind === "held" ? "held" : "free";
 }
 
 /** The words under a table's number: short enough for a phone */
+/** What to do next, the most pressing first: a ticket that didn't come out, then an order to print, entrées to take, new guests' order, a reservation that's due, online orders, and tables that paid */
+const FIRST = ["stuck", "print", "next", "order", "seat", "online", "paid"], SOON_MIN = 30, DUE_MIN = 15;
+const online = (orders) => orders.filter((o) => o.status === "new" || o.status === "ready");
+const isSoon = (o, minutes) => o.status === "ready" || toMinutes(o.pickup_time) - minutes <= SOON_MIN;
+/**
+ * @param {{ tables: any[], tickets: any[], orders: any[], minutes: number }} now minutes: the time in Tehachapi, since midnight
+ * @returns {{ key: string, kind: string, at: string, table?: any, check?: any, ticket?: any, order?: any }[]}
+ */
+export function needsDoing({ tables, tickets, orders, minutes }) {
+  const out = tickets.filter((t) => t.printed === "stuck").map((ticket) => ({ key: `ticket${ticket.id}`, kind: "stuck", at: ticket.at, ticket }));
+  for (const table of tables) {
+    const open = table.checks.filter((c) => !c.paid).sort((a, b) => a.at.localeCompare(b.at)), add = (kind, at, more = {}) => out.push({ key: `${kind}${table.key}${more.check?.id ?? ""}`, kind, at, table, ...more });
+    if (table.state === "print") for (const check of open) { if (toPrint(check) > 0) add("print", check.at, { check }); }
+    else if (table.state === "next") add("next", open[0].at, { check: open[0] });
+    else if (table.state === "seated") add("order", table.seat.at);
+    else if (table.state === "held" && table.seat.time && toMinutes(table.seat.time) - minutes <= DUE_MIN) add("seat", table.seat.time);
+    else if (table.state === "paid") add("paid", table.paid.at);
+  }
+  for (const order of online(orders)) if (isSoon(order, minutes)) out.push({ key: `online${order.id}`, kind: "online", at: order.pickup_time, order });
+  return out.sort((a, b) => FIRST.indexOf(a.kind) - FIRST.indexOf(b.kind) || a.at.localeCompare(b.at));
+}
+/** Who's on the way tonight, by time: reservations (with the table held for them) and online orders for later */
+export function comingIn({ s, orders, minutes }) {
+  const guests = (n) => `${n} ${n === 1 ? "guest" : "guests"}`;
+  return [
+    ...s.bookings.map((b) => ({ key: `b${b.id}`, time: b.time, name: b.name, what: guests(b.party), where: b.spot ? tableName(tablesFrom(b.spot)) : "No table yet" })),
+    ...s.seats.filter((x) => x.kind === "held" && !x.reservation && x.time).map((x) => ({ key: `s${x.spot}`, time: x.time, name: x.name, what: guests(x.party), where: tableName(x.tables) })),
+    ...online(orders).filter((o) => !isSoon(o, minutes)).map((o) => ({ key: `o${o.id}`, time: o.pickup_time, name: o.name, what: "online order", where: o.delivery ? "Delivery" : "Pickup" })),
+  ].sort((a, b) => a.time.localeCompare(b.time));
+}
+
 export const spotWords = (state, spot) => (state === "held" ? spot.seat.label || "Reserved" : STATES[state].word);
 
 /* ---------- drawing it (components/kitchen/floor/stage.ts) ---------- */

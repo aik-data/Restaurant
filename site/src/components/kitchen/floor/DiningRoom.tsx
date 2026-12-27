@@ -1,11 +1,11 @@
 /*
  * The dining room over the whole screen (#tonight/floor), for the servers' tablet or a phone: the map
  * of the real tables, and beside it (on a tablet held upright, below it) the larger part of the screen: the
- * table that's tapped, or the kitchen's tickets. On a phone a tap switches between the map and the kitchen.
+ * table that's tapped, or what needs doing (Now.tsx). On a phone a tap switches between the map and that.
  * What it means and who may do what is in worker/src/tables.js; the rules are in lib/floor.js.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { IconArmchair, IconPaperBag, IconToolsKitchen2, IconX } from "@tabler/icons-react";
+import { IconArmchair, IconListCheck, IconPaperBag, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { joinable, minutesSince, tablesFrom, tableName, toPrint } from "@/lib/floor.js";
 import { tehachapiNow, timeLabel } from "@/lib/pickup.js";
@@ -14,7 +14,7 @@ import { chime } from "../chime";
 import type { Run } from "../KitchenApp";
 import { ask } from "../confirm";
 import { Btn, useOverlay, useStayOn } from "../ui";
-import KitchenLine from "./KitchenLine";
+import Now, { todos } from "./Now";
 import OrderPad from "./OrderPad";
 import { LOOK, type StateName } from "./look";
 import Room, { tablesOf, view, type Full } from "./Room";
@@ -36,7 +36,7 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
   const busy = running || saving, owner = state.role === "owner";
   const [at, setAt] = useState(""); // the table (any one of its numbers) or "check:<id>" that's open
   const [placing, setPlacing] = useState<Placing | null>(null);
-  const [side, setSide] = useState<"room" | "kitchen">("room");
+  const [side, setSide] = useState<"room" | "now">("room");
   const [pad, setPad] = useState(""); // the table whose order is being taken, on top of its panel
   const [just, setJust] = useState<Ticket | null>(null);
   const card = usePad(token, pad, s?.menu ?? "");
@@ -69,15 +69,16 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
   const place = (p: Placing) => { setAt(""); setSide("room"); setPlacing(p); };
 
   const count = (...names: StateName[]) => tables.filter((t) => names.includes(t.state)).length;
-  const online = state.orders.filter((o) => o.status === "new" || o.status === "ready").length;
+  const list = s ? todos(s, tables, state.orders, now) : [];
+  const take = (t: Full) => { setJust(null); if (at !== t.tables[0]) show(t.tables[0]); setPad(t.tables[0]); };
   const common = s && { s, act, busy, now, onClose: close, place, owner };
-  const panel = common && (table ? <TablePanel key={table.tables[0]} t={table} {...common} just={just} order={() => { setJust(null); setPad(table.tables[0]); }} /> : togo ? <TogoPanel key={togo.id} check={togo} tickets={s.tickets.filter((t) => t.order === togo.id)} {...common} /> : null);
+  const panel = common && (table ? <TablePanel key={table.tables[0]} t={table} {...common} just={just} order={() => take(table)} /> : togo ? <TogoPanel key={togo.id} check={togo} tickets={s.tickets.filter((t) => t.order === togo.id)} {...common} /> : null);
   // Paid and gone while it was open, or put on a table: nothing left to show
   useEffect(() => { if (at && s && !panel) setAt(""); });
 
   const taking = pad && s ? tables.find((t) => t.tables.includes(pad)) : undefined;
 
-  const kitchen = s && <KitchenLine s={s} orders={state.orders} now={now} run={run} busy={busy} onTable={(t) => { show(t.tables[0]); }} />;
+  const todo = s && <Now state={state} s={s} now={now} list={list} act={act} run={run} busy={busy} say={say} open={show} take={take} />;
   const loose = s && <Loose s={s} now={now} act={act} busy={busy} place={place} open={(id) => show(`check:${id}`)} />;
   const map = s && <Room s={s} tables={tables} selected={table?.key ?? ""} onPick={pick} can={can} covered={!!taking} className="w-full" />;
   const practice = s?.settings.practice && (
@@ -87,18 +88,18 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
     </Practice>
   );
 
-  // A table with a check has a lot to show: all of the larger side. The rest leave room for the tickets under them
+  // A table with a check has a lot to show: all of the larger side. The rest leave room for what needs doing under them
   const full = !!togo || !!table?.checks.some((c) => !c.paid);
   const waiting = !!s?.checks.some((c) => isLoose(c, now));
 
   return (
     <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Dining room" className="fixed inset-0 z-40 flex flex-col bg-[#0D0A08] shadow-[0_-8rem_0_0_#0D0A08] pt-[env(safe-area-inset-top)] text-cream outline-none">
       <header className="flex items-center gap-x-5 gap-y-2 border-b border-cream/12 px-3.5 py-2.5 room-md:px-5">
-        <h2 className="m-0 font-display text-[1.55rem] leading-none text-cream italic room-md:text-[1.9rem]">Dining room</h2>
+        <h2 className="m-0 shrink-0 font-display text-[1.55rem] whitespace-nowrap leading-none text-cream italic room-md:text-[1.9rem]">Dining room</h2>
         <p className="m-0 text-[1.15rem] font-semibold whitespace-nowrap tabular-nums tight-sm:hidden room-md:text-[1.35rem]">{timeLabel(tehachapiNow(new Date(now)).minutes)}</p>
         {s && tablet && (
           <ul aria-label="Tonight's tables" className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[1.05rem]">
-            {([["print", "to print"], ["paid", "paid"], ["free", "free"]] as [StateName, string][]).map(([k, word]) => { const n = count(k); return (n > 0 || k !== "paid") && <li key={k} className="flex items-center gap-1.5 whitespace-nowrap"><span aria-hidden="true" className="size-3 rounded-full" style={{ background: LOOK[k].glow }} /><strong>{n}</strong> {word}</li>; })}
+            {([["print", "to print"], ["next", "entrées next"], ["paid", "paid"], ["free", "free"]] as [StateName, string][]).map(([k, word]) => { const n = count(k); return (n > 0 || k === "print" || k === "free") && <li key={k} className="flex items-center gap-1.5 whitespace-nowrap"><span aria-hidden="true" className="size-3 rounded-full" style={{ background: LOOK[k].glow }} /><strong>{n}</strong> {word}</li>; })}
           </ul>
         )}
         <button type="button" onClick={onClose} className="ml-auto inline-flex min-h-12 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-cream/30 bg-transparent px-4 text-[1.05rem] font-semibold text-cream hover:border-cream focus-visible:outline-3 focus-visible:outline-gold"><IconX size={22} aria-hidden="true" /> Close<span className="sr-only"> the dining room</span></button>
@@ -120,18 +121,18 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
           </div>
           <div className="flex min-h-0 min-w-0 flex-col gap-4">
             {panel && <div ref={sheet} role="region" aria-label="The table you tapped" className={cn("k-come flex flex-col overflow-hidden rounded-3xl bg-white text-ink shadow-[0_20px_50px_-20px_#000]", !full ? "max-h-[70%] shrink-0" : waiting ? "min-h-0 flex-[2]" : "min-h-0 flex-1")}>{panel}</div>}
-            {(!full || waiting) && <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-5 overflow-y-auto overscroll-contain pr-1 pb-4">{loose}{!full && kitchen}{!panel && practice}</div>}
+            {(!full || waiting) && <div tabIndex={0} role="group" aria-label="The list" className="focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-gold relative grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-5 overflow-y-auto overscroll-contain pr-1 pb-4">{loose}{!full && todo}{!panel && practice}</div>}
           </div>
         </div>
       ) : (
         <>
           <div role="radiogroup" aria-label="Show" className="grid grid-cols-2 gap-1.5 p-2.5 pb-0">
-            {([["room", "Tables", IconArmchair, 0], ["kitchen", "Kitchen", IconToolsKitchen2, online]] as const).map(([id, label, I, n]) => (
+            {([["room", "Tables", IconArmchair, 0], ["now", "To do", IconListCheck, list.length]] as const).map(([id, label, I, n]) => (
               <button key={id} type="button" role="radio" aria-checked={side === id} onClick={() => setSide(id)} className={cn("inline-flex min-h-13 cursor-pointer items-center justify-center gap-2 rounded-xl text-[1.1rem] font-semibold focus-visible:outline-3 focus-visible:outline-gold", side === id ? "bg-cream text-ink" : "bg-white/8 text-cream")}><I size={22} stroke={1.8} aria-hidden="true" /> {label}{n > 0 && <span className="grid min-w-7 place-items-center rounded-full bg-gold px-1.5 text-[1rem] leading-7 text-[#1A120B]">{n}</span>}</button>
             ))}
           </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-2.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] room-sm:p-4 *:shrink-0">
-            {side === "room" ? <>{loose}{map}<Legend />{practice}</> : kitchen}
+          <div tabIndex={0} role="group" aria-label={side === "room" ? "The tables" : "The list"} className="focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-gold flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-2.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] room-sm:p-4 *:shrink-0">
+            {side === "room" ? <>{loose}{map}<Legend />{practice}</> : todo}
           </div>
           {panel && (
             <div className="absolute inset-0 z-10 flex items-end justify-center bg-black/55" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
@@ -148,7 +149,7 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
 
 const Legend = ({ className }: { className?: string }) => (
   <ul aria-label="What the colors mean" className={cn("m-0 flex list-none flex-wrap justify-center gap-x-4 gap-y-1 p-0 text-[0.94rem] text-cream/85", className)}>
-    {([["held", "Reserved"], ["seated", "Seated"], ["print", "Order to print"], ["sent", "Ordered"], ["paid", "Paid"]] as [StateName, string][]).map(([k, word]) => (
+    {([["held", "Reserved"], ["seated", "Seated"], ["print", "Order to print"], ["next", "Entrées next"], ["sent", "Ordered"], ["paid", "Paid"]] as [StateName, string][]).map(([k, word]) => (
       <li key={k} className="flex items-center gap-1.5 whitespace-nowrap"><span aria-hidden="true" className="size-3 rounded-full" style={{ background: LOOK[k].glow }} />{word}</li>
     ))}
   </ul>
