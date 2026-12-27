@@ -37,6 +37,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { bareName, builtInAddOns, builtInDressings, builtInGlutenFree, builtInUpgrades, GLUTEN_FREE_SLOT, menuSlots, SIDES, slug } from "../../site/src/lib/menu-live.js";
+import { CHOICES, MAX_CHOICE, MAX_LIST, MAX_QUICK_NOTE, padLists } from "../../site/src/lib/pad.js";
 import { addDays, pickupMenu, tehachapiNow } from "../../site/src/lib/pickup.js";
 import { cloverMenu } from "./clover.js";
 import { addLog, cloverItems, getSettings, hasDatabase, menuEdits, menuLinks, saveCloverItems, setMenuEdit, setMenuLink, setSetting } from "./store.js";
@@ -262,6 +263,7 @@ export async function menuScreen(env) {
     added: [...edits].filter(([k]) => k.startsWith("new:")).map(([k, e]) => ({ ref: k.slice(4), id: addedId(k.slice(4)), ...e })),
     addOns: addOnList(edits).map(({ baseName: _b, ...a }) => a),
     dressings: dressingList(edits),
+    pad: padLists(s.orderPad), // what servers pick from on the order pad
     upgrades: UPGRADES.map((u) => ({ id: u.id, name: u.name, instead: u.instead, slot: "upgrade:" + u.id, off: !!edits.get("upgrade:" + u.id)?.off })),
     // Gluten-free: what it's called and its price's slot (the dishes that can be are each dish's gf)
     glutenFree: GLUTEN_FREE ? { name: GLUTEN_FREE.name, slot: GLUTEN_FREE_SLOT } : null,
@@ -291,6 +293,22 @@ function pagesFrom(a) {
 const pagesWords = (name, p) => p.hidden ? `Took ${name} off the website menu`
   : p.offMenu ? `${name}: on the pickup page only`
   : p.offPickup ? `${name}: on the menu page only` : "";
+
+/** A list the owners wrote (dressings, beers, notes), in order: [{ name, off? }], each once */
+function nameList(sent, max, what, longest, refuse) {
+  if (!Array.isArray(sent)) refuse("That didn't save. Try again.");
+  if (sent.length > max) refuse(`That's more than ${max} ${what}. Take some off the list.`);
+  const list = [], seen = new Set();
+  for (const x of sent) {
+    // "~" separates the parts of a cart line (lib/pickup.js lineKey)
+    const name = oneLine(clean(String(x?.name ?? "").replace(/~/g, " "), longest)).trim();
+    if (!name) continue;
+    if (seen.has(name.toLowerCase())) refuse(`${name} is on the list twice.`);
+    seen.add(name.toLowerCase());
+    list.push({ name, ...(x?.off === true ? { off: true } : {}) });
+  }
+  return list;
+}
 
 /** The dish ids sent for an add-on, without any that aren't on the menu */
 const dishList = (ids, edits) => {
@@ -466,21 +484,24 @@ export async function menuChange(env, who, a, refuse) {
     }
     case "dressings": {
       // The whole list, in order (each offered or not), and the dishes that come with a choice of one
-      const sent = Array.isArray(a.list) ? a.list : [];
-      if (sent.length > MAX_DRESSINGS) refuse(`That's more than ${MAX_DRESSINGS} dressings. Take some off the list.`);
-      const list = [], seen = new Set();
-      for (const x of sent) {
-        // "~" separates the parts of a cart line (lib/pickup.js lineKey)
-        const name = oneLine(clean(String(x?.name ?? "").replace(/~/g, " "), TEXT.dressing)).trim();
-        if (!name) continue;
-        if (seen.has(name.toLowerCase())) refuse(`${name} is on the list twice.`);
-        seen.add(name.toLowerCase());
-        list.push({ name, ...(x?.off === true ? { off: true } : {}) });
-      }
+      const list = nameList(a.list, MAX_DRESSINGS, "dressings", TEXT.dressing, refuse);
       const dishes = dishList(a.dishes, edits);
       await setMenuEdit(env, DRESSINGS_KEY, { list, dishes });
       const on = list.filter((x) => !x.off).length;
       words = `Saved the salad dressings: ${on ? `${on} offered` : "none offered"}, ${dishes.length ? `with ${dishes.length} dish${dishes.length === 1 ? "" : "es"}` : "with no dishes"} and the house salad side`;
+      break;
+    }
+    case "pad": {
+      // One of the order pad's lists (lib/pad.js), whole and in order: the notes a tap away, or what a drink or a dish comes in
+      const notes = a.list === "notes", c = CHOICES.find((x) => x.id === a.list);
+      if (!notes && !c) refuse("That isn't one of the order pad's lists.");
+      const list = nameList(a.items, MAX_LIST, notes ? "notes" : "choices", notes ? MAX_QUICK_NOTE : MAX_CHOICE, refuse);
+      // A line's notes are kept with commas between them (floor/Choices.tsx)
+      if (notes && list.some((x) => x.name.includes(","))) refuse("Leave out the comma: add each note by itself.");
+      const { orderPad = {} } = await getSettings(env);
+      await setSetting(env, "orderPad", notes ? { ...orderPad, notes: list } : { ...orderPad, choices: { ...orderPad.choices, [c.id]: list } });
+      const on = list.filter((x) => !x.off).map((x) => x.name), off = list.filter((x) => x.off).map((x) => x.name);
+      words = `Order pad, ${notes ? "quick notes" : c.title.toLowerCase()}: ${on.join(", ") || "none"}${off.length ? ` (not offered now: ${off.join(", ")})` : ""}`;
       break;
     }
     case "limited": {

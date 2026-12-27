@@ -201,7 +201,8 @@ export function needsDoing({ tables, tickets, orders, minutes }) {
   for (const table of tables) {
     const open = table.checks.filter((c) => !c.paid).sort((a, b) => a.at.localeCompare(b.at)), add = (kind, at, more = {}) => out.push({ key: `${kind}${table.key}${more.check?.id ?? ""}`, kind, at, table, ...more });
     if (table.state === "print") for (const check of open) { if (toPrint(check) > 0) add("print", check.at, { check }); }
-    else if (table.state === "next") add("next", open[0].at, { check: open[0] });
+    // Drinks or appetizers are in and their entrées aren't: said even while an appetizer still has to print
+    if (open.some((c) => c.next)) add("next", open[0].at, { check: open[0] });
     else if (table.state === "seated") add("order", table.seat.at);
     else if (table.state === "held" && table.seat.time && toMinutes(table.seat.time) - minutes <= DUE_MIN) add("seat", table.seat.time);
     else if (table.state === "paid") add("paid", table.paid.at);

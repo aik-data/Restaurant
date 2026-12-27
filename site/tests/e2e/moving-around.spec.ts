@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 import { WORKER, expect, openSection, openTab, setNow, test } from "./helpers";
 
 const SCREENS = {
-  owner: ["home", "tonight", "reservations", "catering", "catering/calendar", "history", "history/year", "history/busy", "history/orders", "gifts", "gifts/all", "gifts/bonus", "promos", "menu", "menu/specials", "menu/working", "menu/limited", "menu/print", "menu/clover", "hours", "employees", "website", "website/device", "website/notice", "website/reservations", "website/delivery", "website/payments", "website/access", "website/log"],
+  owner: ["home", "tonight", "reservations", "catering", "catering/calendar", "history", "history/year", "history/busy", "history/orders", "gifts", "gifts/all", "gifts/bonus", "promos", "menu", "menu/specials", "menu/pad", "menu/working", "menu/limited", "menu/print", "menu/clover", "hours", "employees", "website", "website/device", "website/notice", "website/reservations", "website/delivery", "website/payments", "website/access", "website/log"],
   staff: ["tonight", "reservations", "catering", "gifts", "timesheet", "website"],
 };
 async function start(page: Page, role: keyof typeof SCREENS, at: string) {

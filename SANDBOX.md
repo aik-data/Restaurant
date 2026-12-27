@@ -59,11 +59,15 @@ Settings > Dining room. Not tried yet with the restaurant's own Clover, Flex and
 turning it on there.
 
 Next to when guests sat down is how long ago that was, until their order is in. A table with only drinks or appetizers on its check says **Entrées next**, from the pad or the Flex, until the entrées are
-in (its button opens the pad right there) or someone taps **No entrées**. What counts as an entrée is what isn't under
+in (its button opens the pad right there) or someone taps **No entrées**. It's in What needs doing too, even while an
+appetizer still has to print. What counts as an entrée is what isn't under
 appetizers, salads, sides or drinks on the menu, or in a category named like those in Clover; a dessert counts too.
 
-What the pad offers and its prices are Clover's. A dish's choices (salad or soup, dressings, sauces) and
-descriptions are the website's: **Menu > Dishes**. A dish marked sold out or out of stock there turns off on every open
+What the pad offers and its prices are Clover's. What servers pick from is in **Menu > Order pad** (owners only; also from
+Settings > Dining room): the quick notes, the salad dressings, the beers, sodas and house wines, and the fillings and
+sauces. Clover has just one "Beer", so the one that's picked goes on the check as its note. The lists start as the ones in
+`site/src/lib/pad.js` (`CHOICES`), and the owners' changes are kept in the `orderPad` setting; the dressings are the
+website's own. The dishes' names and descriptions are in **Menu > Dishes**. A dish marked sold out or out of stock there turns off on every open
 pad within seconds; what's only in Clover is at the end of that list.
 
 Nobody marks food ready or served. Once the check is paid in Clover the table says **Paid**, until someone taps

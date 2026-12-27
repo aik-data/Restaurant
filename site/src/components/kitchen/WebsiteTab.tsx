@@ -39,9 +39,9 @@ type Section = (typeof SECTIONS)[number];
  * Settings as a list, each with how it's set now. A phone: the list, then the one tapped with
  * a way back. A computer: the list stays on the left.
  */
-export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut, token, deviceToken, onSignedOut, onDone, onChanged, say }: {
+export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut, token, deviceToken, onSignedOut, onDone, onChanged, say, go }: {
   state: State; run: Run; busy: boolean; who: string; unlocked: boolean; onSignOut: () => void; token: string; deviceToken: string; onSignedOut: (why: string) => void;
-  onDone: (text: string) => void; onChanged: () => void; say: (kind: "ok" | "err", text: string) => void;
+  onDone: (text: string) => void; onChanged: () => void; say: (kind: "ok" | "err", text: string) => void; go: (tab: "menu", section?: string) => void;
 }) {
   const beside = useWide(1024);
   const [at, setAt] = useSection<Section | "list">("website", ["list", ...SECTIONS], "list");
@@ -87,7 +87,7 @@ export default function WebsiteTab({ state, run, busy, who, unlocked, onSignOut,
           </>}
           {section === "device" && <DeviceSettings token={deviceToken} who={who} role="owner" unlocked={unlocked} onSignOut={onSignOut} onDone={onDone} />}
           {section === "reservations" && <ReservationSettings token={token} today={state.today} say={say} onSignedOut={onSignedOut} onChanged={onChanged} />}
-          {section === "floor" && <FloorSettings token={token} onSignedOut={onSignedOut} onChanged={onChanged} say={say} />}
+          {section === "floor" && <FloorSettings token={token} onSignedOut={onSignedOut} onChanged={onChanged} say={say} onLists={() => go("menu", "pad")} />}
           {section === "access" && <StaffAccess state={state} run={run} busy={busy} />}
           {section === "payments" && <>
             <Payments token={token} live={state.live.pickupMode === "live"} onSignedOut={onSignedOut} />

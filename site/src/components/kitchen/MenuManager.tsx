@@ -9,7 +9,7 @@
  * Drinks, Add-ons, Dressings...), to what's sold out or needs a look, and by
  * name. Choosing a dish, an add-on, the upgrade or the dressings opens its
  * editor (MenuEditors.tsx). Also: the
- * specials (SpecialsTab.tsx), the limited menu (LimitedMenu.tsx), Print (menus, cards and signs on
+ * specials (SpecialsTab.tsx), the order pad's lists (quick notes, beers, sodas...), the limited menu (LimitedMenu.tsx), Print (menus, cards and signs on
  * paper, paper/PrintStudio.tsx), Prices from Clover (MenuClover.tsx) and the Clover
  * items that aren't on the website yet, which open the same editors. Deleted
  * dishes are listed under the menu, each with Put back. The gluten-free
@@ -22,14 +22,15 @@
  * Menu changes go to /kitchen/menu (worker/src/menu.js); stock to /kitchen/action (kitchen.js).
  */
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { IconAlertTriangle, IconChevronDown, IconLeaf, IconLoader2, IconPlus, IconPrinter, IconSearch, IconStarFilled } from "@tabler/icons-react";
+import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconLeaf, IconLoader2, IconPlus, IconPrinter, IconSearch, IconStarFilled } from "@tabler/icons-react";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { money } from "@/lib/format";
+import { CHOICES } from "@/lib/pad.js";
 import { cn } from "@/lib/utils";
-import { fetchMenu, fetchPad, menuAct, SignedOut, type CloverItem, type MenuAddOn, type MenuScreen, type MenuUpgrade, type PadMenu, type State, type Stock, type StockDish } from "./api";
+import { fetchMenu, fetchPad, menuAct, SignedOut, type CloverItem, type MenuAddOn, type Offered, type MenuScreen, type MenuUpgrade, type PadMenu, type State, type Stock, type StockDish } from "./api";
 import type { Run } from "./KitchenApp";
 import { CloverCard, CloverSearch } from "./MenuClover";
-import { AddOnEditor, DishEditor, DressingEditor, GlutenFreeEditor, UpgradeEditor } from "./MenuEditors";
+import { AddOnEditor, DishEditor, DressingEditor, GlutenFreeEditor, PadListEditor, UpgradeEditor } from "./MenuEditors";
 import LimitedMenu from "./LimitedMenu";
 import { ADD_ONS, DRESSINGS, addOnStatus, cloverStatus, hand, isHidden, keyOf, looksLikeAddOn, pagesOf, problemOf, statusOf, STOCK, usable, type Act, type Editing, type Row, type Say, type Status } from "./menu-model";
 import { Btn, Card, fieldClass, useWide, SubTabs, useSection } from "./ui";
@@ -60,7 +61,7 @@ type UpgradeRow = { u: MenuUpgrade; st: Status; problem: string };
 type GfRow = { name: string; st: Status; problem: string; dishes: number };
 
 /** The parts of the tab (and "board": Specials with its board over the whole screen) */
-const PARTS = [{ value: "dishes", label: "Dishes" }, { value: "specials", label: "Specials" }, { value: "working", label: "What's selling" }, { value: "limited", label: "Limited menu" }, { value: "print", label: "Print" }, { value: "clover", label: "Clover" }] as const;
+const PARTS = [{ value: "dishes", label: "Dishes" }, { value: "specials", label: "Specials" }, { value: "pad", label: "Order pad" }, { value: "working", label: "What's selling" }, { value: "limited", label: "Limited menu" }, { value: "print", label: "Print" }, { value: "clover", label: "Clover" }] as const;
 
 /** onChanged: a menu change (a dish added, moved to another page...) reloads the kitchen state, so stock follows; onEmail: to the email being written */
 export default function MenuManager({ state, run, busy, token, onSignedOut, onChanged, onDish, onEmail, say }: {
@@ -222,6 +223,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
   const editor = (t: Editing, here: boolean) => {
     const props = { target: t, rows, data, byRef, status, act, run, working: working || busy, inline: here, onClose: () => setEditing(null), onOpen: setEditing };
     if (t.kind === "dressings") return <DressingEditor key="dressings" {...props} />;
+    if (t.kind === "pad") return <PadListEditor key={keyOf(t)} {...props} />;
     if (t.kind === "glutenFree") return <GlutenFreeEditor key="glutenFree" {...props} />;
     if (t.kind === "upgrade") return <UpgradeEditor key={keyOf(t)} {...props} />;
     return t.kind === "addon" || (t.kind === "new" && t.as === "addon") ? <AddOnEditor key={keyOf(t)} {...props} /> : <DishEditor key={keyOf(t)} {...props} />;
@@ -236,6 +238,7 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
     [ADD_ONS, "Add-ons", addOnRows.length + upgradeRows.length + gfRows.length],
     [DRESSINGS, "Dressings", dressings.list.length],
   ];
+  const choice = (c: { id: string; title: string }): PadList => ({ t: { kind: "pad", id: c.id }, title: c.title, list: data.pad.choices[c.id] ?? [], none: "Nothing, so servers aren't asked" });
   const offered = dressings.list.filter((d) => !d.off);
   const dressed = new Set(dressings.dishes.filter((id) => dishIds.has(id))).size;
 
@@ -408,6 +411,28 @@ export default function MenuManager({ state, run, busy, token, onSignedOut, onCh
 
       </Card>}
 
+      {part === "pad" && <Card title="Order pad" hint="What your servers pick from when they take an order. Tap a list to change it.">
+        {!state.floor?.on && <p className="m-0 mb-4 rounded-xl bg-gold/20 px-3.5 py-2.5 text-[1rem] leading-snug">The dining room is off, so servers don't have the order pad yet. Turn it on in Settings, Dining room.</p>}
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+          {([
+            ["With the food", [
+              { t: { kind: "pad", id: "notes" }, title: "Quick notes", list: data.pad.notes, none: "None. Servers can still type one." },
+              { t: { kind: "dressings" }, title: "Salad dressings", list: dressings.list, none: "None offered" },
+            ]],
+            ["Drinks", CHOICES.filter((c) => DRINKS.has(c.id)).map(choice)],
+            // Not for a dish that's off the menu
+            ["What a dish comes in", CHOICES.filter((c) => !DRINKS.has(c.id) && c.of.some((id) => dishIds.has(id))).map(choice)],
+          ] as [string, PadList[]][]).map(([title, lists]) => lists.length > 0 && (
+            <section key={title}>
+              <h3 className="m-0 mb-1 font-sans text-[0.8rem] font-semibold tracking-[0.16em] text-gold-ink uppercase">{title}</h3>
+              <ul className="m-0 list-none divide-y divide-ink/10 p-0">
+                {lists.map((x) => <PadListLine key={keyOf(x.t)} x={x} selected={inline && openKey === keyOf(x.t)} onOpen={() => setEditing(x.t)} />)}
+              </ul>
+            </section>
+          ))}
+        </div>
+      </Card>}
+
       {part === "clover" && <CloverCard data={data} status={status} act={act} working={working} />}
 
       {part === "clover" && <Card title="In Clover, not on the website" hint="Clover items that aren't on the website. Put the ones customers should see on the menu, as a dish or as an add-on; mark the rest (open items, extras for servers) as not for the website.">
@@ -507,6 +532,27 @@ function DishRow({ r, busy, selected, onOpen, onStock }: { r: Row; busy: boolean
         {r.desc && <span className="mt-1 line-clamp-2 text-[0.84rem] leading-snug text-ink-soft">{r.desc}</span>}
       </button>
       {r.stock && <StockSelect d={r.stock} name={r.name} busy={busy} onChange={onStock} />}
+    </li>
+  );
+}
+
+/** One of the order pad's lists: what's on it, and what isn't offered now */
+type PadList = { t: Editing; title: string; list: Offered[]; none: string };
+const DRINKS = new Set(["beer", "soda", "wine"]);
+function PadListLine({ x, selected, onOpen }: { x: PadList; selected: boolean; onOpen: () => void }) {
+  const on = x.list.filter((o) => !o.off), off = x.list.filter((o) => o.off);
+  return (
+    <li className={cn("py-3", selected && "-mx-3 rounded-lg bg-gold/15 px-3")}>
+      <button type="button" onClick={onOpen} aria-current={selected || undefined} className="flex w-full cursor-pointer items-center gap-3 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold-ink">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[1.05rem] leading-snug font-semibold text-ink">{x.title}</span>
+          <span className="mt-0.5 block text-[0.96rem] leading-snug text-ink-soft">
+            {on.map((o) => o.name).join(", ") || x.none}
+            {off.length > 0 && <> · <span className="font-semibold text-gold-ink">Not offered now: {off.map((o) => o.name).join(", ")}</span></>}
+          </span>
+        </span>
+        <IconChevronRight size={20} className="shrink-0 text-ink-soft" aria-hidden="true" />
+      </button>
     </li>
   );
 }

@@ -365,11 +365,11 @@ test("practice is only for the sandbox, where nothing asks Clover for anything",
 
 /* ---------- the order pad ---------- */
 
-const stock = async () => {
-  const item = (id, name, price, category = "", more = {}) => ({ ref: `item:${id}`, kind: "item", name, altName: "", price, priceType: "FIXED", hidden: false, category, group: "", ...more });
+const item = (id, name, price, category = "", more = {}) => ({ ref: `item:${id}`, kind: "item", name, altName: "", price, priceType: "FIXED", hidden: false, category, group: "", ...more });
+const stock = async (also = []) => {
   await saveCloverItems(env, [
     item("MARS", "Chicken Marsala", 2800, "Chicken"), item("CAES", "Caesar Salad", 1400, "Salads"), item("TIRA", "Tiramisu", 900, "Desserts"), item("TEA", "Iced Tea", 400, "Drinks"), item("UP", "Caesar Upgrade", 400, "Add On"),
-    item("SHR", "Shrimp Add", 800, "Add On"), item("CHEESE", "Cheesecake", 900, "Desserts"), item("GRAT", "Gratuity", 0, "", { priceType: "VARIABLE" }), item("GIFT", "Gift Card", 2500), item("GLASS", "House Wine Glass", 800, "Drinks"),
+    item("SHR", "Shrimp Add", 800, "Add On"), item("CHEESE", "Cheesecake", 900, "Desserts"), item("GRAT", "Gratuity", 0, "", { priceType: "VARIABLE" }), item("GIFT", "Gift Card", 2500), item("GLASS", "House Wine Glass", 800, "Drinks"), ...also,
   ]);
   for (const [slot, id] of [["chicken-marsala", "MARS"], ["caesar-salad", "CAES"], ["tiramisu", "TIRA"], ["fresh-iced-tea", "TEA"], ["upgrade:caesar-salad", "UP"], ["addon:shrimp", "SHR"]]) await setMenuLink(env, slot, `item:${id}`);
 };
@@ -517,6 +517,37 @@ test("sold out reaches the pad: a dish on the website, one that's only in Clover
   await set("clover-cheese", "out");
   assert.deepEqual([await only(), await find("clover-cheese")], ["out", undefined]);
   assert.equal((await call("POST", "/kitchen/action", { action: "stock", id: "clover-nothing", stock: "out" }, owner))[0], 400);
+});
+
+test("the lists servers pick from: the owners change them, an open pad hears of it, and what's not offered can't be ordered", async () => {
+  await stock([item("BEER", "Beer", 800, "Beer & Wine")]);
+  const menu = async () => (await call("GET", "/kitchen/tables/menu", null, staff))[1], change = (list, items, token = owner) => call("POST", "/kitchen/menu", { action: "pad", list, items }, token);
+  const beer = async () => (await menu()).sections.flatMap((x) => x.items).find((i) => i.name === "Beer");
+  assert.deepEqual((await beer()).asks, [{ ask: "Which beer", options: ["Ambrata Amber", "Peroni", "Blonda Lager", "Hefeweizen"] }]);
+  assert.equal((await menu()).notes[0], "No onions");
+  const first = (await look()).menu;
+
+  let [code, s] = await change("beer", [{ name: " Moretti " }, { name: "Peroni", off: true }, { name: "" }]);
+  assert.equal(code, 200, s.error);
+  assert.equal(s.done, "Order pad, beers: Moretti (not offered now: Peroni)");
+  assert.deepEqual(s.pad.choices.beer, [{ name: "Moretti" }, { name: "Peroni", off: true }]);
+  assert.equal(s.pad.choices.soda.length, 6, "the others stay as they were");
+  assert.notEqual((await look()).menu, first, "an open pad is told to read its menu again");
+  const id = (await beer()).id;
+  await refused(send({ lines: [{ k: "b", id, qty: 1, picks: ["Peroni"] }] }), /Beer needs another look/);
+  await act(send({ lines: [{ k: "b", id, qty: 1, picks: ["Moretti"] }] }));
+  assert.deepEqual(tableChecks()[0].lineItems.elements.map((l) => [l.item.id, l.note]), [["BEER", "Moretti"]], "the one they picked is on the check");
+
+  [code, s] = await change("notes", [{ name: "No cheese" }]);
+  assert.equal(s.done, "Order pad, quick notes: No cheese");
+  assert.deepEqual((await menu()).notes, ["No cheese"]);
+  assert.deepEqual(s.pad.choices.beer.length, 2, "kept");
+  for (const [list, items, why] of [["notes", [{ name: "No salt, no oil" }], /Leave out the comma/], ["beer", [{ name: "A" }, { name: "a" }], /on the list twice/], ["beer", Array.from({ length: 21 }, (_, i) => ({ name: `B${i}` })), /more than 20 choices/], ["beer", "x", /didn't save/], ["tea", [], /isn't one of/], ["constructor", [], /isn't one of/]]) {
+    [code, s] = await change(list, items);
+    assert.equal(code, 400, list);
+    assert.match(s.error, why);
+  }
+  assert.notEqual((await change("beer", [], staff))[0], 200, "owners only");
 });
 
 test("the ticket and the check read appetizers, entrées, drinks, whatever was tapped first", async () => {

@@ -10,7 +10,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { GLUTEN_FREE_SLOT, normName, slug } from "../../site/src/lib/menu-live.js";
-import { asksFor, cleanLine, cookWords, isDinner, lineWords, makerOf, makesFrom, MAX_LINES, sectionPlace } from "../../site/src/lib/pad.js";
+import { asksFor, cleanLine, cookWords, isDinner, lineWords, makerOf, makesFrom, MAX_LINES, quickNotes, sectionPlace } from "../../site/src/lib/pad.js";
 import { isSoupDish, pickupMenu } from "../../site/src/lib/pickup.js";
 import { addCheckLines, checkTotal, CloverError, createCheck, getCheck, paymentWentThrough, savedChecks, setCheck, taxRateFor } from "./clover.js";
 import { liveStatus } from "./live.js";
@@ -33,13 +33,13 @@ const DINNERS = new Set(["special", "entrees", "pasta"]);
 
 /**
  * What can be ordered, by section, and what each thing is in Clover:
- * { sections: [{ id, title, items }], byId: id -> item, refs: key -> Clover item, only }
+ * { sections: [{ id, title, items }], byId: id -> item, refs: key -> Clover item, only, notes: the ones a tap away }
  * refs: "<dish>", "<dish>|Glass", "+<add-on>", "^<side to trade up to>", "gf". only: the ones that are just in Clover, not
  * on the website, with their stock (the Menu tab marks them sold out like any other).
  */
 export async function padMenu(env, now, s) {
   const [live, links, clover] = await Promise.all([liveStatus(env, now, s), menuLinks(env), cloverItems(env)]);
-  const byRef = new Map(clover.map((c) => [c.ref, c])), makes = makesFrom(s.floor?.makes);
+  const byRef = new Map(clover.map((c) => [c.ref, c])), makes = makesFrom(s.floor?.makes), asks = (...names) => names.map((n) => asksFor(n, s.orderPad)).find((x) => x.length) || [];
   const at = (slot) => byRef.get(links.get(slot)?.ref);
   const added = new Map(clover.map((c) => [addedId(c.ref), c])), extra = new Map(clover.map((c) => [addOnId(c.ref), c]));
   const special = new Map(tonightSpecials(s, live.date).map((x) => [specialId(x), byRef.get(x.ref)]));
@@ -53,7 +53,7 @@ export async function padMenu(env, now, s) {
   const sections = pickupMenu(DATA, live, { dineIn: true }).map((sec) => ({
     id: sec.id, title: sec.title,
     items: sec.items.map((it) => {
-      const item = { ...drop(it), section: sec.id, asks: asksFor(it.name) };
+      const item = { ...drop(it), section: sec.id, asks: asks(it.id, it.name) }; // by its id first: it may have a new name
       if (item.sizes) { item.sizes = item.sizes.filter((z) => know(`${it.id}|${z.label}`, at(`${it.id}|${z.label}`))); if (!item.sizes.length) return null; } else if (!know(it.id, special.get(it.id) || at(it.id) || added.get(it.id))) return null;
       item.addOns = (it.addOns || []).filter((a) => know(`+${a.id}`, at(`addon:${a.id}`) || extra.get(a.id)));
       for (const u of DATA.pickup.servedWith.upgrades) if (item.sidePrices?.[u.name] != null) know(`^${u.name}`, at(`upgrade:${u.id || slug(u.name)}`));
@@ -85,7 +85,7 @@ export async function padMenu(env, now, s) {
     only.push({ id, name: c.name, price: c.price / 100, stock });
     if (stock === "out") continue;
     const to = placeOf(c.category || c.name), sec = to === "more" ? more : sectionFor(to);
-    const item = { id, name: c.name, desc: "", price: c.price / 100, soldOut: stock === "tonight", section: sec.id, asks: asksFor(c.name), addOns: [] };
+    const item = { id, name: c.name, desc: "", price: c.price / 100, soldOut: stock === "tonight", section: sec.id, asks: asks(c.name), addOns: [] };
     if (to === "more" && like && isMain(c)) {
       for (const k of ["sides", "sidePrices", "included", "dressings", "dressingWith", "soup", "glutenFree"]) if (like[k] != null) item[k] = like[k];
       item.addOns = extras;
@@ -102,7 +102,7 @@ export async function padMenu(env, now, s) {
   const least = (it) => (it.sizes ? Math.min(...it.sizes.map((z) => z.price)) : it.price);
   sections.find((x) => x.id === "drinks")?.items.sort((a, b) => least(a) - least(b));
   sections.sort((a, b) => sectionPlace(a.id) - sectionPlace(b.id));
-  return { sections, byId, refs, only };
+  return { sections, byId, refs, only, notes: quickNotes(s.orderPad) };
 }
 
 /** The lines the app sent, checked against the menu as it is now: [{ item, line, maker }]. refuse() for one that can't be ordered */

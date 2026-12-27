@@ -31,7 +31,7 @@ export default function OrderPad({ t, s, menu, menuError, act, busy, onClose, on
   const wide = useWide(880), box = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null);
   const [id] = useState(() => draftId(t)), { draft, change, clear } = useDraft(id);
   const [view, setView] = useState<"menu" | "order" | "review">("menu");
-  const [section, setSection] = useState(t.state === "next" ? "entrees" : ""), [find, setFind] = useState("");
+  const [section, setSection] = useState(t.checks.some((c) => c.next && !c.paid) ? "entrees" : ""), [find, setFind] = useState("");
   const [open, setOpen] = useState<{ item: PadItem; line: PadLine; editing: boolean } | null>(null);
   const back = () => (view === "menu" ? onClose() : setView("menu"));
   useOverlay(box, back);
@@ -196,7 +196,7 @@ export default function OrderPad({ t, s, menu, menuError, act, busy, onClose, on
           <aside aria-label="The order" className="flex w-[clamp(19rem,34%,26rem)] shrink-0 flex-col border-l border-ink/12 bg-white">{order}{next}</aside>
         </div>
       ) : <>{view === "menu" ? pick : <div className="flex min-h-0 flex-1 flex-col bg-white">{order}</div>}{next}</>}
-      {open && <Choices key={open.line.k} item={open.item} line={open.line} editing={open.editing} onSave={save} onRemove={() => remove(open.line.k)} onClose={() => setOpen(null)} />}
+      {open && <Choices key={open.line.k} item={open.item} line={open.line} quick={menu?.notes ?? []} editing={open.editing} onSave={save} onRemove={() => remove(open.line.k)} onClose={() => setOpen(null)} />}
     </div>
   );
 }

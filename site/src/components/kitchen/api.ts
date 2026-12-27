@@ -422,7 +422,8 @@ export type PadItem = {
 };
 export type PadLine = { k: string; id: string; name: string; qty: number; size: string; side: string; dressing: string; addOns: string[]; gf: boolean; picks: string[]; note: string };
 /** only: what's in Clover and not on the website, with its stock (the Menu tab marks it sold out) */
-export type PadMenu = { sections: { id: string; title: string; items: PadItem[] }[]; only: { id: string; name: string; price: number; stock: Stock }[] };
+/** notes: the ones a tap away */
+export type PadMenu = { notes?: string[]; sections: { id: string; title: string; items: PadItem[] }[]; only: { id: string; name: string; price: number; stock: Stock }[] };
 export const fetchFloor = (token: string) => call<FloorScreen>("GET", "kitchen/tables", undefined, token);
 export const fetchPad = (token: string) => call<PadMenu>("GET", "kitchen/tables/menu", undefined, token);
 export const floorAct = (token: string, action: Record<string, unknown>) => call<FloorScreen>("POST", "kitchen/tables", action, token);
@@ -439,8 +440,10 @@ export type AddedDish = { ref: string; id: string; section: string; name: string
  * its link, slot "addon:<id>") or one made from a Clover item (priced by it, ref)
  */
 export type MenuAddOn = { id: string; name: string; dishes: string[]; builtIn: boolean; slot?: string; ref?: string };
+/** One thing on a list to pick from: off, not offered now */
+export type Offered = { name: string; off?: boolean };
 /** The salad dressings (free, so not in Clover): each offered or not (off), the dishes that come with a choice of one, and the side that does ("House salad") */
-export type MenuDressings = { list: { name: string; off?: boolean }[]; dishes: string[]; side: string };
+export type MenuDressings = { list: Offered[]; dishes: string[]; side: string };
 /** A side to trade up to (the Caesar in place of the house salad): priced by its link (slot), offered unless off */
 export type MenuUpgrade = { id: string; name: string; instead: string; slot: string; off: boolean };
 export type MenuScreen = {
@@ -452,6 +455,8 @@ export type MenuScreen = {
   added: AddedDish[];
   addOns: MenuAddOn[];
   dressings: MenuDressings;
+  /** What servers pick from on the order pad (lib/pad.js CHOICES), and the notes a tap away */
+  pad: { notes: Offered[]; choices: Record<string, Offered[]> };
   upgrades: MenuUpgrade[];
   ignored: string[];
   /** The gluten-free option: its name and the slot its Clover price is linked to (null: none) */
