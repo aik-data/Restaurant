@@ -3,7 +3,7 @@
  * Clover, and only the kitchen's part prints.
  */
 import type { Page } from "@playwright/test";
-import { checks, clover, fine, kitchen, later, open, panel, room, start, table } from "./floor-helpers";
+import { checks, clover, fine, kitchen, later, open, panel, start, table, todo } from "./floor-helpers";
 import { expect, openTab, test, WORKER } from "./helpers";
 
 const pad = (page: Page) => page.getByRole("dialog", { name: /^Order for/ });
@@ -67,7 +67,7 @@ test("seat, take the order, read it back, send: the check and the kitchen's tick
   expect(sent.filter((c) => c.path.endsWith("/print_event"))).toHaveLength(1);
   expect(sent.filter((c) => c.path.endsWith("/bulk_line_items")).flatMap((c) => c.body?.items?.map((i) => i.name))).toEqual(["Caesar Salad", "Chicken Marsala", "Chicken Marsala"]);
 
-  await expect(panel(page).getByRole("listitem").filter({ hasText: "Fresh Iced Tea" })).toBeVisible();
+  await expect(panel(page)).toContainText(/Not for the kitchen\s*2 Fresh Iced Tea/);
   await panel(page).getByRole("button", { name: "Add to the order" }).click();
   await section(page, "Desserts");
   await dish(page, "Tiramisu").click();
@@ -75,7 +75,7 @@ test("seat, take the order, read it back, send: the check and the kitchen's tick
   await expect(pad(page).getByText("Nothing here prints in the kitchen.")).toBeVisible();
   await pad(page).getByRole("button", { name: "Save to their check" }).click();
   await expect(pad(page)).toHaveCount(0);
-  await expect(panel(page).getByRole("listitem").filter({ hasText: "Tiramisu" })).toBeVisible();
+  await expect(panel(page)).toContainText("1 Tiramisu");
   const [after, ...others] = await check4();
   expect(others).toHaveLength(0);
   expect(after.total).toBe(Math.round((1400 + 400 * 2 + 2800 * 2 + 900) * 1.0825));
@@ -156,7 +156,7 @@ test("appetizers first: the dinners are held and print with a tap; a line can be
   await expect(panel(page).getByRole("status")).toContainText("Caesar Salad");
   await expect(panel(page).getByRole("status")).not.toContainText("Marsala");
   await expect(table(page, "Table 4")).toHaveAttribute("data-state", "print");
-  await panel(page).getByRole("button", { name: "Print 1 item" }).click();
+  await panel(page).getByRole("button", { name: "Print 1 dish" }).click();
   await expect(table(page, "Table 4")).toHaveAttribute("data-state", "sent");
 });
 
@@ -256,7 +256,7 @@ for (const [name, width, height, text] of [["a computer", 1440, 900, "normal"], 
     await page.keyboard.press("Escape");
     await kitchen(page);
     await page.waitForTimeout(1700);
-    await expect(room(page).getByRole("region", { name: "Sent to the kitchen" })).toContainText("Table 4");
-    await fine(page, "beside the kitchen's tickets");
+    await expect(todo(page)).toContainText("Nothing right now");
+    await fine(page, "what needs doing");
   });
 }

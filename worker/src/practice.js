@@ -74,6 +74,8 @@ async function opening(env, date, now) {
   seat("8+9", "seated", 7, "Garcia", "", 22);
   add("1", 21, ORDERS[2], { min: 18 });
   seat("1", "seated", 4, "", "", 28);
+  add("10", 4, ["tea", "tea", "chianti", "lemonade"], null); // drinks only: their entrées are next
+  seat("10", "seated", 4, "", "", 8);
   add("6", 48, ORDERS[4], { min: 45 });
   pay(orders.at(-1), ago(2));
   seat("6", "seated", 2, "", "", 55);
@@ -81,7 +83,7 @@ async function opening(env, date, now) {
   await d.batch([
     d.prepare("DELETE FROM table_tickets WHERE date = ?1").bind(date), d.prepare("DELETE FROM table_seats WHERE date = ?1").bind(date), d.prepare("DELETE FROM table_checks WHERE date = ?1").bind(date),
     d.prepare("DELETE FROM table_sends WHERE date = ?1").bind(date),
-    d.prepare("DELETE FROM settings WHERE key = 'tableJoins'"), ...rows,
+    d.prepare("DELETE FROM settings WHERE key IN ('tableJoins', 'tableDone')"), ...rows,
   ]);
   await save(env, date, orders, now);
   return orders;

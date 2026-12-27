@@ -56,7 +56,7 @@ export default function Room({ s, tables, selected, onPick, can, covered, classN
         const allergy = t.checks.some((c) => !c.paid && c.allergy) || t.tickets.some((x) => x.allergy);
         const words = spotWords(t.state, t);
         // Said aloud: what's on the table's label first, word for word, then what it means
-        const means = t.state === "print" ? "order waiting to be printed" : STATES[t.state].word.toLowerCase();
+        const means = t.state === "print" ? "order waiting to be printed" : t.state === "next" ? "drinks or appetizers are in, entrées still to order" : STATES[t.state].word.toLowerCase();
         const says = [words, allergy && "allergy", words.toLowerCase() !== means && means].filter(Boolean).join(", ");
         return (
           <button key={f.key} type="button" disabled={off} onClick={() => onPick(f.key)} aria-pressed={selected === f.key} data-state={t.state}
@@ -67,7 +67,7 @@ export default function Room({ s, tables, selected, onPick, can, covered, classN
             <span className="relative flex flex-col items-center gap-[.5cqw] text-center" style={{ left: `${((f.top.x - f.x) / view.w) * 100}cqw`, top: `${((f.top.y - f.y) / view.w) * 100}cqw` }}>
               <span className="text-[clamp(1.25rem,4.3cqw,2.7rem)] leading-[.95] font-bold text-white tabular-nums [text-shadow:0_2px_6px_#000,0_0_14px_rgb(0_0_0/.8)]">{t.tables.join(" + ")}</span>{" "}
               <span key={t.state} className="k-come inline-flex max-w-[26cqw] items-center gap-1 rounded-full px-[.6em] py-[.16em] text-[clamp(.74rem,2cqw,1.12rem)] leading-tight font-bold whitespace-nowrap shadow-[0_3px_10px_rgb(0_0_0/.55)]" style={{ background: look.pill, color: look.ink }}>
-                {I && <I size="1.1em" stroke={2.4} aria-hidden="true" className="shrink-0 @max-[26rem]/room:hidden" />}<span className="truncate">{words}</span>
+                {I && <I size="1.1em" stroke={2.4} aria-hidden="true" className="shrink-0 @max-[26rem]/room:hidden" />}<span className="truncate">{t.state === "next" ? <>Entrées<span className="@max-[21rem]/room:hidden"> next</span></> : words}</span>
               </span>
               {" "}
               {allergy && <span aria-hidden="true" className="absolute bottom-full mb-[.4cqw] rounded-full border-2 border-white bg-[#C2271A] px-[.55em] py-[.1em] text-[clamp(.72rem,1.7cqw,1rem)] leading-tight font-bold text-white">Allergy</span>}

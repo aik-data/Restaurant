@@ -31,7 +31,7 @@ export default function OrderPad({ t, s, menu, menuError, act, busy, onClose, on
   const wide = useWide(880), box = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null);
   const [id] = useState(() => draftId(t)), { draft, change, clear } = useDraft(id);
   const [view, setView] = useState<"menu" | "order" | "review">("menu");
-  const [section, setSection] = useState(""), [find, setFind] = useState("");
+  const [section, setSection] = useState(t.state === "next" ? "entrees" : ""), [find, setFind] = useState("");
   const [open, setOpen] = useState<{ item: PadItem; line: PadLine; editing: boolean } | null>(null);
   const back = () => (view === "menu" ? onClose() : setView("menu"));
   useOverlay(box, back);

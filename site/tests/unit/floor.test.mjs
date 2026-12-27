@@ -76,10 +76,27 @@ test("how a table is doing, the most pressing first: nobody marks food ready or 
   assert.equal(F.spotState({ checks: [{ ...check, register: true }] }), "sent", "the register prints its own");
   assert.equal(F.spotState({ seat, paid }), "paid");
   assert.equal(F.spotState({ seat, checks: [done], paid }), "sent", "they ordered something else");
+  const drinks = { ...check, lines: [line("drink", 2)], next: true };
+  assert.equal(F.spotState({ seat, checks: [drinks] }), "next", "drinks in, entrées to come");
+  assert.equal(F.spotState({ seat, checks: [{ ...check, next: true }] }), "print", "their appetizer goes to the kitchen first");
   assert.equal(F.toPrint(check), 2, "drinks wait on nobody");
   assert.equal(F.toPrint({ ...check, register: true }), 0);
   assert.deepEqual(["print", "sent", "paid"].map((s) => F.spotWords(s, {})), ["Print", "Ordered", "Paid"]);
   assert.equal(F.spotWords("held", { seat: { label: "Lopez 7:00" } }), "Lopez 7:00");
+});
+
+test("what needs doing, the most pressing first, and who's coming in", () => {
+  const check = (id, more = {}) => ({ id, at: ago(5), paid: false, lines: [line("food", 2)], ...more }), t = (key, state, more = {}) => ({ key, tables: [key], state, checks: [], seat: null, paid: null, ...more });
+  const tables = [
+    t("1", "paid", { paid: { at: ago(2) } }), t("2", "seated", { seat: { kind: "seated", at: ago(3) } }), t("3", "held", { seat: { kind: "held", time: "19:15" } }), t("7", "held", { seat: { kind: "held", time: "20:30" } }),
+    t("4", "print", { checks: [check("B"), check("A", { at: ago(9) }), check("P", { lines: [line("food", 1, 1)] })] }), t("5", "next", { checks: [check("C", { lines: [line("drink", 1)], next: true })] }), t("6", "sent", { checks: [check("D")] }), t("8", "free"),
+  ];
+  const orders = [{ id: 1, status: "new", pickup_time: "19:20", name: "Maria" }, { id: 2, status: "new", pickup_time: "20:30", name: "Sam" }, { id: 3, status: "ready", pickup_time: "20:45", name: "Lee" }, { id: 4, status: "picked_up", pickup_time: "19:00", name: "Gone" }];
+  const list = F.needsDoing({ tables, tickets: [{ id: 9, at: ago(1), printed: "stuck" }, { id: 8, at: ago(1), printed: "printed" }], orders, minutes: 19 * 60 + 5 });
+  assert.deepEqual(list.map((x) => [x.kind, x.check?.id ?? x.table?.key ?? x.order?.name ?? x.ticket.id]), [["stuck", 9], ["print", "A"], ["print", "B"], ["next", "C"], ["order", "2"], ["seat", "3"], ["online", "Maria"], ["online", "Lee"], ["paid", "1"]]);
+  assert.equal(new Set(list.map((x) => x.key)).size, list.length);
+  const s = { bookings: [{ id: 1, name: "Rivera", party: 2, time: "20:15", spot: "" }, { id: 2, name: "Cruz", party: 1, time: "19:30", spot: "8+9" }], seats: [{ kind: "held", spot: "3", tables: ["3"], reservation: null, name: "Lopez", party: 4, time: "19:15" }, { kind: "held", spot: "8+9", tables: ["8", "9"], reservation: 2, name: "Cruz", party: 1, time: "19:30" }] };
+  assert.deepEqual(F.comingIn({ s, orders, minutes: 19 * 60 + 5 }).map((x) => [x.time, x.name, x.what, x.where]), [["19:15", "Lopez", "4 guests", "Table 3"], ["19:30", "Cruz", "1 guest", "Tables 8 + 9"], ["20:15", "Rivera", "2 guests", "No table yet"], ["20:30", "Sam", "online order", "Pickup"]]);
 });
 
 test("names for tables", () => {

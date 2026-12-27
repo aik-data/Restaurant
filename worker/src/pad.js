@@ -10,7 +10,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { GLUTEN_FREE_SLOT, normName, slug } from "../../site/src/lib/menu-live.js";
-import { asksFor, cleanLine, cookWords, lineWords, makerOf, makesFrom, MAX_LINES, sectionPlace } from "../../site/src/lib/pad.js";
+import { asksFor, cleanLine, cookWords, isDinner, lineWords, makerOf, makesFrom, MAX_LINES, sectionPlace } from "../../site/src/lib/pad.js";
 import { isSoupDish, pickupMenu } from "../../site/src/lib/pickup.js";
 import { addCheckLines, checkTotal, CloverError, createCheck, getCheck, paymentWentThrough, savedChecks, setCheck, taxRateFor } from "./clover.js";
 import { liveStatus } from "./live.js";
@@ -26,7 +26,7 @@ const usable = (c) => !!c && !c.gone && c.kind === "item" && c.priceType === "FI
 /** What an item that's only in Clover is called here */
 export const cloverOnlyId = (ref) => `clover-${addedId(ref).slice(2)}`;
 /** Where a Clover item that isn't on the website's menu goes on the pad, by its category in Clover */
-const placeOf = (category) => (/dessert/i.test(category) ? "desserts" : /drink|wine|beer|bar\b|corkage/i.test(category) ? "drinks" : /appeti/i.test(category) ? "appetizers" : /salad/i.test(category) ? "salads" : /add[- ]?on|side|extra/i.test(category) ? "sides" : "more");
+export const placeOf = (category) => (/dessert/i.test(category) ? "desserts" : /drink|wine|beer|bar\b|corkage/i.test(category) ? "drinks" : /appeti/i.test(category) ? "appetizers" : /salad/i.test(category) ? "salads" : /add[- ]?on|side|extra/i.test(category) ? "sides" : "more");
 /** Does it come with a salad or soup? By its category, or its price for the ones nobody put in one */
 const isMain = (c) => /pasta|chicken|special|entr[eé]e/i.test(c.category) || (!c.category && c.price >= 2000);
 const DINNERS = new Set(["special", "entrees", "pasta"]);
@@ -185,6 +185,6 @@ export async function placeLines(env, { menu, lines, units = unitsOf(menu, lines
   return done({ ...full, ...notes, total }, new Set(linesOf(was).map((l) => String(l.id))));
 }
 
-/** What's kept about each line of an order that went: who makes it and what the kitchen reads */
+/** What's kept about each line of an order that went: who makes it, what the kitchen reads, and whether it's their dinner */
 export const kept = (lines, ids) =>
-  lines.map(({ item, line, maker }, i) => ({ k: line.k, name: item.name, cook: cookWords(item, line), maker, qty: line.qty, ...ids[i] }));
+  lines.map(({ item, line, maker }, i) => ({ k: line.k, name: item.name, cook: cookWords(item, line), maker, dinner: isDinner(item.name, item.section), qty: line.qty, ...ids[i] }));
