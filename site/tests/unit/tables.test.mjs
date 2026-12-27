@@ -86,9 +86,9 @@ test("off until the owners turn it on; the sandbox starts with it on; and it nee
 test("the settings and the layout are the owners'", async () => {
   await refused({ action: "settings", on: false }, /Only the owners/);
   await refused({ action: "layout", reset: true }, /Only the owners/);
-  await refused({ action: "settings", wait: 7 }, /Choose the minutes/, owner);
-  const s = await act({ action: "settings", wait: 30, bare: false, push: true, way: "whole", flex: "FLEX" }, owner);
-  assert.deepEqual([s.settings.wait, s.settings.bare, s.settings.push, s.settings.way, s.settings.flex], [30, false, true, "whole", "FLEX"]);
+  await refused({ action: "settings", free: 7 }, /Choose the minutes/, owner);
+  const s = await act({ action: "settings", free: 15, bare: false, way: "whole", flex: "FLEX" }, owner);
+  assert.deepEqual([s.settings.free, s.settings.bare, s.settings.way, s.settings.flex], [15, false, "whole", "FLEX"]);
   const moved = DEFAULT_FLOOR.map((t) => (t.id === "4" ? { ...t, seats: 5 } : t));
   assert.equal((await act({ action: "layout", floor: moved }, owner)).floor.find((t) => t.id === "4").seats, 5);
   await refused({ action: "layout", floor: [...moved, moved[0]] }, /its own number/, owner);
@@ -134,7 +134,7 @@ test("printing makes a $0 order with only what's picked, prints it, and leaves t
   assert.equal(JSON.stringify(clover.orders[0]), before);
   assert.equal(s.checks.length, 1, "the ticket's own order isn't a check");
   assert.deepEqual(s.checks[0].lines.map((l) => [l.printed, l.left.length]), [[1, 0], [1, 1]]);
-  assert.deepEqual(s.tickets.map((t) => [t.name, t.status, t.added, t.items.length]), [["Table 4", "new", false, 2]]);
+  assert.deepEqual(s.tickets.map((t) => [t.name, t.added, t.items.length]), [["Table 4", false, 2]]);
   s = await act({ action: "print", order: "A", lines: las.ids.slice(1) });
   assert.equal(s.tickets[1].added, true);
   assert.match(clover.orders.at(-1).title, /^ADDED: TABLE 4/);
@@ -208,7 +208,7 @@ test("a check with no table: put on one, to go, or left out", async () => {
   assert.equal((await act({ action: "assign", order: "A", table: "hide" })).checks.length, 0);
 });
 
-test("from seated to paid: the table frees itself", async () => {
+test("from seated to paid, and free again: by itself after ten minutes, or as soon as someone says so", async () => {
   await act({ action: "seat", table: "4", party: 3 });
   await refused({ action: "seat", table: "4", party: 2 }, /already has guests/);
   await refused({ action: "seat", table: "5", party: 0 }, /How many/);
@@ -216,13 +216,56 @@ test("from seated to paid: the table frees itself", async () => {
   clover.orders = [order("A", "4", [plate("Lasagna")])];
   let s = await act({ action: "print", order: "A", lines: (await look()).checks[0].lines[0].ids });
   await refused({ action: "clear", table: "4" }, /open check/);
-  s = await act({ action: "ticket", ticket: s.tickets[0].id, status: "ready" });
-  assert.equal(s.tickets[0].status, "ready");
-  s = await act({ action: "ticket", ticket: s.tickets[0].id, status: "served" });
-  assert.equal(seat(s, "4").party, 3);
-  wait(20); paid(clover.orders[0]);
+  // Paid minutes after it printed, with nobody saying the food was served
+  wait(2); paid(clover.orders[0]);
   s = await look();
-  assert.deepEqual([seat(s, "4"), s.tickets.length, s.paid.map((p) => p.tables)], [undefined, 0, [["4"]]]);
+  assert.deepEqual([seat(s, "4").party, s.checks.length, s.tickets.length, s.paid.map((p) => p.spot)], [3, 0, 0, ["4"]]);
+  assert.equal(Math.round((Date.parse(s.paid[0].free) - Date.parse(s.paid[0].at)) / 60e3), 10);
+  wait(8);
+  assert.equal((await look()).paid.length, 1);
+  wait(2);
+  s = await look();
+  assert.deepEqual([seat(s, "4"), s.paid], [undefined, []]);
+  // Again, and this time someone taps "Table is free"
+  await act({ action: "seat", table: "4", party: 2 });
+  wait(1); clover.orders.push(order("B", "4", [plate("Lasagna")])); paid(clover.orders.at(-1));
+  assert.equal((await look()).paid.length, 1);
+  s = await act({ action: "clear", table: "4" });
+  assert.deepEqual([s.done, seat(s, "4"), s.paid], ["Table 4 is free", undefined, []]);
+  assert.deepEqual((await look()).paid, [], "and it stays free");
+});
+
+test("a paid table: the next guests sit right down, or the same ones order something else", async () => {
+  await act({ action: "seat", table: "4", party: 3 });
+  wait(1); clover.orders = [order("A", "4", [plate("Lasagna")])]; paid(clover.orders[0]);
+  assert.equal((await look()).paid.length, 1);
+  clover.orders.push(order("B", "4", [plate("Tiramisu")]));
+  let s = await look();
+  assert.deepEqual([s.paid, s.checks.map((c) => c.id), seat(s, "4").party], [[], ["B"], 3], "one more check is open");
+  wait(1); paid(clover.orders[1]);
+  assert.equal((await look()).paid.length, 1);
+  s = await act({ action: "seat", table: "4", party: 5 });
+  assert.deepEqual([seat(s, "4").party, s.paid], [5, []]);
+  await refused({ action: "seat", table: "4", party: 2 }, /already has guests/);
+  // Split in two: it's paid once both are
+  clover.orders.push(order("C", "4", [plate("Lasagna")]), order("D", "4", [plate("Lasagna")]));
+  wait(1); paid(clover.orders[2]);
+  assert.deepEqual((await look()).paid, []);
+  wait(1); paid(clover.orders[3]);
+  assert.equal((await look()).paid.length, 1);
+  // Somebody else can move to it, or it can be pushed up to the next one
+  await act({ action: "seat", table: "6", party: 2 });
+  s = await act({ action: "move", table: "6", to: "4" });
+  assert.deepEqual([seat(s, "4").party, seat(s, "6"), s.paid], [2, undefined, []]);
+});
+
+test("the owners set how long a paid table says so", async () => {
+  await act({ action: "settings", free: 5 }, owner);
+  await act({ action: "seat", table: "4", party: 3 });
+  wait(1); clover.orders = [order("A", "4", [plate("Lasagna")])]; paid(clover.orders[0]);
+  assert.equal((await look()).paid.length, 1);
+  wait(5);
+  assert.equal((await look()).paid.length, 0);
 });
 
 test("the middle tables pushed together for a party of 8, and apart after", async () => {
@@ -269,6 +312,8 @@ test("readCheck leaves out what isn't a check, and knows a paid one", () => {
   assert.equal(readCheck(o, kind).paid, false);
   assert.equal(readCheck({ ...o, payments: { elements: [{ amount: 400, result: "SUCCESS" }] } }, kind).paid, false, "part of it");
   assert.equal(readCheck({ ...o, payments: { elements: [{ amount: 400, result: "SUCCESS" }, { amount: 600, result: "SUCCESS" }] } }, kind).paid, true);
+  assert.equal(readCheck({ ...o, total: 0, state: "locked" }, kind).paid, true, "all of it on the house");
+  assert.equal(readCheck({ ...o, state: "locked" }, kind).paid, false);
 });
 
 test("practice is only for the sandbox, where nothing asks Clover for anything", async () => {
@@ -294,8 +339,8 @@ const stock = async () => {
   for (const [slot, id] of [["chicken-marsala", "MARS"], ["caesar-salad", "CAES"], ["tiramisu", "TIRA"], ["fresh-iced-tea", "TEA"], ["upgrade:caesar-salad", "UP"], ["addon:shrimp", "SHR"]]) await setMenuLink(env, slot, `item:${id}`);
 };
 const menuOf = async (token = staff) => { const [status, m] = await call("GET", "/kitchen/tables/menu", null, token); assert.equal(status, 200); return m.sections; };
-const plateOf = (more = {}) => ({ k: "m1", id: "chicken-marsala", qty: 1, guest: 1, side: "House salad", dressing: "Ranch", addOns: [], note: "", ...more });
-const teas = (more = {}) => ({ k: "t1", id: "fresh-iced-tea", qty: 2, guest: 0, ...more });
+const plateOf = (more = {}) => ({ k: "m1", id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Ranch", addOns: [], note: "", ...more });
+const teas = (more = {}) => ({ k: "t1", id: "fresh-iced-tea", qty: 2, ...more });
 const send = (more = {}) => ({ action: "order", key: "order-aaaa", table: "4", party: 2, lines: [plateOf(), teas()], ...more });
 const tickets = () => clover.orders.filter((o) => /TABLE/.test(o.title));
 const tableChecks = () => clover.orders.filter((o) => /^Table/.test(o.title));
@@ -303,7 +348,7 @@ const tableChecks = () => clover.orders.filter((o) => /^Table/.test(o.title));
 test("the pad's menu: what Clover has a price for, and the rest of Clover's items where they belong", async () => {
   await stock();
   const m = await menuOf(), all = m.flatMap((s) => s.items), names = all.map((i) => i.name);
-  assert.equal(m[0].id, "drinks");
+  assert.deepEqual(m.map((x) => x.id).filter((x) => ["salads", "entrees", "drinks", "desserts"].includes(x)), ["salads", "entrees", "drinks", "desserts"], "in the order they're served");
   const marsala = all.find((i) => i.id === "chicken-marsala");
   assert.deepEqual([marsala.price, marsala.maker, marsala.sides[0], marsala.included[0]], [28, "kitchen", "House salad", "Garlic bread"]);
   assert.equal(m.find((s) => s.id === "desserts").items.some((i) => i.name === "Cheesecake"), true);
@@ -314,11 +359,11 @@ test("the pad's menu: what Clover has a price for, and the rest of Clover's item
 
 test("an order from the pad: the check in Clover, and only the food printed", async () => {
   await stock();
-  const s = await act(send({ allergy: "shellfish", lines: [plateOf({ side: "Caesar salad", dressing: "", addOns: ["shrimp"], note: "No onions" }), plateOf({ k: "m2", guest: 2 }), teas()] }));
+  const s = await act(send({ allergy: "shellfish", lines: [plateOf({ side: "Caesar salad", dressing: "", addOns: ["shrimp"], note: "No onions" }), plateOf({ k: "m2" }), teas()] }));
   const check = tableChecks()[0];
   assert.deepEqual([tableChecks().length, check.title, check.state, check.note], [1, "Table 4", "open", "ALLERGY: shellfish"]);
   assert.deepEqual(check.lineItems.elements.map((l) => [l.item.id, l.price, l.printed]), [["MARS", 2800, true], ["UP", 400, true], ["SHR", 800, true], ["MARS", 2800, true], ["TEA", 400, true], ["TEA", 400, true]]);
-  assert.match(check.lineItems.elements[0].note, /^Guest 1 · .*No onions/);
+  assert.match(check.lineItems.elements[0].note, /^Caesar salad · .*No onions/);
   const [t] = tickets();
   assert.equal(tickets().length, 1);
   assert.deepEqual(t.lineItems.elements.map((l) => l.name), ["Chicken Marsala", "Chicken Marsala"]);
@@ -356,8 +401,8 @@ test("dessert goes on the same check, with its total worked out; not once it's p
   let s = await act(send());
   const id = tableChecks()[0].id;
   wait(30);
-  await refused(send({ key: "order-cccc", lines: [{ k: "d", id: "clover-cheese", qty: 2, guest: 0 }] }), /already has an open check/);
-  s = await act(send({ key: "order-dddd", order: id, lines: [{ k: "d", id: "clover-cheese", qty: 2, guest: 0 }] }));
+  await refused(send({ key: "order-cccc", lines: [{ k: "d", id: "clover-cheese", qty: 2 }] }), /already has an open check/);
+  s = await act(send({ key: "order-dddd", order: id, lines: [{ k: "d", id: "clover-cheese", qty: 2 }] }));
   const check = tableChecks()[0];
   assert.deepEqual([tableChecks().length, check.lineItems.elements.length, check.total], [1, 5, Math.round((2800 + 800 + 1800) * 1.0825)]);
   assert.equal(tickets().length, 1, "desserts are the server's, so nothing more prints");
@@ -370,7 +415,7 @@ test("dessert goes on the same check, with its total worked out; not once it's p
 
 test("held dishes wait for a tap; adding food later prints only what was added", async () => {
   await stock();
-  let s = await act(send({ lines: [{ k: "c", id: "caesar-salad", qty: 1, guest: 0 }, plateOf()], hold: ["m1"] }));
+  let s = await act(send({ lines: [{ k: "c", id: "caesar-salad", qty: 1 }, plateOf()], hold: ["m1"] }));
   assert.deepEqual(s.tickets[0].items.map((i) => i.name), ["Caesar Salad"]);
   wait(5);
   s = await look();
@@ -404,11 +449,42 @@ test("what the pad won't send: nothing, a dish that's gone, choices that don't f
   assert.equal(clover.calls.some((c) => c.includes("atomic")), false);
 });
 
+test("sold out reaches the pad: a dish on the website, one that's only in Clover, and back again", async () => {
+  await stock();
+  const set = async (id, value, token = owner) => { const [status, r] = await call("POST", "/kitchen/action", { action: "stock", id, stock: value }, token); assert.equal(status, 200, r.error); };
+  const find = async (id) => (await menuOf()).flatMap((x) => x.items).find((i) => i.id === id);
+  const first = (await look()).menu;
+  await set("chicken-marsala", "tonight");
+  const second = (await look()).menu;
+  assert.notEqual(second, first, "an open pad is told to read its menu again");
+  assert.equal((await look()).menu, second, "and only then");
+  assert.equal((await find("chicken-marsala")).soldOut, true);
+  await refused(send(), /Chicken Marsala is sold out tonight/);
+  await set("chicken-marsala", "in");
+  assert.equal((await find("chicken-marsala")).soldOut, false);
+
+  const only = async () => (await call("GET", "/kitchen/tables/menu", null, owner))[1].only.find((x) => x.id === "clover-cheese").stock;
+  assert.equal(await only(), "in");
+  await set("clover-cheese", "tonight");
+  assert.deepEqual([await only(), (await find("clover-cheese")).soldOut], ["tonight", true]);
+  await refused(send({ lines: [{ k: "d", id: "clover-cheese", qty: 1 }] }), /Cheesecake is sold out tonight/);
+  await set("clover-cheese", "out");
+  assert.deepEqual([await only(), await find("clover-cheese")], ["out", undefined]);
+  assert.equal((await call("POST", "/kitchen/action", { action: "stock", id: "clover-nothing", stock: "out" }, owner))[0], 400);
+});
+
+test("the ticket and the check read appetizers, entrées, drinks, whatever was tapped first", async () => {
+  await stock();
+  await act(send({ lines: [teas({ qty: 1 }), plateOf(), { k: "c", id: "caesar-salad", qty: 1 }] }));
+  assert.deepEqual(tableChecks()[0].lineItems.elements.map((l) => l.item.id), ["CAES", "MARS", "TEA"]);
+  assert.deepEqual(tickets()[0].lineItems.elements.map((l) => l.name), ["Caesar Salad", "Chicken Marsala"]);
+});
+
 test("the owners say if the salads print; staff can't", async () => {
   await stock();
   await refused({ action: "settings", makes: { salads: "server" } }, /owners/);
   await act({ action: "settings", makes: { salads: "server" } }, owner);
-  const s = await act(send({ lines: [{ k: "c", id: "caesar-salad", qty: 1, guest: 0 }] }));
+  const s = await act(send({ lines: [{ k: "c", id: "caesar-salad", qty: 1 }] }));
   assert.deepEqual([s.tickets.length, s.checks[0].lines[0].kind, s.settings.makes.salads], [0, "server", "server"]);
 });
 

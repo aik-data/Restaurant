@@ -118,7 +118,7 @@ export const PERFETTO = {
     // The owners change the list, and which salads, in the kitchen app's Menu
     // tab (Salad dressings); the menu's "Dressings: ..." line follows the list.
     dressings: {
-      names: ["Sweet Italian", "Ranch", "Balsamic vinegar", "Caesar", "Blue cheese"],
+      names: ["Sweet Italian", "Ranch", "Balsamic vinegar", "Blue cheese"],
       side: "House salad",
       dishes: ["spinach-salad", "tuscan-antipasto-salad", "salad-caprese", "warm-chevre-salad", "salad-nicoise", "fig-and-gorgonzola-salad", "house-salad"],
     },

@@ -3,20 +3,21 @@ import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { cn } from "@/lib/utils";
 import type { roomView } from "@/lib/floor.js";
 import { Art } from "./art";
-import { Stage, type Plates, type Stand } from "./stage";
+import { Stage, type Sent, type Stand } from "./stage";
 
-const NONE: Plates[] = [];
+const NONE: Sent[] = [];
 
-export default function Scene({ view, stands, plates = NONE, still, className, children, ref }: {
-  view: ReturnType<typeof roomView>; stands: Stand[]; plates?: Plates[]; still: boolean; className?: string; children: ReactNode; ref?: Ref<HTMLDivElement>;
+export default function Scene({ view, stands, sent = NONE, still, covered = false, className, children, ref }: {
+  view: ReturnType<typeof roomView>; stands: Stand[]; sent?: Sent[]; still: boolean; /** something is over all of it: nothing to draw */ covered?: boolean; className?: string; children: ReactNode; ref?: Ref<HTMLDivElement>;
 }) {
-  const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<Stage | null>(null), latest = useRef<() => void>(() => {});
+  const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<Stage | null>(null), latest = useRef<() => void>(() => {}), hidden = useRef(covered);
+  hidden.current = covered;
   const [up, setUp] = useState<"wait" | "on" | "no">("wait");
-  latest.current = () => stage.current?.show(stands, plates);
+  latest.current = () => stage.current?.show(stands, sent);
   useEffect(() => {
     let gone = false, made: Stage | null = null;
     Art.load(view.tall).then(
-      (art) => { if (gone || !canvas.current) return; made = stage.current = new Stage(canvas.current, view, art, still); latest.current(); setUp("on"); },
+      (art) => { if (gone || !canvas.current) return; made = stage.current = new Stage(canvas.current, view, art, still); latest.current(); made.rest(hidden.current); setUp("on"); },
       () => { if (!gone) setUp("no"); },
     );
     const resized = new ResizeObserver(() => stage.current?.size());
@@ -24,6 +25,7 @@ export default function Scene({ view, stands, plates = NONE, still, className, c
     return () => { gone = true; made?.stop(); stage.current = null; resized.disconnect(); };
   }, [view, still]);
   useEffect(() => { latest.current(); });
+  useEffect(() => { stage.current?.rest(covered); }, [covered]);
   const pc = (n: number, of: number) => `${(n / of) * 100}%`;
   return (
     <div ref={ref} data-room={up} className={cn("@container/room relative overflow-hidden rounded-3xl bg-[#1E1B1A] shadow-[0_30px_80px_-30px_#000]", className)} style={{ aspectRatio: `${view.w} / ${view.h}` }}>

@@ -10,8 +10,9 @@
  *      Clover prints whole orders only, so the dishes picked go into a $0 order of their own, which
  *      prints on the register in the kitchen and is deleted a few minutes later. The check itself is
  *      never changed: taking payment, splitting and voiding stay on the Flex.
- *   3. The kitchen marks the ticket Ready; the server marks it Served.
- *   4. Once the check is paid on the Flex the table is free again by itself.
+ *   3. Nobody marks anything ready or served: the paper is what the kitchen works from.
+ *   4. Once the check is paid in Clover (the Flex or the register) the table says Paid, and it's free
+ *      again when somebody taps "Table is free", or by itself after a while (the owners set how long).
  * Or the server takes the order right here, on the order pad ("order" below, with pad.js): it's saved to
  * Clover as the table's check, and only the kitchen's part prints: drinks, side salads, soup and bread are
  * on the check, not on the ticket (table_sends keeps which is which).
@@ -27,19 +28,15 @@ import { canJoin, cleanFloor, DEFAULT_FLOOR, has, MAX_JOIN, spotsOf, tableName, 
 import { addLog, cloverItems, database, getSettings, setSetting, websiteCloverIds } from "./store.js";
 import { CloverError, deleteOrder, lineNote, makeTicket, paymentWentThrough, printOrder, printState, savedChecks, startOfDay } from "./clover.js";
 import { kindOf } from "./sales.js";
-import { notify } from "./push.js";
 import { reservationAction, reservationsOn } from "./reservations.js";
 import { clean, oneLine } from "./shared.js";
 import { practiceAction, practiceChecks, practicing } from "./practice.js";
 import { kept as keptOf, MAX_UNITS, padMenu, placeLines, readLines, unitsOf } from "./pad.js";
-import { MAKES, makesFrom, startersFirst } from "../../site/src/lib/pad.js";
+import { inCourses, MAKES, makesFrom } from "../../site/src/lib/pad.js";
 
 const READ_EVERY_MS = 6000;
 const TIDY_AFTER_MIN = 10; // a ticket's own order in Clover is deleted this long after it printed
-const PAID_SHOWS_MIN = 3; // a table that just paid says so this long
-const PAY_FIRST_MIN = 12; // paid this soon after printing: they paid first, and the food is still to come
-const FORGET_MIN = 90; // a ticket nobody marked drops off the kitchen's list
-export const WAITS = [10, 15, 20, 25, 30, 40];
+export const FREES = [5, 10, 15, 20, 30]; // minutes a table can say it's paid before it's free again by itself
 const MAX_NOTE = 80;
 const STILL_SENDING_MS = 20e3; // an order sent this recently may still be on its way to Clover
 
@@ -50,9 +47,8 @@ export function floorSettings(env, s) {
   return {
     // The sandbox starts with it on; the real restaurant starts with it off
     on: ready && (practicing(env) ? f.on !== false : f.on === true), ready, practice: practicing(env),
-    wait: WAITS.includes(f.wait) ? f.wait : 20,
+    free: FREES.includes(f.free) ? f.free : 10,
     bare: f.bare !== false, // a check named just "4" is table 4
-    push: f.push === true, // phones hear when a table's food is ready
     way: f.way === "whole" ? "whole" : "picked",
     makes: makesFrom(f.makes), // who makes the full salads, the soup and the desserts
     flex: typeof f.flex === "string" ? f.flex : "", // the Flex's id in Clover; "" while they haven't said, and every check counts as the Flex's
@@ -83,7 +79,8 @@ export function readCheck(o, kind) {
   const paid = (o.payments?.elements || []).filter(paymentWentThrough);
   const total = Number(o.total) || 0;
   const state = String(o.paymentState || "").toUpperCase();
-  const isPaid = state === "PAID" || (paid.length > 0 && paid.reduce((n, p) => n + (Number(p.amount) || 0), 0) >= total);
+  // (one that came to nothing, all of it on the house, is closed without a payment: Clover locks it)
+  const isPaid = state === "PAID" || (total === 0 && String(o.state || "").toLowerCase() === "locked") || (paid.length > 0 && paid.reduce((n, p) => n + (Number(p.amount) || 0), 0) >= total);
   // Hidden orders (no state) are still being typed in on a Clover device
   if (!isPaid && !String(o.state || "")) return null;
   const note = text(o.note, 200);
@@ -197,7 +194,6 @@ export async function tidyTickets(env, now = new Date()) {
 
 /* ---------- what the app shows ---------- */
 
-const minutesFrom = (a, b) => (Date.parse(b) - Date.parse(a)) / 60e3;
 const shortTime = (hhmm) => timeLabel(toMinutes(hhmm)).replace(/ [AP]M$/, "");
 /** "Lopez 7:00": a table held for someone, as short as it goes */
 const heldFor = (name, time) => [String(name || "").trim().split(/\s+/).at(-1)?.slice(0, 9), time && shortTime(time)].filter(Boolean).join(" ") || "Reserved";
@@ -207,7 +203,7 @@ async function look(env, now, fresh = false) {
   const s = await getSettings(env);
   const date = tehachapiNow(now).date;
   const settings = floorSettings(env, s), floor = layoutOf(s);
-  if (!settings.on) return { s, date, settings, floor, on: false, checks: [], tickets: [], spots: spotsOf(floor), seats: [], bookings: [], groups: [], sends: [], error: "", at: "" };
+  if (!settings.on) return { s, date, settings, floor, on: false, checks: [], tickets: [], spots: spotsOf(floor), seats: [], paid: [], bookings: [], groups: [], sends: [], error: "", at: "" };
   const d = await database(env);
   const read = await readChecks(env, date, now, fresh);
   const [tickets, { results: seatRows }, { results: put }, booked, sends] = await Promise.all([
@@ -229,7 +225,7 @@ async function look(env, now, fresh = false) {
     const printed = new Set(tickets.filter((t) => t.order_id === c.id).flatMap((t) => t.lines));
     // Rung up on the register in the kitchen, which prints its own ticket
     const pad = padded.has(c.id), register = !pad && !!settings.flex && !!c.device && c.device !== settings.flex;
-    const know = (l) => { const m = about.get(l.ids[0]); return m ? { kind: m.extra ? "part" : m.maker === "kitchen" ? "food" : l.kind === "drink" ? "drink" : "server", cook: m.cook, guest: m.guest } : {}; };
+    const know = (l) => { const m = about.get(l.ids[0]); return m ? { kind: m.extra ? "part" : m.maker === "kitchen" ? "food" : l.kind === "drink" ? "drink" : "server", cook: m.cook } : {}; };
     return { ...c, pad, register, tables, lines: c.lines.map((l) => ({ ...l, ...know(l), printed: l.ids.filter((x) => printed.has(x)).length, left: l.ids.filter((x) => !printed.has(x)) })) };
   });
   // Pushed together by hand, or a check named "8+9"
@@ -243,13 +239,12 @@ async function look(env, now, fresh = false) {
   const live = tickets.map((t) => {
     const c = byCheck.get(t.order_id);
     const was = tablesFrom(t.spot), tables = c?.tables.length && c.tables[0] !== "hide" ? c.tables : was[0] === "togo" ? was : spotFor(was[0])?.tables || was;
-    let gone = minutesFrom(t.at, now.toISOString()) > FORGET_MIN && (t.status !== "served" || !c || c.paid);
-    if (known && !c) gone = true;
-    // Paid at the end of the meal: whatever wasn't marked was served
-    if (c?.paid && (t.status === "served" || minutesFrom(t.at, c.paidAt) >= PAY_FIRST_MIN)) gone = true;
-    return { ...t, tables, name: tableName(tables), gone };
+    return { ...t, tables, name: tableName(tables), gone: c ? c.paid : known };
   }).filter((t) => !t.gone);
   const booking = new Map(booked.map((r) => [r.id, r]));
+  // When everything on a table was paid ("" while something's open, or nothing was)
+  const paidAt = (spot) => { const theirs = checks.filter((c) => c.tables.some((t) => spot.tables.includes(t))); return theirs.every((c) => c.paid) ? theirs.map((c) => c.paidAt).sort().at(-1) || "" : ""; };
+  const freeAt = (at) => new Date(Date.parse(at) + settings.free * 60e3).toISOString();
   const seats = [];
   for (const r of seatRows) {
     const spot = spotFor(tablesFrom(r.spot)[0]);
@@ -258,39 +253,50 @@ async function look(env, now, fresh = false) {
     // Marked seated on the Reservations tab instead: seated here too
     const kind = r.kind === "held" && res?.status === "seated" ? "seated" : r.kind;
     const at = r.kind === "held" && kind === "seated" ? res.status_at || r.at : r.at;
-    const theirs = checks.filter((c) => c.tables.some((t) => spot.tables.includes(t)));
-    // They've paid and nothing else is open there: the table is free again
-    if (kind === "seated" && theirs.some((c) => c.paid && c.paidAt >= at) && !theirs.some((c) => !c.paid) && !live.some((t) => t.tables.some((x) => spot.tables.includes(x)))) continue;
+    // They paid a while ago, and nothing else is open there: the table is free again
+    const done = kind === "seated" ? paidAt(spot) : "";
+    if (done >= at && freeAt(done) <= now.toISOString()) continue;
     seats.push({ spot: spot.key, tables: tablesFrom(r.spot), kind, at, name: res?.name || r.name, party: res?.party || r.party, time: res?.time || r.time, reservation: r.reservation_id || null, label: kind === "held" ? heldFor(res?.name || r.name, res?.time || r.time) : "" });
   }
+  // Paid, and not free yet: nobody has said so, and nobody else has sat down since
+  const paid = spots.flatMap((x) => {
+    const at = paidAt(x), seat = seats.find((y) => y.spot === x.key);
+    return at && freeAt(at) > now.toISOString() && (!seat || (seat.kind === "seated" && seat.at <= at)) ? [{ spot: x.key, tables: x.tables, at, free: freeAt(at) }] : [];
+  });
   const onTable = new Map(seats.filter((x) => x.reservation).map((x) => [x.reservation, x.spot]));
   const bookings = booked.filter((r) => r.status === "booked").map((r) => ({ id: r.id, name: r.name, party: r.party, time: r.time, label: timeLabel(toMinutes(r.time)), notes: r.notes || "", spot: onTable.get(r.id) || "" }));
-  return { s, date, settings, floor, on: true, checks, tickets: live, spots, spotFor, seats, bookings, groups, sends, error: read.error, at: read.at };
+  return { s, date, settings, floor, on: true, checks, tickets: live, spots, spotFor, seats, paid, bookings, groups, sends, error: read.error, at: read.at };
 }
 
-/** GET /kitchen/tables/menu: what the order pad offers (pad.js) */
+/** GET /kitchen/tables/menu: what the order pad offers (pad.js). only: what's just in Clover, for the owners' Menu tab */
 export async function tablesMenu(env, now) {
   const s = await getSettings(env);
-  if (!floorSettings(env, s).on) return { sections: [] };
-  return { sections: (await padMenu(env, now, s)).sections };
+  if (!floorSettings(env, s).on) return { sections: [], only: [] };
+  const { sections, only } = await padMenu(env, now, s);
+  return { sections, only };
+}
+/** Changes when the pad's menu does (sold out, out of stock, the soup, specials, a dish, who makes what), so an open pad reads it again */
+const hash = (v) => { let h = 5381; for (const c of JSON.stringify(v) || "") h = (h * 33 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
+const overlays = new WeakMap(); // the website's menu is big, and it's the same object until it changes (getSettings)
+function menuStamp(s) {
+  const o = s.menuOverlay;
+  if (o && !overlays.has(o)) overlays.set(o, hash(o));
+  return hash([s.soldOutTonight, s.outOfStock, s.soups?.today, s.specials, s.special, s.floor?.makes, o && overlays.get(o)]);
 }
 
 /** GET /kitchen/tables: the dining room as the app draws it. Staff see no totals, as on every other screen */
 export async function tablesScreen(env, role, now, fresh = false) {
   const r = await look(env, now, fresh);
   const { settings } = r;
-  const paid = r.checks.filter((c) => c.paid && c.tables.length && !["togo", "hide"].includes(c.tables[0]) && minutesFrom(c.paidAt, now.toISOString()) < PAID_SHOWS_MIN);
-  const shown = new Set(r.tickets.map((t) => t.order_id));
   return {
     on: r.on, settings, floor: r.floor, usual: !r.s.floorPlan, now: now.toISOString(), at: r.at, error: r.error,
     joined: r.spots.filter((x) => x.tables.length > 1).map((x) => x.key),
-    seats: r.seats, bookings: r.bookings,
-    checks: r.checks.filter((c) => c.tables[0] !== "hide" && (!c.paid || shown.has(c.id)))
+    seats: r.seats, paid: r.paid, bookings: r.bookings, menu: r.on ? menuStamp(r.s) : "",
+    checks: r.checks.filter((c) => c.tables[0] !== "hide" && !c.paid)
       .map(({ total, note, device, ...c }) => ({ ...c, note: note.slice(0, 120), ...(role === "owner" ? { total } : {}) })),
-    tickets: r.tickets.map(({ id, order_id, at, who, tables, name, items, allergy, note, added, status, status_at, printed }) => ({ id, order: order_id, at, who, tables, name, items, allergy, note, added, status, status_at, printed })),
+    tickets: r.tickets.map(({ id, order_id, at, who, tables, name, items, allergy, note, added, printed }) => ({ id, order: order_id, at, who, tables, name, items, allergy, note, added, printed })),
     // For the owners to say which one is the Flex: the devices tonight's checks came from, each with its last one
     ...(role === "owner" ? { devices: devicesOf(r.checks) } : {}),
-    paid: paid.map((c) => ({ id: c.id, tables: c.tables, at: c.paidAt })),
   };
 }
 
@@ -305,7 +311,7 @@ function devicesOf(checks) {
 /** The plates on a ticket, one by one as Clover prints them, an allergy first on every one */
 export const plates = (items, allergy) => items.flatMap((l) => Array.from({ length: l.qty }, () => l)).map((l, i) => ({ name: l.name, note: lineNote([l.note], allergy, i === 0) }));
 
-/** The same dish made the same way is one line on the ticket, however many guests ordered it */
+/** The same dish made the same way is one line on the ticket */
 function together(items) {
   const out = new Map();
   for (const i of items) {
@@ -342,12 +348,10 @@ async function sendToPrinter(env, { settings, check, title, items, allergy, note
 
 /* ---------- changes ---------- */
 
-const NEXT = { ready: "is ready", served: "was served", new: "went back to the kitchen" };
-
 /**
  * POST /kitchen/tables: a change from the dining room. Both views run the room; the settings, the
  * layout and turning it on are the owners'. Returns what it did, in words; printing, holding a table and
- * the owners' changes also go in the activity log (seating and serving would fill it every night).
+ * the owners' changes also go in the activity log (seating would fill it every night).
  */
 export async function tableAction(env, user, a, refuse, now) {
   const { who, role } = user;
@@ -363,12 +367,11 @@ export async function tableAction(env, user, a, refuse, now) {
       if (a.on && !settings.ready) refuse("Clover isn't connected, so the tables can't be read. Check it under Settings, Payments.");
       f.on = a.on === true; words.push(f.on ? "turned on the dining room" : "turned off the dining room");
     }
-    if ("wait" in a) {
-      if (!WAITS.includes(a.wait)) refuse("Choose the minutes from the list.");
-      f.wait = a.wait; words.push(`set food to show late after ${a.wait} minutes`);
+    if ("free" in a) {
+      if (!FREES.includes(a.free)) refuse("Choose the minutes from the list.");
+      f.free = a.free; words.push(`set a paid table to be free again after ${a.free} minutes`);
     }
     if ("bare" in a) { f.bare = a.bare === true; words.push(f.bare ? "set a check named with just a number to be that table" : "set a check named with just a number not to be a table"); }
-    if ("push" in a) { f.push = a.push === true; words.push(f.push ? "turned on notifications when a table's food is ready" : "turned off notifications when a table's food is ready"); }
     if ("way" in a) { f.way = a.way === "whole" ? "whole" : "picked"; words.push(f.way === "whole" ? "set kitchen tickets to print the whole check" : "set kitchen tickets to print only what's picked"); }
     if (a.makes && typeof a.makes === "object") {
       const [what, who] = Object.entries(a.makes)[0] || [];
@@ -381,6 +384,7 @@ export async function tableAction(env, user, a, refuse, now) {
       words.push(f.flex ? "said which Clover device is the Flex in the dining room" : "set checks from every Clover device to be printed from the dining room");
     }
     if (!words.length) refuse("Nothing to change.");
+    delete f.wait; delete f.push; // from when food was marked ready and served
     await setSetting(env, "floor", f);
     return log(words.join(", ").replace(/^./, (c) => c.toUpperCase()));
   }
@@ -404,13 +408,16 @@ export async function tableAction(env, user, a, refuse, now) {
   const spot = (key) => r.spotFor(tablesFrom(key)[0]) || refuse("That table isn't in the dining room.");
   const check = () => r.checks.find((c) => c.id === String(a.order || "")) || refuse(r.error || "That check isn't open in Clover anymore.");
   const seatAt = (x) => r.seats.find((y) => y.spot === x.key);
-  const busy = (x) => r.checks.some((c) => !c.paid && c.tables.some((t) => x.tables.includes(t))) || r.tickets.some((t) => t.status !== "served" && t.tables.some((y) => x.tables.includes(y)));
+  const busy = (x) => r.checks.some((c) => !c.paid && c.tables.some((t) => x.tables.includes(t)));
+  const isPaid = (x) => r.paid.some((y) => y.spot === x.key), taken = (x) => busy(x) || (seatAt(x)?.kind === "seated" && !isPaid(x));
   const unseat = (x) => d.batch(x.tables.map((t) => d.prepare("DELETE FROM table_seats WHERE date = ?1 AND (spot = ?2 OR spot LIKE ?3 OR spot LIKE ?4 OR spot LIKE ?5)").bind(r.date, t, `${t}+%`, `%+${t}`, `%+${t}+%`)));
   const saveSeat = async (x, v) => {
     await unseat(x);
     await d.prepare("INSERT INTO table_seats (date, spot, kind, reservation_id, name, party, time, at, who) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
       .bind(r.date, x.key, v.kind, v.reservation || null, v.name || "", v.party || 0, v.time || "", v.at || now.toISOString(), who).run();
   };
+  /** The table is free: whoever sat there is gone, and what they paid doesn't count for it anymore */
+  const free = async (x) => { if (isPaid(x)) for (const c of r.checks) if (c.paid && c.tables.some((t) => x.tables.includes(t))) await place(c.id, "hide"); await unseat(x); };
   const joins = () => joinsOf(s, r.date, r.floor);
   const place = (order, key) => d.prepare("INSERT INTO table_checks (order_id, date, spot, at, who) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(order_id) DO UPDATE SET spot = excluded.spot, at = excluded.at, who = excluded.who").bind(order, r.date, key, now.toISOString(), who).run();
 
@@ -438,7 +445,7 @@ export async function tableAction(env, user, a, refuse, now) {
 
   switch (a.action) {
     case "seat": {
-      const x = spot(a.table), held = seatAt(x);
+      const x = spot(a.table), held = isPaid(x) ? undefined : seatAt(x); // the ones who paid have left
       if (held?.kind === "seated") refuse(`${tableName(x.tables)} already ${has(x.tables)} guests.`);
       const id = Math.floor(Number(a.reservation)) || (held?.reservation && a.party == null ? held.reservation : 0);
       const b = id ? r.bookings.find((y) => y.id === id) : null;
@@ -448,6 +455,7 @@ export async function tableAction(env, user, a, refuse, now) {
       if (b) await reservationAction(env, user, { action: "status", id: b.id, status: "seated" }, refuse, now);
       // The reservation's old table, if it was held somewhere else
       if (b?.spot && b.spot !== x.key) await unseat(r.spots.find((y) => y.key === b.spot));
+      if (isPaid(x)) await free(x);
       await saveSeat(x, { kind: "seated", party, name: b?.name || (a.party == null ? held?.name : "") || "", time: b?.time, reservation: b?.id });
       return (`Seated ${b ? `${b.name}, ` : ""}${party} at ${tableName(x.tables)}`);
     }
@@ -460,17 +468,18 @@ export async function tableAction(env, user, a, refuse, now) {
     }
     case "clear": {
       const x = spot(a.table);
-      if (busy(x)) refuse(`${tableName(x.tables)} still ${has(x.tables)} an open check or food coming. Close the check on the Flex first, or move it.`);
-      await unseat(x);
-      return (`Cleared ${tableName(x.tables)}`);
+      if (busy(x)) refuse(`${tableName(x.tables)} still ${has(x.tables)} an open check. Close it on the Flex first, or move it.`);
+      await free(x);
+      return (`${tableName(x.tables)} ${x.tables.length > 1 ? "are" : "is"} free`);
     }
     case "move": {
       const from = spot(a.table), to = spot(a.to);
       if (from.key === to.key) refuse("They're already at that table.");
-      if (seatAt(to) || busy(to)) refuse(`${tableName(to.tables)} ${to.tables.length > 1 ? "are" : "is"} taken.`);
+      if (busy(to) || (seatAt(to) && !isPaid(to))) refuse(`${tableName(to.tables)} ${to.tables.length > 1 ? "are" : "is"} taken.`);
       const seat = seatAt(from);
-      const theirs = r.checks.filter((c) => c.tables.some((t) => from.tables.includes(t)) && (!c.paid || r.tickets.some((t) => t.order_id === c.id)));
+      const theirs = r.checks.filter((c) => c.tables.some((t) => from.tables.includes(t)) && (!c.paid || (seat && c.paidAt >= seat.at)));
       if (!seat && !theirs.length) refuse("There's nobody at that table to move.");
+      if (isPaid(to)) await free(to);
       for (const c of theirs) await place(c.id, to.key);
       if (seat) { await unseat(from); await saveSeat(to, seat); }
       return (`Moved ${tableName(from.tables)} to ${tableName(to.tables)}`);
@@ -490,8 +499,9 @@ export async function tableAction(env, user, a, refuse, now) {
       const want = [...new Set((Array.isArray(a.tables) ? a.tables : []).map(String))].flatMap((t) => r.spotFor(t)?.tables || []);
       const all = [...new Set(want)];
       if (!canJoin(r.floor, all)) refuse(all.length > MAX_JOIN ? `Up to ${MAX_JOIN} tables can be pushed together.` : "Only tables next to each other can be pushed together.");
-      const taken = r.spots.filter((x) => x.tables.some((t) => all.includes(t)) && (seatAt(x)?.kind === "seated" || busy(x)));
-      if (taken.length > 1) refuse("Those tables both have guests.");
+      const guests = r.spots.filter((x) => x.tables.some((t) => all.includes(t)) && taken(x));
+      if (guests.length > 1) refuse("Those tables both have guests.");
+      for (const x of r.spots) if (isPaid(x) && x.tables.some((t) => all.includes(t))) await free(x);
       const groups = [...joins().filter((g) => !g.some((t) => all.includes(t))), all];
       const x = spotsOf(r.floor, [all]).find((y) => y.tables.includes(all[0]));
       await setSetting(env, "tableJoins", { date: r.date, groups });
@@ -500,8 +510,8 @@ export async function tableAction(env, user, a, refuse, now) {
     case "split": {
       const x = spot(a.table);
       if (x.tables.length < 2) refuse("That table is on its own already.");
-      if (seatAt(x)?.kind === "seated" || busy(x)) refuse(`${tableName(x.tables)} still ${has(x.tables)} guests.`);
-      await unseat(x);
+      if (taken(x)) refuse(`${tableName(x.tables)} still ${has(x.tables)} guests.`);
+      await free(x);
       await setSetting(env, "tableJoins", { date: r.date, groups: joins().filter((g) => !g.some((t) => x.tables.includes(t))) });
       return (`Moved tables ${x.tables.join(" and ")} apart`);
     }
@@ -527,7 +537,7 @@ export async function tableAction(env, user, a, refuse, now) {
       if (onto && (onto.paid || !onto.tables.some((t) => x.tables.includes(t)))) refuse(onto.paid ? "That check is already paid. Send this as a new one." : "That check moved to another table.");
       if (!onto && busyWith && !had) refuse(`${title} already ${has(x.tables)} an open check. This will be added to it: tap Send again.`);
       if (r.error && !settings.practice) refuse("Clover isn't answering, so the order can't be saved. Try again in a moment, or use the Flex.");
-      const menu = await padMenu(env, now, s), lines = startersFirst(readLines(menu, a.lines, refuse)), units = unitsOf(menu, lines);
+      const menu = await padMenu(env, now, s), lines = inCourses(readLines(menu, a.lines, refuse)), units = unitsOf(menu, lines);
       if (units.length > MAX_UNITS) refuse("That's too much for one go. Send part of it, then add the rest.");
       const allergy = text(a.allergy, MAX_NOTE), note = text(a.note, MAX_NOTE), party = Math.floor(Number(a.party)) || 0;
       if (party < 0 || party > 30) refuse("How many guests?");
@@ -574,14 +584,6 @@ export async function tableAction(env, user, a, refuse, now) {
       if (t.clover_id && !t.clover_id.startsWith("-")) await deleteOrder(env, t.clover_id).catch(() => {});
       await setTicket(env, t.id, sent);
       return log(`Printed ${t.name}'s ticket again`);
-    }
-    case "ticket": {
-      const t = r.tickets.find((y) => y.id === Number(a.ticket)) || refuse("That ticket is done.");
-      if (!NEXT[a.status]) refuse("Choose ready or served.");
-      if (t.status === a.status) return "";
-      await setTicket(env, t.id, { status: a.status, status_at: now.toISOString() });
-      if (a.status === "ready" && settings.push) await notify(env, { title: `${t.name} is ready`, body: t.items.map((l) => `${l.qty} ${l.name}`).join(", ").slice(0, 160), tag: `table-${t.id}`, url: "#tonight/floor" });
-      return (`${t.name}'s food ${NEXT[a.status]}`);
     }
     default:
       return refuse("Unknown change.");

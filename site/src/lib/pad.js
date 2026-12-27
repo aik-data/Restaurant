@@ -5,7 +5,7 @@
  * Plain functions, tested on their own (tests/unit/pad.test.mjs).
  *
  * A line of the order: { k (its own id), id (the dish), size, side, dressing, addOns: [ids], gf, picks: [one
- * answer for each of the dish's asks], note, guest (0: for the table), qty }.
+ * answer for each of the dish's asks], note, qty }. The order is the whole table's, not guest by guest.
  */
 import { slug } from "./menu-live.js";
 import { isSoupDish, isSoupSide } from "./pickup.js";
@@ -39,11 +39,16 @@ export function makerOf(name, section, makes = MAKES) {
 }
 
 export const NO_SIDE = "none"; // they don't want the salad or soup
-export const MAX_LINES = 60, MAX_EACH = 20, MAX_WORDS = 80, MAX_GUESTS = 12;
+export const MAX_LINES = 60, MAX_EACH = 20, MAX_WORDS = 80;
 
-/** What goes out before the dinners do: first on the kitchen's ticket, and what's made now when the rest is held */
-export const isStarter = (section) => section === "appetizers" || section === "salads";
-export const startersFirst = (rows) => [...rows].sort((a, b) => Number(isStarter(b.item.section)) - Number(isStarter(a.item.section)));
+/** The order things are in everywhere, from the pad's menu to the kitchen's ticket and the check: appetizers, entrées, drinks, desserts */
+export const COURSES = ["Appetizers", "Entrées", "Drinks", "Desserts"];
+const PADDED = ["appetizers", "salads", "special", "entrees", "pasta", "sides", "more", "drinks", "desserts"];
+export const sectionPlace = (id) => (PADDED.indexOf(id) + 1 || PADDED.indexOf("more") + 1);
+export const courseOf = (section) => (section === "appetizers" || section === "salads" ? 0 : section === "drinks" ? 2 : section === "desserts" ? 3 : 1);
+export const inCourses = (rows) => [...rows].sort((a, b) => courseOf(a.item.section) - courseOf(b.item.section));
+/** What goes out before the entrées do: what's made now when the rest is held */
+export const isStarter = (section) => courseOf(section) === 0;
 
 /** Does this dish, this way, need a dressing chosen? */
 const dressed = (item, side) => !!item.dressings?.length && (!item.dressingWith || side === item.dressingWith);
@@ -64,12 +69,12 @@ const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_WOR
 /** A line from the app, checked against the menu: null when it can't be ordered that way */
 export function cleanLine(item, raw) {
   if (!item || !raw || missing(item, raw).length) return null;
-  const qty = Math.floor(Number(raw.qty ?? 1)), guest = Math.floor(Number(raw.guest) || 0);
-  if (!(qty >= 1 && qty <= MAX_EACH) || !(guest >= 0 && guest <= MAX_GUESTS)) return null;
+  const qty = Math.floor(Number(raw.qty ?? 1));
+  if (!(qty >= 1 && qty <= MAX_EACH)) return null;
   const addOns = [...new Set((Array.isArray(raw.addOns) ? raw.addOns : []).map(String))];
   if (addOns.some((id) => !item.addOns?.some((a) => a.id === id)) || (raw.gf && item.glutenFree == null)) return null;
   return {
-    k: text(raw.k).slice(0, 24), id: item.id, qty, guest, addOns, note: text(raw.note), gf: !!raw.gf,
+    k: text(raw.k).slice(0, 24), id: item.id, qty, addOns, note: text(raw.note), gf: !!raw.gf,
     size: item.sizes?.length ? raw.size : "", side: item.sides?.length ? raw.side : "",
     dressing: dressed(item, raw.side) ? raw.dressing : "", picks: item.asks?.length ? item.asks.map((_, i) => raw.picks[i]) : [],
   };
@@ -90,6 +95,3 @@ export const cookWords = (item, line) => joined([line.size, ...(line.picks || []
 export const lineWords = (item, line) => joined([
   line.size, ...(line.picks || []), line.gf && "Gluten-free", item.sides?.length && line.side === NO_SIDE ? "No salad or soup" : sideWords(item, line), ownDressing(item, line), extras(item, line), line.note,
 ]);
-
-/** "Guest 2", "Guests 1 and 3", or "" for the whole table */
-export const guestWords = (guests) => (!guests?.length ? "" : guests.length === 1 ? `Guest ${guests[0]}` : `Guests ${guests.slice(0, -1).join(", ")} and ${guests.at(-1)}`);

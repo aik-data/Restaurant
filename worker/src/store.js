@@ -39,7 +39,7 @@
  *                   once Clover confirms the payment)
  *   table_seats     tonight's dining room (tables.js): guests seated at a table, or one held for a reservation
  *   table_checks    which table the staff said a Clover check is for (when its name doesn't say)
- *   table_tickets   what was printed for the kitchen from a check, and whether it's ready and served
+ *   table_tickets   what was printed for the kitchen from a check (status and status_at: not used anymore)
  *   table_seen      the open checks as last read from Clover (so many screens open ask Clover once),
  *                   and the sandbox's pretend ones (practice.js)
  * Tables are created on first use, so a new database needs no setup.

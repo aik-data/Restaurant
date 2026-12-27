@@ -37,12 +37,17 @@ function check(title, at, dishes, note = "") {
 }
 
 const ORDERS = [
-  ["parm:Caesar, NO ONIONS", "meatball:House salad, ranch", "tea", "tea"],
+  ["parm:House salad, ranch, NO ONIONS", "meatball:House salad, ranch", "tea", "tea"],
   ["lasagna:House salad, Italian", "scampi:Soup", "bruschetta", "chianti"],
   ["marsala:House salad, blue cheese", "alfredo:Soup, add chicken", "soda", "lemonade"],
-  ["veal:House salad, ranch", "ravioli:Caesar", "sticks", "chianti", "chianti"],
+  ["veal:House salad, ranch", "ravioli:House salad, Italian", "sticks", "chianti", "chianti"],
   ["eggplant:House salad, no tomatoes", "pesto:Soup", "tea"],
 ];
+
+function pay(o, at) {
+  o.payments.elements.push({ id: id(), amount: o.total, createdTime: at, result: "SUCCESS" });
+  o.paymentState = "PAID";
+}
 
 /** The evening it opens on: tables at every stage, by minutes ago */
 async function opening(env, date, now) {
@@ -54,8 +59,8 @@ async function opening(env, date, now) {
     orders.push(o);
     if (ticket) {
       const food = o.lineItems.elements.filter((l) => !["Fresh Iced Tea", "Soda", "Da Vinci Chianti", "Fresh Squeezed Lemonade"].includes(l.name));
-      rows.push(d.prepare("INSERT INTO table_tickets (date, order_id, spot, at, who, lines, items, allergy, note, added, status, status_at, printed) VALUES (?1, ?2, ?3, ?4, 'Practice', ?5, ?6, ?7, '', 0, ?8, ?9, 'practice')")
-        .bind(date, o.id, spot, iso(ticket.min), JSON.stringify(food.map((l) => l.id)), JSON.stringify(food.map((l) => ({ name: l.name, qty: 1, note: l.note || "" }))), ticket.allergy || "", ticket.status || "new", iso(ticket.since ?? ticket.min)));
+      rows.push(d.prepare("INSERT INTO table_tickets (date, order_id, spot, at, who, lines, items, allergy, note, added, status, status_at, printed) VALUES (?1, ?2, ?3, ?4, 'Practice', ?5, ?6, ?7, '', 0, 'new', ?4, 'practice')")
+        .bind(date, o.id, spot, iso(ticket.min), JSON.stringify(food.map((l) => l.id)), JSON.stringify(food.map((l) => ({ name: l.name, qty: 1, note: l.note || "" }))), ticket.allergy || ""));
     }
   };
   const seat = (spot, kind, party, name, time, min) => rows.push(d.prepare("INSERT INTO table_seats (date, spot, kind, reservation_id, name, party, time, at, who) VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, ?7, 'Practice')").bind(date, spot, kind, name, party, time, iso(min)));
@@ -65,11 +70,12 @@ async function opening(env, date, now) {
   seat("5", "seated", 5, "", "", 34);
   add("2", 9, ORDERS[1], { min: 7 });
   seat("2", "seated", 3, "", "", 15);
-  add("8+9", 14, ["parm:Soup", "meatball:House salad, ranch", "veal:House salad, blue cheese", "ravioli:Caesar", "alfredo:Soup", "scampi:House salad, ranch", "sticks", "tea", "tea", "lemonade"], { min: 12, allergy: "shellfish" }, "Allergy: shellfish");
+  add("8+9", 14, ["parm:Soup", "meatball:House salad, ranch", "veal:House salad, blue cheese", "ravioli:House salad, Italian", "alfredo:Soup", "scampi:House salad, ranch", "sticks", "tea", "tea", "lemonade"], { min: 12, allergy: "shellfish" }, "Allergy: shellfish");
   seat("8+9", "seated", 7, "Garcia", "", 22);
-  add("1", 21, ORDERS[2], { min: 18, status: "ready", since: 1 });
+  add("1", 21, ORDERS[2], { min: 18 });
   seat("1", "seated", 4, "", "", 28);
-  add("6", 48, ORDERS[4], { min: 45, status: "served", since: 24 });
+  add("6", 48, ORDERS[4], { min: 45 });
+  pay(orders.at(-1), ago(2));
   seat("6", "seated", 2, "", "", 55);
   seat("3", "held", 4, "Lopez", held(now), 90);
   await d.batch([
@@ -136,10 +142,7 @@ export async function practiceAction(env, a, refuse, now, { date, spots, floor }
   if (a.what === "dessert") {
     o.lineItems.elements.push(line("tiramisu"), line("cannoli"));
     o.total = total(o.lineItems.elements);
-  } else if (a.what === "pay") {
-    o.payments.elements.push({ id: id(), amount: o.total, createdTime: now.getTime(), result: "SUCCESS" });
-    o.paymentState = "PAID";
-  } else refuse("Unknown change.");
+  } else if (a.what === "pay") pay(o, now.getTime()); else refuse("Unknown change.");
   o.modifiedTime = now.getTime();
   await save(env, date, orders, now);
   return a.what === "pay" ? "Practice: they paid on the Flex" : "Practice: they added dessert on the Flex";

@@ -396,20 +396,22 @@ export type FloorShape = "booth" | "horseshoe" | "table";
 export type FloorTable = { id: string; shape: FloorShape; x: number; y: number; turn: number; seats: number };
 /** One line of a check: ids are its plates in Clover, left the ones not printed for the kitchen yet */
 /** kind "food": the kitchen makes it. From the order pad too: "server" (on the check, never printed) and "part" (an extra, in its dish's own line); cook: what the kitchen reads */
-export type CheckLine = { name: string; note: string; kind: "food" | "drink" | "addon" | "server" | "part"; ids: string[]; printed: number; left: string[]; cook?: string; guest?: number };
+export type CheckLine = { name: string; note: string; kind: "food" | "drink" | "addon" | "server" | "part"; ids: string[]; printed: number; left: string[]; cook?: string };
 /** An open Clover check. tables: ["4"], ["8", "9"], ["togo"], or [] when its name didn't say; register: rung up there, which prints its own; pad: taken on the order pad; total: owners only */
 export type Check = { id: string; pad: boolean; title: string; note: string; at: string; paid: boolean; paidAt: string | null; register: boolean; tables: string[]; lines: CheckLine[]; allergy: string; total?: number };
 /** printed: "sent" to the printer, "printed", "stuck" (it hasn't come out) or "practice" */
 export type Ticket = {
   id: number; order: string; at: string; who: string; tables: string[]; name: string; items: { name: string; qty: number; note: string }[]; allergy: string; note: string;
-  added: boolean; status: "new" | "ready" | "served"; status_at: string; printed: string;
+  added: boolean; printed: string;
 };
 export type Seat = { spot: string; tables: string[]; kind: "seated" | "held"; at: string; name: string; party: number; time: string; reservation: number | null; label: string };
 export type FloorBooking = { id: number; name: string; party: number; time: string; label: string; notes: string; spot: string };
-export type FloorSettings = { on: boolean; ready: boolean; practice: boolean; wait: number; bare: boolean; push: boolean; way: "picked" | "whole"; makes: Record<"salads" | "soup" | "desserts", "kitchen" | "server">; flex: string };
+export type FloorSettings = { on: boolean; ready: boolean; practice: boolean; free: number; bare: boolean; way: "picked" | "whole"; makes: Record<"salads" | "soup" | "desserts", "kitchen" | "server">; flex: string };
 export type FloorScreen = {
   on: boolean; settings: FloorSettings; floor: FloorTable[]; usual: boolean; now: string; at: string; error: string;
-  joined: string[]; seats: Seat[]; bookings: FloorBooking[]; checks: Check[]; tickets: Ticket[]; paid: { id: string; tables: string[]; at: string }[];
+  joined: string[]; seats: Seat[]; bookings: FloorBooking[]; checks: Check[]; tickets: Ticket[];
+  /** Tables that paid (at), until somebody says they're free, or they are by themselves (free) */ paid: { spot: string; tables: string[]; at: string; free: string }[];
+  /** Changes when the pad's menu does */ menu: string;
   devices?: { id: string; checks: number; at: string; title: string; dish: string }[]; done?: string; warn?: string;
 };
 /** A dish on the order pad (worker/src/pad.js) */
@@ -418,8 +420,9 @@ export type PadItem = {
   sizes?: { label: string; price: number }[]; asks: { ask: string; options: string[] }[]; sides?: string[]; sidePrices?: Record<string, number>; dressings?: string[]; dressingWith?: string;
   included?: string[]; addOns?: { id: string; name: string; price: number }[]; glutenFree?: number;
 };
-export type PadLine = { k: string; id: string; name: string; qty: number; guest: number; size: string; side: string; dressing: string; addOns: string[]; gf: boolean; picks: string[]; note: string };
-export type PadMenu = { sections: { id: string; title: string; items: PadItem[] }[] };
+export type PadLine = { k: string; id: string; name: string; qty: number; size: string; side: string; dressing: string; addOns: string[]; gf: boolean; picks: string[]; note: string };
+/** only: what's in Clover and not on the website, with its stock (the Menu tab marks it sold out) */
+export type PadMenu = { sections: { id: string; title: string; items: PadItem[] }[]; only: { id: string; name: string; price: number; stock: Stock }[] };
 export const fetchFloor = (token: string) => call<FloorScreen>("GET", "kitchen/tables", undefined, token);
 export const fetchPad = (token: string) => call<PadMenu>("GET", "kitchen/tables/menu", undefined, token);
 export const floorAct = (token: string, action: Record<string, unknown>) => call<FloorScreen>("POST", "kitchen/tables", action, token);

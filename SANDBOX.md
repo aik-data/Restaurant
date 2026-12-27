@@ -43,19 +43,26 @@ jobs and gift cards are the sandbox's own. Never set it on the live Worker.
 
 ## The dining room
 
-In the kitchen app, **Orders > Dining room**: a map of the restaurant's tables with the kitchen's tickets
-beside it. A server saves an order on the Clover Flex with the table's number as its name ("4"); it shows on
+In the kitchen app, **Orders > Dining room**: a map of the restaurant's tables, and beside it, larger, the table
+that's tapped or the kitchen's tickets. A server saves an order on the Clover Flex with the table's number as its name ("4"); it shows on
 that table, and a tap prints what's picked on the kitchen's printer (Clover can't print part of a check, so
 that's a $0 order of its own, deleted about ten minutes later). Owners arrange the tables, turn it on or off and choose what prints in
 **Settings > Dining room**. It starts off on the real site.
 
-**Take the order** on a table opens the order pad: the server taps what each guest wants (the menu and prices are
-Clover's), reads it back and sends it. That saves the check in Clover, named for the table ("Table 4"), to be
-paid on the Flex or the register, and prints only what the kitchen makes: the drinks, side salads,
-soup and garlic bread are on the check but not on the ticket. **Starters first** holds the dinners until someone taps
-Print. An order that isn't sent yet waits on that tablet. Whether full salads, soup and desserts print is in
+**Take the order** on a table opens the order pad: the server taps what the whole table wants, in the order it's
+served (appetizers, entrées, drinks, desserts), reads it back and sends it. That saves the check in Clover, named for the
+table ("Table 4"), to be paid on the Flex or the register, and prints only what the kitchen makes: the drinks,
+side salads, soup and garlic bread are on the check but not on the ticket. **Appetizers first** holds the dinners until
+someone taps Print. An order that isn't sent yet waits on that tablet. Whether full salads, soup and desserts print is in
 Settings > Dining room. Not tried yet with the restaurant's own Clover, Flex and printer: do that before
 turning it on there.
+
+What the pad offers and its prices are Clover's. A dish's choices (salad or soup, dressings, sauces) and
+descriptions are the website's: **Menu > Dishes**. A dish marked sold out or out of stock there turns off on every open
+pad within seconds; what's only in Clover is at the end of that list.
+
+Nobody marks food ready or served. Once the check is paid in Clover the table says **Paid**, until someone taps
+**Table is free** or seats the next guests, or by itself after ten minutes (Settings > Dining room).
 
 In the sandbox it starts on, with a pretend evening: nothing is read from Clover or printed. The **Practice**
 buttons do what the Flex would (save an order, add dessert, take payment) and start the evening over.

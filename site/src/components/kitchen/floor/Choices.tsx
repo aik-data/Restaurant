@@ -34,7 +34,7 @@ export function Count({ n, onChange, min = 1, what }: { n: number; onChange: (n:
 const plus = (n?: number) => (n ? `+${priceText(n)}` : undefined);
 const and = (list: string[]) => (list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0]);
 
-export default function Choices({ item, line, guests, editing, onSave, onRemove, onClose }: { item: PadItem; line: PadLine; guests: number; editing: boolean; onSave: (l: PadLine) => void; onRemove: () => void; onClose: () => void }) {
+export default function Choices({ item, line, editing, onSave, onRemove, onClose }: { item: PadItem; line: PadLine; editing: boolean; onSave: (l: PadLine) => void; onRemove: () => void; onClose: () => void }) {
   const [l, setL] = useState(line), box = useRef<HTMLDivElement>(null);
   useOverlay(box, onClose);
   const set = (more: Partial<PadLine>) => setL((x) => ({ ...x, ...more }));
@@ -66,7 +66,6 @@ export default function Choices({ item, line, guests, editing, onSave, onRemove,
             {item.section !== "drinks" && <div className="mb-2.5 flex flex-wrap gap-2">{QUICK_NOTES.map((n: string) => <button key={n} type="button" aria-pressed={notes.includes(n)} className={pill(notes.includes(n), "min-h-12 text-[1.02rem]")} onClick={() => flip(n)}>{n}</button>)}</div>}
             <input value={l.note} maxLength={MAX_WORDS} onChange={(e) => set({ note: e.target.value })} aria-label="Anything else" placeholder="Anything else" className={fieldClass} />
           </div>
-          {guests > 0 && <One label="Who is it for?" options={[{ value: "0", label: "Whole table" }, ...Array.from({ length: guests }, (_, i) => ({ value: String(i + 1), label: `Guest ${i + 1}` }))]} value={String(l.guest)} onPick={(g) => set({ guest: Number(g) })} />}
           <div className="flex flex-wrap items-center gap-3"><span className="text-[1.08rem] font-semibold">How many</span><Count n={l.qty} what={item.name} onChange={(qty) => set({ qty })} /></div>
         </div>
         <footer className="flex flex-wrap gap-2.5 border-t border-ink/10 p-3.5 pb-[calc(.875rem+env(safe-area-inset-bottom))]">
