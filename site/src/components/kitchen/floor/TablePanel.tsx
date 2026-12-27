@@ -4,7 +4,7 @@
  * Taking payment stays on the Flex: the table clears itself once the check is paid.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IconArrowsMove, IconCheck, IconCornerDownLeft, IconLink, IconLinkOff, IconPrinter, IconUsers, IconX } from "@tabler/icons-react";
+import { IconArrowsMove, IconCheck, IconClipboardList, IconCornerDownLeft, IconLink, IconLinkOff, IconPrinter, IconUsers, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { joinable, minutesSince, STATES, tableName, tablesKey, toPrint } from "@/lib/floor.js";
 import { cash } from "@/lib/format";
@@ -12,6 +12,8 @@ import type { Check, CheckLine, FloorScreen, Ticket } from "../api";
 import { ask } from "../confirm";
 import { Btn, fieldClass } from "../ui";
 import { LOOK } from "./look";
+import { useDraft } from "./draft";
+import { draftId } from "./OrderPad";
 import type { Full } from "./Room";
 import type { Act } from "./useFloor";
 
@@ -36,7 +38,8 @@ function Shell({ head, words, tone, onClose, children, foot }: { head: string; w
   );
 }
 
-export default function TablePanel({ t, ...c }: Common & { t: Full }) {
+/** order: opens the order pad; just: the ticket an order just sent has printed, to show it coming out */
+export default function TablePanel({ t, order, just, ...c }: Common & { t: Full; order: () => void; just: Ticket | null }) {
   const { s, act, busy, now, place } = c;
   const name = tableName(t.tables), { state, minutes } = t.doing, look = LOOK[state];
   const open = t.checks.filter((x) => !x.paid), check = [...open].sort((a, b) => Number(toPrint(b) > 0) - Number(toPrint(a) > 0) || a.at.localeCompare(b.at))[0];
@@ -46,7 +49,7 @@ export default function TablePanel({ t, ...c }: Common & { t: Full }) {
   const bookings = s.bookings.filter((b) => !b.spot);
   const lit = { pill: state === "free" ? "#ECE5D9" : look.pill, ink: state === "free" ? "#1C1612" : look.ink };
   const words = state === "print" ? "Waiting to print" : state === "cooking" || state === "late" ? `${STATES[state].word}, ${minutes} min` : STATES[state].word;
-  const print = usePrint({ s, act, check });
+  const print = usePrint({ s, act, check, just }), { draft } = useDraft(draftId(t)), started = draft?.lines.reduce((n, l) => n + l.qty, 0) ?? 0;
   if (print.slip) return <Shell head={name} words="Sent" tone={LOOK.cooking} onClose={c.onClose}><Slip t={print.slip} practice={s.settings.practice} /></Shell>;
   return (
     <Shell head={name} words={words} tone={lit} onClose={c.onClose} foot={check && print.foot(busy)}>
@@ -56,6 +59,11 @@ export default function TablePanel({ t, ...c }: Common & { t: Full }) {
           <p className="m-0 mb-3 text-[1.12rem] text-ink"><strong>{held.name}</strong>, {held.party} {held.party === 1 ? "guest" : "guests"}, {held.label.split(" ").at(-1)}</p>
           <div className="flex flex-wrap gap-2"><Btn kind="gold" className="flex-1 whitespace-nowrap" disabled={busy} onClick={() => act({ action: "seat", table: t.key })}>They're here</Btn><Btn kind="light" className="whitespace-nowrap" disabled={busy} onClick={() => act({ action: "clear", table: t.key })}>Stop holding it</Btn></div>
         </section>
+      )}
+      {(seated || open.length > 0) && (
+        <Btn kind={open.length && !started ? "light" : "gold"} className={cn("w-full", open.length && !started ? "min-h-13 text-[1.1rem]" : "min-h-16 text-[1.3rem] font-bold")} onClick={order}>
+          <IconClipboardList size={26} stroke={1.9} aria-hidden="true" /> {started ? `Finish the order (${started})` : open.length ? "Add to the order" : "Take the order"}
+        </Btn>
       )}
       {check && <Pick key={check.id} check={check} print={print} s={s} owner={c.owner} more={open.length - 1} />}
       {t.tickets.map((x) => <TicketRow key={x.id} t={x} act={act} busy={busy} now={now} />)}
@@ -125,23 +133,26 @@ export function Practice({ children }: { children: ReactNode }) {
 
 type Print = ReturnType<typeof usePrint>;
 /** What's ticked: food to start with, drinks only if they ask. An allergy on the check comes along */
-function usePrint({ s, act, check }: { s: FloorScreen; act: Act; check?: Check }) {
+function usePrint({ s, act, check, just = null }: { s: FloorScreen; act: Act; check?: Check; just?: Ticket | null }) {
   const [flip, setFlip] = useState<Record<string, boolean>>({}); // only what they changed, by line
   const [allergy, setAllergy] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  const [slip, setSlip] = useState<Ticket | null>(null);
+  const [slip, setSlip] = useState<Ticket | null>(just);
   const id = check?.id;
+  useEffect(() => { if (just) setSlip(just); }, [just]);
   useEffect(() => { setFlip({}); setAllergy(null); setNote(""); }, [id]);
   useEffect(() => {
     if (!slip) return;
     const t = window.setTimeout(() => setSlip(null), 3200);
     return () => window.clearTimeout(t);
   }, [slip]);
-  const whole = s.settings.way === "whole";
+  const whole = s.settings.way === "whole" && !check?.pad;
   const key = (l: CheckLine) => l.ids[0];
-  const on = (l: CheckLine) => l.left.length > 0 && (whole || (flip[key(l)] ?? (l.kind !== "drink" && !check?.register)));
-  const picked = (check?.lines ?? []).filter(on), n = picked.reduce((sum, l) => sum + l.left.length, 0);
-  const left = (check?.lines ?? []).some((l) => l.left.length);
+  const on = (l: CheckLine) => l.left.length > 0 && (whole || (flip[key(l)] ?? (!["drink", "server"].includes(l.kind) && !check?.register)));
+  const lines = (check?.lines ?? []).filter((l) => l.kind !== "part");
+  const picked = lines.filter(on), n = picked.reduce((sum, l) => sum + l.left.length, 0);
+  // The pad already sorted what's whose: only the kitchen's dishes still ask to be printed
+  const left = lines.some((l) => l.left.length && (!check?.pad || l.kind === "food"));
   const warn = allergy ?? check?.allergy ?? "";
   const go = async () => {
     const r = await act({ action: "print", order: id, lines: picked.flatMap((l) => l.left), allergy: warn, note });
@@ -151,7 +162,7 @@ function usePrint({ s, act, check }: { s: FloorScreen; act: Act; check?: Check }
     if (mine) setSlip(mine);
   };
   return {
-    on, whole, slip, allergy: warn, setAllergy, note, setNote, left,
+    on, whole, slip, lines, allergy: warn, setAllergy, note, setNote, left,
     toggle: (l: CheckLine) => setFlip((f) => ({ ...f, [key(l)]: !on(l) })),
     foot: (busy: boolean) => left && (
       <footer className="border-t border-ink/10 p-3.5">
@@ -168,17 +179,17 @@ function Pick({ check, print, s, owner, more }: { check: Check; print: Print; s:
   const show = extra || !!print.allergy;
   return (
     <section>
-      <div className="mb-1 flex items-baseline justify-between gap-3"><h3 className={cn(title, "mb-0")}>{print.left ? "What should the kitchen make?" : "Everything is printed"}</h3>{owner && check.total !== undefined && <span className="text-[1.02rem] text-ink-soft tabular-nums">{cash(check.total)}</span>}</div>
+      <div className="mb-1 flex items-baseline justify-between gap-3"><h3 className={cn(title, "mb-0")}>{print.left ? "What should the kitchen make?" : check.pad ? "Their check" : "Everything is printed"}</h3>{owner && check.total !== undefined && <span className="text-[1.02rem] text-ink-soft tabular-nums">{cash(check.total)}</span>}</div>
       {check.register && <p className="m-0 mb-1 text-[1rem] leading-snug text-ink-soft">Rung up on the register, which prints its own ticket. Tick something to print it again here.</p>}
       {more > 0 && <p className="m-0 mb-1 text-[1rem] text-ink-soft">This table has {more === 1 ? "another check" : `${more} more checks`} too. It comes up next.</p>}
       <ul className="m-0 list-none divide-y divide-ink/10 p-0">
-        {check.lines.map((l) => {
-          const gone = !l.left.length, on = print.on(l), qty = gone ? l.ids.length : l.left.length;
-          const body = <span className="min-w-0 flex-1"><span className={cn("block text-[1.14rem] leading-snug", gone ? "text-ink-soft" : "font-medium text-ink")}>{qty > 1 && <strong>{qty} × </strong>}{l.name}</span>{l.note && <span className="block text-[1rem] leading-snug text-tomato-ink">{l.note}</span>}</span>;
+        {print.lines.map((l) => {
+          const theirs = check.pad && (l.kind === "drink" || l.kind === "server"), gone = !l.left.length || theirs, on = print.on(l), qty = gone ? l.ids.length : l.left.length;
+          const body = <span className="min-w-0 flex-1"><span className={cn("block text-[1.14rem] leading-snug", gone ? "text-ink-soft" : "font-medium text-ink")}>{qty > 1 && <strong>{qty} × </strong>}{l.name}</span>{l.note && <span className={cn("block text-[1rem] leading-snug", check.pad ? "text-ink-soft" : "text-tomato-ink")}>{l.note}</span>}</span>;
           return (
             <li key={l.ids[0]}>
               {gone || print.whole ? (
-                <div className="flex min-h-12 items-center gap-3 py-2">{gone && <IconCheck size={24} stroke={2.4} className="shrink-0 text-[#2F7A47]" aria-hidden="true" />}{body}{gone && <span className="shrink-0 text-[0.96rem] font-medium text-[#2F7A47]">Printed</span>}</div>
+                <div className="flex min-h-12 items-center gap-3 py-2">{theirs && <span className="w-6 shrink-0" />}{gone && !theirs && <IconCheck size={24} stroke={2.4} className="shrink-0 text-[#2F7A47]" aria-hidden="true" />}{body}{gone && !theirs && <span className="shrink-0 text-[0.96rem] font-medium text-[#2F7A47]">Printed</span>}</div>
               ) : (
                 <button type="button" role="checkbox" aria-checked={on} onClick={() => print.toggle(l)} className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-lg bg-transparent py-2 text-left focus-visible:outline-3 focus-visible:outline-gold-ink">
                   <span aria-hidden="true" className={cn("grid size-8 shrink-0 place-items-center rounded-lg border-2", on ? "border-ink bg-ink text-cream" : "border-ink/35 bg-white")}>{on && <IconCheck size={22} stroke={3} />}</span>

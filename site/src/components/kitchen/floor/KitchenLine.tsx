@@ -1,6 +1,6 @@
 /*
  * The kitchen beside the dining room: every ticket that was printed and every online order still to
- * make, hanging on one rail, the next one due first; then what's ready to go out.
+ * make, hanging on one rail, the next one due first, with what's ready to go out above them.
  */
 import { IconBellRinging, IconCheck, IconPrinter } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";

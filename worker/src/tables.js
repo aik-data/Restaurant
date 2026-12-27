@@ -12,6 +12,9 @@
  *      never changed: taking payment, splitting and voiding stay on the Flex.
  *   3. The kitchen marks the ticket Ready; the server marks it Served.
  *   4. Once the check is paid on the Flex the table is free again by itself.
+ * Or the server takes the order right here, on the order pad ("order" below, with pad.js): it's saved to
+ * Clover as the table's check, and only the kitchen's part prints: drinks, side salads, soup and bread are
+ * on the check, not on the ticket (table_sends keeps which is which).
  * Which table a check is for comes from its name in Clover (lib/floor.js tablesInName), or from the
  * staff, who can put it on any table, call it to go, or leave it out.
  * Off until the owners turn it on (Settings, Dining room). In the sandbox the checks are pretend
@@ -28,6 +31,8 @@ import { notify } from "./push.js";
 import { reservationAction, reservationsOn } from "./reservations.js";
 import { clean, oneLine } from "./shared.js";
 import { practiceAction, practiceChecks, practicing } from "./practice.js";
+import { kept as keptOf, MAX_UNITS, padMenu, placeLines, readLines, unitsOf } from "./pad.js";
+import { MAKES, makesFrom, startersFirst } from "../../site/src/lib/pad.js";
 
 const READ_EVERY_MS = 6000;
 const TIDY_AFTER_MIN = 10; // a ticket's own order in Clover is deleted this long after it printed
@@ -36,6 +41,7 @@ const PAY_FIRST_MIN = 12; // paid this soon after printing: they paid first, and
 const FORGET_MIN = 90; // a ticket nobody marked drops off the kitchen's list
 export const WAITS = [10, 15, 20, 25, 30, 40];
 const MAX_NOTE = 80;
+const STILL_SENDING_MS = 20e3; // an order sent this recently may still be on its way to Clover
 
 /** The owners' settings for it, with the defaults filled in */
 export function floorSettings(env, s) {
@@ -48,6 +54,7 @@ export function floorSettings(env, s) {
     bare: f.bare !== false, // a check named just "4" is table 4
     push: f.push === true, // phones hear when a table's food is ready
     way: f.way === "whole" ? "whole" : "picked",
+    makes: makesFrom(f.makes), // who makes the full salads, the soup and the desserts
     flex: typeof f.flex === "string" ? f.flex : "", // the Flex's id in Clover; "" while they haven't said, and every check counts as the Flex's
   };
 }
@@ -124,6 +131,12 @@ async function readChecks(env, date, now, fresh) {
   }
 }
 
+/** A check just made or changed here goes in with the ones last read, so it's on the screen without asking Clover again */
+async function alsoKeep(env, date, order) {
+  const had = await seen(env, "checks"), c = readCheck({ state: "open", ...order }, await kinds(env));
+  if (had?.date === date && c) await keep(env, "checks", had.at, { date, checks: [c, ...had.checks.filter((x) => x.id !== c.id)] });
+}
+
 /* ---------- the kitchen's tickets ---------- */
 
 const ticketRow = (r) => {
@@ -140,6 +153,14 @@ const setTicket = async (env, id, fields) => {
   const keys = Object.keys(fields); // the names are this file's own, never the app's
   await d.prepare(`UPDATE table_tickets SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")} WHERE id = ?1`).bind(id, ...Object.values(fields)).run();
 };
+
+/** Orders taken on the order pad tonight, with what was kept about them (pad.js) */
+async function sendsOn(env, date) {
+  const d = await database(env);
+  return (await d.prepare("SELECT key, order_id, lines FROM table_sends WHERE date = ?1 AND status = 'sent' ORDER BY at").bind(date).all()).results.map((r) => {
+    try { return { ...r, lines: JSON.parse(r.lines) }; } catch { return { ...r, lines: [] }; }
+  });
+}
 
 /** Clover orders made just to print a ticket: never checks (kitchen.js leaves them out of "busy" too) */
 export async function ticketOrders(env, date) {
@@ -186,15 +207,19 @@ async function look(env, now, fresh = false) {
   const s = await getSettings(env);
   const date = tehachapiNow(now).date;
   const settings = floorSettings(env, s), floor = layoutOf(s);
-  if (!settings.on) return { s, date, settings, floor, on: false, checks: [], tickets: [], spots: spotsOf(floor), seats: [], bookings: [], groups: [], error: "", at: "" };
+  if (!settings.on) return { s, date, settings, floor, on: false, checks: [], tickets: [], spots: spotsOf(floor), seats: [], bookings: [], groups: [], sends: [], error: "", at: "" };
   const d = await database(env);
   const read = await readChecks(env, date, now, fresh);
-  const [tickets, { results: seatRows }, { results: put }, booked] = await Promise.all([
+  const [tickets, { results: seatRows }, { results: put }, booked, sends] = await Promise.all([
     ticketsOn(env, date),
     d.prepare("SELECT * FROM table_seats WHERE date = ?1").bind(date).all(),
     d.prepare("SELECT order_id, spot FROM table_checks WHERE date = ?1").bind(date).all(),
     reservationsOn(env, date),
+    sendsOn(env, date),
   ]);
+  // What the pad kept about each line in Clover: who makes it, what the kitchen reads, and what's only part of a dish
+  const about = new Map(sends.flatMap((x) => x.lines.flatMap((l) => [...(l.ids || []).map((id) => [id, l]), ...(l.part || []).map((id) => [id, { ...l, extra: true }])])));
+  const padded = new Set(sends.map((x) => x.order_id));
   const ids = floor.map((t) => t.id), where = new Map(put.map((r) => [r.order_id, r.spot]));
   const ours = new Set(tickets.map((t) => t.clover_id).filter(Boolean));
   const checks = read.checks.filter((c) => !ours.has(c.id) && !ours.has(`-${c.id}`)).map((c) => {
@@ -203,8 +228,9 @@ async function look(env, now, fresh = false) {
     const tables = set === undefined ? named : tablesFrom(set).filter((t) => t === "togo" || t === "hide" || ids.includes(t));
     const printed = new Set(tickets.filter((t) => t.order_id === c.id).flatMap((t) => t.lines));
     // Rung up on the register in the kitchen, which prints its own ticket
-    const register = !!settings.flex && !!c.device && c.device !== settings.flex;
-    return { ...c, register, tables, lines: c.lines.map((l) => ({ ...l, printed: l.ids.filter((x) => printed.has(x)).length, left: l.ids.filter((x) => !printed.has(x)) })) };
+    const pad = padded.has(c.id), register = !pad && !!settings.flex && !!c.device && c.device !== settings.flex;
+    const know = (l) => { const m = about.get(l.ids[0]); return m ? { kind: m.extra ? "part" : m.maker === "kitchen" ? "food" : l.kind === "drink" ? "drink" : "server", cook: m.cook, guest: m.guest } : {}; };
+    return { ...c, pad, register, tables, lines: c.lines.map((l) => ({ ...l, ...know(l), printed: l.ids.filter((x) => printed.has(x)).length, left: l.ids.filter((x) => !printed.has(x)) })) };
   });
   // Pushed together by hand, or a check named "8+9"
   const groups = [...joinsOf(s, date, floor), ...checks.filter((c) => !c.paid && c.tables.length > 1 && canJoin(floor, c.tables)).map((c) => c.tables)];
@@ -239,7 +265,14 @@ async function look(env, now, fresh = false) {
   }
   const onTable = new Map(seats.filter((x) => x.reservation).map((x) => [x.reservation, x.spot]));
   const bookings = booked.filter((r) => r.status === "booked").map((r) => ({ id: r.id, name: r.name, party: r.party, time: r.time, label: timeLabel(toMinutes(r.time)), notes: r.notes || "", spot: onTable.get(r.id) || "" }));
-  return { s, date, settings, floor, on: true, checks, tickets: live, spots, spotFor, seats, bookings, groups, error: read.error, at: read.at };
+  return { s, date, settings, floor, on: true, checks, tickets: live, spots, spotFor, seats, bookings, groups, sends, error: read.error, at: read.at };
+}
+
+/** GET /kitchen/tables/menu: what the order pad offers (pad.js) */
+export async function tablesMenu(env, now) {
+  const s = await getSettings(env);
+  if (!floorSettings(env, s).on) return { sections: [] };
+  return { sections: (await padMenu(env, now, s)).sections };
 }
 
 /** GET /kitchen/tables: the dining room as the app draws it. Staff see no totals, as on every other screen */
@@ -271,6 +304,16 @@ function devicesOf(checks) {
 
 /** The plates on a ticket, one by one as Clover prints them, an allergy first on every one */
 export const plates = (items, allergy) => items.flatMap((l) => Array.from({ length: l.qty }, () => l)).map((l, i) => ({ name: l.name, note: lineNote([l.note], allergy, i === 0) }));
+
+/** The same dish made the same way is one line on the ticket, however many guests ordered it */
+function together(items) {
+  const out = new Map();
+  for (const i of items) {
+    const k = JSON.stringify([i.name, i.note]), had = out.get(k);
+    if (had) { had.qty += i.qty; had.ids.push(...i.ids); } else out.set(k, { ...i, ids: [...i.ids] });
+  }
+  return [...out.values()];
+}
 
 async function sendToPrinter(env, { settings, check, title, items, allergy, note, added, who, now }) {
   if (settings.practice) return { printed: "practice", clover_id: null, event_id: null };
@@ -327,6 +370,12 @@ export async function tableAction(env, user, a, refuse, now) {
     if ("bare" in a) { f.bare = a.bare === true; words.push(f.bare ? "set a check named with just a number to be that table" : "set a check named with just a number not to be a table"); }
     if ("push" in a) { f.push = a.push === true; words.push(f.push ? "turned on notifications when a table's food is ready" : "turned off notifications when a table's food is ready"); }
     if ("way" in a) { f.way = a.way === "whole" ? "whole" : "picked"; words.push(f.way === "whole" ? "set kitchen tickets to print the whole check" : "set kitchen tickets to print only what's picked"); }
+    if (a.makes && typeof a.makes === "object") {
+      const [what, who] = Object.entries(a.makes)[0] || [];
+      if (!(what in MAKES) || !["kitchen", "server"].includes(who)) refuse("Choose the kitchen or the server.");
+      f.makes = { ...makesFrom(f.makes), [what]: who };
+      words.push(`set ${{ salads: "full salads", soup: "soup", desserts: "desserts" }[what]} ${who === "kitchen" ? "to print" : "not to print"} in the kitchen`);
+    }
     if ("flex" in a) {
       f.flex = text(a.flex, 40);
       words.push(f.flex ? "said which Clover device is the Flex in the dining room" : "set checks from every Clover device to be printed from the dining room");
@@ -351,7 +400,7 @@ export async function tableAction(env, user, a, refuse, now) {
   }
 
   // Printing asks Clover again first, so what's printed is what's on the check right now
-  const r = await look(env, now, ["print", "clear"].includes(a.action));
+  const r = await look(env, now, ["print", "clear", "order"].includes(a.action));
   const spot = (key) => r.spotFor(tablesFrom(key)[0]) || refuse("That table isn't in the dining room.");
   const check = () => r.checks.find((c) => c.id === String(a.order || "")) || refuse(r.error || "That check isn't open in Clover anymore.");
   const seatAt = (x) => r.seats.find((y) => y.spot === x.key);
@@ -364,6 +413,28 @@ export async function tableAction(env, user, a, refuse, now) {
   };
   const joins = () => joinsOf(s, r.date, r.floor);
   const place = (order, key) => d.prepare("INSERT INTO table_checks (order_id, date, spot, at, who) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(order_id) DO UPDATE SET spot = excluded.spot, at = excluded.at, who = excluded.who").bind(order, r.date, key, now.toISOString(), who).run();
+
+  /** Prints a ticket for a check: { title, added, n }, or { error } (again: someone else printed first) */
+  const ticket = async (c, dishes, allergy, note) => {
+    const before = (await ticketsOn(env, r.date)).filter((t) => t.order_id === c.id).length;
+    const x = c.tables[0] === "togo" ? null : r.spotFor(c.tables[0]);
+    const title = x ? tableName(x.tables) : "To go", added = before > 0;
+    const items = dishes.map(({ ids: _ids, ...i }) => i), lines = dishes.flatMap((i) => i.ids);
+    // Written down first, and only if nobody else printed from this check in between, so two taps are one ticket
+    const ins = await d.prepare(
+      "INSERT INTO table_tickets (date, order_id, spot, at, who, lines, items, allergy, note, added, status, status_at, printed) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'new', ?4, 'sending' WHERE (SELECT COUNT(*) FROM table_tickets WHERE order_id = ?2) = ?11"
+    ).bind(r.date, c.id, x ? x.key : "togo", now.toISOString(), who, JSON.stringify(lines), JSON.stringify(items), allergy, note, added ? 1 : 0, before).run();
+    if (!ins.meta.changes) return { again: true, error: "That was just printed on another screen. Take another look." };
+    const id = Number(ins.meta.last_row_id);
+    // A check from the pad is marked printed already, so it always goes as a ticket of its own
+    const sent = await sendToPrinter(env, { settings: c.pad ? { ...settings, way: "picked" } : settings, check: c, title, items, allergy, note, added, who, now });
+    if (sent.error) {
+      await d.prepare("DELETE FROM table_tickets WHERE id = ?1").bind(id).run();
+      return { error: sent.error };
+    }
+    await setTicket(env, id, sent);
+    return { title, added, n: lines.length };
+  };
 
   switch (a.action) {
     case "seat": {
@@ -438,32 +509,66 @@ export async function tableAction(env, user, a, refuse, now) {
       const c = check();
       if (!c.tables.length) refuse("Say which table it's for first.");
       const want = new Set((Array.isArray(a.lines) ? a.lines : []).map(String));
-      const picked = c.lines.map((l) => ({ ...l, ids: l.ids.filter((x) => (settings.way === "whole" ? l.left.includes(x) : want.has(x))) })).filter((l) => l.ids.length);
+      const picked = c.lines.map((l) => ({ ...l, ids: l.ids.filter((x) => (settings.way === "whole" && !c.pad ? l.left.includes(x) : want.has(x))) })).filter((l) => l.ids.length);
       if (!picked.length) refuse("Pick at least one dish to print.");
       if (picked.some((l) => l.ids.some((x) => !l.left.includes(x)))) refuse("Some of that was just printed on another screen. Take another look.");
-      const allergy = text(a.allergy, MAX_NOTE), note = text(a.note, MAX_NOTE);
-      const before = (await ticketsOn(env, r.date)).filter((t) => t.order_id === c.id).length;
-      const x = c.tables[0] === "togo" ? null : r.spotFor(c.tables[0]);
-      const title = x ? tableName(x.tables) : "To go";
-      const t = { items: picked.map((l) => ({ name: l.name, qty: l.ids.length, note: l.note })), lines: picked.flatMap((l) => l.ids), added: before > 0, at: now.toISOString() };
-      // Written down first, and only if nobody else printed from this check in between, so two taps are one ticket
-      const ins = await d.prepare(
-        "INSERT INTO table_tickets (date, order_id, spot, at, who, lines, items, allergy, note, added, status, status_at, printed) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'new', ?4, 'sending' WHERE (SELECT COUNT(*) FROM table_tickets WHERE order_id = ?2) = ?11"
-      ).bind(r.date, c.id, x ? x.key : "togo", t.at, who, JSON.stringify(t.lines), JSON.stringify(t.items), allergy, note, t.added ? 1 : 0, before).run();
-      if (!ins.meta.changes) refuse("That was just printed on another screen. Take another look.");
-      const id = Number(ins.meta.last_row_id);
-      const sent = await sendToPrinter(env, { settings, check: c, title, items: t.items, allergy, note, added: t.added, who, now });
-      if (sent.error) {
-        await d.prepare("DELETE FROM table_tickets WHERE id = ?1").bind(id).run();
-        refuse(`The ticket didn't print (${sent.error}). Try again, or print it from the register.`);
+      const allergy = text(a.allergy, MAX_NOTE), t = await ticket(c, picked.map((l) => ({ name: l.name, qty: l.ids.length, note: l.cook ?? l.note, ids: l.ids })), allergy, text(a.note, MAX_NOTE));
+      if (t.error) refuse(t.again ? t.error : `The ticket didn't print (${t.error}). Try again, or print it from the register.`);
+      return log(`Printed ${t.title}${t.added ? " (added)" : ""}: ${t.n} ${t.n === 1 ? "dish" : "dishes"}${allergy ? ", with an allergy" : ""}`);
+    }
+    case "order": {
+      const key = String(a.key || ""), x = spot(a.table), title = tableName(x.tables);
+      if (!/^[\w-]{8,40}$/.test(key)) refuse("That order can't be sent. Open the table and try again.");
+      const had = await d.prepare("SELECT status, at, order_id, lines FROM table_sends WHERE key = ?1").bind(key).first();
+      if (had?.status === "sent") return `${title}'s order was already sent`;
+      const last = had?.status.startsWith("sending ") ? Date.parse(had.status.slice(8)) : 0;
+      if (now.getTime() - last < STILL_SENDING_MS) refuse("That order is still on its way to Clover. Try again in a few seconds.");
+      const onto = a.order ? check() : null, busyWith = r.checks.find((c) => !c.paid && c.tables.some((t) => x.tables.includes(t)));
+      if (onto && (onto.paid || !onto.tables.some((t) => x.tables.includes(t)))) refuse(onto.paid ? "That check is already paid. Send this as a new one." : "That check moved to another table.");
+      if (!onto && busyWith && !had) refuse(`${title} already ${has(x.tables)} an open check. This will be added to it: tap Send again.`);
+      if (r.error && !settings.practice) refuse("Clover isn't answering, so the order can't be saved. Try again in a moment, or use the Flex.");
+      const menu = await padMenu(env, now, s), lines = startersFirst(readLines(menu, a.lines, refuse)), units = unitsOf(menu, lines);
+      if (units.length > MAX_UNITS) refuse("That's too much for one go. Send part of it, then add the rest.");
+      const allergy = text(a.allergy, MAX_NOTE), note = text(a.note, MAX_NOTE), party = Math.floor(Number(a.party)) || 0;
+      if (party < 0 || party > 30) refuse("How many guests?");
+      // Written down before Clover is asked, with the lines that were already there: sent again (a second tap, a
+      // lost connection), the same key finds what the first try did
+      const status = `sending ${now.toISOString()}`;
+      const before = had ? JSON.parse(had.lines) : [...(onto ? onto.lines.flatMap((l) => l.ids) : []), ...r.sends.flatMap((y) => y.lines.flatMap((l) => [...l.ids, ...l.part]))];
+      const claim = had
+        ? await d.prepare("UPDATE table_sends SET status = ?2 WHERE key = ?1 AND status = ?3").bind(key, status, had.status).run()
+        : await d.prepare("INSERT INTO table_sends (key, date, order_id, spot, at, who, status, lines) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(key) DO NOTHING").bind(key, r.date, onto?.id || "", x.key, now.toISOString(), who, status, JSON.stringify(before)).run();
+      if (!claim.meta.changes) refuse("That order is still on its way to Clover. Try again in a few seconds.");
+      let placed;
+      try {
+        placed = await placeLines(env, { menu, lines, units, order: onto?.id || "", title, note: [allergy && `ALLERGY: ${allergy}`, note].filter(Boolean).join(" · "), date: r.date, now, known: new Set(before), tried: had?.at });
+      } catch (err) {
+        console.error("An order from the pad didn't go to Clover:", err.message);
+        await d.prepare("UPDATE table_sends SET status = 'failed' WHERE key = ?1").bind(key).run();
+        refuse(`The order didn't go to Clover (${err instanceof CloverError ? err.message : "it couldn't be reached"}). Nothing was lost: try again, or use the Flex.`);
       }
-      await setTicket(env, id, sent);
-      const n = t.lines.length;
-      return log(`Printed ${title}${t.added ? " (added)" : ""}: ${n} ${n === 1 ? "dish" : "dishes"}${allergy ? ", with an allergy" : ""}`);
+      const id = placed.order.id, went = keptOf(lines, placed.ids), seat = seatAt(x);
+      await d.batch([
+        d.prepare("UPDATE table_sends SET status = 'sent', order_id = ?2, lines = ?3 WHERE key = ?1").bind(key, id, JSON.stringify(went)),
+        d.prepare("INSERT INTO table_checks (order_id, date, spot, at, who) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(order_id) DO UPDATE SET spot = excluded.spot").bind(id, r.date, x.key, now.toISOString(), who),
+      ]);
+      if (!settings.practice) await alsoKeep(env, r.date, placed.order);
+      if (seat?.kind !== "seated" && party) {
+        if (seat?.reservation) await reservationAction(env, user, { action: "status", id: seat.reservation, status: "seated" }, refuse, now);
+        await saveSeat(x, { kind: "seated", party, name: seat?.name, time: seat?.time, reservation: seat?.reservation });
+      }
+      const hold = new Set((Array.isArray(a.hold) ? a.hold : []).map(String));
+      const cook = went.filter((l) => l.maker === "kitchen" && !hold.has(l.k) && l.ids.length), held = went.some((l) => l.maker === "kitchen" && hold.has(l.k));
+      const c = { id, pad: true, tables: x.tables };
+      const t = cook.length ? await ticket(c, together(cook.map((l) => ({ name: l.name, qty: l.ids.length, note: l.cook, ids: l.ids }))), allergy, note) : null;
+      await addLog(env, who, `Sent ${title}'s order to Clover${onto ? " (added)" : ""}${t && !t.error ? `: ${t.n} for the kitchen` : ""}${allergy ? ", with an allergy" : ""}${t?.error ? ", but the kitchen's ticket didn't print" : ""}`);
+      if (t?.error) return { done: "", warn: `The order is saved, but the kitchen's ticket didn't print (${t.error}). Tap Print on ${title} to send it again.` };
+      return `${title}'s order is sent${held ? ". What you're holding prints when you say so" : ""}`;
     }
     case "reprint": {
       const t = r.tickets.find((y) => y.id === Number(a.ticket)) || refuse("That ticket is done.");
-      const sent = await sendToPrinter(env, { settings, check: { id: t.order_id }, title: `${t.name} (again)`, items: t.items, allergy: t.allergy, note: t.note, added: t.added, who, now });
+      const pad = r.sends.some((y) => y.order_id === t.order_id);
+      const sent = await sendToPrinter(env, { settings: pad ? { ...settings, way: "picked" } : settings, check: { id: t.order_id }, title: `${t.name} (again)`, items: t.items, allergy: t.allergy, note: t.note, added: t.added, who, now });
       if (sent.error) refuse(`The ticket didn't print (${sent.error}). Try again, or print it from the register.`);
       // The first one's $0 order is done with: only the newest is followed
       if (t.clover_id && !t.clover_id.startsWith("-")) await deleteOrder(env, t.clover_id).catch(() => {});

@@ -8,6 +8,7 @@ import { Btn, Card, Choice, Toggle } from "../ui";
 import Arrange from "./Arrange";
 import { useFloor } from "./useFloor";
 
+const MAKES = [["salads", "Full salads"], ["soup", "Soup"], ["desserts", "Desserts"]] as const;
 const WAITS = [10, 15, 20, 25, 30, 40];
 const asks = "m-0 mb-2 text-[1.05rem] font-medium";
 
@@ -24,7 +25,7 @@ export default function FloorSettings({ token, onSignedOut, onChanged, say }: { 
     if (yes) set({ on }, on ? "The dining room is on" : "The dining room is off");
   };
   return <>
-    <Card title="Dining room" hint="A map of your tables for the servers: tap one to see its order from the Flex and print it for the kitchen.">
+    <Card title="Dining room" hint="A map of your tables for the servers: tap one to take its order here, or to print the one saved on the Flex.">
       <Toggle label="Show the dining room" detail={f.ready ? (f.on ? "On, at the top of Orders" : "Off") : "Clover isn't connected yet, so the tables can't be read."} on={f.on} disabled={busy || !f.ready} onChange={turn} />
       {f.practice && <p className="m-0 mt-2 rounded-xl bg-gold/20 px-3.5 py-2.5 text-[1rem] leading-snug">This is the practice site: the orders are pretend and nothing prints.</p>}
     </Card>
@@ -39,6 +40,11 @@ export default function FloorSettings({ token, onSignedOut, onChanged, say }: { 
           <Toggle label="A check named “4” is table 4" detail="Off: it has to say “Table 4” or “T4”." on={f.bare} disabled={busy} onChange={(bare) => set({ bare }, "Saved")} />
           <Toggle label="Notify phones when a table's food is ready" detail="On the phones that have notifications turned on." on={f.push} disabled={busy} onChange={(push) => set({ push }, "Saved")} />
         </div>
+      </div>
+    </Card>
+    <Card title="What prints in the kitchen?" hint="For orders taken on the tablet. Everything goes on the check. Drinks, side salads and garlic bread never print.">
+      <div className="grid gap-5">
+        {MAKES.map(([k, label]) => <div key={k}><p className={asks}>{label}</p><Choice label={label} options={[{ value: "kitchen" as const, label: "Prints" }, { value: "server" as const, label: "Doesn't print" }]} value={f.makes[k]} disabled={busy} onChange={(who) => set({ makes: { [k]: who } }, "Saved")} /></div>)}
       </div>
     </Card>
     <Card title="Which one is your Flex?" hint="Orders rung up on the register already print by themselves. Once the app knows your Flex, only its orders ask to be printed.">

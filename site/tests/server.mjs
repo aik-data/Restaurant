@@ -22,7 +22,8 @@
  *          POST /__clover/checks {"checks": [{"id": "A", "title": "4", "lines": ["Chicken Marsala"], "minutes": 5}], "paid": ["A"]}
  *          saves checks as the Flex would (minutes ago; note and device too), and pays them (for the dining room).
  *          GET /__clover lists what the Worker asked Clover for (checkouts, prints, refunds).
- *          POST /__clover/menu {"price": {"Chicken Marsala": 2900}, "remove": ["Tiramisu"], "add": {"House Wine Glass": 800}} changes the fake Clover menu.
+ *          POST /__clover/menu {"price": {"Chicken Marsala": 2900}, "remove": ["Tiramisu"], "add": {"House Wine Glass": 800}} changes the fake Clover menu
+ *          ("items": [...] in Clover's own shape replaces all of it).
  */
 import http from "node:http";
 import crypto from "node:crypto";
@@ -123,6 +124,20 @@ function fakeClover(u, opts) {
   if (u.pathname === m + "/items") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.items });
   if (u.pathname === m + "/modifier_groups") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.groups });
   if (u.pathname.startsWith(m + "/print_event/")) return json({ message: "Not found" }, 404); // Clover forgets a print that's done
+  // A table's check from the order pad: made in one go, read back, added to, its total saved (the $0 tickets are only answered)
+  const sold = (l) => ({ id: `LI-${++clover.n}`, ...l, ...(l.item ? { taxRates: { elements: [{ id: "TAX825", name: "Sales Tax", rate: 825000 }] } } : {}) });
+  if (u.pathname === m + "/atomic_order/orders") {
+    const lines = body.orderCart.lineItems.map(sold);
+    const o = { id: `PAD-${++clover.n}`, title: body.orderCart.title, note: body.orderCart.note || "", state: "open", createdTime: env.TEST_NOW ? Date.parse(env.TEST_NOW) : Date.now(), total: Math.round(lines.reduce((n, l) => n + l.price, 0) * 1.0825), lineItems: { elements: lines } };
+    clover.store.orders.unshift(o);
+    return json(o);
+  }
+  const [, id, more] = /\/orders\/([^/]+)(\/bulk_line_items)?$/.exec(u.pathname) || [], kept = clover.store.orders.find((o) => o.id === id);
+  if (kept) {
+    if (more) kept.lineItems.elements.push(...body.items.map(sold));
+    else if (opts.method === "POST") Object.assign(kept, body);
+    return json(kept);
+  }
   if (u.pathname.startsWith(m + "/orders/")) return json({ id: u.pathname.slice(m.length + 8), ...body });
   // Gift cards (giftcards.js): Clover's own "External Gift Card" tender (as at the restaurant), and its payments recorded on orders
   if (u.pathname === m + "/tenders") return (opts.method || "GET") === "POST" ? json({ id: "TENDER-GIFT", ...body }) : json({ elements: [{ id: "TENDER-CASH", label: "Cash" }, { id: "TENDER-EXT", label: "External Gift Card" }] });
@@ -330,6 +345,7 @@ http
     }
     if (req.url === "/__clover/menu" && req.method === "POST") {
       const change = JSON.parse(body || "{}");
+      if (change.items) clover.menu = { items: change.items, groups: [] }; // a whole menu in place of this one
       for (const it of clover.menu.items) if (change.price && it.name in change.price) it.price = change.price[it.name];
       clover.menu.items = clover.menu.items.filter((it) => !(change.remove || []).includes(it.name));
       for (const [name, price] of Object.entries(change.add || {})) clover.menu.items.push({ id: "I-" + name.toUpperCase().replace(/\W+/g, "-"), name, price, priceType: "FIXED", categories: { elements: [{ name: "Drinks" }] } });

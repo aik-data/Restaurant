@@ -1,6 +1,6 @@
 /* The dining room's data: read again every few seconds while it's on screen, and right away after a change */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchFloor, floorAct, SignedOut, type FloorScreen } from "../api";
+import { fetchFloor, fetchPad, floorAct, SignedOut, type FloorScreen, type PadMenu } from "../api";
 
 const EVERY_MS = 5000;
 const QUIET_MS = 10000; // when nothing has changed for a while
@@ -69,3 +69,19 @@ export function useFloor(token: string, onSignedOut: (why: string) => void, say:
   return { s, error, busy, act, now };
 }
 export type Act = ReturnType<typeof useFloor>["act"];
+
+/** The order pad's menu, read when the pad opens (on: which table), with the last one read shown meanwhile */
+export function usePad(token: string, on: string) {
+  const [menu, setMenu] = useState<PadMenu | null>(null), [error, setError] = useState("");
+  useEffect(() => {
+    if (!on) return;
+    let alive = true, timer = 0;
+    const read = async () => {
+      try { const m = await fetchPad(token); if (alive) { setMenu(m); setError(""); } }
+      catch { if (alive) { setError("The menu didn't load. Trying again…"); timer = window.setTimeout(read, 4000); } }
+    };
+    read();
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [token, on]);
+  return { menu, error };
+}

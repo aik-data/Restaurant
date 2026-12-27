@@ -7,6 +7,7 @@
  * Clover sends them, so everything after that is the same as on the real restaurant's.
  */
 import { spotsOf, tablesFrom, tablesKey } from "../../site/src/lib/floor.js";
+import { CloverError } from "./clover.js";
 import { database } from "./store.js";
 import { sampleSales } from "./sample.js";
 
@@ -73,6 +74,7 @@ async function opening(env, date, now) {
   seat("3", "held", 4, "Lopez", held(now), 90);
   await d.batch([
     d.prepare("DELETE FROM table_tickets WHERE date = ?1").bind(date), d.prepare("DELETE FROM table_seats WHERE date = ?1").bind(date), d.prepare("DELETE FROM table_checks WHERE date = ?1").bind(date),
+    d.prepare("DELETE FROM table_sends WHERE date = ?1").bind(date),
     d.prepare("DELETE FROM settings WHERE key = 'tableJoins'"), ...rows,
   ]);
   await save(env, date, orders, now);
@@ -98,6 +100,24 @@ async function load(env, date, now) {
 
 export async function practiceChecks(env, date, now) {
   return (await load(env, date, now)) || opening(env, date, now);
+}
+
+/** An order from the tablet's order pad on a pretend check: a new one, or added to one. went(order): it went the first time. before: the lines already on it */
+export async function practicePlace(env, date, now, { order, title, note, units, went }) {
+  const orders = await practiceChecks(env, date, now);
+  const gone = went && orders.find(went);
+  if (gone) return { order: gone };
+  const lines = units.map((u) => ({ id: id(), name: u.name, price: u.price, note: u.note, printed: true, ...(u.ref.startsWith("item:") ? { item: { id: u.ref.slice(5) } } : {}) }));
+  let o = order && orders.find((x) => x.id === order);
+  if (order && (!o || o.paymentState === "PAID")) throw new CloverError("that practice check is closed");
+  if (!o) { o = { ...check(title, now.getTime(), [], note), device: { id: "PRACTICE-TABLET" } }; orders.push(o); }
+  else if (note && !o.note.includes(note)) o.note = [o.note, note].filter(Boolean).join(" · ");
+  const before = o.lineItems.elements.map((l) => l.id);
+  o.lineItems.elements.push(...lines);
+  o.total = total(o.lineItems.elements);
+  o.modifiedTime = now.getTime();
+  await save(env, date, orders, now);
+  return { order: o, before };
 }
 
 /** What the Flex would do: { what: "order", table } | { what: "dessert" | "pay", order } | { what: "reset" }. Returns it in words */
