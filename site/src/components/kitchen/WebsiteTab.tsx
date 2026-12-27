@@ -10,7 +10,7 @@ import { IconAlertTriangle, IconCalendarUser, IconArrowRight, IconChevronLeft, I
 import { changeKind } from "@/lib/changes.js";
 import { cn } from "@/lib/utils";
 import { AddressInput } from "@/components/ui/address-input";
-import { addressSuggestions, checkClover, courierQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type State } from "./api";
+import { checkClover, courierQuote, SignedOut, type CloverCheck, type DeliveryFee, type DeliveryQuote, type State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, fieldClass, Label, shortDate, Toggle, useSection, useWide } from "./ui";
 import { ask, copyText } from "./confirm";
@@ -321,8 +321,6 @@ function CourierQuote({ by, token, onSignedOut }: { by: "DoorDash" | "Uber"; tok
   const [res, setRes] = useState<DeliveryQuote | null>(null);
   const [err, setErr] = useState("");
   const [asking, setAsking] = useState(false);
-  // Address suggestions while typing (AddressInput shows them under the field)
-  const findAddresses = async (q: string) => (await addressSuggestions(token, q)).suggestions;
   async function ask(e: FormEvent) {
     e.preventDefault();
     setErr("");
@@ -342,7 +340,7 @@ function CourierQuote({ by, token, onSignedOut }: { by: "DoorDash" | "Uber"; tok
       <form onSubmit={ask} className="grid grid-cols-[minmax(0,1fr)] gap-3" noValidate>
         <div>
           <Label htmlFor={`${id}-address`}>Delivery address</Label>
-          <AddressInput id={`${id}-address`} className={fieldClass} value={f.address} onValueChange={(address) => setF((v) => ({ ...v, address }))} find={findAddresses} placeholder="Start typing: street, city" autoComplete="off" />
+          <AddressInput id={`${id}-address`} className={fieldClass} value={f.address} onValueChange={(address) => setF((v) => ({ ...v, address }))} placeholder="Start typing: 209 S Green" autoComplete="off" />
         </div>
         <div className="flex flex-wrap gap-3">
           <div className="min-w-[160px] flex-1">

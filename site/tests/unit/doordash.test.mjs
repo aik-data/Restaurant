@@ -11,7 +11,6 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import worker from "../../../worker/src/index.js";
 import { doordashToken, deliveryQuote, usPhone, doordashReady, keyShapes } from "../../../worker/src/doordash.js";
-import { addressLabel } from "../../../worker/src/address.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
 const test = hasSqlite ? nodeTest : (name) => nodeTest(name, { skip: "needs Node 22.13+ (node:sqlite)" });
@@ -192,30 +191,4 @@ nodeTest("a signing secret with characters it can't have says so, and DoorDash i
   const r = await deliveryQuote({ ...KEYS, DOORDASH_SIGNING_SECRET: "not a secret!!" }, { address: "100 Main St, Tehachapi, CA", phone: "+16618221711", orderValue: 40 });
   assert.match(r.error, /isn't a signing secret/);
   assert.equal(calls.length, 0);
-});
-
-nodeTest("address suggestions are US street addresses, written for mail", () => {
-  assert.equal(addressLabel({ countrycode: "US", housenumber: "209", street: "South Green Street", city: "Tehachapi", state: "California", postcode: "93561" }), "209 South Green Street, Tehachapi, CA 93561");
-  assert.equal(addressLabel({ countrycode: "US", street: "Highline Road", town: "Golden Hills", state: "California" }), "Highline Road, Golden Hills, CA");
-  assert.equal(addressLabel({ countrycode: "US", name: "Tehachapi", type: "city", state: "California" }), "");
-  assert.equal(addressLabel({ countrycode: "CA", housenumber: "1", street: "Main St", city: "Toronto" }), "");
-});
-
-test("owners get address suggestions while typing, near Tehachapi first", async () => {
-  photon = { features: [
-    { properties: { countrycode: "US", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } },
-    { properties: { countrycode: "US", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } },
-    { properties: { countrycode: "US", name: "Tehachapi", type: "city", state: "California" } },
-  ] };
-  const token = await login("975310");
-  let [st, r] = await call("GET", "/kitchen/address?q=" + encodeURIComponent("100 W Teh"), null, token);
-  assert.equal(st, 200);
-  assert.deepEqual(r.suggestions, ["100 West Tehachapi Boulevard, Tehachapi, CA 93561"]);
-  assert.equal(calls.at(-1).q, "100 W Teh");
-  [st, r] = await call("GET", "/kitchen/address?q=10", null, token);
-  assert.deepEqual(r.suggestions, []); // too little typed: Photon isn't asked
-  assert.equal(calls.length, 1);
-  const staff = await login("246810");
-  [st] = await call("GET", "/kitchen/address?q=100%20Main", null, staff);
-  assert.equal(st, 403);
 });

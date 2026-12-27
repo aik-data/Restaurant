@@ -3,15 +3,15 @@
  * and set their fees by distance, the customer pays the fee for their address (or, too far, is
  * offered pickup), and the kitchen app has everything to copy into DoorDash's
  * page: Booked it (with what DoorDash charged and its tracking link, emailed to the customer),
- * and DoorDash cancelled it. The fake Photon (tests/server.mjs) puts any address downtown,
- * except Stallion Springs, about 10 miles out.
+ * and DoorDash cancelled it. How far an address is comes from the website's own list
+ * (src/lib/addresses.js): Stallion Springs is about 10 miles out.
  */
 import type { Page } from "@playwright/test";
 import { WORKER, expect, openTab, resetEmails, sentEmails, setNow, test, sure } from "./helpers";
 
 const SITE = "http://localhost:8788";
-const ADDRESS = "100 West Tehachapi Boulevard, Tehachapi, CA 93561";
-const FAR = "27821 Stallion Springs Drive, Tehachapi, CA 93561";
+const ADDRESS = "100 W Tehachapi Blvd, Tehachapi, CA 93561";
+const FAR = "27821 Stallion Springs Dr, Tehachapi, CA 93561";
 const BOOKING = "https://www.doordash.com/merchant/orders?store_id=123#request-delivery";
 const TRACK = "https://www.doordash.com/drive/portal/track/abc123";
 const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -95,7 +95,7 @@ test("booking by hand: the owners set fees by distance; the customer pays the fe
   // Stallion Springs is too far: a friendly no
   await page.locator("#p-address").fill(FAR);
   await page.locator("#p-address").press("Enter");
-  await expect(page.locator("#p-address-price")).toContainText("Sorry, that's too far for delivery: we deliver up to 8 miles from the restaurant, and that address is about 10.2 miles away.");
+  await expect(page.locator("#p-address-price")).toContainText("Sorry, that's too far for delivery: we deliver up to 8 miles from the restaurant, and that address is about 10.5 miles away.");
   // No sign-up list for farther out: just pickup instead
   await expect(page.getByText("Want to know when we deliver to you?")).toHaveCount(0);
   await page.getByRole("button", { name: "Choose pickup instead" }).click();

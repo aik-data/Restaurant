@@ -100,3 +100,15 @@ test("Back goes to the last screen, and closes what's open over one", async ({ p
   await expect(page).toHaveURL(/#home$/);
   await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
 });
+
+test("the page never shows above the top bar (an iPhone draws the strip under its clock)", async ({ page }) => {
+  for (const role of ["owner", "staff"] as const) {
+    await start(page, role, role === "owner" ? "home" : "website");
+    await expect(page.locator("main h2").first()).toBeVisible();
+    // As on an iPhone, whose clock sits over the page: the bar a little down, the page scrolled under it
+    await page.locator("header").first().evaluate((el) => { el.style.top = "120px"; document.documentElement.style.scrollBehavior = "auto"; });
+    const strip = async (y: number) => { await page.evaluate((to) => scrollTo(0, to), y); return page.screenshot({ clip: { x: (await page.locator("header").first().boundingBox())!.x, y: 0, width: 300, height: 118 }, animations: "disabled" }); };
+    const at = await strip(150);
+    for (const y of [220, 290, 360]) expect((await strip(y)).equals(at), `${role}: something shows above the bar, scrolled to ${y}`).toBe(true);
+  }
+});

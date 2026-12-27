@@ -39,6 +39,8 @@ export type Delivery = {
   manual?: boolean; miles?: number | null; bookBy?: string | null; booked?: boolean; orderValue?: number; dasherTip?: number;
   dropoffAt?: string | null; pickupAt?: string | null; trackingUrl?: string | null; dasher?: string | null; error?: string | null; cancelError?: string | null;
   free?: boolean; quoteCharge?: number;
+  /** Uber takes only so much of a tip when booking (cents): due while the rest is still to be added */
+  tip?: { want: number; sent: number; due: boolean; error?: string | null } | null;
   fee?: number; charge?: number; bookedFee?: number; extra?: number; pending?: { id: string; fee: number; at: string } | null;
 };
 /** An order with everything (the owners' History tab) */
@@ -435,9 +437,6 @@ export const checkClover = (token: string) => call<CloverCheck>("GET", "kitchen/
 
 /** A DoorDash or Uber delivery quote (worker/src/doordash.js, uber.js): fee in dollars, times as ISO, or null if left out */
 export type DeliveryQuote = { ok: true; id: string; fee: number | null; currency: string; pickupAt: string | null; dropoffAt: string | null };
-/** Up to 5 addresses matching what's typed so far (worker/src/address.js) */
-export const addressSuggestions = (token: string, q: string) =>
-  call<{ suggestions: string[] }>("GET", "kitchen/address?q=" + encodeURIComponent(q), undefined, token);
 export const courierQuote = (token: string, by: "DoorDash" | "Uber", q: { address: string; phone: string; orderValue: number }) =>
   call<DeliveryQuote>("POST", by === "Uber" ? "kitchen/uber/quote" : "kitchen/doordash/quote", q, token);
 

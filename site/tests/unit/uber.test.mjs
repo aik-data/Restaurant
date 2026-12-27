@@ -32,13 +32,14 @@ const BASE = `/v1/customers/${KEYS.UBER_CUSTOMER_ID}`;
 
 /* ---------- a fake Uber (and email service, and Photon for distances) ---------- */
 let sent, ub, env;
+/** Uber's no to a tip over the most it takes (its own words, from the sandbox) */
+const tipProblem = (tip, most = ub.tipMax) => (tip > most ? json({ code: "invalid_params", message: "The parameters of your request were invalid.", kind: "error", metadata: { tip: `Tip exceeds max amount of ${most}.` } }, 400) : null);
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(String(url));
   if (u.host === "api.resend.com") { const body = JSON.parse(opts.body); sent.push(...[body].flat()); return json({ id: "x" }); }
   if (u.host === "photon.test") {
-    const far = /stallion/i.test(u.searchParams.get("q") || "");
-    const [lon, lat] = far ? [-118.625, 35.0935] : [-118.4505, 35.1322];
+    const [lon, lat] = [-118.4505, 35.1322];
     return json({ features: [{ geometry: { type: "Point", coordinates: [lon, lat] }, properties: { countrycode: "US", housenumber: "1", street: "Street", city: "Tehachapi", state: "California", postcode: "93561" } }] });
   }
   if (u.host === "auth.uber.test") {
@@ -63,8 +64,10 @@ globalThis.fetch = async (url, opts = {}) => {
   if (path === "/deliveries" && method === "POST") {
     const q = ub.quotes.get(body.quote_id);
     if (!q || ub.expired || ub.stale.has(body.quote_id)) return json({ code: "expired_quote", message: "The price quote specified has expired.", kind: "error" }, 400);
+    const tooMuch = tipProblem(body.tip);
+    if (tooMuch) return tooMuch;
     const id = "del_" + (ub.deliveries.size + 1) + "Zx";
-    ub.deliveries.set(id, { status: "pending", courier: null });
+    ub.deliveries.set(id, { status: "pending", courier: null, tip: body.tip || 0 });
     return json({ kind: "delivery", id, quote_id: body.quote_id, status: "pending", fee: q.fee + (body.tip || 0), tip: body.tip || 0, currency: "usd", tracking_url: `https://www.ubereats.com/orders/${id}`, dropoff_eta: "2026-12-02T01:42:00Z", pickup_eta: "2026-12-02T01:12:00Z", uuid: "UUID" + id, live_mode: ub.live });
   }
   const one = path.match(/^\/deliveries\/([^/]+)(\/cancel)?$/);
@@ -74,8 +77,16 @@ globalThis.fetch = async (url, opts = {}) => {
     if (one[2]) {
       if (method !== "POST") return json({ code: "method" }, 405);
       d.status = "canceled";
+    } else if (method === "POST") {
+      // Changing it: the tip only once the driver is on the way to the customer, and only up
+      if (ub.tipDown) return json({ code: "service_unavailable", message: "Try later.", kind: "error" }, 503);
+      const no = !["dropoff", "delivered"].includes(d.status) || body.tip_by_customer < d.tip;
+      if (no) return json({ code: "invalid_params", message: "The parameters of your request were invalid.", kind: "error" }, 400);
+      const tooMuch = tipProblem(body.tip_by_customer, ub.tipMaxLater);
+      if (tooMuch) return tooMuch;
+      d.tip = body.tip_by_customer;
     }
-    return json({ kind: "delivery", id: one[1], status: d.status, courier: d.courier, courier_imminent: false, tracking_url: `https://www.ubereats.com/orders/${one[1]}`, dropoff_eta: "2026-12-02T01:40:00Z", pickup_eta: "2026-12-02T01:11:00Z", fee: 1199 });
+    return json({ kind: "delivery", id: one[1], status: d.status, courier: d.courier, courier_imminent: false, tracking_url: `https://www.ubereats.com/orders/${one[1]}`, dropoff_eta: "2026-12-02T01:40:00Z", pickup_eta: "2026-12-02T01:11:00Z", fee: 1199 + d.tip, tip: d.tip });
   }
   return json({ code: "not_found" }, 404);
 };
@@ -83,7 +94,7 @@ globalThis.fetch = async (url, opts = {}) => {
 beforeEach(() => {
   sent = [];
   forgetUberToken();
-  ub = { calls: [], tokens: [], quotes: new Map(), deliveries: new Map(), fee: 1199, refuse: "", expired: false, stale: new Set(), live: false, goodToken: () => "tok" + ub.tokens.length };
+  ub = { calls: [], tokens: [], quotes: new Map(), deliveries: new Map(), fee: 1199, refuse: "", expired: false, stale: new Set(), live: false, tipMax: 1e9, tipMaxLater: 1e9, tipDown: false, goodToken: () => "tok" + ub.tokens.length };
   env = {
     DB: hasSqlite ? fakeD1() : null,
     KITCHEN_PIN: "246810", OWNER_PIN: "975310",
@@ -253,8 +264,8 @@ test("too far for Uber: a friendly no with how far; no drivers and bad keys in w
   let [st, r] = await getQuote({ address: "27821 Stallion Springs Dr, Tehachapi, CA 93561" });
   assert.equal(st, 400);
   assert.equal(r.tooFar, true);
-  assert.equal(r.miles, 10.2);
-  assert.equal(r.error, "Sorry, Uber can't deliver to that address (it's about 10.2 miles from the restaurant). Please choose pickup.");
+  assert.equal(r.miles, 10.5);
+  assert.equal(r.error, "Sorry, Uber can't deliver to that address (it's about 10.5 miles from the restaurant). Please choose pickup.");
 
   ub.refuse = "couriers_busy";
   [, r] = await getQuote();
@@ -318,6 +329,57 @@ test("a delivery order is booked with Uber right away in test mode: the quote, t
   const [, q2] = await getQuote();
   await call("POST", "/pickup", order(q2.quote));
   assert.equal(ub.calls.filter((c) => c.path === `${BASE}/deliveries`).at(-1).body.test_specifications, undefined);
+});
+
+test("a tip over what Uber takes at booking: booked with the most it takes, the rest added once the driver leaves with the food", async () => {
+  ub.tipMax = 500;
+  const { done, o } = await placed();
+  const want = Math.round(done.tip * 100);
+  assert.ok(want > 500, "the test order tips more than that");
+  const books = () => ub.calls.filter((c) => c.method === "POST" && c.path === `${BASE}/deliveries`).map((c) => c.body);
+  assert.deepEqual(books().map((b) => b.tip), [want, 500]);
+  assert.equal(new Set(books().map((b) => b.idempotency_key)).size, 2, "a new try, not a repeat of the one Uber turned down");
+  assert.equal(o.delivery.status, "booked");
+  assert.equal(o.delivery.bookedFee, 1199, "the fee without the tip");
+  assert.deepEqual(o.delivery.tip, { want, sent: 500, due: true, tries: 0, error: null });
+  // The owners see how much is still to come; staff don't
+  const seen = async (pin) => (await call("GET", "/kitchen/state", null, await login(pin)))[1].orders.find((x) => x.number === done.number).delivery.tip;
+  assert.equal((await seen("975310")).sent, 500);
+  assert.equal(await seen("246810"), undefined);
+
+  // Not while the driver is still coming here: Uber would say no
+  const raised = () => ub.calls.filter((c) => c.body && "tip_by_customer" in c.body).map((c) => c.body.tip_by_customer);
+  ub.deliveries.get(o.delivery.id).status = "pickup";
+  await refreshDeliveries(env, later(3));
+  assert.deepEqual(raised(), []);
+  // On the way to the customer: all of it, once
+  ub.deliveries.get(o.delivery.id).status = "dropoff";
+  await refreshDeliveries(env, later(6));
+  await refreshDeliveries(env, later(9));
+  assert.deepEqual(raised(), [want]);
+  assert.equal(ub.deliveries.get(o.delivery.id).tip, want);
+  assert.deepEqual((await getOrder(env, o.id)).delivery.tip, { want, sent: want, due: false, tries: 1, error: null });
+});
+
+test("the rest of a tip: tried again when Uber doesn't answer, even once it's delivered; what Uber won't take is told", async () => {
+  ub.tipMax = 500;
+  const { done, o } = await placed();
+  const want = Math.round(done.tip * 100);
+  ub.deliveries.get(o.delivery.id).status = "delivered";
+  ub.tipDown = true;
+  await refreshDeliveries(env, later(3));
+  let t = (await getOrder(env, o.id)).delivery.tip;
+  assert.equal(t.sent, 500);
+  assert.equal(t.due, true);
+  ub.tipDown = false;
+  ub.tipMaxLater = 600;
+  await refreshDeliveries(env, later(6));
+  t = (await getOrder(env, o.id)).delivery.tip;
+  assert.equal(t.sent, 600, "as much as Uber takes");
+  assert.equal(t.due, false);
+  assert.match(t.error, /Tip exceeds max amount of 600/);
+  assert.equal(t.want, want);
+  assert.equal(await refreshDeliveries(env, later(9)), 0, "nothing more to ask");
 });
 
 test("a quote Uber no longer holds: asked again, a little more is covered, more waits for the owners' Book anyway", async () => {

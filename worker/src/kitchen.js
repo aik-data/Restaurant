@@ -66,7 +66,6 @@ import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate, isEmail, isPhone, formatDate, money } from "./shared.js";
 import { refundPayment, checkClover, recentOrders, cloverReady } from "./clover.js";
 import { doordashReady, deliveryQuote, usPhone, webhookKey } from "./doordash.js";
-import { addressSuggestions } from "./address.js";
 import { bookDelivery, cancelOrderDelivery, deliveryTally, manualStep, refreshDeliveries } from "./deliveries.js";
 import { bookingLink, courierFor, deliveryFees, deliveryMode, deliveryOn, MODES, modeReady, readBookingLink, readFees } from "./delivery-settings.js";
 import { uberReady, uberTestQuote } from "./uber.js";
@@ -981,12 +980,6 @@ export async function handleKitchen(request, env, origin, path, ctx) {
       out.problems.push("Clover's last payment notice was signed with a different secret than the one saved in Cloudflare. In Clover's Hosted Checkout settings, press Generate for a new signing secret and Save, then save that same secret in Cloudflare as CLOVER_WEBHOOK_SECRET. Paid orders still come in meanwhile: the website finds them in Clover within a minute.");
     }
     return respond(200, out, origin);
-  }
-
-  // Address suggestions while typing (address.js): the owners' test delivery quote
-  if (path === "/kitchen/address" && request.method === "GET") {
-    if (user.role !== "owner") return respond(403, { error: "Only the owners can look up addresses." }, origin);
-    return respond(200, { suggestions: await addressSuggestions(env, new URL(request.url).searchParams.get("q")) }, origin);
   }
 
   // A test DoorDash or Uber delivery quote (doordash.js, uber.js): the owners only. Books nothing, costs nothing

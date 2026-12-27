@@ -171,7 +171,8 @@ function fakeDoorDash(u, opts) {
 }
 /*
  * A fake Uber Direct (once the owners choose Uber in Settings): a sign-in token, every quote $11.99,
- * booking with a quote makes a delivery; GET /__uber lists what the Worker asked it.
+ * booking with a quote makes a delivery (with $5 of a tip at most, as Uber's test account does; more once the
+ * driver has the food); GET /__uber lists what the Worker asked it, POST /__uber {"status": "dropoff"} moves every delivery.
  */
 const uber = { calls: [], deliveries: new Map(), quotes: 0 };
 function fakeUber(u, opts) {
@@ -183,6 +184,7 @@ function fakeUber(u, opts) {
   const path = u.pathname.replace(/^\/v1\/customers\/[^/]+/, "");
   if (path === "/delivery_quotes") return reply({ kind: "delivery_quote", id: `dqt_test${++uber.quotes}`, fee: 1199, dropoff_eta: eta(160) });
   if (path === "/deliveries") {
+    if (body.tip > 500) return reply({ code: "invalid_params", kind: "error", message: "The parameters of your request were invalid.", metadata: { tip: "Tip exceeds max amount of 500." } }, 400);
     const id = `del_test${uber.deliveries.size + 1}`;
     uber.deliveries.set(id, { status: "pending" });
     return reply({ kind: "delivery", id, status: "pending", fee: 1199 + (body.tip || 0), tip: body.tip || 0, tracking_url: `http://localhost:8787/__uber/track/${id}`, dropoff_eta: eta(160) });
@@ -190,16 +192,14 @@ function fakeUber(u, opts) {
   const one = /^\/deliveries\/([^/]+)(\/cancel)?$/.exec(path);
   const d = one && uber.deliveries.get(one[1]);
   if (d && one[2]) d.status = "canceled";
+  else if (d && body) d.tip = body.tip_by_customer;
   if (d) return reply({ kind: "delivery", id: one[1], status: d.status, courier: null });
   return reply({ code: "not_found" }, 404);
 }
 
-// Downtown Tehachapi for any address, except Stallion Springs (about 10 miles out: too far to deliver by hand)
-const photon = (u) => {
-  const far = /stallion/i.test(u.searchParams.get("q") || "");
-  const f = far
-    ? { geometry: { type: "Point", coordinates: [-118.625, 35.0935] }, properties: { countrycode: "US", type: "house", housenumber: "27821", street: "Stallion Springs Drive", city: "Tehachapi", state: "California", postcode: "93561" } }
-    : { geometry: { type: "Point", coordinates: [-118.4505, 35.1322] }, properties: { countrycode: "US", type: "house", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } };
+// Downtown Tehachapi for any address that isn't on the website's own list (src/lib/addresses.js)
+const photon = () => {
+  const f = { geometry: { type: "Point", coordinates: [-118.4505, 35.1322] }, properties: { countrycode: "US", type: "house", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } };
   return new Response(JSON.stringify({ features: [f] }), { headers: { "Content-Type": "application/json" } });
 };
 
@@ -209,7 +209,7 @@ globalThis.fetch = async (url, opts = {}) => {
   if (u.host === "clover.test" || u.host === "scl.clover.test") return fakeClover(u, opts);
   if (u.host === "doordash.test") return fakeDoorDash(u, opts);
   if (u.host === "uber.test" || u.host === "auth.uber.test") return fakeUber(u, opts);
-  if (u.host === "photon.test") return photon(u);
+  if (u.host === "photon.test") return photon();
   if (!String(url).startsWith("https://api.resend.com")) {
     pushes.push({ url: String(url), bytes: opts.body?.length || 0 });
     return new Response("", { status: 201 });
@@ -281,6 +281,11 @@ http
       return res.end(JSON.stringify(doordash.calls));
     }
     if (req.url === "/__uber") {
+      if (req.method === "POST") {
+        for (const d of uber.deliveries.values()) d.status = JSON.parse(body || "{}").status;
+        res.writeHead(204);
+        return res.end();
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify(uber.calls));
     }

@@ -626,7 +626,7 @@ export async function orderByDelivery(env, deliveryId, since) {
 export async function openDeliveries(env, since) {
   const d = await db(env);
   const { results } = await d.prepare(
-    "SELECT * FROM orders WHERE created_at >= ?1 AND delivery IS NOT NULL AND status != 'cancelled' AND json_extract(delivery, '$.status') = 'booked' AND COALESCE(json_extract(delivery, '$.manual'), 0) = 0 AND COALESCE(json_extract(delivery, '$.ddStatus'), '') NOT IN ('delivered', 'returned', 'cancelled') ORDER BY id"
+    "SELECT * FROM orders WHERE created_at >= ?1 AND delivery IS NOT NULL AND status != 'cancelled' AND json_extract(delivery, '$.status') = 'booked' AND COALESCE(json_extract(delivery, '$.manual'), 0) = 0 AND (COALESCE(json_extract(delivery, '$.ddStatus'), '') NOT IN ('delivered', 'returned', 'cancelled') OR (json_extract(delivery, '$.ddStatus') = 'delivered' AND json_extract(delivery, '$.tip.due') = 1)) ORDER BY id"
   ).bind(since).all();
   return results.map(readOrderRow);
 }

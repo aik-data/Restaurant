@@ -105,6 +105,13 @@ tip goes to the Dasher. There are two ways deliveries get booked:
   DoorDash's quote rounded up to the dollar. Only offered with the DoorDash keys
   saved.
 
+The addresses suggested while a customer types, and how far each one is, come from
+the website's own list (28,000 around Tehachapi, about 25 miles each way), so
+they come up at once and nobody outside is asked. A house number that isn't on
+it can still be used: the page asks to check it. New streets and houses: build
+the list again once or twice a year with `site/scripts/build-addresses.py` (how
+is at its top).
+
 ### Booking by hand
 
 1. Settings → Delivery → How deliveries are booked: **By hand on
@@ -142,6 +149,11 @@ on DoorDash's website too.
 The sandbox asks for Uber's pretend courier (`UBER_TEST_COURIER = "auto"` in
 worker/wrangler.toml), so a test delivery moves along by itself: driver
 assigned, picked up, delivered. Uber's test keys never send a real driver.
+
+Uber takes only so much of a tip when booking ($5 on the test account). A bigger
+one is booked with the most Uber takes, and the rest is added once the driver is
+on the way to the customer. The order's card tells the owners how much is still
+to come, and if Uber won't take the rest.
 
 ### Booking automatically (DoorDash's API)
 
