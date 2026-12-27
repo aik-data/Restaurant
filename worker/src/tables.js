@@ -292,17 +292,17 @@ async function look(env, now, fresh = false) {
 /** GET /kitchen/tables/menu: what the order pad offers (pad.js). only: what's just in Clover, for the owners' Menu tab */
 export async function tablesMenu(env, now) {
   const s = await getSettings(env);
-  if (!floorSettings(env, s).on) return { sections: [], only: [] };
-  const { sections, only } = await padMenu(env, now, s);
-  return { sections, only };
+  if (!floorSettings(env, s).on) return { sections: [], only: [], notes: [] };
+  const { sections, only, notes } = await padMenu(env, now, s);
+  return { sections, only, notes };
 }
-/** Changes when the pad's menu does (sold out, out of stock, the soup, specials, a dish, who makes what), so an open pad reads it again */
+/** Changes when the pad's menu does (sold out, out of stock, the soup, specials, a dish, who makes what, the lists to pick from), so an open pad reads it again */
 const hash = (v) => { let h = 5381; for (const c of JSON.stringify(v) || "") h = (h * 33 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
 const overlays = new WeakMap(); // the website's menu is big, and it's the same object until it changes (getSettings)
 function menuStamp(s) {
   const o = s.menuOverlay;
   if (o && !overlays.has(o)) overlays.set(o, hash(o));
-  return hash([s.soldOutTonight, s.outOfStock, s.soups?.today, s.specials, s.special, s.floor?.makes, o && overlays.get(o)]);
+  return hash([s.soldOutTonight, s.outOfStock, s.soups?.today, s.specials, s.special, s.floor?.makes, s.orderPad, o && overlays.get(o)]);
 }
 
 /** GET /kitchen/tables: the dining room as the app draws it. Staff see no totals, as on every other screen */

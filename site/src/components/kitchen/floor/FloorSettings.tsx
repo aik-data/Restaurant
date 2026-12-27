@@ -1,6 +1,6 @@
 /* Settings, Dining room (owners): the table map on or off, how it reads Clover's checks, what prints, and where the tables stand */
 import { useState } from "react";
-import { IconDeviceMobileDollar, IconMap2 } from "@tabler/icons-react";
+import { IconDeviceMobileDollar, IconListDetails, IconMap2 } from "@tabler/icons-react";
 import { timeLabel, tehachapiNow } from "@/lib/pickup.js";
 import type { FloorTable } from "../api";
 import { ask } from "../confirm";
@@ -12,7 +12,7 @@ const MAKES = [["salads", "Full salads"], ["soup", "Soup"], ["desserts", "Desser
 const FREES = [5, 10, 15, 20, 30];
 const asks = "m-0 mb-2 text-[1.05rem] font-medium";
 
-export default function FloorSettings({ token, onSignedOut, onChanged, say }: { token: string; onSignedOut: (why: string) => void; onChanged: () => void; say: (kind: "ok" | "err", text: string) => void }) {
+export default function FloorSettings({ token, onSignedOut, onChanged, say, onLists }: { token: string; onSignedOut: (why: string) => void; onChanged: () => void; say: (kind: "ok" | "err", text: string) => void; /** opens the order pad's lists, in the Menu tab */ onLists: () => void }) {
   const { s, error, busy, act } = useFloor(token, onSignedOut, say);
   const [arranging, setArranging] = useState(false);
   if (!s) return <Card title="Dining room"><p className="m-0 text-ink-soft">{error || "One moment…"}</p></Card>;
@@ -45,6 +45,9 @@ export default function FloorSettings({ token, onSignedOut, onChanged, say }: { 
       <div className="grid gap-5">
         {MAKES.map(([k, label]) => <div key={k}><p className={asks}>{label}</p><Choice label={label} options={[{ value: "kitchen" as const, label: "Prints" }, { value: "server" as const, label: "Doesn't print" }]} value={f.makes[k]} disabled={busy} onChange={(who) => set({ makes: { [k]: who } }, "Saved")} /></div>)}
       </div>
+    </Card>
+    <Card title="What servers pick from" hint="The quick notes, the salad dressings, and which beers, sodas and house wines you have. They're under Menu, Order pad.">
+      <Btn onClick={onLists}><IconListDetails size={22} aria-hidden="true" /> Change the lists</Btn>
     </Card>
     <Card title="Which one is your Flex?" hint="Orders rung up on the register already print by themselves. Once the app knows your Flex, only its orders ask to be printed.">
       {f.flex && <p className="m-0 mb-3 flex items-center gap-2 text-[1.05rem] font-semibold"><IconDeviceMobileDollar size={23} className="text-gold-ink" aria-hidden="true" /> Your Flex is set{flex ? `: its last order was at ${timeLabel(tehachapiNow(new Date(flex.at)).minutes)}` : ""}.</p>}

@@ -279,7 +279,8 @@ export function SubTabs<T extends string>({ label, options, value, onChange }: {
         <button
           key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}
           className={cn(
-            "min-h-12 cursor-pointer rounded-xl px-3 text-[1rem] leading-tight font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-3 focus-visible:outline-gold-ink room-sm:px-5",
+            "min-h-12 cursor-pointer rounded-xl px-3 text-[1rem] leading-tight font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-3 focus-visible:outline-gold-ink",
+            options.length > 6 ? "room-sm:px-3.5" : "room-sm:px-5", // so many still fit on one line
             value === o.value && "bg-white text-ink shadow-[0_1px_3px_rgb(28_22_18/.18)]"
           )}
         >

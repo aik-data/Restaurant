@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { IconMinus, IconPlus, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { priceText } from "@/lib/menu-live.js";
-import { missing, MAX_EACH, MAX_WORDS, NO_SIDE, QUICK_NOTES } from "@/lib/pad.js";
+import { missing, MAX_EACH, MAX_WORDS, NO_SIDE } from "@/lib/pad.js";
 import { isSoupSide } from "@/lib/pickup.js";
 import type { PadItem, PadLine } from "../api";
 import { Btn, fieldClass, useOverlay } from "../ui";
@@ -34,7 +34,7 @@ export function Count({ n, onChange, min = 1, what }: { n: number; onChange: (n:
 const plus = (n?: number) => (n ? `+${priceText(n)}` : undefined);
 const and = (list: string[]) => (list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0]);
 
-export default function Choices({ item, line, editing, onSave, onRemove, onClose }: { item: PadItem; line: PadLine; editing: boolean; onSave: (l: PadLine) => void; onRemove: () => void; onClose: () => void }) {
+export default function Choices({ item, line, quick, editing, onSave, onRemove, onClose }: { item: PadItem; line: PadLine; /** notes a tap away */ quick: string[]; editing: boolean; onSave: (l: PadLine) => void; onRemove: () => void; onClose: () => void }) {
   const [l, setL] = useState(line), box = useRef<HTMLDivElement>(null);
   useOverlay(box, onClose);
   const set = (more: Partial<PadLine>) => setL((x) => ({ ...x, ...more }));
@@ -63,7 +63,7 @@ export default function Choices({ item, line, editing, onSave, onRemove, onClose
           )}
           <div role="group" aria-label="Notes">
             <p className="m-0 mb-2 text-[1.08rem] font-semibold">Notes</p>
-            {item.section !== "drinks" && <div className="mb-2.5 flex flex-wrap gap-2">{QUICK_NOTES.map((n: string) => <button key={n} type="button" aria-pressed={notes.includes(n)} className={pill(notes.includes(n), "min-h-12 text-[1.02rem]")} onClick={() => flip(n)}>{n}</button>)}</div>}
+            {item.section !== "drinks" && quick.length > 0 && <div className="mb-2.5 flex flex-wrap gap-2">{quick.map((n) => <button key={n} type="button" aria-pressed={notes.includes(n)} className={pill(notes.includes(n), "min-h-12 text-[1.02rem]")} onClick={() => flip(n)}>{n}</button>)}</div>}
             <input value={l.note} maxLength={MAX_WORDS} onChange={(e) => set({ note: e.target.value })} aria-label="Anything else" placeholder="Anything else" className={fieldClass} />
           </div>
           <div className="flex flex-wrap items-center gap-3"><span className="text-[1.08rem] font-semibold">How many</span><Count n={l.qty} what={item.name} onChange={(qty) => set({ qty })} /></div>

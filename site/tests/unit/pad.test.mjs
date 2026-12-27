@@ -22,7 +22,7 @@ test("a drink is one tap; a dinner asks for its salad or soup, and a house salad
   assert.deepEqual(P.missing(marsala, line({ side: "House salad", dressing: "Ranch" })), []);
   assert.deepEqual(P.missing(marsala, line({ side: "Soup" })), []);
   assert.deepEqual(P.missing(marsala, line({ side: P.NO_SIDE })), []);
-  assert.deepEqual(P.missing(wine, line()), ["glass or bottle", "which one"]);
+  assert.deepEqual(P.missing(wine, line()), ["glass or bottle", "wine"]);
 });
 
 test("the menu's dishes that come more than one way each have their questions", () => {
@@ -30,6 +30,21 @@ test("the menu's dishes that come more than one way each have their questions", 
   const asked = [...names].filter((n) => P.asksFor(n).length);
   assert.equal(asked.length, 7); // the rest are for dishes that are only in Clover
   for (const n of asked) for (const a of P.asksFor(n)) assert.ok(a.options.length > 1, n);
+});
+
+test("the owners' lists: the usual ones until they change them, what's not offered now left out, and nothing asked with an empty one", () => {
+  const usual = P.padLists(undefined);
+  assert.deepEqual(Object.keys(usual.choices), P.CHOICES.map((c) => c.id));
+  assert.deepEqual(P.asksFor("Imported Beer"), P.asksFor("Beer"), "on the website, or only in Clover");
+  assert.deepEqual(P.asksFor("Chicken Marsala"), []);
+  const saved = { notes: [{ name: "No cheese" }, { name: "Well done", off: true }], choices: { beer: [{ name: "Peroni", off: true }, { name: "Moretti" }], soda: [], "ravioli-filling": [] } };
+  assert.deepEqual(P.quickNotes(saved), ["No cheese"]);
+  assert.deepEqual(P.asksFor("imported-beer", saved), [{ ask: "Which beer", options: ["Moretti"] }]);
+  assert.deepEqual(P.asksFor("Can Soda", saved), []);
+  assert.deepEqual(P.asksFor("Ravioli", saved).map((a) => a.ask), ["Sauce"]);
+  assert.deepEqual(P.asksFor("House Wine", saved), P.asksFor("House Wine"));
+  assert.deepEqual(P.padLists({ notes: "x", choices: { beer: [null, { name: "" }, { name: "Peroni", junk: 1 }] } }).choices.beer, [{ name: "Peroni" }]);
+  assert.deepEqual(P.missing({ asks: P.asksFor("Italian Chicken Gumbo") }, line()), ["rice or pasta"]);
 });
 
 test("a line from the app is checked: only what the dish offers, sensible amounts, short notes", () => {

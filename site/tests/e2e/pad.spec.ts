@@ -260,3 +260,54 @@ for (const [name, width, height, text] of [["a computer", 1440, 900, "normal"], 
     await fine(page, "what needs doing");
   });
 }
+
+test("the owners change what servers pick from: the beers, the quick notes and the salad dressings, all in one place", async ({ page }) => {
+  await start(page, { menu: true, pin: "975310" });
+  await openTab(page, "Settings", "Dining room");
+  await page.getByRole("button", { name: "Change the lists" }).click();
+  const lists = page.locator("section").filter({ has: page.getByRole("heading", { name: "Order pad", exact: true }) }).first(), editor = page.locator("[data-dish-editor]");
+  const saved = (words: string) => expect(page.getByRole("status").filter({ hasText: words })).toBeVisible();
+  // House wines: one out for now, a new one
+  await lists.getByRole("button", { name: /^House wines Merlot, Cabernet/ }).click();
+  await editor.getByRole("switch", { name: "Offer Merlot" }).click();
+  await editor.getByLabel("New wine").fill("Pinot Grigio"); // Save takes what's still in the box
+  await editor.getByRole("button", { name: "Save" }).click();
+  await saved("Order pad, house wines: Cabernet, Chardonnay, White Zinfandel, Pinot Grigio (not offered now: Merlot)");
+  await expect(lists.getByRole("button", { name: /^House wines/ })).toContainText("Not offered now: Merlot");
+  // The quick notes: a comma would make it two, so it says so
+  await lists.getByRole("button", { name: /^Quick notes No onions/ }).click();
+  await editor.getByRole("button", { name: "Take Split it off the list" }).click();
+  await editor.getByLabel("New note").fill("No salt, no oil");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await expect(editor.getByRole("alert")).toHaveText("Leave out the comma: add each note by itself.");
+  await editor.getByLabel("New note").fill("No cheese");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await saved("Order pad, quick notes");
+  // The dressings open right here too
+  await lists.getByRole("button", { name: /^Salad dressings/ }).click();
+  await editor.getByLabel("New dressing").fill("Honey mustard");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await expect(lists.getByRole("button", { name: /^Salad dressings/ })).toContainText("Honey mustard");
+
+  // And on the order pad
+  await openTab(page, "Orders");
+  await open(page);
+  await seat(page);
+  await dish(page, "House Wine").click();
+  const wine = sheet(page, "House Wine");
+  await expect(wine.getByRole("radiogroup", { name: "Which wine" }).getByRole("radio")).toHaveText(["Cabernet", "Chardonnay", "White Zinfandel", "Pinot Grigio"]);
+  await wine.getByRole("radio", { name: /^Glass/ }).click();
+  await expect(wine.getByRole("button", { name: "Pick the wine" })).toBeDisabled();
+  await wine.getByRole("radio", { name: "Pinot Grigio" }).click();
+  await wine.getByRole("button", { name: "Add to the order" }).click();
+  await section(page, "Entrées");
+  await dish(page, "Chicken Marsala").click();
+  const marsala = sheet(page, "Chicken Marsala");
+  await marsala.getByRole("radio", { name: "House salad" }).click();
+  await marsala.getByRole("radio", { name: "Honey mustard" }).click();
+  await expect(marsala.getByRole("button", { name: "Split it" })).toHaveCount(0);
+  await marsala.getByRole("button", { name: "No cheese" }).click();
+  await marsala.getByRole("button", { name: "Add to the order" }).click();
+  await pad(page).getByRole("button", { name: "Read it back (2)" }).click();
+  await expect(pad(page).getByRole("region", { name: "The order" }).getByRole("listitem")).toHaveText([/House salad, Honey mustard · No cheese/, /Glass · Pinot Grigio/]);
+});

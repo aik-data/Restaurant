@@ -81,8 +81,11 @@ test("drinks in but no entrées: the table says so, and one tap takes them; or t
   await kitchen(page);
   const job = (words: RegExp) => todo(page).getByRole("listitem").filter({ hasText: words });
   await expect(todo(page).getByRole("listitem").first()).toContainText("New order");
+  // Its entrées are next as well, before and after the appetizer prints
+  await expect(job(/Table 2/)).toHaveText([/New order/, /Entrées next · appetizers in at/]);
   await job(/Table 2/).getByRole("button", { name: /^Print 1/ }).click();
-  await expect(job(/Table 2/)).toContainText("Appetizers in at");
+  await expect(job(/Table 2/)).toHaveText([/Entrées next · appetizers in at/]);
+  await expect(job(/Table 4/)).toContainText("Entrées next · drinks in at");
   await expect(job(/Table 4/)).toContainText("1 Fresh Iced Tea, 1 House Wine Glass");
   await job(/Table 4/).getByRole("button", { name: /^Take the entrées/ }).click();
   const pad = page.getByRole("dialog", { name: "Order for Table 4" });
@@ -123,7 +126,7 @@ test("how long guests have been seated shows until their order is in", async ({ 
   await expect(todo(page).getByRole("listitem")).toContainText(/Table 4\s*3 guests, seated at 7:00 · 12 min/);
   await checks({ checks: [{ id: "A", title: "4", lines: ["Fresh Iced Tea"] }] });
   await later(page, 13);
-  await expect(todo(page).getByRole("listitem")).toContainText("Drinks in at 7:12");
+  await expect(todo(page).getByRole("listitem")).toContainText("Entrées next · drinks in at 7:12");
   await kitchen(page, false);
   await table(page, "Table 4").click();
   await expect(panel(page)).toContainText("3 guests · since 7:00");

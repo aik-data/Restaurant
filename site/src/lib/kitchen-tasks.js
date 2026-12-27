@@ -41,6 +41,9 @@ export const TASKS = [
   { do: "Look up a promo code", tab: "promos", section: "codes", card: "Promo codes", words: "coupon customer lost used" },
   { do: "See customers and the email list", tab: "promos", section: "people", words: "guest regulars phone address subscribers" },
 
+  { do: "Change the salad dressings", tab: "menu", section: "pad", card: "Order pad", words: "ranch house salad dressing list add" },
+  { do: "Change the beers, sodas or house wines", tab: "menu", section: "pad", card: "Order pad", words: "beer soda wine which one options brands servers pick drinks" },
+  { do: "Change the quick notes on the order pad", tab: "menu", section: "pad", card: "Order pad", words: "no onions notes servers preset options choices sauce filling" },
   { do: "See what's selling", tab: "menu", section: "working", words: "popular best dishes top seller favorites slipping map how many sold" },
   { do: "Change a dish: name, description or price", tab: "menu", section: "dishes", card: "Menu", words: "edit menu photo add-ons cost" },
   { do: "Take a dish off the menu", tab: "menu", section: "dishes", card: "Menu", words: "remove hide out of stock delete" },

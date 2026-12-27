@@ -10,23 +10,39 @@
 import { slug } from "./menu-live.js";
 import { isSoupDish, isSoupSide } from "./pickup.js";
 
-/** What a dish or a drink comes in, from its words on the menu: the server picks one of each */
-const SODAS = [["Which one", ["Coke", "Diet Coke", "Dr. Pepper", "Sprite", "Root Beer", "Orange Soda"]]], BEERS = [["Which one", ["Ambrata Amber", "Peroni", "Blonda Lager", "Hefeweizen"]]];
-const ASKS = {
-  "ravioli": [["Filling", ["Meat", "Four-cheese"]], ["Sauce", ["Marinara", "Meat sauce"]]],
-  "rigatoni": [["Sauce", ["Marinara", "Meat sauce"]]],
-  "melanzane-a-barchetta": [["Filling", ["Vegetables", "Meat"]]],
-  "italian-chicken-gumbo": [["Over", ["Rice", "Pasta"]]],
-  "beef-bourguignon": [["Over", ["Pasta", "Rice"]]],
-  "chicken-cordon-bleu": [["With", ["Pasta", "Vegetables"]]],
-  "soda": SODAS, "can-soda": SODAS,
-  "house-wine": [["Which one", ["Merlot", "Cabernet", "Chardonnay", "White Zinfandel"]]],
-  "imported-beer": BEERS, "beer": BEERS,
-};
-export const asksFor = (name) => (ASKS[slug(name)] || []).map(([ask, options]) => ({ ask, options }));
+/**
+ * What a server picks from with some dishes and drinks (which beer, which filling): the restaurant's usual
+ * lists, which the owners change in Menu, Order pad. Clover has just one "Beer", so the one they pick goes on
+ * the check as its note. of: the dishes it's asked with, by name.
+ */
+export const CHOICES = [
+  { id: "beer", title: "Beers", ask: "Which beer", of: ["imported-beer", "beer"], usual: ["Ambrata Amber", "Peroni", "Blonda Lager", "Hefeweizen"] },
+  { id: "soda", title: "Sodas", ask: "Which soda", of: ["can-soda", "soda"], usual: ["Coke", "Diet Coke", "Dr. Pepper", "Sprite", "Root Beer", "Orange Soda"] },
+  { id: "wine", title: "House wines", ask: "Which wine", of: ["house-wine"], usual: ["Merlot", "Cabernet", "Chardonnay", "White Zinfandel"] },
+  { id: "ravioli-filling", title: "Ravioli filling", ask: "Filling", of: ["ravioli"], usual: ["Meat", "Four-cheese"] },
+  { id: "ravioli-sauce", title: "Ravioli sauce", ask: "Sauce", of: ["ravioli"], usual: ["Marinara", "Meat sauce"] },
+  { id: "rigatoni-sauce", title: "Rigatoni sauce", ask: "Sauce", of: ["rigatoni"], usual: ["Marinara", "Meat sauce"] },
+  { id: "melanzane-filling", title: "Melanzane filling", ask: "Filling", of: ["melanzane-a-barchetta"], usual: ["Vegetables", "Meat"] },
+  { id: "gumbo-over", title: "Italian chicken gumbo", ask: "Over", of: ["italian-chicken-gumbo"], usual: ["Rice", "Pasta"] },
+  { id: "bourguignon-over", title: "Beef bourguignon", ask: "Over", of: ["beef-bourguignon"], usual: ["Pasta", "Rice"] },
+  { id: "cordon-bleu-with", title: "Chicken cordon bleu", ask: "With", of: ["chicken-cordon-bleu"], usual: ["Pasta", "Vegetables"] },
+];
+/** Notes a tap away, on every dish but drinks */
+const NOTES = ["No onions", "No garlic", "No mushrooms", "Sauce on the side", "Extra sauce", "Split it"];
+export const MAX_LIST = 20, MAX_CHOICE = 30, MAX_QUICK_NOTE = 40;
 
-/** Notes a tap away */
-export const QUICK_NOTES = ["No onions", "No garlic", "No mushrooms", "Sauce on the side", "Extra sauce", "Split it"];
+const listOf = (saved, usual) => (Array.isArray(saved) ? saved.filter((x) => x && typeof x.name === "string" && x.name).map((x) => ({ name: x.name, ...(x.off ? { off: true } : {}) })) : usual.map((name) => ({ name })));
+/** Every list the owners can change, with the usual one where they haven't (saved: the "orderPad" setting): { notes, choices: { beer: [{ name, off? }] } } */
+export const padLists = (saved) => ({ notes: listOf(saved?.notes, NOTES), choices: Object.fromEntries(CHOICES.map((c) => [c.id, listOf(saved?.choices?.[c.id], c.usual)])) });
+const offered = (list) => list.filter((x) => !x.off).map((x) => x.name);
+export const quickNotes = (saved) => offered(padLists(saved).notes);
+/** What to ask with a dish, by its name (or its id, which is the name it came with): nothing when there's nothing to pick from */
+export const asksFor = (name, saved) => {
+  const is = slug(name), choices = CHOICES.filter((c) => c.of.includes(is));
+  if (!choices.length) return [];
+  const lists = padLists(saved).choices;
+  return choices.map((c) => ({ ask: c.ask, options: offered(lists[c.id]) })).filter((a) => a.options.length);
+};
 
 /** Who makes what (only the kitchen's part prints), until the owners say otherwise in Settings. Drinks, side salads and garlic bread are always the server's */
 const ALWAYS_SERVER = /^((small|side) salad|garlic bread)$/i;
@@ -59,11 +75,13 @@ export const isDinner = (name, section) => !["appetizers", "salads", "sides", "d
 /** Does this dish, this way, need a dressing chosen? */
 const dressed = (item, side) => !!item.dressings?.length && (!item.dressingWith || side === item.dressingWith);
 
+/** "beer" (Which beer), "sauce", or "rice or pasta" (Over) */
+const toPick = ({ ask, options }) => (/^which /i.test(ask) ? ask.slice(6) : /^(filling|sauce)$/i.test(ask) ? ask : options.join(" or ")).toLowerCase();
 /** What still has to be picked for a line, in words: ["salad or soup", "dressing"]; [] when it's ready */
 export function missing(item, line) {
   const out = [];
   if (item.sizes?.length && !item.sizes.some((z) => z.label === line.size)) out.push(item.sizes.map((z) => z.label.toLowerCase()).join(" or "));
-  item.asks?.forEach((a, i) => { if (!a.options.includes(line.picks?.[i])) out.push(a.ask.toLowerCase()); });
+  item.asks?.forEach((a, i) => { if (!a.options.includes(line.picks?.[i])) out.push(toPick(a)); });
   if (item.sides?.length && line.side !== NO_SIDE && !item.sides.includes(line.side)) out.push("salad or soup");
   if (dressed(item, line.side) && !item.dressings.includes(line.dressing)) out.push("dressing");
   return out;

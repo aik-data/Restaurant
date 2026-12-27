@@ -99,8 +99,8 @@ export const DRESSINGS = "dressings";
 /**
  * What the editor is open on: a dish in menu-data.js, a dish added from Clover,
  * a Clover item going on the website (as a dish or an add-on), an add-on, a
- * side to trade up to (the Caesar salad upgrade), the salad dressings, or the
- * gluten-free upcharge and its dishes
+ * side to trade up to (the Caesar salad upgrade), the salad dressings, the
+ * gluten-free upcharge and its dishes, or one of the order pad's lists
  */
 export type Editing =
   | { kind: "dish"; id: string }
@@ -109,7 +109,9 @@ export type Editing =
   | { kind: "addon"; id: string }
   | { kind: "upgrade"; id: string }
   | { kind: "dressings" }
-  | { kind: "glutenFree" };
+  | { kind: "glutenFree" }
+  /** one of the order pad's lists: "notes", or one of lib/pad.js's CHOICES */
+  | { kind: "pad"; id: string };
 export const keyOf = (e: Editing) =>
   e.kind === "dressings" || e.kind === "glutenFree" ? e.kind : e.kind + ":" + (e.kind === "new" || e.kind === "added" ? e.ref : e.id) + (e.kind === "new" ? ":" + e.as : "");
 
