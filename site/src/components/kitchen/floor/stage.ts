@@ -3,11 +3,12 @@
  * (show) and works out what to act: a new party walks in from the front door and takes their seats, a
  * party that moves walks over, one that has left walks out; tables slide together with their chairs; the
  * lamp over a table comes up when it's in use; a printed ticket tumbles through the air to the kitchen's
- * printer and the chef turns around; ready plates come up on the pass, steaming, and the server fetches
- * them and carries them to the table. Things further down the room are drawn over those behind them.
- * With motion turned off on the device (still), everything is simply where it belongs.
+ * printer, the chef turns around, and what they ordered is on the table. Things further down the room are drawn over those behind them.
+ * With motion turned off on the device (still), everything is simply where it belongs. It's all drawn on the
+ * tablet, nothing is asked of the server for it; it rests while something covers the room (rest), and a
+ * tablet that can't keep up gets a slightly softer picture.
  */
-import { LIFT, roomView, route, serving, walkIn, walkOver } from "@/lib/floor.js";
+import { LIFT, roomView, route, walkIn, walkOver } from "@/lib/floor.js";
 import type { FloorShape } from "../api";
 import { GUESTS, type Art } from "./art";
 import { LOOK, type StateName } from "./look";
@@ -19,22 +20,22 @@ export type Top = Point & { w: number; h: number; round: boolean };
 export type Stand = Point & {
   key: string; tables: string[]; shape: FloorShape; w: number; h: number; top: Top;
   tops: (Point & { id: string; turn: number })[]; chairs: (Point & { key: string; face: number })[]; guests: Seated[];
-  state: StateName; /** how far through its time the food is, 0 to 1 */ part: number; /** which party it is, "" for none */ party: string; dishes: string[]; /** its lamp up whatever its state (arranging the tables) */ lit?: boolean;
+  state: StateName; /** which party it is, "" for none */ party: string; /** what they ordered, a picture for each plate */ dishes: string[]; /** its lamp up whatever its state (arranging the tables) */ lit?: boolean;
 };
 const bright = (f: Stand) => !!f.lit || BRIGHT.includes(f.state);
-export type Plates = { id: number; status: "new" | "ready" | "served"; tables: string[]; dishes: string[] };
+export type Sent = { id: number; tables: string[] };
 type View = ReturnType<typeof roomView>;
 type Way = ReturnType<typeof route>;
 type Draw = { z: number; draw: () => void };
 
-const PACE = 170, SERVER_PACE = 235; // how fast people walk, in the room's units a second
+const QUIET = 66, SMOOTH = 15; // milliseconds between pictures: candles and steam, and when something moves (no need for 120 a second)
+const PACE = 170; // how fast people walk, in the room's units a second
 const STRIDE = 90; // how far one round of the eight walking pictures goes
-const BRIGHT = ["seated", "print", "cooking", "late", "ready", "served"];
+const BRIGHT = ["seated", "print", "sent", "paid"];
 
 type Guest = { look: string; at: Point; face: number; seat: Seated | null; stand: string; way: Way | null; gone: number; wait: number; sat: number; pose: number; next: number; alpha: number };
 type Spot = { x: number; y: number; face: number; vx: number; vy: number; to: Point };
-type Paper = { from: Point; to: Point; t: number; spin: number };
-type Errand = { id: number; stand: string; dishes: string[]; leg: "fetch" | "carry" | "back"; d: number; ways: Record<"fetch" | "carry" | "back", Way>; pause: number };
+type Paper = { from: Point; to: Point; t: number; spin: number; stand: string };
 type Bit = { x: number; y: number; vx: number; vy: number; life: number; age: number; size: number; kind: "steam" | "spark" };
 
 /** What's on the plate, from the dish's name */
@@ -57,27 +58,31 @@ export class Stage {
   private tops = new Map<string, Spot>();
   private chairs = new Map<string, Spot>();
   private guests = new Map<string, Guest>();
-  private pass = new Map<number, { dishes: string[]; up: number }>(); // plates waiting on the pass, and how far they've come up
   private papers: Paper[] = [];
-  private errands: Errand[] = [];
   private bits: Bit[] = [];
-  private known: Map<number, Plates["status"]> | null = null;
+  private known: Set<number> | null = null; // the tickets already seen
   private door = 0; private printer = 0; private chef = { turn: 0 };
-  private clock = 0; private last = 0; private raf = 0; private scale = 1; private odd = false; private dirty = true;
-  private kitchen: { pass: Point; printer: Point; chef: Point; pot: Point; range: Point };
+  private clock = 0; private last = 0; private raf = 0; private scale = 1; private dirty = true; private sharp = 1; private strain: number[] = []; private took = 0;
+  private kitchen: { printer: Point; chef: Point; pot: Point; range: Point };
 
   constructor(private canvas: HTMLCanvasElement, private view: View, private art: Art, private still: boolean) {
     this.c = canvas.getContext("2d")!;
     const k = view.inKitchen;
-    this.kitchen = { pass: k(850, 829), printer: k(794, 853), chef: k(890, 900), pot: k(928, 877), range: k(945, 890) };
+    this.kitchen = { printer: k(794, 853), chef: k(890, 900), pot: k(928, 877), range: k(945, 890) };
     this.size();
     if (!still) this.raf = requestAnimationFrame(this.frame);
   }
   stop() { cancelAnimationFrame(this.raf); this.raf = 0; }
 
+  /** Nothing is drawn while the room is covered */
+  rest(on: boolean) {
+    if (this.still || on === !this.raf) return;
+    if (on) this.stop(); else { this.last = 0; this.raf = requestAnimationFrame(this.frame); }
+  }
+
   /** Fits the canvas to its place on the screen */
   size() {
-    const wide = this.canvas.clientWidth || 600, w = Math.round(Math.min(2000, wide * Math.min(3, Math.max(1, window.devicePixelRatio || 1)))), h = Math.round((w * this.view.h) / this.view.w);
+    const wide = this.canvas.clientWidth || 600, w = Math.round(Math.min(2000, wide * Math.min(3, Math.max(1, window.devicePixelRatio || 1))) * this.sharp), h = Math.round((w * this.view.h) / this.view.w);
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
     this.scale = w / this.view.w;
     this.back.width = w; this.back.height = h;
@@ -92,7 +97,7 @@ export class Stage {
   }
 
   /** The room as it is now */
-  show(stands: Stand[], plates: Plates[]) {
+  show(stands: Stand[], sent: Sent[]) {
     const first = this.known === null, calm = this.still || first;
     this.stands = stands;
     // The same people under another name (an order saved first, then "Seated" tapped): nobody gets up
@@ -121,7 +126,7 @@ export class Stage {
       const table = this.tableAt(g.stand) ?? { x: g.at.x, y: g.at.y };
       g.way = route([...walkIn(g.seat, table, this.view)].reverse()); g.gone = 1; g.sat = 0; g.wait = n++ * 0.28;
     }
-    this.food(plates, calm);
+    this.tickets(sent, calm);
     this.dirty = true;
     if (this.still) this.paint();
   }
@@ -150,38 +155,31 @@ export class Stage {
     was.seat = seat; was.stand = stand;
   }
 
-  /** The tickets: a new one flies to the printer, a ready one comes up on the pass, a served one goes out */
-  private food(plates: Plates[], calm: boolean) {
-    const was = this.known;
-    this.known = new Map(plates.map((p) => [p.id, p.status]));
-    for (const p of plates) {
-      const before = was?.get(p.id), f = this.stands.find((s) => s.tables.some((t) => p.tables.includes(t)));
-      if (p.status === "ready" && !this.pass.has(p.id)) { this.pass.set(p.id, { dishes: p.dishes.slice(0, 4), up: calm ? 1 : 0 }); if (!calm) this.chef.turn = 2.2; }
-      if (calm) continue;
-      if (was && before === undefined && p.status === "new") {
-        const q = this.kitchen.printer;
-        if (f) this.papers.push({ from: { x: f.top.x, y: f.top.y - LIFT }, to: { x: q.x, y: q.y - 46 }, t: 0, spin: Math.random() * 16 }); else this.arrive();
-      }
-      if (p.status === "served" && before && before !== "served" && f) {
-        const to = serving(f, this.view);
-        this.errands.push({ id: p.id, stand: f.tables[0], dishes: p.dishes, leg: "fetch", d: 0, pause: 0, ways: { fetch: route(to.fetch), carry: route(to.carry), back: route(to.back) } });
-      }
+  /** A new ticket flies from its table to the printer */
+  private tickets(sent: Sent[], calm: boolean) {
+    const was = this.known, q = this.kitchen.printer;
+    this.known = new Set(sent.map((p) => p.id));
+    if (was && !calm) for (const p of sent) if (!was.has(p.id)) {
+      const f = this.stands.find((s) => s.tables.some((t) => p.tables.includes(t)));
+      if (f) this.papers.push({ from: { x: f.top.x, y: f.top.y - LIFT }, to: { x: q.x, y: q.y - 46 }, t: 0, spin: Math.random() * 16, stand: f.tables[0] }); else this.arrive();
     }
-    // Plates stay on the pass until the server picks them up
-    for (const id of this.pass.keys()) if (this.known.get(id) !== "ready" && !this.errands.some((e) => e.id === id && e.leg === "fetch")) this.pass.delete(id);
   }
   private arrive() { this.printer = 1.8; this.chef.turn = 1.7; }
 
   private frame = (at: number) => {
     this.raf = requestAnimationFrame(this.frame);
-    const busy = this.papers.length > 0 || this.errands.length > 0 || this.sliding() || [...this.guests.values()].some((g) => g.way);
-    // Quietly between things: half as many pictures a second is plenty for candles and steam
-    this.odd = !this.odd;
-    if (!busy && !this.dirty && this.odd) return;
-    const dt = Math.min(0.05, this.last ? (at - this.last) / 1000 : 0.016);
+    const busy = this.papers.length > 0 || this.sliding() || [...this.guests.values()].some((g) => g.way);
+    const gap = this.last ? at - this.last : 16, every = busy || this.dirty ? SMOOTH : QUIET;
+    if (gap < every - 2) return;
+    // Behind for thirty pictures in a row, or each one keeps the tablet from answering a tap: fewer dots to fill from now on
+    this.strain.push(Math.max(gap / every / 2, this.took / 20));
+    if (this.strain.length >= 30) { if (this.strain.sort((a, b) => a - b)[15] > 1 && this.sharp > 0.5) { this.sharp *= 0.75; this.size(); } this.strain = []; }
+    const dt = Math.min(0.06, gap / 1000);
     this.last = at; this.clock += dt; this.dirty = false;
+    const before = performance.now();
     this.step(dt);
     this.paint();
+    this.took = performance.now() - before;
   };
   private sliding() { for (const m of [this.tops, this.chairs]) for (const s of m.values()) if (!near(s, s.to) || Math.abs(s.vx) + Math.abs(s.vy) > 3) return true; return false; }
 
@@ -207,7 +205,7 @@ export class Stage {
       } else {
         g.sat = Math.min(1, g.sat + dt * 4);
         if ((g.next -= dt) < 0) {
-          const eating = this.tableAt(g.stand)?.state === "served";
+          const eating = this.tableAt(g.stand)?.state === "sent";
           g.pose = g.pose ? 0 : eating && Math.random() < 0.7 ? 3 : Math.random() < 0.5 ? 1 : 2;
           g.next = g.pose === 0 ? (eating ? 0.8 + Math.random() * 1.6 : 1.5 + Math.random() * 5) : g.pose === 3 ? 0.7 : 1.2 + Math.random() * 2;
         }
@@ -215,53 +213,27 @@ export class Stage {
     }
     this.door += ((atDoor ? 1 : 0) - this.door) * Math.min(1, dt * 7);
     this.printer = Math.max(0, this.printer - dt); this.chef.turn = Math.max(0, this.chef.turn - dt);
-    for (const p of this.pass.values()) p.up = Math.min(1, p.up + dt * 1.6);
     for (const p of this.papers) {
       p.t += dt / 1.55;
       const q = this.inAir(p);
       for (let i = 0; i < 2; i++) this.bits.push({ x: q.x + (Math.random() - 0.5) * 16, y: q.y + (Math.random() - 0.5) * 20, vx: (Math.random() - 0.5) * 26, vy: 12 + Math.random() * 26, life: 0.55 + Math.random() * 0.6, age: 0, size: 2 + Math.random() * 3.4, kind: "spark" });
-      if (p.t >= 1) this.arrive();
+      if (p.t >= 1) { this.arrive(); this.sparkle(p.stand); }
     }
     this.papers = this.papers.filter((p) => p.t < 1);
-    this.serve(dt);
-    // Steam over the pot, the plates on the pass and food that's just been put down
+    // Steam over the pot and the plates
     const puff = (x: number, y: number, rate: number, size: number) => { if (Math.random() < rate * dt) this.bits.push({ x: x + (Math.random() - 0.5) * 12, y, vx: (Math.random() - 0.5) * 7, vy: -16 - Math.random() * 12, life: 1.7 + Math.random(), age: 0, size, kind: "steam" }); };
     puff(this.kitchen.pot.x, this.kitchen.pot.y - 46, 6, 15);
-    for (const [, spots] of this.onPass()) for (const p of spots) puff(p.x, p.y - 6, 2.6, 11);
-    for (const f of this.stands) if (f.state === "served" && !this.coming(f)) for (const g of f.guests) puff(g.place.x, g.place.y - LIFT - 5, 0.8, 9);
+    for (const f of this.stands) if (this.eating(f)) for (const g of f.guests) puff(g.place.x, g.place.y - LIFT - 5, 0.8, 9);
     for (const b of this.bits) { b.age += dt; b.x += b.vx * dt; b.y += b.vy * dt; if (b.kind === "steam") b.vx += Math.sin(this.clock * 2 + b.y * 0.05) * 9 * dt; }
     this.bits = this.bits.filter((b) => b.age < b.life);
   }
 
-  /** The server: one errand at a time, unless there's a second table to carry to */
-  private serve(dt: number) {
-    const e = this.errands[0];
-    if (!e) return;
-    if (e.pause > 0) { e.pause -= dt; if (e.pause <= 0) this.next(e); return; }
-    // With more plates waiting, straight back to the pass for them
-    if (e.leg === "back" && this.errands.length > 1 && e.d > 40) e.d += SERVER_PACE * 0.35 * dt;
-    e.d += SERVER_PACE * dt;
-    if (e.d >= e.ways[e.leg].length) { e.d = e.ways[e.leg].length; e.pause = e.leg === "back" ? 0.01 : 0.45; if (e.leg === "carry") this.sparkle(e.stand); }
-  }
-  private next(e: Errand) {
-    if (e.leg === "back") { this.errands.shift(); return; }
-    if (e.leg === "fetch") this.pass.delete(e.id);
-    e.leg = e.leg === "fetch" ? "carry" : "back"; e.d = 0; e.pause = 0;
-  }
   private sparkle(id: string) {
     const f = this.tableAt(id);
     if (f) for (const g of f.guests) for (let i = 0; i < 7; i++) { const a = Math.random() * 6.28; this.bits.push({ x: g.place.x, y: g.place.y - LIFT, vx: Math.cos(a) * 40, vy: Math.sin(a) * 26 - 12, life: 0.5 + Math.random() * 0.4, age: 0, size: 2 + Math.random() * 2.6, kind: "spark" }); }
   }
-  /** Is the food for this table still on its way over? */
-  private coming(f: Stand) { return this.errands.some((e) => f.tables.includes(e.stand) && e.leg !== "back"); }
-  private onPass(): [{ dishes: string[]; up: number }, Point[]][] {
-    let i = 0;
-    return [...this.pass.values()].flatMap((p) => {
-      const spots: Point[] = [];
-      for (let k = 0; k < Math.min(p.dishes.length, 2) && i < 4; k++, i++) { const off = -24 + i * 27; spots.push({ x: this.kitchen.pass.x + off * 0.9, y: this.kitchen.pass.y - off * 0.434 - 39 }); }
-      return spots.length ? [[p, spots] as [typeof p, Point[]]] : [];
-    });
-  }
+  /** What they ordered shows on the table once its ticket has landed at the printer */
+  private eating(f: Stand) { return f.state === "sent" && f.dishes.length > 0 && !this.papers.some((p) => f.tables.includes(p.stand)); }
   /** Where a ticket is in its flight: up off the table, over the room, down into the printer. up: how high */
   private inAir(p: Paper) {
     const t = ease(p.t), far = Math.hypot(p.to.x - p.from.x, p.to.y - p.from.y), up = Math.sin(Math.PI * Math.min(1, p.t * 1.02)) * (80 + far * 0.2);
@@ -307,20 +279,10 @@ export class Stage {
       }
     }
     for (const g of this.guests.values()) put(g.at.y, () => this.guest(g));
-    const e = this.errands[0];
-    if (e) {
-      const w = e.ways[e.leg], p = w.at(e.d), full = e.leg === "carry" || (e.leg === "fetch" && e.pause > 0 && e.pause < 0.2), walk = e.pause > 0 ? 0 : Math.floor((e.d / STRIDE) * 8) % 8;
-      put(p.y, () => { this.shade(p.x, p.y, 1); art.cell(c, full ? "server" : "server-free", this.facing(p.face) * 8 + walk, p.x, p.y); });
-    }
-    // The kitchen: the chef at the range, the flames, the plates on the pass
+    // The kitchen: the chef at the range, the flames
     put(k.chef.y, () => art.cell(c, "chef", this.chef.turn > 0 ? 7 : this.still ? 0 : Math.floor(now * 5.5) % 6, k.chef.x, k.chef.y));
     all.sort((a, b) => a.z - b.z).forEach((d) => d.draw());
     this.glow("blue", k.range.x - 17, k.range.y - 55, 24, 0.5 * flick(1)); this.glow("blue", k.range.x + 17, k.range.y - 28, 24, 0.5 * flick(4));
-    for (const [p, spots] of this.onPass()) for (const [i, s] of spots.entries()) {
-      const up = ease(p.up);
-      this.glow("gold", s.x, s.y, 38, (0.42 + (this.still ? 0 : 0.2 * Math.sin(now * 4))) * up);
-      c.globalAlpha = up; art.prop(c, p.dishes[i], s.x, s.y - (1 - up) * 26, 1.02); c.globalAlpha = 1;
-    }
     if (this.printer > 0 || this.papers.some((p) => p.t > 0.85)) {
       this.glow("gold", k.printer.x, k.printer.y - 46, 42, 0.75 * Math.min(1, this.printer || 0.6));
       // The paper coming out of the printer
@@ -352,36 +314,35 @@ export class Stage {
     c.globalAlpha = 1;
   }
 
-  /** What a table's state puts on it: its ring, and menus, glasses or plates at each guest's place */
+  /** What a table's state puts on it: its ring, and menus, plates or only the glasses at each guest's place */
   private onTable(f: Stand) {
     const { c, art } = this, moving = f.tops.some((t) => !near(this.tops.get(t.id)!, t));
     if (f.state !== "free" && !moving) this.ring(f);
     if (!BRIGHT.includes(f.state)) return;
-    const late = f.state === "served" && this.coming(f), here = f.guests.filter((_, i) => { const g = this.guests.get(`${f.party}-${i}`); return g && !g.way; });
+    const eating = this.eating(f), here = f.guests.filter((_, i) => { const g = this.guests.get(`${f.party}-${i}`); return g && !g.way; });
     here.forEach((g, i) => {
       const x = g.place.x, y = g.place.y - LIFT, side = g.face % 180 === 90 || (g.face % 90 !== 0 && f.top.round);
       if (f.state === "seated") { art.prop(c, side ? "menu-side" : "menu", x, y, 0.82); return; }
-      if (f.state === "served" && !late) art.prop(c, f.dishes[i % Math.max(1, f.dishes.length)] ?? "pasta", x, y, 0.94);
-      else art.prop(c, side ? "setting-side" : "setting", x, y, 0.95);
+      if (eating) art.prop(c, f.dishes[i % f.dishes.length], x, y, 0.94);
+      else if (f.state !== "paid") art.prop(c, side ? "setting-side" : "setting", x, y, 0.95);
       const a = ((g.face + 62) * Math.PI) / 180, gx = x + Math.sin(a) * 19, gy = y - Math.cos(a) * 15;
       art.prop(c, i % 3 === 1 ? "water" : "wine", gx, gy, 0.95);
     });
   }
 
-  /** The ring around a table that's doing something: lit in its color, and filling up while the food cooks */
+  /** The ring around a table that's doing something, lit in its color. One with something to do glows on and off */
   private ring(f: Stand) {
-    const { c } = this, { x, w, h, round } = f.top, y = f.top.y - LIFT, color = LOOK[f.state].glow, busy = f.state === "print" || f.state === "ready" || f.state === "late";
-    const beat = busy && !this.still ? 0.62 + 0.38 * Math.sin(this.clock * (f.state === "late" ? 5.4 : 3.6)) : 1, long = round ? Math.PI * w : 2 * (w + h) - 14;
-    const trace = () => { c.beginPath(); if (round) c.arc(x, y, w / 2, -Math.PI / 2, Math.PI * 1.5); else { c.moveTo(x, y - h / 2); c.arcTo(x + w / 2, y - h / 2, x + w / 2, y + h / 2, 7); c.arcTo(x + w / 2, y + h / 2, x - w / 2, y + h / 2, 7); c.arcTo(x - w / 2, y + h / 2, x - w / 2, y - h / 2, 7); c.arcTo(x - w / 2, y - h / 2, x + w / 2, y - h / 2, 7); c.closePath(); } };
+    const { c } = this, { x, w, h, round } = f.top, y = f.top.y - LIFT, busy = f.state === "print";
+    const beat = busy && !this.still ? 0.62 + 0.38 * Math.sin(this.clock * 3.6) : 1;
+    const trace = () => { c.beginPath(); if (round) c.arc(x, y, w / 2, 0, Math.PI * 2); else { c.moveTo(x, y - h / 2); c.arcTo(x + w / 2, y - h / 2, x + w / 2, y + h / 2, 7); c.arcTo(x + w / 2, y + h / 2, x - w / 2, y + h / 2, 7); c.arcTo(x - w / 2, y + h / 2, x - w / 2, y - h / 2, 7); c.arcTo(x - w / 2, y - h / 2, x + w / 2, y - h / 2, 7); c.closePath(); } };
     c.save();
-    c.strokeStyle = color; c.lineJoin = "round"; c.lineCap = "round";
+    c.strokeStyle = LOOK[f.state].glow; c.lineJoin = "round"; c.lineCap = "round";
     c.globalCompositeOperation = "lighter";
     for (const [wide, a] of [[20, 0.07], [13, 0.12], [8, 0.2]]) { c.lineWidth = wide; c.globalAlpha = a * (busy ? 0.5 + beat : 0.75); trace(); c.stroke(); }
     c.globalCompositeOperation = "source-over";
-    c.lineWidth = 3.6; c.globalAlpha = f.state === "cooking" ? 0.32 : 0.95;
+    c.lineWidth = 3.6; c.globalAlpha = 0.95;
     if (f.state === "held") c.setLineDash([9, 8]);
     trace(); c.stroke();
-    if (f.state === "cooking") { c.globalAlpha = 1; c.lineWidth = 4.6; c.setLineDash([Math.max(0.03, Math.min(1, f.part)) * long, long * 2]); trace(); c.stroke(); }
     c.restore();
   }
 

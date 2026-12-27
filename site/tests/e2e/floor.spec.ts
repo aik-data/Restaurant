@@ -5,7 +5,7 @@
 import { checks, clover, fine, kitchen, later, open, panel, room, start, table } from "./floor-helpers";
 import { expect, openTab, sure, test } from "./helpers";
 
-test("a server's table, from saved on the Flex to paid: tap it, print it, the kitchen makes it, it goes out", async ({ page }) => {
+test("a server's table, from saved on the Flex to paid and free again: tap it, print it, they pay, the next guests sit down", async ({ page }) => {
   await start(page);
   await open(page);
   await expect(table(page, "Table 4")).toHaveAttribute("data-state", "free");
@@ -25,34 +25,44 @@ test("a server's table, from saved on the Flex to paid: tap it, print it, the ki
   expect(sent.find((c) => c.path.endsWith("/bulk_line_items"))?.body?.items?.map((i) => i.name)).toEqual(["Chicken Marsala"]);
   expect(sent.filter((c) => c.path.endsWith("/print_event"))).toHaveLength(1);
   await p.getByRole("button", { name: /^Print 1/ }).click();
-  await expect(table(page, "Table 4")).toHaveAttribute("data-state", "cooking");
+  await expect(table(page, "Table 4")).toHaveAttribute("data-state", "sent");
   await page.keyboard.press("Escape");
   await expect(p).toHaveCount(0);
 
+  // Nobody marks anything ready or served: the tickets hang there until the table has paid
   await kitchen(page);
-  for (let i = 0; i < 2; i++) await room(page).getByRole("button", { name: /^Ready ?: Table 4/ }).first().click();
-  for (let i = 0; i < 2; i++) await room(page).getByRole("button", { name: /^Served ?: Table 4/ }).first().click();
+  const sentList = room(page).getByRole("region", { name: "Sent to the kitchen" });
+  await expect(sentList.getByRole("button", { name: "Table 4" })).toHaveCount(2);
+  await expect(room(page).getByRole("button", { name: /ready|served/i })).toHaveCount(0);
   await kitchen(page, false);
-  await expect(table(page, "Table 4")).toHaveAttribute("data-state", "served");
-  await later(page, 30);
   await checks({ paid: ["A"] });
-  await later(page, 31);
-  await expect(table(page, "Table 4")).toHaveAttribute("data-state", "free");
+  await later(page, 2);
+  await expect(table(page, "Table 4")).toHaveAttribute("data-state", "paid");
+  await expect(table(page, "Table 4")).toHaveAccessibleName(/^Table 4: Paid/);
+  await table(page, "Table 4").click();
+  await expect(p.getByRole("button", { name: "Table is free" })).toBeVisible();
+  await p.getByRole("button", { name: "Seat 3", exact: true }).click();
+  await expect(table(page, "Table 4")).toHaveAccessibleName(/seated, 3 guests/i);
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Close the dining room" }).click();
   await expect(room(page)).toHaveCount(0);
 });
 
-test("food that takes too long turns red with its minutes", async ({ page }) => {
+test("a paid table is free again by itself, and an order nobody finished with has no timer on it", async ({ page }) => {
   await start(page);
   await checks({ checks: [{ id: "A", title: "Table 9", lines: ["Chicken Marsala"] }] });
   await later(page, 1);
   await open(page);
   await table(page, "Table 9").click();
   await panel(page).getByRole("button", { name: /^Print 1/ }).click();
-  await expect(table(page, "Table 9")).toHaveAttribute("data-state", "cooking");
-  await later(page, 23);
-  await expect(table(page, "Table 9")).toHaveAttribute("data-state", "late");
-  await expect(table(page, "Table 9")).toHaveAccessibleName(/22 min, taking long/);
+  await later(page, 50);
+  await expect(table(page, "Table 9")).toHaveAttribute("data-state", "sent");
+  await expect(table(page, "Table 9")).toHaveAccessibleName("Table 9: Ordered");
+  await checks({ paid: ["A"] });
+  await later(page, 51);
+  await expect(table(page, "Table 9")).toHaveAttribute("data-state", "paid");
+  await later(page, 62);
+  await expect(table(page, "Table 9")).toHaveAttribute("data-state", "free");
 });
 
 test("the middle tables pushed together for 8, and apart after", async ({ page }) => {
@@ -118,8 +128,8 @@ test("owners turn it on in Settings, say which one is the Flex, and choose what 
   const flex = page.getByRole("listitem").filter({ hasText: "Chicken Marsala" });
   await flex.getByRole("button", { name: "That's the Flex" }).click();
   await expect(page.getByText(/Your Flex is set/)).toBeVisible();
-  await page.getByRole("radio", { name: "30 min" }).click();
-  await expect(page.getByRole("radio", { name: "30 min" })).toBeChecked();
+  await page.getByRole("radio", { name: "15 min" }).click();
+  await expect(page.getByRole("radio", { name: "15 min" })).toBeChecked();
   await openTab(page, "Orders");
   await open(page);
   await expect(table(page, "Table 4")).toHaveAttribute("data-state", "print");
@@ -167,6 +177,17 @@ for (const [name, width, height, text] of [["a computer", 1440, 900, "normal"], 
     await table(page, "Table 4").click();
     await page.waitForTimeout(700);
     await fine(page, "a table");
+    await page.keyboard.press("Escape");
+    await table(page, "Table 6").click();
+    await expect(panel(page).getByRole("button", { name: "Table is free" })).toBeVisible();
+    await page.waitForTimeout(700);
+    await fine(page, "a paid table");
+    // On a tablet or computer what's open is the larger part, and the map beside (or above) it the smaller
+    if (width >= 700) {
+      const map = (await page.locator("[data-room=on]").boundingBox())!, open = (await panel(page).boundingBox())!;
+      expect(open.width).toBeGreaterThan(map.width * 1.3);
+      expect(width > height ? open.x >= map.x + map.width : open.y >= map.y + map.height, "side by side, not over the map").toBe(true);
+    }
     await page.keyboard.press("Escape");
     if (width < 700) { await kitchen(page); await page.waitForTimeout(1700); await fine(page, "the kitchen"); }
   });

@@ -8,7 +8,7 @@ export type Sheet = { px: number; w: number; h: number; cols: number; x: number;
 const cells = where as unknown as Record<string, Sheet>;
 const parts = where.pieces.at as unknown as Record<string, number[]>;
 export const GUESTS = ["g1", "g2", "g3", "g4", "g5", "g6"];
-const SHEETS = [...GUESTS, "server", "server-free", "chef", "props", "ticket"];
+const SHEETS = [...GUESTS, "chef", "props", "ticket"];
 
 /** The pictures, once they're all here. Kept, so opening the room again is instant */
 const loads = new Map<string, Promise<HTMLImageElement>>();

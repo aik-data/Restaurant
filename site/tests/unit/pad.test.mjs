@@ -13,7 +13,7 @@ const tea = { id: "tea", name: "Fresh Iced Tea", section: "drinks", asks: [] };
 const wine = { id: "wine", name: "House Wine", section: "drinks", sizes: [{ label: "Glass", price: 8 }, { label: "Bottle", price: 28 }], asks: P.asksFor("House Wine") };
 const caesar = { id: "caesar", name: "Caesar Salad", section: "salads", asks: [] };
 const soup = { id: "soup", name: "Soup of the Day", section: "appetizers", soup: "Minestrone", asks: [] };
-const line = (more) => ({ k: "a", qty: 1, guest: 0, ...more });
+const line = (more) => ({ k: "a", qty: 1, ...more });
 
 test("a drink is one tap; a dinner asks for its salad or soup, and a house salad for its dressing", () => {
   assert.equal(P.oneTap(tea), true);
@@ -33,9 +33,9 @@ test("the menu's dishes that come more than one way each have their questions", 
 });
 
 test("a line from the app is checked: only what the dish offers, sensible amounts, short notes", () => {
-  const ok = { k: "a", side: "House salad", dressing: "Ranch", addOns: ["shrimp", "shrimp"], gf: true, note: "  no \n onions ", guest: 2, qty: 1 };
-  assert.deepEqual(P.cleanLine(marsala, ok), { k: "a", id: "marsala", qty: 1, guest: 2, addOns: ["shrimp"], note: "no onions", gf: true, size: "", side: "House salad", dressing: "Ranch", picks: [] });
-  for (const bad of [{ side: "Fries" }, { dressing: "Ketchup" }, { addOns: ["lobster"] }, { qty: 0 }, { qty: 21 }, { qty: "x" }, { guest: 13 }, { guest: -1 }]) assert.equal(P.cleanLine(marsala, { ...ok, ...bad }), null, JSON.stringify(bad));
+  const ok = { k: "a", side: "House salad", dressing: "Ranch", addOns: ["shrimp", "shrimp"], gf: true, note: "  no \n onions ", guest: 2 /* from an older app */, qty: 1 };
+  assert.deepEqual(P.cleanLine(marsala, ok), { k: "a", id: "marsala", qty: 1, addOns: ["shrimp"], note: "no onions", gf: true, size: "", side: "House salad", dressing: "Ranch", picks: [] });
+  for (const bad of [{ side: "Fries" }, { dressing: "Ketchup" }, { addOns: ["lobster"] }, { qty: 0 }, { qty: 21 }, { qty: "x" }]) assert.equal(P.cleanLine(marsala, { ...ok, ...bad }), null, JSON.stringify(bad));
   assert.equal(P.cleanLine(tea, { k: "a", gf: true }), null, "tea isn't made gluten-free");
   assert.equal(P.cleanLine(marsala, { ...ok, side: "Soup" }).dressing, "", "soup has no dressing");
   assert.equal(P.cleanLine(marsala, { ...ok, note: "x".repeat(300) }).note.length, P.MAX_WORDS);
@@ -59,6 +59,10 @@ test("who makes what: the owners choose for salads, soup and desserts; drinks ar
   assert.equal(P.makerOf("Caesar Salad", "salads", makes), "server");
 });
 
-test("whose dish it is, in words", () => {
-  assert.deepEqual([P.guestWords([]), P.guestWords([2]), P.guestWords([1, 3, 4])], ["", "Guest 2", "Guests 1, 3 and 4"]);
+test("the order goes appetizers, entrées, drinks, desserts, whatever was tapped first", () => {
+  const row = (name, section) => ({ item: { name, section } });
+  const rows = [row("Tiramisu", "desserts"), row("Tea", "drinks"), row("Lasagna", "pasta"), row("Special", "special"), row("Caesar Salad", "salads"), row("Cola", "drinks"), row("Bruschetta", "appetizers")];
+  assert.deepEqual(P.inCourses(rows).map((r) => r.item.name), ["Caesar Salad", "Bruschetta", "Lasagna", "Special", "Tea", "Cola", "Tiramisu"]);
+  assert.deepEqual(["drinks", "more", "salads", "something new", "desserts", "appetizers", "entrees"].sort((a, b) => P.sectionPlace(a) - P.sectionPlace(b)), ["appetizers", "salads", "entrees", "more", "something new", "drinks", "desserts"]);
+  assert.deepEqual(["appetizers", "salads", "entrees", "drinks"].map(P.isStarter), [true, true, false, false]);
 });

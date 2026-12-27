@@ -26,7 +26,7 @@ export function useFloor(token: string, onSignedOut: (why: string) => void, say:
       try {
         const r = await fetchFloor(token);
         misses = 0;
-        const what = JSON.stringify([r.checks, r.tickets, r.seats, r.bookings, r.joined]);
+        const what = JSON.stringify([r.checks, r.tickets, r.seats, r.bookings, r.joined, r.paid, r.menu]);
         same = what === last && saves.current === before ? same + 1 : 0;
         last = what;
         if (alive && saves.current === before) take(r);
@@ -58,20 +58,24 @@ export function useFloor(token: string, onSignedOut: (why: string) => void, say:
     } finally { saves.current++; setBusy(false); }
   }, [token, onSignedOut, say, take]);
 
-  // The minutes on the tables, by the order system's clock
+  // The time, by the order system's clock
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const tick = () => setNow(Date.now() + ahead.current);
     tick();
-    const id = window.setInterval(tick, 5000);
+    const id = window.setInterval(tick, 15000);
     return () => window.clearInterval(id);
   }, [s]);
   return { s, error, busy, act, now };
 }
 export type Act = ReturnType<typeof useFloor>["act"];
 
-/** The order pad's menu, read when the pad opens (on: which table), with the last one read shown meanwhile */
-export function usePad(token: string, on: string) {
+/**
+ * The order pad's menu, read when the pad opens (on: which table), with the last one read shown meanwhile, and
+ * again when something on it changes (stamp, which comes with the room): a dish that sells out turns off on
+ * every pad within seconds, and nothing is asked for until then.
+ */
+export function usePad(token: string, on: string, stamp: string) {
   const [menu, setMenu] = useState<PadMenu | null>(null), [error, setError] = useState("");
   useEffect(() => {
     if (!on) return;
@@ -82,6 +86,6 @@ export function usePad(token: string, on: string) {
     };
     read();
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [token, on]);
+  }, [token, on, stamp]);
   return { menu, error };
 }

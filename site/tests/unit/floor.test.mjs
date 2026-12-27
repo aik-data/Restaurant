@@ -64,24 +64,22 @@ test("only square tables next to each other are pushed together", () => {
   assert.deepEqual(F.spotsOf(f, [["8", "gone"]]).length, 11);
 });
 
-test("how a table is doing, the most pressing first", () => {
+test("how a table is doing, the most pressing first: nobody marks food ready or served", () => {
   const seat = { kind: "seated", at: ago(30) }, check = { at: ago(5), paid: false, lines: [line("food", 2), line("drink", 2)] }, done = { ...check, lines: [line("food", 2, 2)] };
-  const t = (status, min) => ({ status, at: ago(min), status_at: ago(min) });
-  const is = (spot, wait) => { const s = F.spotState(spot, NOW, wait); return [s.state, s.minutes]; };
-  assert.deepEqual(is({}), ["free", 0]);
-  assert.deepEqual(is({ seat: { kind: "held", at: ago(1) } }), ["held", 0]);
-  assert.deepEqual(is({ seat }), ["seated", 30]);
-  assert.deepEqual(is({ seat, checks: [check] }), ["print", 5]);
-  assert.deepEqual(is({ seat, checks: [done], tickets: [t("new", 12)] }), ["cooking", 12]);
-  assert.deepEqual(is({ seat, checks: [done], tickets: [t("new", 12)] }, 10), ["late", 12]);
-  assert.deepEqual(is({ seat, checks: [check], tickets: [t("new", 25)] }), ["late", 25], "late food comes before a second order");
-  assert.deepEqual(is({ checks: [check], tickets: [t("new", 25), t("ready", 2)] }), ["ready", 2]);
-  assert.deepEqual(is({ checks: [done], tickets: [t("served", 4)] }), ["served", 4]);
-  assert.deepEqual(is({ checks: [{ ...check, paid: true }] }), ["free", 0]);
+  const paid = { at: ago(1), free: ago(-9) };
+  assert.equal(F.spotState({}), "free");
+  assert.equal(F.spotState({ seat: { kind: "held", at: ago(1) } }), "held");
+  assert.equal(F.spotState({ seat }), "seated");
+  assert.equal(F.spotState({ seat, checks: [check] }), "print");
+  assert.equal(F.spotState({ seat, checks: [done] }), "sent");
+  assert.equal(F.spotState({ seat, checks: [done, check] }), "print");
+  assert.equal(F.spotState({ checks: [{ ...check, register: true }] }), "sent", "the register prints its own");
+  assert.equal(F.spotState({ seat, paid }), "paid");
+  assert.equal(F.spotState({ seat, checks: [done], paid }), "sent", "they ordered something else");
   assert.equal(F.toPrint(check), 2, "drinks wait on nobody");
   assert.equal(F.toPrint({ ...check, register: true }), 0);
-  assert.equal(F.spotWords({ state: "late", minutes: 25 }, {}), "25 min");
-  assert.equal(F.spotWords({ state: "held" }, { seat: { label: "Lopez 7:00" } }), "Lopez 7:00");
+  assert.deepEqual(["print", "sent", "paid"].map((s) => F.spotWords(s, {})), ["Print", "Ordered", "Paid"]);
+  assert.equal(F.spotWords("held", { seat: { label: "Lopez 7:00" } }), "Lopez 7:00");
 });
 
 test("names for tables", () => {
@@ -119,17 +117,13 @@ for (const tall of [false, true]) {
     all.forEach((a, i) => all.slice(i + 1).forEach((b) => assert.ok(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 - 1 || Math.abs(a.y - b.y) >= (a.h + b.h) / 2 - 1, `${a.key} ${b.key}`)));
     for (const x of view.aisles) for (const f of all) assert.ok(Math.abs(f.x - x) >= f.w / 2 + 15, `${f.key} is in the way at ${x}`);
   });
-  test(`${name}: guests and the server walk by the aisles, from the door and the kitchen to the right place`, () => {
+  test(`${name}: guests walk by the aisles, from the door to the right place`, () => {
     for (const f of draw([], () => 4)) {
       for (const g of f.guests) {
         const way = F.route(F.walkIn(g, f, view)), end = way.at(way.length), start = way.at(0);
         assert.deepEqual([start.x, start.y], [view.at(F.DOOR.x, F.DOOR.y).x, F.DOOR.y]);
         assert.ok(Math.hypot(end.x - g.x, end.y - g.y) < 1);
       }
-      const go = F.serving(f, view), to = go.carry.at(-1);
-      assert.ok(Math.abs(to.x - f.x) >= f.w / 2 - 1 && Math.abs(to.x - f.x) <= f.w / 2 + 30 && Math.abs(to.y - f.y) < 20, `the server stops beside ${f.key}`);
-      assert.deepEqual(go.fetch.at(-1), go.carry[0]);
-      assert.deepEqual(go.carry.at(-1), go.back[0]);
     }
     const [a, b] = ["4", "2"].map((k) => draw([], () => 2).find((f) => f.key === k)), way = F.walkOver(a.guests[0], a, b.guests[0], b, view);
     assert.ok(way.some((p) => p.x === view.aisles[0]) && way.some((p) => p.x === view.aisles[1]));
@@ -144,10 +138,4 @@ test("a walk's corners are rounded and it goes at an even pace, facing where it'
   for (let d = 0; d < r.length - 5; d += 5) { const a = r.at(d), b = r.at(d + 5); assert.ok(Math.hypot(a.x - b.x, a.y - b.y) <= 5.01); }
   assert.equal(F.route([{ x: 5, y: 5 }, { x: 5, y: 5 }]).length, 0);
   assert.equal(F.route([{ x: 5, y: 5 }]).at(3).x, 5);
-});
-
-test("the kitchen's line: tables by when their food is due, online orders by their pickup time", () => {
-  const list = F.kitchenLine([{ id: 1, status: "new", at: "b" }, { id: 2, status: "ready", at: "a" }, { id: 3, status: "new", at: "a" }], [{ id: 9, status: "new", pickup_time: "18:10" }, { id: 8, status: "ready", pickup_time: "17:00" }],
-    { wait: 20, clock: (at) => (at === "a" ? 1060 : 1080), toMinutes: (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) });
-  assert.deepEqual(list.map((x) => x.key), ["t3", "o9", "t1"]);
 });

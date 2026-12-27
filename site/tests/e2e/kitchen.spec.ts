@@ -190,10 +190,10 @@ test("changes in the kitchen app show on the website: sold out, special, notice,
   await page.getByRole("button", { name: "Add Osso Buco" }).click();
   const options = page.getByRole("dialog");
   await options.getByRole("radio", { name: "House salad" }).check();
-  await options.getByRole("radio", { name: "Caesar", exact: true }).check();
+  await options.getByRole("radio", { name: "Ranch", exact: true }).check();
   await options.getByRole("checkbox", { name: /Add chicken/ }).check();
   await options.getByRole("button", { name: /Add to order · \$39/ }).click();
-  await expect(page.locator("aside").filter({ hasText: "Your order" })).toContainText("House salad · Caesar dressing · add chicken");
+  await expect(page.locator("aside").filter({ hasText: "Your order" })).toContainText("House salad · Ranch dressing · add chicken");
   await page.getByRole("tab", { name: /^Pasta/ }).click();
   await expect(page.getByRole("button", { name: "Add Bolognese Lasagna" })).toHaveCount(0);
   await expect(page.locator("#pm-pasta").getByText("Sold out", { exact: true })).toBeVisible();

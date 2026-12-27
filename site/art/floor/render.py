@@ -139,7 +139,7 @@ FACES = [0, 45, 90, 135, 180, 225, 270, 315]  # clockwise from up the screen
 
 def do_people():
     px = 1.7
-    for sheet in os.environ.get("WHO", "").split() or [*people.LOOKS, "server-free"]:
+    for sheet in os.environ.get("WHO", "").split() or [x for x in people.LOOKS if x != "server"]:  # WHO="server server-free" for the server, who isn't in the room now
         who, tray = sheet.replace("-free", ""), sheet == "server"
         cell = (134, 172) if tray else CELL  # the tray reaches farther
         s = reset()

@@ -41,8 +41,8 @@
  *                                              409 { error, over } unless override: true
  *   GET  /kitchen/tables                    -> the dining room: the tables, tonight's open Clover checks and
  *                                              the kitchen's tickets (both views; tables.js)
- *   POST /kitchen/tables  { action, ... }   -> seat, hold, move or join tables; print a ticket; ready and
- *                                              served; its settings and layout (owner)
+ *   POST /kitchen/tables  { action, ... }   -> seat, hold, move or join tables; print a ticket, or print it
+ *                                              again; its settings and layout (owner)
  *   GET  /kitchen/tables/menu               -> the order pad's menu, each dish with its Clover price (pad.js)
  *   GET  /kitchen/timesheet                 -> who's on the clock (both views; timesheet.js)
  *   POST /kitchen/timesheet { kind, pin }   -> an employee clocks in or out with their own PIN
@@ -65,7 +65,7 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { addDays, pickupMenu, pickupSlots, pickupHours, daysText, stockList, tehachapiNow, timeLabel, toMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus, outOfStock, soupsFrom, tonightSoldOut } from "./live.js";
-import { cloverItem, database, menuEdits, getSettings, setSetting, addLog, recentLog, logLines, logPeople, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, addRequest, changeRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
+import { cloverItem, cloverItems, database, menuEdits, getSettings, setSetting, addLog, recentLog, logLines, logPeople, ordersOn, ordersBetween, getOrder, setOrderStatus, setOrderFields, recentFailedLogins, recordFailedLogin, clearFailedLogins, hasDatabase, listRequests, getRequest, addRequest, changeRequest, setRequestStatus, addPushSub, removePushSub, vaultGet, vaultSet, getPayLink, setPayLinkFields, payLinksByRequest } from "./store.js";
 import { MAX_LINK, emailPayLink, linkForOwners, linkWords, makePayLink } from "./paylinks.js";
 import { notify, readSubscription, vapidKeys } from "./push.js";
 import { clean, oneLine, respond, nowFor, readJson, isDate, isEmail, isPhone, formatDate, money } from "./shared.js";
@@ -86,6 +86,7 @@ import { insights } from "./insights.js";
 import { nightlyEmail } from "./nightly.js";
 import { OverLimit, reservationAction, reservationSummary, reservationsScreen } from "./reservations.js";
 import { clockScreen, employeeAction, employeesScreen, missingClockOuts, myHours, punch } from "./timesheet.js";
+import { cloverOnlyId } from "./pad.js";
 import { floorSettings, tableAction, tablesMenu, tablesScreen, ticketOrders, tidyTickets } from "./tables.js";
 import { codeEnd, giftCardAction, giftCardsScreen, releaseGift, takeFromCard } from "./giftcards.js";
 
@@ -324,13 +325,15 @@ async function apply(env, { who, role }, a, today) {
   const s = await getSettings(env);
   // Each change is logged, and its words come back to the app ("Saved: Marked P-1001 ready")
   const log = async (text) => { await addLog(env, who, text); return text; };
-  // A dish on the menu or pickup page (out-of-stock ones too, so they can be put back), or one of tonight's specials
+  // A dish on the menu or pickup page (out-of-stock ones too, so they can be put back), one of tonight's specials, or one that's only in Clover
   const dishFor = async (id) => {
     const live = await liveStatus(env, nowFor(env));
     if (id.startsWith("special-")) {
       const sp = live.specials.find((x) => x.id === id);
       return sp ? { id, name: sp.name, special: true } : null;
     }
+    // Only in Clover, not on the website: on the servers' order pad (pad.js)
+    if (id.startsWith("clover-")) { const c = (await cloverItems(env)).find((x) => cloverOnlyId(x.ref) === id); return c ? { id, name: c.name, padOnly: true } : null; }
     return stockList(DATA, live).flatMap((sec) => sec.items).find((it) => it.id === id) || null;
   };
   // A catering job or private event from the app's form, checked. was: the one it changes (one from the website keeps what they sent)
@@ -451,7 +454,7 @@ async function apply(env, { who, role }, a, today) {
       if (!["in", "tonight", "out"].includes(stock)) refuse("Choose available, sold out tonight or out of stock.");
       if (stock === "out" && dish.special) refuse("Tonight's specials can only be sold out for tonight.");
       await setStock(dish, stock);
-      return log(stock === "out" ? `Marked ${dish.name} out of stock: off the menu and pickup pages until it's back`
+      return log(stock === "out" ? `Marked ${dish.name} out of stock: off the ${dish.padOnly ? "order pad" : "menu and pickup pages"} until it's back`
         : stock === "tonight" ? `Marked ${dish.name} sold out for tonight` : `Put ${dish.name} back on the menu`);
     }
     case "soldOut": // the app before "stock": sold out meant tonight

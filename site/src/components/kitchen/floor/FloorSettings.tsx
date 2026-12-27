@@ -9,7 +9,7 @@ import Arrange from "./Arrange";
 import { useFloor } from "./useFloor";
 
 const MAKES = [["salads", "Full salads"], ["soup", "Soup"], ["desserts", "Desserts"]] as const;
-const WAITS = [10, 15, 20, 25, 30, 40];
+const FREES = [5, 10, 15, 20, 30];
 const asks = "m-0 mb-2 text-[1.05rem] font-medium";
 
 export default function FloorSettings({ token, onSignedOut, onChanged, say }: { token: string; onSignedOut: (why: string) => void; onChanged: () => void; say: (kind: "ok" | "err", text: string) => void }) {
@@ -34,11 +34,10 @@ export default function FloorSettings({ token, onSignedOut, onChanged, say }: { 
     </Card>
     <Card title="Tickets and tables">
       <div className="grid gap-5">
-        <div><p className={asks}>Food is taking too long after</p><Choice label="Food is taking too long after" options={WAITS.map((n) => ({ value: n, label: `${n} min` }))} value={f.wait} disabled={busy} onChange={(wait) => set({ wait }, `Late after ${wait} minutes`)} /></div>
+        <div><p className={asks}>A table that paid is free again after</p><Choice label="A table that paid is free again after" options={FREES.map((n) => ({ value: n, label: `${n} min` }))} value={f.free} disabled={busy} onChange={(free) => set({ free }, `Free again after ${free} minutes`)} /><p className="m-0 mt-2 text-[1rem] leading-snug text-ink-soft">Or right away: tap the table, then “Table is free”.</p></div>
         <div><p className={asks}>What prints for the kitchen</p><Choice label="What prints for the kitchen" options={[{ value: "picked" as const, label: "Only what's picked" }, { value: "whole" as const, label: "The whole check" }]} value={f.way} disabled={busy} onChange={(way) => set({ way }, "Saved")} /></div>
         <div className="divide-y divide-ink/10">
           <Toggle label="A check named “4” is table 4" detail="Off: it has to say “Table 4” or “T4”." on={f.bare} disabled={busy} onChange={(bare) => set({ bare }, "Saved")} />
-          <Toggle label="Notify phones when a table's food is ready" detail="On the phones that have notifications turned on." on={f.push} disabled={busy} onChange={(push) => set({ push }, "Saved")} />
         </div>
       </div>
     </Card>

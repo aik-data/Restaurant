@@ -26,7 +26,7 @@ export default function Arrange({ floor: was, usual, busy, save, onClose }: { fl
   useOverlay(box, leave);
   const change = (to: Partial<FloorTable>) => setFloor((l) => l.map((x) => (x.id === id ? { ...x, ...to } : x)));
   const move = (table: FloorTable, x: number, y: number, pull?: number) => { const p = snap(floor, table, x, y, pull); setFloor((l) => l.map((o) => (o.id === table.id ? { ...o, ...p } : o))); };
-  const stands = (furniture(floor, spotsOf(floor), view, () => 0) as Omit<Stand, "state" | "part" | "party" | "dishes">[]).map((f): Stand => ({ ...f, state: "free", part: 0, party: "", dishes: [], lit: f.tables[0] === id }));
+  const stands = (furniture(floor, spotsOf(floor), view, () => 0) as Omit<Stand, "state" | "party" | "dishes">[]).map((f): Stand => ({ ...f, state: "free", party: "", dishes: [], lit: f.tables[0] === id }));
   const at = (e: React.PointerEvent) => { const r = room.current!.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * view.w, y: ((e.clientY - r.top) / r.height) * view.h }; };
   const rename = (v: string) => {
     const to = v.trim().toUpperCase();

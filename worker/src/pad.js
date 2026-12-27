@@ -10,7 +10,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { GLUTEN_FREE_SLOT, normName, slug } from "../../site/src/lib/menu-live.js";
-import { asksFor, cleanLine, cookWords, guestWords, lineWords, makerOf, makesFrom, MAX_LINES } from "../../site/src/lib/pad.js";
+import { asksFor, cleanLine, cookWords, lineWords, makerOf, makesFrom, MAX_LINES, sectionPlace } from "../../site/src/lib/pad.js";
 import { isSoupDish, pickupMenu } from "../../site/src/lib/pickup.js";
 import { addCheckLines, checkTotal, CloverError, createCheck, getCheck, paymentWentThrough, savedChecks, setCheck, taxRateFor } from "./clover.js";
 import { liveStatus } from "./live.js";
@@ -23,6 +23,8 @@ import { practicePlace } from "./practice.js";
 export const MAX_UNITS = 100; // the most lines Clover takes in one call
 const NOTE_MAX = 120; // a line's note in Clover
 const usable = (c) => !!c && !c.gone && c.kind === "item" && c.priceType === "FIXED" && c.price > 0;
+/** What an item that's only in Clover is called here */
+export const cloverOnlyId = (ref) => `clover-${addedId(ref).slice(2)}`;
 /** Where a Clover item that isn't on the website's menu goes on the pad, by its category in Clover */
 const placeOf = (category) => (/dessert/i.test(category) ? "desserts" : /drink|wine|beer|bar\b|corkage/i.test(category) ? "drinks" : /appeti/i.test(category) ? "appetizers" : /salad/i.test(category) ? "salads" : /add[- ]?on|side|extra/i.test(category) ? "sides" : "more");
 /** Does it come with a salad or soup? By its category, or its price for the ones nobody put in one */
@@ -31,8 +33,9 @@ const DINNERS = new Set(["special", "entrees", "pasta"]);
 
 /**
  * What can be ordered, by section, and what each thing is in Clover:
- * { sections: [{ id, title, items }], byId: id -> item, refs: key -> Clover item }
- * refs: "<dish>", "<dish>|Glass", "+<add-on>", "^<side to trade up to>", "gf".
+ * { sections: [{ id, title, items }], byId: id -> item, refs: key -> Clover item, only }
+ * refs: "<dish>", "<dish>|Glass", "+<add-on>", "^<side to trade up to>", "gf". only: the ones that are just in Clover, not
+ * on the website, with their stock (the Menu tab marks them sold out like any other).
  */
 export async function padMenu(env, now, s) {
   const [live, links, clover] = await Promise.all([liveStatus(env, now, s), menuLinks(env), cloverItems(env)]);
@@ -75,10 +78,14 @@ export async function padMenu(env, now, s) {
     if (!sec) sections.push(sec = { id, title: DATA.menu.find((x) => x.id === id)?.title || "More", items: [] });
     return sec;
   };
+  const only = [], sold = new Set(live.soldOut || []);
   for (const c of clover) {
     if (!usable(c) || c.hidden || used.has(c.ref) || names.has(normName(c.name)) || /gift card/i.test(c.name)) continue;
-    const to = placeOf(c.category || c.name), sec = to === "more" ? more : sectionFor(to), id = `clover-${addedId(c.ref).slice(2)}`;
-    const item = { id, name: c.name, desc: "", price: c.price / 100, soldOut: false, section: sec.id, asks: asksFor(c.name), addOns: [] };
+    const id = cloverOnlyId(c.ref), stock = out.has(id) ? "out" : sold.has(id) ? "tonight" : "in";
+    only.push({ id, name: c.name, price: c.price / 100, stock });
+    if (stock === "out") continue;
+    const to = placeOf(c.category || c.name), sec = to === "more" ? more : sectionFor(to);
+    const item = { id, name: c.name, desc: "", price: c.price / 100, soldOut: stock === "tonight", section: sec.id, asks: asksFor(c.name), addOns: [] };
     if (to === "more" && like && isMain(c)) {
       for (const k of ["sides", "sidePrices", "included", "dressings", "dressingWith", "soup", "glutenFree"]) if (like[k] != null) item[k] = like[k];
       item.addOns = extras;
@@ -91,11 +98,11 @@ export async function padMenu(env, now, s) {
   if (more.items.length) sections.push(more);
   const byId = new Map();
   for (const sec of sections) for (const it of sec.items) { it.maker = makerOf(it.name, sec.id, makes); if (!it.sizes && !it.special) it.price = refs.get(it.id).price / 100; byId.set(it.id, it); }
-  // Drinks go out first, so they're first on the pad: tea and sodas, then wine by the glass, then bottles
+  // In the order they're served; the drinks from tea and sodas to wine by the glass, then bottles
   const least = (it) => (it.sizes ? Math.min(...it.sizes.map((z) => z.price)) : it.price);
   sections.find((x) => x.id === "drinks")?.items.sort((a, b) => least(a) - least(b));
-  sections.sort((a, b) => (b.id === "drinks") - (a.id === "drinks"));
-  return { sections, byId, refs };
+  sections.sort((a, b) => sectionPlace(a.id) - sectionPlace(b.id));
+  return { sections, byId, refs, only };
 }
 
 /** The lines the app sent, checked against the menu as it is now: [{ item, line, maker }]. refuse() for one that can't be ordered */
@@ -115,7 +122,7 @@ export function unitsOf(menu, lines) {
   const out = [];
   const put = (of, key, price, note, part) => { const c = menu.refs.get(key); if (c) out.push({ of, part, ref: c.ref, name: c.name, price: price ?? c.price, note: note.slice(0, NOTE_MAX) }); };
   lines.forEach(({ item, line }, of) => {
-    const who = line.guest ? guestWords([line.guest]) : "", note = [who, lineWords(item, line)].filter(Boolean).join(" · "), part = [who, `for ${item.name}`].filter(Boolean).join(" · ");
+    const note = lineWords(item, line), part = `for ${item.name}`;
     for (let i = 0; i < line.qty; i++) {
       put(of, line.size ? `${item.id}|${line.size}` : item.id, item.special ? Math.round(item.price * 100) : null, note, false);
       if (item.sidePrices?.[line.side] != null) put(of, `^${line.side}`, null, part, true);
@@ -180,4 +187,4 @@ export async function placeLines(env, { menu, lines, units = unitsOf(menu, lines
 
 /** What's kept about each line of an order that went: who makes it and what the kitchen reads */
 export const kept = (lines, ids) =>
-  lines.map(({ item, line, maker }, i) => ({ k: line.k, name: item.name, cook: cookWords(item, line), maker, guest: line.guest, qty: line.qty, ...ids[i] }));
+  lines.map(({ item, line, maker }, i) => ({ k: line.k, name: item.name, cook: cookWords(item, line), maker, qty: line.qty, ...ids[i] }));

@@ -1,7 +1,7 @@
 # The dining room's pictures
 
 The kitchen app's table map (`src/components/kitchen/floor`) is drawn from pictures made here in 3D: the
-room, the booths, tables and chairs (each unlit and under its lamp), the guests, the server and the chef in
+room, the booths, tables and chairs (each unlit and under its lamp), the guests and the chef in
 every pose, the dishes and the flying ticket. The site only uses the finished pictures in `src/assets/floor`,
 so this is needed only to change how something looks:
 

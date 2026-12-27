@@ -161,8 +161,7 @@ export function spotsOf(floor, groups = []) {
 
 /** What each state is called on the map and what it means (the key under the map) */
 export const STATES = {
-  free: { word: "Free" }, held: { word: "Reserved" }, seated: { word: "Seated" }, print: { word: "Print" },
-  cooking: { word: "Cooking" }, late: { word: "Late" }, ready: { word: "Ready" }, served: { word: "Served" },
+  free: { word: "Free" }, held: { word: "Reserved" }, seated: { word: "Seated" }, print: { word: "Print" }, sent: { word: "Ordered" }, paid: { word: "Paid" },
 };
 export const minutesSince = (iso, now) => Math.max(0, Math.floor((now - Date.parse(iso)) / 60e3));
 
@@ -173,45 +172,18 @@ export const minutesSince = (iso, now) => Math.max(0, Math.floor((now - Date.par
 export const toPrint = (check) => (check.paid || check.register ? 0 : check.lines.filter((l) => l.kind === "food").reduce((n, l) => n + l.ids.length - l.printed, 0));
 
 /**
- * How a table is doing, the most pressing first: { state, since (ISO), minutes }.
- * spot: { seat, checks, tickets (this table's, not served yet or served) }; wait: minutes until food is late.
- * @param {{ seat?: any, checks?: any[], tickets?: any[] }} spot
- * @param {number} now
+ * How a table is doing, the most pressing first: an order to print, one that's been sent, paid, seated, reserved or free.
+ * Nobody says when food is ready or served, so the room doesn't either.
+ * @param {{ seat?: any, checks?: any[], paid?: any }} spot
  */
-export function spotState({ seat, checks = [], tickets = [] }, now, wait = 20) {
-  const say = (state, since) => ({ state, since, minutes: since ? minutesSince(since, now) : 0 });
-  const oldest = (list, k) => [...list].sort((a, b) => a[k].localeCompare(b[k]))[0];
-  const ready = tickets.filter((t) => t.status === "ready");
-  if (ready.length) return say("ready", oldest(ready, "status_at").status_at);
-  const cooking = tickets.filter((t) => t.status === "new");
-  const first = cooking.length ? oldest(cooking, "at") : null;
-  if (first && minutesSince(first.at, now) >= wait) return say("late", first.at);
-  const waiting = checks.filter((c) => toPrint(c) > 0);
-  if (waiting.length) return say("print", oldest(waiting, "at").at);
-  if (first) return say("cooking", first.at);
-  if (checks.some((c) => !c.paid)) {
-    const served = tickets.filter((t) => t.status === "served");
-    return served.length ? say("served", served.map((t) => t.status_at).sort().at(-1)) : say("seated", oldest(checks, "at").at);
-  }
-  if (seat?.kind === "seated") return say("seated", seat.at);
-  if (seat?.kind === "held") return say("held", null);
-  return say("free", null);
+export function spotState({ seat, checks = [], paid }) {
+  if (checks.some((c) => toPrint(c) > 0)) return "print";
+  if (checks.some((c) => !c.paid)) return "sent";
+  return paid ? "paid" : seat?.kind === "seated" ? "seated" : seat?.kind === "held" ? "held" : "free";
 }
 
 /** The words under a table's number: short enough for a phone */
-export function spotWords(s, spot) {
-  if (s.state === "held") return spot.seat.label || "Reserved";
-  if (s.state === "cooking" || s.state === "late") return `${s.minutes} min`;
-  return STATES[s.state].word;
-}
-
-/** The kitchen's tickets and online orders in one line, the next one due first: { key, kind, due (minutes since midnight), ... } */
-export function kitchenLine(tickets, orders, { wait, clock, toMinutes }) {
-  return [
-    ...tickets.filter((t) => t.status === "new").map((t) => ({ key: `t${t.id}`, kind: "table", due: clock(t.at) + wait, ticket: t })),
-    ...orders.filter((o) => o.status === "new").map((o) => ({ key: `o${o.id}`, kind: "online", due: toMinutes(o.pickup_time), order: o })),
-  ].sort((a, b) => a.due - b.due || a.key.localeCompare(b.key));
-}
+export const spotWords = (state, spot) => (state === "held" ? spot.seat.label || "Reserved" : STATES[state].word);
 
 /* ---------- drawing it (components/kitchen/floor/stage.ts) ---------- */
 
@@ -336,15 +308,6 @@ export function walkOver(from, table, seat, to, view) {
   const a = aisleOf(from, table, view), b = aisleOf(seat, to, view), y = (from.y + seat.y) / 2 < view.h / 2 ? CROSS[0] : CROSS[1];
   return [{ x: from.x, y: from.y }, { x: a, y: from.y }, ...(a === b ? [] : [{ x: a, y }, { x: b, y }]), { x: b, y: seat.y }, { x: seat.x, y: seat.y }];
 }
-/** The server's round: out from behind the kitchen wall to the pass, over to the table with the plates, and back */
-export function serving(table, view) {
-  const [left, right] = view.aisles, home = view.inKitchen(640, view.h + 60), pass = view.inKitchen(752, 822);
-  const x = table.x < left ? table.x + table.w / 2 + 26 : table.x > right ? table.x - table.w / 2 - 26 : table.x + table.w / 2 + 14;
-  const at = { x: Math.round(x), y: table.y + 12 };
-  const over = table.x < left ? [{ x: right, y: CROSS[1] }, { x: left, y: CROSS[1] }, { x: left, y: at.y }] : [{ x: right, y: Math.min(CROSS[1], pass.y - 30) }, { x: right, y: at.y }];
-  return { fetch: [home, { x: home.x, y: 880 }, pass], carry: [pass, ...over, at], back: [at, ...[...over].reverse(), { x: home.x, y: 880 }, home] };
-}
-
 /** A walk along points with its corners rounded off: how long it is, and at(d): where that far along, and which way it's heading (degrees; 0 is up) */
 export function route(points, round = 34) {
   const p = points.filter((q, i) => !i || Math.hypot(q.x - points[i - 1].x, q.y - points[i - 1].y) > 1), line = [p[0]];

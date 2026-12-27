@@ -1,16 +1,17 @@
 /*
  * One table, opened from the map: seat guests or hold it for a reservation, pick what the kitchen
- * makes now and print it, follow its tickets, move it or push it together with the next one.
- * Taking payment stays on the Flex: the table clears itself once the check is paid.
+ * makes now and print it, move it or push it together with the next one. Taking payment stays on the
+ * Flex: the table says Paid by itself, until someone taps "Table is free" or it's been a while.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconArrowsMove, IconCheck, IconClipboardList, IconCornerDownLeft, IconLink, IconLinkOff, IconPrinter, IconUsers, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import { joinable, minutesSince, STATES, tableName, tablesKey, toPrint } from "@/lib/floor.js";
+import { joinable, STATES, tableName, tablesKey, toPrint } from "@/lib/floor.js";
 import { cash } from "@/lib/format";
 import type { Check, CheckLine, FloorScreen, Ticket } from "../api";
 import { ask } from "../confirm";
 import { Btn, fieldClass } from "../ui";
+import { atTime } from "./KitchenLine";
 import { LOOK } from "./look";
 import { useDraft } from "./draft";
 import { draftId } from "./OrderPad";
@@ -40,20 +41,28 @@ function Shell({ head, words, tone, onClose, children, foot }: { head: string; w
 
 /** order: opens the order pad; just: the ticket an order just sent has printed, to show it coming out */
 export default function TablePanel({ t, order, just, ...c }: Common & { t: Full; order: () => void; just: Ticket | null }) {
-  const { s, act, busy, now, place } = c;
-  const name = tableName(t.tables), { state, minutes } = t.doing, look = LOOK[state];
+  const { s, act, busy, place } = c;
+  const name = tableName(t.tables), { state } = t, look = LOOK[state];
   const open = t.checks.filter((x) => !x.paid), check = [...open].sort((a, b) => Number(toPrint(b) > 0) - Number(toPrint(a) > 0) || a.at.localeCompare(b.at))[0];
   const seated = t.seat?.kind === "seated" ? t.seat : null, held = t.seat?.kind === "held" ? t.seat : null;
-  const empty = !seated && !t.checks.length && !t.tickets.length;
+  const empty = !seated && !t.checks.length;
   const next = joinable(s.floor, t.tables) as string[];
   const bookings = s.bookings.filter((b) => !b.spot);
   const lit = { pill: state === "free" ? "#ECE5D9" : look.pill, ink: state === "free" ? "#1C1612" : look.ink };
-  const words = state === "print" ? "Waiting to print" : state === "cooking" || state === "late" ? `${STATES[state].word}, ${minutes} min` : STATES[state].word;
+  const words = state === "print" ? "Waiting to print" : STATES[state].word;
   const print = usePrint({ s, act, check, just }), { draft } = useDraft(draftId(t)), started = draft?.lines.reduce((n, l) => n + l.qty, 0) ?? 0;
-  if (print.slip) return <Shell head={name} words="Sent" tone={LOOK.cooking} onClose={c.onClose}><Slip t={print.slip} practice={s.settings.practice} /></Shell>;
+  if (print.slip) return <Shell head={name} words="Sent" tone={LOOK.sent} onClose={c.onClose}><Slip t={print.slip} practice={s.settings.practice} /></Shell>;
+  if (t.paid && state === "paid") return (
+    <Shell head={name} words={words} tone={lit} onClose={c.onClose}>
+      <p className="m-0 text-[1.12rem] leading-snug text-ink">They paid at {atTime(t.paid.at)}. The table is free again by itself at {atTime(t.paid.free)}, or as soon as you say so.</p>
+      <Btn kind="gold" className="min-h-16 w-full text-[1.3rem] font-bold" disabled={busy} onClick={async () => { if (await act({ action: "clear", table: t.key })) c.onClose(); }}><IconCheck size={26} stroke={2.4} aria-hidden="true" /> Table is free</Btn>
+      <Party most={t.seats} title="Or seat the next guests. How many?" busy={busy} pick={(party) => act({ action: "seat", table: t.key, party })} />
+      <div><Btn kind="light" className="px-4" onClick={order}><IconClipboardList size={20} aria-hidden="true" /> They want something else</Btn></div>
+    </Shell>
+  );
   return (
     <Shell head={name} words={words} tone={lit} onClose={c.onClose} foot={check && print.foot(busy)}>
-      {seated && <p className="m-0 flex items-center gap-2 text-[1.05rem] text-ink"><IconUsers size={22} stroke={1.8} className="shrink-0 text-gold-ink" aria-hidden="true" /> <span>{seated.name && <strong>{seated.name}, </strong>}{seated.party} {seated.party === 1 ? "guest" : "guests"}, here {minutesSince(seated.at, now)} min</span></p>}
+      {seated && <p className="m-0 flex items-center gap-2 text-[1.05rem] text-ink"><IconUsers size={22} stroke={1.8} className="shrink-0 text-gold-ink" aria-hidden="true" /> <span>{seated.name && <strong>{seated.name}, </strong>}{seated.party} {seated.party === 1 ? "guest" : "guests"}, seated at {atTime(seated.at)}</span></p>}
       {held && (
         <section className="rounded-2xl bg-[#E3EFFC] p-4">
           <p className="m-0 mb-3 text-[1.12rem] text-ink"><strong>{held.name}</strong>, {held.party} {held.party === 1 ? "guest" : "guests"}, {held.label.split(" ").at(-1)}</p>
@@ -66,15 +75,8 @@ export default function TablePanel({ t, order, just, ...c }: Common & { t: Full;
         </Btn>
       )}
       {check && <Pick key={check.id} check={check} print={print} s={s} owner={c.owner} more={open.length - 1} />}
-      {t.tickets.map((x) => <TicketRow key={x.id} t={x} act={act} busy={busy} now={now} />)}
-      {empty && !held && (
-        <section>
-          <h3 className={title}>Seat guests. How many?</h3>
-          <div className="flex flex-wrap gap-2">
-            {Array.from({ length: Math.max(6, Math.min(12, t.seats)) }, (_, i) => i + 1).map((n) => <button key={n} type="button" disabled={busy} className={chip} onClick={() => act({ action: "seat", table: t.key, party: n })}><span className="sr-only">Seat </span>{n}</button>)}
-          </div>
-        </section>
-      )}
+      {t.tickets.map((x) => <TicketRow key={x.id} t={x} act={act} busy={busy} />)}
+      {empty && !held && <Party most={t.seats} title="Seat guests. How many?" busy={busy} pick={(party) => act({ action: "seat", table: t.key, party })} />}
       {empty && !held && bookings.length > 0 && (
         <section>
           <h3 className={title}>Or for a reservation tonight</h3>
@@ -93,7 +95,7 @@ export default function TablePanel({ t, order, just, ...c }: Common & { t: Full;
         {next.map((id) => <Btn key={id} kind="light" className="px-4" disabled={busy} onClick={() => act({ action: "join", tables: [...t.tables, id] })}><IconLink size={20} aria-hidden="true" /> Push together with {id}</Btn>)}
         {t.tables.length > 1 && !seated && !open.length && <Btn kind="light" className="px-4" disabled={busy} onClick={() => act({ action: "split", table: t.key })}><IconLinkOff size={20} aria-hidden="true" /> Move apart</Btn>}
         {(seated || open.length > 0) && <Btn kind="light" className="px-4" disabled={busy} onClick={() => place({ kind: "move", from: t.key })}><IconArrowsMove size={20} aria-hidden="true" /> Move to another table</Btn>}
-        {seated && !open.length && !t.tickets.some((x) => x.status !== "served") && <Btn kind="light" className="px-4" disabled={busy} onClick={() => act({ action: "clear", table: t.key })}>They left</Btn>}
+        {seated && !open.length && <Btn kind="light" className="px-4" disabled={busy} onClick={() => act({ action: "clear", table: t.key })}>They left</Btn>}
       </section>
       {t.tables.length === 1 && next.length > 0 && empty && <p className="m-0 -mt-3 text-[0.98rem] leading-snug text-ink-soft">Two middle tables together seat 6 to 8.</p>}
       {s.settings.practice && (
@@ -106,14 +108,26 @@ export default function TablePanel({ t, order, just, ...c }: Common & { t: Full;
   );
 }
 
+/** How many sat down: one tap */
+function Party({ most, title: words, busy, pick }: { most: number; title: string; busy: boolean; pick: (n: number) => void }) {
+  return (
+    <section>
+      <h3 className={title}>{words}</h3>
+      <div className="flex flex-wrap gap-2">
+        {Array.from({ length: Math.max(6, Math.min(12, most)) }, (_, i) => i + 1).map((n) => <button key={n} type="button" disabled={busy} className={chip} onClick={() => pick(n)}><span className="sr-only">Seat </span>{n}</button>)}
+      </div>
+    </section>
+  );
+}
+
 /** A to-go check: the same picking and printing, without a table */
 export function TogoPanel({ check, tickets, ...c }: Common & { check: Check; tickets: Ticket[] }) {
   const print = usePrint({ s: c.s, act: c.act, check });
-  if (print.slip) return <Shell head="To go" words="Sent" tone={LOOK.cooking} onClose={c.onClose}><Slip t={print.slip} practice={c.s.settings.practice} /></Shell>;
+  if (print.slip) return <Shell head="To go" words="Sent" tone={LOOK.sent} onClose={c.onClose}><Slip t={print.slip} practice={c.s.settings.practice} /></Shell>;
   return (
-    <Shell head="To go" words={toPrint(check) ? "Waiting to print" : "Printed"} tone={toPrint(check) ? LOOK.print : LOOK.cooking} onClose={c.onClose} foot={print.foot(c.busy)}>
+    <Shell head="To go" words={toPrint(check) ? "Waiting to print" : "Printed"} tone={toPrint(check) ? LOOK.print : LOOK.sent} onClose={c.onClose} foot={print.foot(c.busy)}>
       <Pick key={check.id} check={check} print={print} s={c.s} owner={c.owner} more={0} />
-      {tickets.map((x) => <TicketRow key={x.id} t={x} act={c.act} busy={c.busy} now={c.now} />)}
+      {tickets.map((x) => <TicketRow key={x.id} t={x} act={c.act} busy={c.busy} />)}
       <div><Btn kind="light" onClick={() => c.place({ kind: "assign", order: check.id })}>Put it on a table</Btn></div>
       {c.s.settings.practice && <Practice><Btn kind="light" disabled={c.busy} onClick={() => c.act({ action: "practice", what: "pay", order: check.id })}>Take payment</Btn></Practice>}
     </Shell>
@@ -211,21 +225,16 @@ function Pick({ check, print, s, owner, more }: { check: Check; print: Print; s:
   );
 }
 
-const SAYS = { new: "In the kitchen", ready: "Ready to go out", served: "Served" };
-function TicketRow({ t, act, busy, now }: { t: Ticket; act: Act; busy: boolean; now: number }) {
+function TicketRow({ t, act, busy }: { t: Ticket; act: Act; busy: boolean }) {
   const again = async () => {
     if (await ask({ title: `Print ${t.name}'s ticket again?`, body: "The kitchen gets a second paper marked “again”, so they know it isn't a new order.", yes: "Print it again" })) act({ action: "reprint", ticket: t.id });
   };
   return (
     <section className="rounded-2xl border border-ink/12 bg-paper p-3.5">
-      <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-3 text-[1.05rem] font-semibold text-ink">{SAYS[t.status]}<span className="text-[0.98rem] font-normal text-ink-soft">printed {minutesSince(t.at, now)} min ago{t.who && ` by ${t.who}`}</span></p>
+      <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-3 text-[1.05rem] font-semibold text-ink">Sent to the kitchen<span className="text-[0.98rem] font-normal text-ink-soft">{atTime(t.at)}{t.who && ` by ${t.who}`}</span></p>
       <p className="m-0 mt-1 mb-3 text-[1.02rem] leading-snug text-ink-soft">{t.items.map((i) => `${i.qty} ${i.name}`).join(", ")}</p>
       {t.printed === "stuck" && <p role="alert" className="m-0 mb-3 text-[1rem] font-medium text-tomato-ink">It may not have come out of the printer. Check it has paper and is on.</p>}
-      <div className="flex flex-wrap gap-2">
-        {t.status === "new" && <Btn kind="gold" className="min-h-11 flex-1" disabled={busy} onClick={() => act({ action: "ticket", ticket: t.id, status: "ready" })}>Food is ready</Btn>}
-        {t.status === "ready" && <Btn kind="dark" className="min-h-11 flex-1" disabled={busy} onClick={() => act({ action: "ticket", ticket: t.id, status: "served" })}>Served</Btn>}
-        <Btn kind="light" className="min-h-11 px-4" disabled={busy} onClick={again}><IconPrinter size={19} aria-hidden="true" /> Print again</Btn>
-      </div>
+      <Btn kind="light" className="min-h-11 px-4" disabled={busy} onClick={again}><IconPrinter size={19} aria-hidden="true" /> Print again</Btn>
     </section>
   );
 }
