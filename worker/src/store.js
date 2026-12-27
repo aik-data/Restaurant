@@ -128,8 +128,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS table_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, order_id TEXT NOT NULL, spot TEXT NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL, lines TEXT NOT NULL, items TEXT NOT NULL, allergy TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', status_at TEXT NOT NULL, printed TEXT NOT NULL, clover_id TEXT, event_id TEXT)",
   "CREATE INDEX IF NOT EXISTS table_tickets_date ON table_tickets (date, order_id)",
   // Orders taken on the tablet (pad.js): key is the tablet's own for that order, so sending it twice does nothing;
-  // lines: what's kept about each dish; todo: what the server makes, and done: what of it is out (both JSON)
-  "CREATE TABLE IF NOT EXISTS table_sends (key TEXT PRIMARY KEY, date TEXT NOT NULL, order_id TEXT NOT NULL DEFAULT '', spot TEXT NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL, status TEXT NOT NULL, lines TEXT NOT NULL DEFAULT '[]', todo TEXT NOT NULL DEFAULT '[]', done TEXT NOT NULL DEFAULT '[]')",
+  // lines: what's kept about each dish (JSON)
+  "CREATE TABLE IF NOT EXISTS table_sends (key TEXT PRIMARY KEY, date TEXT NOT NULL, order_id TEXT NOT NULL DEFAULT '', spot TEXT NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL, status TEXT NOT NULL, lines TEXT NOT NULL DEFAULT '[]')",
   "CREATE INDEX IF NOT EXISTS table_sends_date ON table_sends (date)",
   "CREATE TABLE IF NOT EXISTS table_seen (key TEXT PRIMARY KEY, at TEXT NOT NULL, data TEXT NOT NULL)",
 ];

@@ -312,7 +312,7 @@ test("the pad's menu: what Clover has a price for, and the rest of Clover's item
   assert.equal((await call("GET", "/kitchen/tables/menu", null, ""))[0], 401);
 });
 
-test("an order from the pad: the check in Clover, only the food printed, and the server's list", async () => {
+test("an order from the pad: the check in Clover, and only the food printed", async () => {
   await stock();
   const s = await act(send({ allergy: "shellfish", lines: [plateOf({ side: "Caesar salad", dressing: "", addOns: ["shrimp"], note: "No onions" }), plateOf({ k: "m2", guest: 2 }), teas()] }));
   const check = tableChecks()[0];
@@ -324,7 +324,6 @@ test("an order from the pad: the check in Clover, only the food printed, and the
   assert.deepEqual(t.lineItems.elements.map((l) => l.name), ["Chicken Marsala", "Chicken Marsala"]);
   assert.match(t.title, /ALLERGY/);
   assert.equal(JSON.stringify(t.lineItems).includes("Ranch"), false, "the kitchen doesn't make the salad");
-  assert.deepEqual(s.lists[0].items.map((i) => [i.qty, i.what, i.detail]), [[2, "Fresh Iced Tea", ""], [1, "Caesar salad", ""], [1, "House salad", "Ranch"], [2, "Garlic bread", ""]]);
   assert.deepEqual([seat(s, "4").party, s.checks[0].tables.join(), s.tickets.length, s.checks[0].pad], [2, "4", 1, true]);
   const kinds = Object.fromEntries((await look()).checks[0].lines.map((l) => [l.name, l.kind]));
   assert.deepEqual(kinds, { "Chicken Marsala": "food", "Caesar Upgrade": "part", "Shrimp Add": "part", "Iced Tea": "drink" });
@@ -342,7 +341,7 @@ test("the same order sent twice is one check and one ticket, even when Clover's 
   assert.deepEqual([tableChecks().length, tickets().length], [2, 1]);
   wait(1);
   const s = await act(send({ key: "order-bbbb", table: "5", order: tableChecks()[1].id }));
-  assert.deepEqual([tableChecks().length, tickets().length, s.lists.length], [2, 2, 2]);
+  assert.deepEqual([tableChecks().length, tickets().length, s.checks.length], [2, 2, 2]);
 });
 
 test("two taps at once are one order", async () => {
@@ -362,7 +361,7 @@ test("dessert goes on the same check, with its total worked out; not once it's p
   const check = tableChecks()[0];
   assert.deepEqual([tableChecks().length, check.lineItems.elements.length, check.total], [1, 5, Math.round((2800 + 800 + 1800) * 1.0825)]);
   assert.equal(tickets().length, 1, "desserts are the server's, so nothing more prints");
-  assert.deepEqual(s.lists.map((l) => l.items.map((i) => i.what)), [["Fresh Iced Tea", "House salad", "Garlic bread"], ["Cheesecake"]]);
+  assert.deepEqual(s.checks[0].lines.map((l) => [l.name, l.kind]), [["Chicken Marsala", "food"], ["Iced Tea", "drink"], ["Cheesecake", "server"]]);
   check.payments = { elements: [{ id: "P1", amount: 100, result: "SUCCESS", createdTime: Date.parse(now) }] };
   wait(1);
   await refused(send({ key: "order-eeee", order: id, lines: [teas()] }), /partly|part of that check is already paid/);
@@ -394,19 +393,6 @@ test("Clover down: nothing is half sent; a printer that fails keeps the check an
   clover.fail = null;
 });
 
-test("the server's list is ticked off, and quick taps all count", async () => {
-  await stock();
-  const [list] = (await act(send())).lists, ks = list.items.map((i) => i.k);
-  await Promise.all(ks.map((k) => act({ action: "todo", key: list.key, items: [k] })));
-  let s = await look();
-  assert.deepEqual(s.lists[0].items.map((i) => i.done), ks.map(() => true));
-  s = await act({ action: "todo", key: list.key, items: [ks[0]], done: false });
-  assert.deepEqual(s.lists[0].items.map((i) => i.done), ks.map((_, i) => i > 0));
-  await refused({ action: "todo", key: "nope", items: ["x"] }, /list is done/);
-  paid(tableChecks()[0]); wait(1);
-  assert.equal((await look()).lists.length, 0);
-});
-
 test("what the pad won't send: nothing, a dish that's gone, choices that don't fit, too much", async () => {
   await stock();
   const no = (lines, why) => refused(send({ key: `bad-${Math.random().toString(36).slice(2, 10)}`, lines }), why);
@@ -418,12 +404,12 @@ test("what the pad won't send: nothing, a dish that's gone, choices that don't f
   assert.equal(clover.calls.some((c) => c.includes("atomic")), false);
 });
 
-test("the owners say who makes the salads; staff can't", async () => {
+test("the owners say if the salads print; staff can't", async () => {
   await stock();
   await refused({ action: "settings", makes: { salads: "server" } }, /owners/);
   await act({ action: "settings", makes: { salads: "server" } }, owner);
   const s = await act(send({ lines: [{ k: "c", id: "caesar-salad", qty: 1, guest: 0 }] }));
-  assert.deepEqual([s.tickets.length, s.lists[0].items[0].what, s.settings.makes.salads], [0, "Caesar Salad", "server"]);
+  assert.deepEqual([s.tickets.length, s.checks[0].lines[0].kind, s.settings.makes.salads], [0, "server", "server"]);
 });
 
 test("a check's total, as Clover adds it up", () => {

@@ -28,7 +28,7 @@ export const asksFor = (name) => (ASKS[slug(name)] || []).map(([ask, options]) =
 /** Notes a tap away */
 export const QUICK_NOTES = ["No onions", "No garlic", "No mushrooms", "Sauce on the side", "Extra sauce", "Split it"];
 
-/** Who makes what, until the owners say otherwise in Settings. Drinks, side salads and garlic bread are always the server's */
+/** Who makes what (only the kitchen's part prints), until the owners say otherwise in Settings. Drinks, side salads and garlic bread are always the server's */
 const ALWAYS_SERVER = /^((small|side) salad|garlic bread)$/i;
 export const MAKES = { salads: "kitchen", soup: "server", desserts: "server" };
 export const makesFrom = (raw) => Object.fromEntries(Object.entries(MAKES).map(([k, v]) => [k, raw?.[k] === "kitchen" || raw?.[k] === "server" ? raw[k] : v]));
@@ -91,35 +91,5 @@ export const lineWords = (item, line) => joined([
   line.size, ...(line.picks || []), line.gf && "Gluten-free", item.sides?.length && line.side === NO_SIDE ? "No salad or soup" : sideWords(item, line), ownDressing(item, line), extras(item, line), line.note,
 ]);
 
-export const GROUPS = ["Drinks", "Salads and soup", "Garlic bread", "Desserts", "Also"];
-/**
- * What the server makes for an order: [{ k, group, what, detail, qty, guests: [numbers] }], the same things
- * together. lines: [{ item, line, maker }]. Garlic bread is one for each dish that comes with it, except the
- * gluten-free ones.
- */
-export function serverList(lines) {
-  const out = new Map();
-  const put = (group, what, detail, line) => {
-    const key = JSON.stringify([group, what, detail]);
-    if (!out.has(key)) out.set(key, { k: `${GROUPS.indexOf(group)}-${out.size}`, group, what, detail, qty: 0, guests: [] });
-    const e = out.get(key);
-    e.qty += line.qty;
-    if (line.guest && !e.guests.includes(line.guest)) e.guests.push(line.guest);
-  };
-  let without = 0;
-  for (const { item, line, maker } of lines) {
-    if (maker === "server") {
-      const group = /^garlic bread$/i.test(item.name) ? "Garlic bread" : item.section === "drinks" ? "Drinks" : item.section === "desserts" ? "Desserts" : item.section === "salads" || isSoupDish(item.name) ? "Salads and soup" : "Also";
-      put(group, item.name, joined([cookWords(item, line), isSoupDish(item.name) && item.soup]), line);
-    }
-    if (sideWords(item, line)) put("Salads and soup", isSoupSide(line.side) ? "Soup" : line.side, isSoupSide(line.side) ? item.soup || "" : line.dressing || "", line);
-    if (item.included?.length) { if (line.gf) without += line.qty; else for (const x of item.included) put("Garlic bread", x, "", { ...line, guest: 0 }); }
-  }
-  const list = [...out.values()].sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
-  for (const e of list) e.guests.sort((a, b) => a - b);
-  const bread = list.find((e) => e.group === "Garlic bread");
-  if (bread && without) bread.detail = `None for the gluten-free ${without === 1 ? "dish" : "dishes"}`;
-  return list;
-}
 /** "Guest 2", "Guests 1 and 3", or "" for the whole table */
 export const guestWords = (guests) => (!guests?.length ? "" : guests.length === 1 ? `Guest ${guests[0]}` : `Guests ${guests.slice(0, -1).join(", ")} and ${guests.at(-1)}`);

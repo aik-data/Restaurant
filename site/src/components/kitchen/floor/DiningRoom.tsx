@@ -73,7 +73,7 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
 
   const taking = pad && s ? tables.find((t) => t.tables.includes(pad)) : undefined;
 
-  const kitchen = s && <KitchenLine s={s} orders={state.orders} now={now} act={act} run={run} busy={busy} owner={owner} open={at} onTable={(t) => { show(t.tables[0]); }} />;
+  const kitchen = s && <KitchenLine s={s} orders={state.orders} now={now} act={act} run={run} busy={busy} owner={owner} onTable={(t) => { show(t.tables[0]); }} />;
   const loose = s && <Loose s={s} now={now} act={act} busy={busy} place={place} open={(id) => show(`check:${id}`)} />;
   const view = roomView(!tablet);
   const map = s && <Room s={s} tables={tables} tall={!tablet} selected={table?.key ?? ""} onPick={pick} can={can} wait={s.settings.wait} className="w-full" />;

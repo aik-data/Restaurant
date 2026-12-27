@@ -42,9 +42,9 @@ export default function FloorSettings({ token, onSignedOut, onChanged, say }: { 
         </div>
       </div>
     </Card>
-    <Card title="Who makes what?" hint="For orders taken on the tablet: the kitchen's part prints, and the server's part is a list to tick off. Drinks, side salads and garlic bread are always the server's.">
+    <Card title="What prints in the kitchen?" hint="For orders taken on the tablet. Everything goes on the check. Drinks, side salads and garlic bread never print.">
       <div className="grid gap-5">
-        {MAKES.map(([k, label]) => <div key={k}><p className={asks}>{label}</p><Choice label={label} options={[{ value: "kitchen" as const, label: "The kitchen" }, { value: "server" as const, label: "The server" }]} value={f.makes[k]} disabled={busy} onChange={(who) => set({ makes: { [k]: who } }, "Saved")} /></div>)}
+        {MAKES.map(([k, label]) => <div key={k}><p className={asks}>{label}</p><Choice label={label} options={[{ value: "kitchen" as const, label: "Prints" }, { value: "server" as const, label: "Doesn't print" }]} value={f.makes[k]} disabled={busy} onChange={(who) => set({ makes: { [k]: who } }, "Saved")} /></div>)}
       </div>
     </Card>
     <Card title="Which one is your Flex?" hint="Orders rung up on the register already print by themselves. Once the app knows your Flex, only its orders ask to be printed.">

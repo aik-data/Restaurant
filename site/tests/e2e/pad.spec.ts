@@ -1,6 +1,6 @@
 /*
  * The order pad: a server takes a table's order on the tablet. It's saved as the table's check in (a fake)
- * Clover, only the kitchen's part prints, and what the server makes is a list to tick off.
+ * Clover, and only the kitchen's part prints.
  */
 import type { Page } from "@playwright/test";
 import { checks, clover, fine, kitchen, later, open, panel, room, start, table } from "./floor-helpers";
@@ -36,7 +36,7 @@ async function marsala(page: Page, who: number, side: "salad" | "soup") {
   await expect(s).toHaveCount(0);
 }
 
-test("seat, take the order, read it back, send: the check, the kitchen's ticket and the server's list; then dessert, then paid", async ({ page }) => {
+test("seat, take the order, read it back, send: the check and the kitchen's ticket; then dessert, then paid", async ({ page }) => {
   await start(page, { menu: true });
   await open(page);
   await seat(page);
@@ -46,15 +46,15 @@ test("seat, take the order, read it back, send: the check, the kitchen's ticket 
   await marsala(page, 1, "salad");
   await marsala(page, 2, "soup");
   await pad(page).getByRole("button", { name: "Read it back (4)" }).click();
-  const cook = pad(page).getByRole("region", { name: "The kitchen makes" }), mine = pad(page).getByRole("region", { name: "You make" });
-  await expect(cook.getByRole("checkbox")).toHaveCount(2);
-  await expect(cook).toContainText("No onions");
-  await expect(cook).not.toContainText("Ranch");
-  await expect(mine.getByRole("listitem")).toHaveText([/2 Fresh Iced Tea/, /1 House salad.*Ranch · Guest 1/, /1 Soup.*Minestrone · Guest 2/, /2 Garlic bread/]);
+  const all = pad(page).getByRole("region", { name: "The order" });
+  // One list: the dishes for the kitchen can be held, the rest is only on the check
+  await expect(all.getByRole("checkbox")).toHaveCount(2);
+  await expect(all.getByRole("listitem")).toHaveText([/1 Chicken Marsala.*House salad, Ranch · No onions · Guest 1/, /1 Chicken Marsala.*Soup \(Minestrone\) · Guest 2/, /2 Fresh Iced Tea/]);
   await pad(page).getByRole("textbox", { name: /^Allergy/ }).fill("shellfish");
   await pad(page).getByRole("button", { name: "Send to the kitchen" }).click();
   await expect(pad(page)).toHaveCount(0);
   await expect(panel(page).getByRole("status")).toContainText("ALLERGY: shellfish");
+  await expect(panel(page).getByRole("status")).not.toContainText("Ranch");
   await expect(table(page, "Table 4")).toHaveAttribute("data-state", "cooking");
 
   const [check, ...rest] = await check4();
@@ -65,22 +65,15 @@ test("seat, take the order, read it back, send: the check, the kitchen's ticket 
   expect(sent.filter((c) => c.path.endsWith("/print_event"))).toHaveLength(1);
   expect(sent.filter((c) => c.path.endsWith("/bulk_line_items")).flatMap((c) => c.body?.items?.map((i) => i.name))).toEqual(["Chicken Marsala", "Chicken Marsala"]);
 
-  // The server's list, ticked off one by one and then all at once
-  const list = panel(page).getByRole("region", { name: "You make, Table 4" });
-  await expect(list.getByRole("checkbox")).toHaveCount(4);
-  await list.getByRole("checkbox", { name: /Fresh Iced Tea/ }).click();
-  await expect(list.getByRole("checkbox", { name: /Fresh Iced Tea/ })).toBeChecked();
-  await list.getByRole("button", { name: /^All done/ }).click();
-  await expect(list).toContainText("Everything is out");
-
+  await expect(panel(page).getByRole("listitem").filter({ hasText: "Fresh Iced Tea" })).toBeVisible();
   await panel(page).getByRole("button", { name: "Add to the order" }).click();
   await section(page, "Desserts");
   await dish(page, "Tiramisu").click();
   await pad(page).getByRole("button", { name: "Read it back (1)" }).click();
-  await expect(pad(page).getByText("No ticket prints")).toBeVisible();
+  await expect(pad(page).getByText("Nothing here prints in the kitchen.")).toBeVisible();
   await pad(page).getByRole("button", { name: "Save to their check" }).click();
   await expect(pad(page)).toHaveCount(0);
-  await expect(panel(page).getByRole("region", { name: "You make, Table 4" }).first().getByRole("checkbox", { name: /Tiramisu/ })).toBeVisible();
+  await expect(panel(page).getByRole("listitem").filter({ hasText: "Tiramisu" })).toBeVisible();
   const [after, ...others] = await check4();
   expect(others).toHaveLength(0);
   expect(after.total).toBe(Math.round((400 * 2 + 2800 * 2 + 900) * 1.0825));
@@ -178,18 +171,18 @@ test("a dish that's sold out can't be tapped, and one that sold out meanwhile ha
   await expect(pad(page).getByRole("button", { name: /^Read it back/ })).toBeDisabled();
 });
 
-test("owners say who makes the salads, soup and desserts", async ({ page }) => {
+test("owners say if the salads, soup and desserts print in the kitchen", async ({ page }) => {
   await start(page, { menu: true, pin: "975310" });
   await openTab(page, "Settings", "Dining room");
-  await page.getByRole("radiogroup", { name: "Desserts" }).getByRole("radio", { name: "The kitchen" }).click();
-  await expect(page.getByRole("radiogroup", { name: "Desserts" }).getByRole("radio", { name: "The kitchen" })).toBeChecked();
+  await page.getByRole("radiogroup", { name: "Desserts" }).getByRole("radio", { name: "Prints", exact: true }).click();
+  await expect(page.getByRole("radiogroup", { name: "Desserts" }).getByRole("radio", { name: "Prints", exact: true })).toBeChecked();
   await openTab(page, "Orders");
   await open(page);
   await seat(page);
   await section(page, "Desserts");
   await dish(page, "Tiramisu").click();
   await pad(page).getByRole("button", { name: "Read it back (1)" }).click();
-  await expect(pad(page).getByRole("region", { name: "The kitchen makes" })).toContainText("Tiramisu");
+  await expect(pad(page).getByRole("checkbox", { name: /Tiramisu/ })).toBeChecked();
 });
 
 for (const [name, width, height, text] of [["a computer", 1440, 900, "normal"], ["an iPad on its side", 1180, 820, "normal"], ["an iPad on its side, largest text", 1180, 820, "largest"], ["an iPad upright", 820, 1180, "large"], ["a phone", 390, 844, "normal"], ["a small phone, largest text", 360, 640, "largest"]] as const) {
@@ -215,13 +208,13 @@ for (const [name, width, height, text] of [["a computer", 1440, 900, "normal"], 
     await pad(page).getByRole("button", { name: /^Read it back/ }).click();
     await fine(page, "reading it back");
     await pad(page).getByRole("button", { name: "Send to the kitchen" }).click();
-    await expect(panel(page).getByRole("region", { name: "You make, Table 4" })).toBeVisible();
+    await expect(panel(page).getByRole("button", { name: "Add to the order" })).toBeVisible();
     await page.waitForTimeout(600);
-    await fine(page, "the server's list");
+    await fine(page, "the table after");
     await page.keyboard.press("Escape");
     await kitchen(page);
     await page.waitForTimeout(1700);
-    await expect(room(page).getByRole("region", { name: "The server makes" })).toBeVisible();
+    await expect(room(page).getByRole("region", { name: "In the kitchen" })).toContainText("Table 4");
     await fine(page, "beside the kitchen's tickets");
   });
 }

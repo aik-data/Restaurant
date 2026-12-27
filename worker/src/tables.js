@@ -13,8 +13,8 @@
  *   3. The kitchen marks the ticket Ready; the server marks it Served.
  *   4. Once the check is paid on the Flex the table is free again by itself.
  * Or the server takes the order right here, on the order pad ("order" below, with pad.js): it's saved to
- * Clover as the table's check, the kitchen's part prints, and what the server makes themselves (salads,
- * soup, garlic bread, drinks) is a list to tick off (table_sends).
+ * Clover as the table's check, and only the kitchen's part prints: drinks, side salads, soup and bread are
+ * on the check, not on the ticket (table_sends keeps which is which).
  * Which table a check is for comes from its name in Clover (lib/floor.js tablesInName), or from the
  * staff, who can put it on any table, call it to go, or leave it out.
  * Off until the owners turn it on (Settings, Dining room). In the sandbox the checks are pretend
@@ -157,9 +157,8 @@ const setTicket = async (env, id, fields) => {
 /** Orders taken on the order pad tonight, with what was kept about them (pad.js) */
 async function sendsOn(env, date) {
   const d = await database(env);
-  return (await d.prepare("SELECT key, order_id, at, who, lines, todo, done FROM table_sends WHERE date = ?1 AND status = 'sent' ORDER BY at").bind(date).all()).results.map((r) => {
-    const read = (v) => { try { return JSON.parse(v); } catch { return []; } };
-    return { ...r, lines: read(r.lines), todo: read(r.todo), done: read(r.done) };
+  return (await d.prepare("SELECT key, order_id, lines FROM table_sends WHERE date = ?1 AND status = 'sent' ORDER BY at").bind(date).all()).results.map((r) => {
+    try { return { ...r, lines: JSON.parse(r.lines) }; } catch { return { ...r, lines: [] }; }
   });
 }
 
@@ -289,11 +288,6 @@ export async function tablesScreen(env, role, now, fresh = false) {
     checks: r.checks.filter((c) => c.tables[0] !== "hide" && (!c.paid || shown.has(c.id)))
       .map(({ total, note, device, ...c }) => ({ ...c, note: note.slice(0, 120), ...(role === "owner" ? { total } : {}) })),
     tickets: r.tickets.map(({ id, order_id, at, who, tables, name, items, allergy, note, added, status, status_at, printed }) => ({ id, order: order_id, at, who, tables, name, items, allergy, note, added, status, status_at, printed })),
-    // What the server still makes for each order taken on the pad
-    lists: r.sends.filter((x) => x.todo.length).flatMap((x) => {
-      const c = r.checks.find((y) => y.id === x.order_id);
-      return !c || c.paid || !c.tables.length || c.tables[0] === "hide" ? [] : [{ key: x.key, order: c.id, tables: c.tables, name: tableName(c.tables), at: x.at, who: x.who, items: x.todo.map((t) => ({ ...t, done: x.done.includes(t.k) })) }];
-    }),
     // For the owners to say which one is the Flex: the devices tonight's checks came from, each with its last one
     ...(role === "owner" ? { devices: devicesOf(r.checks) } : {}),
     paid: paid.map((c) => ({ id: c.id, tables: c.tables, at: c.paidAt })),
@@ -380,7 +374,7 @@ export async function tableAction(env, user, a, refuse, now) {
       const [what, who] = Object.entries(a.makes)[0] || [];
       if (!(what in MAKES) || !["kitchen", "server"].includes(who)) refuse("Choose the kitchen or the server.");
       f.makes = { ...makesFrom(f.makes), [what]: who };
-      words.push(`set ${{ salads: "full salads", soup: "soup", desserts: "desserts" }[what]} to be made by the ${who}`);
+      words.push(`set ${{ salads: "full salads", soup: "soup", desserts: "desserts" }[what]} ${who === "kitchen" ? "to print" : "not to print"} in the kitchen`);
     }
     if ("flex" in a) {
       f.flex = text(a.flex, 40);
@@ -555,7 +549,7 @@ export async function tableAction(env, user, a, refuse, now) {
       }
       const id = placed.order.id, went = keptOf(lines, placed.ids), seat = seatAt(x);
       await d.batch([
-        d.prepare("UPDATE table_sends SET status = 'sent', order_id = ?2, lines = ?3, todo = ?4 WHERE key = ?1").bind(key, id, JSON.stringify(went.lines), JSON.stringify(went.todo)),
+        d.prepare("UPDATE table_sends SET status = 'sent', order_id = ?2, lines = ?3 WHERE key = ?1").bind(key, id, JSON.stringify(went)),
         d.prepare("INSERT INTO table_checks (order_id, date, spot, at, who) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(order_id) DO UPDATE SET spot = excluded.spot").bind(id, r.date, x.key, now.toISOString(), who),
       ]);
       if (!settings.practice) await alsoKeep(env, r.date, placed.order);
@@ -564,22 +558,12 @@ export async function tableAction(env, user, a, refuse, now) {
         await saveSeat(x, { kind: "seated", party, name: seat?.name, time: seat?.time, reservation: seat?.reservation });
       }
       const hold = new Set((Array.isArray(a.hold) ? a.hold : []).map(String));
-      const cook = went.lines.filter((l) => l.maker === "kitchen" && !hold.has(l.k) && l.ids.length), held = went.lines.some((l) => l.maker === "kitchen" && hold.has(l.k));
-      const yours = went.todo.reduce((n, t) => n + t.qty, 0);
+      const cook = went.filter((l) => l.maker === "kitchen" && !hold.has(l.k) && l.ids.length), held = went.some((l) => l.maker === "kitchen" && hold.has(l.k));
       const c = { id, pad: true, tables: x.tables };
       const t = cook.length ? await ticket(c, together(cook.map((l) => ({ name: l.name, qty: l.ids.length, note: l.cook, ids: l.ids }))), allergy, note) : null;
-      const parts = [t && !t.error && `${t.n} for the kitchen`, yours > 0 && `${yours} for the server`].filter(Boolean).join(", ");
-      await addLog(env, who, `Sent ${title}'s order to Clover${onto ? " (added)" : ""}${parts ? `: ${parts}` : ""}${allergy ? ", with an allergy" : ""}${t?.error ? ", but the kitchen's ticket didn't print" : ""}`);
+      await addLog(env, who, `Sent ${title}'s order to Clover${onto ? " (added)" : ""}${t && !t.error ? `: ${t.n} for the kitchen` : ""}${allergy ? ", with an allergy" : ""}${t?.error ? ", but the kitchen's ticket didn't print" : ""}`);
       if (t?.error) return { done: "", warn: `The order is saved, but the kitchen's ticket didn't print (${t.error}). Tap Print on ${title} to send it again.` };
       return `${title}'s order is sent${held ? ". What you're holding prints when you say so" : ""}`;
-    }
-    case "todo": {
-      // Something on the server's list, made or not after all. Done in the database, so quick taps all count
-      const list = r.sends.find((y) => y.key === String(a.key || "")) || refuse("That list is done.");
-      const items = (Array.isArray(a.items) ? a.items : []).map(String).filter((k) => list.todo.some((t) => t.k === k));
-      if (!items.length) refuse("That isn't on the list anymore.");
-      await d.prepare(`UPDATE table_sends SET done = (SELECT json_group_array(value) FROM (SELECT value FROM json_each(table_sends.done) WHERE value NOT IN (SELECT value FROM json_each(?2)) ${a.done === false ? "" : "UNION ALL SELECT value FROM json_each(?2)"})) WHERE key = ?1`).bind(list.key, JSON.stringify(items)).run();
-      return "";
     }
     case "reprint": {
       const t = r.tickets.find((y) => y.id === Number(a.ticket)) || refuse("That ticket is done.");

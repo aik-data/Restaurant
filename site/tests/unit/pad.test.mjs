@@ -59,18 +59,6 @@ test("who makes what: the owners choose for salads, soup and desserts; drinks ar
   assert.equal(P.makerOf("Caesar Salad", "salads", makes), "server");
 });
 
-test("the server's list: the same things together, bread by the dish, drinks first", () => {
-  const at = (item, more, maker) => ({ item, line: line(more), maker });
-  const list = P.serverList([
-    at(marsala, { side: "House salad", dressing: "Ranch", guest: 1 }, "kitchen"), at(marsala, { side: "House salad", dressing: "Ranch", guest: 3 }, "kitchen"),
-    at(marsala, { side: "Soup", guest: 2, gf: true }, "kitchen"), at(marsala, { side: P.NO_SIDE }, "kitchen"),
-    at(soup, {}, "server"), at(caesar, {}, "kitchen"), at(tea, { qty: 2 }, "server"), at(wine, { size: "Glass", picks: ["Merlot"], guest: 2 }, "server"),
-  ]);
-  assert.deepEqual(list.map((x) => [x.group, x.qty, x.what, x.detail, x.guests.join()]), [
-    ["Drinks", 2, "Fresh Iced Tea", "", ""], ["Drinks", 1, "House Wine", "Glass · Merlot", "2"],
-    ["Salads and soup", 2, "House salad", "Ranch", "1,3"], ["Salads and soup", 1, "Soup", "Minestrone", "2"], ["Salads and soup", 1, "Soup of the Day", "Minestrone", ""],
-    ["Garlic bread", 3, "Garlic bread", "None for the gluten-free dish", ""],
-  ]);
-  assert.equal(new Set(list.map((x) => x.k)).size, list.length);
+test("whose dish it is, in words", () => {
   assert.deepEqual([P.guestWords([]), P.guestWords([2]), P.guestWords([1, 3, 4])], ["", "Guest 2", "Guests 1, 3 and 4"]);
 });

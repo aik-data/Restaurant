@@ -1,9 +1,8 @@
 /*
  * The kitchen beside the dining room: every ticket that was printed and every online order still to
- * make, hanging on one rail, the next one due first; above them what's ready to go out, and what the
- * servers make themselves (salads, soup, bread, drinks) for the orders they took on the pad.
+ * make, hanging on one rail, the next one due first, with what's ready to go out above them.
  */
-import { IconBellRinging, IconCheck, IconPrinter, IconSalad } from "@tabler/icons-react";
+import { IconBellRinging, IconCheck, IconPrinter } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { kitchenLine, minutesSince } from "@/lib/floor.js";
 import { boardTime } from "@/lib/kitchen-home.js";
@@ -11,7 +10,6 @@ import { optionsText, tehachapiNow, timeLabel, toMinutes } from "@/lib/pickup.js
 import type { FloorScreen, Order, Ticket } from "../api";
 import type { Run } from "../KitchenApp";
 import { AllergyFlag } from "../Tonight";
-import YourList, { toDo } from "./YourList";
 import type { Act } from "./useFloor";
 
 type Hung = { key: string; kind: "table" | "online"; due: number; ticket?: Ticket; order?: Order };
@@ -19,9 +17,8 @@ const TONES = { calm: "bg-[#DCEBDD] text-[#1E4D2C]", soon: "bg-gold text-[#1A120
 const clock = (iso: string) => tehachapiNow(new Date(iso)).minutes as number;
 const big = "min-h-13 cursor-pointer rounded-xl px-4 text-[1.1rem] font-semibold focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-wait disabled:opacity-60";
 
-export default function KitchenLine({ s, orders, now, act, run, busy, onTable, owner, open }: { s: FloorScreen; orders: Order[]; now: number; act: Act; run: Run; busy: boolean; onTable: (t: Ticket) => void; owner: boolean; /** The table whose own list is already on the screen beside this */ open?: string }) {
+export default function KitchenLine({ s, orders, now, act, run, busy, onTable, owner }: { s: FloorScreen; orders: Order[]; now: number; act: Act; run: Run; busy: boolean; onTable: (t: Ticket) => void; owner: boolean }) {
   const line = kitchenLine(s.tickets, orders, { wait: s.settings.wait, clock, toMinutes }) as Hung[];
-  const lists = s.lists.filter((l) => toDo(l) > 0 && !(open && l.tables.includes(open)));
   const minutes = tehachapiNow(new Date(now)).minutes as number;
   const ready = [...s.tickets.filter((t) => t.status === "ready").map((t) => ({ key: `t${t.id}`, at: t.status_at, ticket: t, order: undefined })), ...orders.filter((o) => o.status === "ready").map((o) => ({ key: `o${o.id}`, at: "", ticket: undefined, order: o }))]
     .sort((a, b) => a.at.localeCompare(b.at));
@@ -44,12 +41,6 @@ export default function KitchenLine({ s, orders, now, act, run, busy, onTable, o
               </li>
             ))}
           </ul>
-        </section>
-      )}
-      {lists.length > 0 && (
-        <section aria-labelledby="floor-yours">
-          <h3 id="floor-yours" className={cn(heading, "mb-2.5 flex items-center gap-2")}><IconSalad size={22} aria-hidden="true" className="text-gold-2" /> The server makes</h3>
-          <ul className={cards}>{lists.map((l) => <li key={l.key} className="k-come rounded-2xl bg-[#FBF3E2] p-3.5"><YourList list={l} act={act} now={now} head="table" /></li>)}</ul>
         </section>
       )}
       <section aria-labelledby="floor-make">

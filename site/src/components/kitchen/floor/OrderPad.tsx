@@ -1,22 +1,20 @@
 /*
  * The order pad, over the dining room: a server takes a table's order. Tap who it's for, tap the dish;
- * a dish with choices asks for them (Choices.tsx). Then one page to read back: what the kitchen makes
- * and what the server makes. Sending saves it as the table's check in Clover, to pay on the Flex, and
- * prints the kitchen's part (worker/src/pad.js). The order is kept on the device until it goes (draft.ts).
+ * a dish with choices asks for them (Choices.tsx). Then one page to read it all back. Sending saves it as
+ * the table's check in Clover, to pay on the Flex, and prints only the kitchen's part (worker/src/pad.js). The order is kept on the device until it goes (draft.ts).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IconArrowLeft, IconCheck, IconPlus, IconSearch, IconSend, IconToolsKitchen2, IconUser, IconX } from "@tabler/icons-react";
+import { IconArrowLeft, IconCheck, IconPlus, IconSearch, IconSend, IconUser, IconX } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { tableName } from "@/lib/floor.js";
 import { priceText, slug } from "@/lib/menu-live.js";
-import { cookWords, guestWords, isStarter, lineWords, MAX_GUESTS, MAX_LINES, missing, oneTap, serverList, startersFirst } from "@/lib/pad.js";
+import { guestWords, isStarter, lineWords, MAX_GUESTS, MAX_LINES, missing, oneTap, startersFirst } from "@/lib/pad.js";
 import type { Check, FloorScreen, PadItem, PadLine, PadMenu, Ticket } from "../api";
 import { Btn, fieldClass, useOverlay, useWide } from "../ui";
 import Choices, { Count } from "./Choices";
 import { shortId, useDraft } from "./draft";
 import type { Full } from "./Room";
 import type { Act } from "./useFloor";
-import { Thing } from "./YourList";
 
 type Row = { item: PadItem; line: PadLine; maker: PadItem["maker"] };
 /** Whose order it is: the party that sat down, or the check it's added to */
@@ -151,48 +149,44 @@ export default function OrderPad({ t, s, menu, menuError, act, busy, onClose, on
     </footer>
   );
 
-  const hold = new Set(draft?.hold ?? []), cook = startersFirst(rows.filter((r) => r.maker === "kitchen")) as Row[], mine = serverList(rows) as Parameters<typeof Thing>[0]["i"][];
+  const hold = new Set(draft?.hold ?? []), cook = startersFirst(rows.filter((r) => r.maker === "kitchen")) as Row[], rest = rows.filter((r) => r.maker !== "kitchen");
   const mains = cook.filter((r) => !isStarter(r.item.section)), starters = cook.length - mains.length;
   const later = mains.length > 0 && mains.every((r) => hold.has(r.line.k)), now = cook.filter((r) => !hold.has(r.line.k)).reduce((sum, r) => sum + r.line.qty, 0);
-  const card = "min-w-0 rounded-3xl border border-ink/12 bg-white p-4 room-md:p-5", h3 = "m-0 mb-1 flex items-center gap-2 font-sans text-[1.25rem] font-bold";
+  const card = "min-w-0 rounded-3xl border border-ink/12 bg-white p-4 room-md:p-5";
   const review = (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-paper p-3 room-md:p-5">
-        <div className="mx-auto grid max-w-[68rem] grid-cols-[minmax(0,1fr)] items-start gap-4 room-md:grid-cols-2">
-          <section className={card} aria-labelledby="pad-cook">
-            <h3 id="pad-cook" className={h3}><IconToolsKitchen2 size={26} stroke={1.8} className="text-gold-ink" aria-hidden="true" /> The kitchen makes</h3>
+        <div className="mx-auto grid max-w-[48rem] grid-cols-[minmax(0,1fr)] gap-4">
+          <section className={card} aria-label="The order">
             {starters > 0 && mains.length > 0 && (
               <div role="radiogroup" aria-label="When" className="my-3 grid grid-cols-2 gap-2">
                 {([[false, "All now"], [true, "Starters first"]] as const).map(([v, label]) => <button key={label} type="button" role="radio" aria-checked={later === v} onClick={() => change(() => ({ hold: v ? mains.map((r) => r.line.k) : [] }))} className={cn("min-h-13 cursor-pointer rounded-xl border-2 px-2 text-[1.06rem] font-semibold focus-visible:outline-3 focus-visible:outline-gold-ink", later === v ? "border-ink bg-ink text-cream" : "border-ink/20 bg-white hover:border-ink")}>{label}</button>)}
               </div>
             )}
-            {cook.length ? (
-              <ul className="m-0 list-none divide-y divide-ink/10 p-0">
-                {cook.map(({ item, line }) => {
-                  const on = !hold.has(line.k), sub = [cookWords(item, line), line.guest && guestWords([line.guest])].filter(Boolean).join(" · ");
-                  return (
-                    <li key={line.k}>
-                      <button type="button" role="checkbox" aria-checked={on} onClick={() => change((d) => ({ hold: on ? [...d.hold, line.k] : d.hold.filter((x) => x !== line.k) }))} className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-lg bg-transparent py-1.5 text-left focus-visible:outline-3 focus-visible:outline-gold-ink">
+            <ul className="m-0 list-none divide-y divide-ink/10 p-0">
+              {[...cook, ...rest].map(({ item, line, maker }) => {
+                const on = !hold.has(line.k), sub = [lineWords(item, line), line.guest && guestWords([line.guest])].filter(Boolean).join(" · "), row = "flex min-h-14 w-full items-center gap-3 py-1.5 text-left";
+                const words = <span className="min-w-0 flex-1"><span className="block text-[1.14rem] leading-snug font-medium"><strong className="tabular-nums">{line.qty}</strong> {item.name}</span>{sub && <span className="block text-[1rem] leading-snug text-ink-soft">{sub}</span>}</span>;
+                return (
+                  <li key={line.k}>
+                    {maker === "kitchen" ? (
+                      <button type="button" role="checkbox" aria-checked={on} onClick={() => change((d) => ({ hold: on ? [...d.hold, line.k] : d.hold.filter((x) => x !== line.k) }))} className={cn(row, "cursor-pointer rounded-lg bg-transparent focus-visible:outline-3 focus-visible:outline-gold-ink")}>
                         <span aria-hidden="true" className={cn("grid size-8 shrink-0 place-items-center rounded-lg border-2", on ? "border-ink bg-ink text-cream" : "border-ink/35 bg-white")}>{on && <IconCheck size={22} stroke={3} />}</span>
-                        <span className="min-w-0 flex-1"><span className="block text-[1.14rem] leading-snug font-medium"><strong className="tabular-nums">{line.qty}</strong> {item.name}</span>{sub && <span className="block text-[1rem] leading-snug text-ink-soft">{sub}</span>}</span>
+                        {words}
                         {!on && <span className="shrink-0 rounded-full bg-gold/35 px-2.5 py-0.5 text-[0.96rem] font-semibold">Hold</span>}
                       </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : <p className="m-0 text-[1.05rem] text-ink-soft">Nothing. No ticket prints.</p>}
-            {hold.size > 0 && <p className="m-0 mt-2 text-[1rem] leading-snug text-ink-soft">What's on hold goes on the check now. Tap the table and Print when they're ready for it.</p>}
+                    ) : <div className={row}><span className="w-8 shrink-0" />{words}</div>}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="m-0 mt-2 text-[1rem] leading-snug text-ink-soft">{!cook.length ? "Nothing here prints in the kitchen." : hold.size ? "What's on hold goes on the check now. Tap the table and Print when they're ready for it." : "Only what's checked prints in the kitchen, without its side salad, soup or bread."}</p>
           </section>
-          <section className={card} aria-labelledby="pad-mine">
-            <h3 id="pad-mine" className={h3}><IconUser size={26} stroke={1.8} className="text-gold-ink" aria-hidden="true" /> You make</h3>
-            {mine.length ? <ul className="m-0 list-none divide-y divide-ink/10 p-0">{mine.map((i, k) => <li key={k} className="flex min-h-13 items-center gap-3 py-1.5"><Thing i={i} /></li>)}</ul> : <p className="m-0 text-[1.05rem] text-ink-soft">Nothing this time.</p>}
-          </section>
-          <section className={cn(card, "grid gap-3 room-md:col-span-2 room-md:grid-cols-2")} aria-label="Allergy and note">
+          <section className={cn(card, "grid gap-3 room-md:grid-cols-2")} aria-label="Allergy and note">
             <label className="grid content-start gap-1 text-[1.02rem] font-semibold text-tomato-ink">Allergy: prints first, on every dish<input value={draft?.allergy ?? ""} maxLength={80} onChange={(e) => change(() => ({ allergy: e.target.value }))} className={cn(fieldClass, "border-tomato font-medium")} placeholder="Shellfish, nuts…" /></label>
             <label className="grid content-start gap-1 text-[1.02rem] font-semibold">Note for the kitchen<input value={draft?.note ?? ""} maxLength={80} onChange={(e) => change(() => ({ note: e.target.value }))} className={fieldClass} placeholder="Birthday at the table" /></label>
           </section>
-          {party >= 8 && <p className="m-0 rounded-2xl bg-gold/25 px-4 py-3 text-[1.05rem] leading-snug room-md:col-span-2">{party} guests: add the 18% gratuity on the Flex when they pay.</p>}
+          {party >= 8 && <p className="m-0 rounded-2xl bg-gold/25 px-4 py-3 text-[1.05rem] leading-snug">{party} guests: add the 18% gratuity on the Flex when they pay.</p>}
         </div>
       </div>
       <footer className="border-t border-ink/12 bg-white p-3 pb-[calc(.75rem+env(safe-area-inset-bottom))]">

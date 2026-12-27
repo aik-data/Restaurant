@@ -1,6 +1,6 @@
 /*
  * One table, opened from the map: seat guests or hold it for a reservation, pick what the kitchen
- * makes now and print it, tick off what the server makes, follow its tickets, move it or push it together with the next one.
+ * makes now and print it, follow its tickets, move it or push it together with the next one.
  * Taking payment stays on the Flex: the table clears itself once the check is paid.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -15,7 +15,6 @@ import { LOOK } from "./look";
 import { useDraft } from "./draft";
 import { draftId } from "./OrderPad";
 import type { Full } from "./Room";
-import YourList from "./YourList";
 import type { Act } from "./useFloor";
 
 export type Placing = { kind: "move"; from: string } | { kind: "assign"; order: string } | { kind: "join"; from: string };
@@ -51,7 +50,6 @@ export default function TablePanel({ t, order, just, ...c }: Common & { t: Full;
   const lit = { pill: state === "free" ? "#ECE5D9" : look.pill, ink: state === "free" ? "#1C1612" : look.ink };
   const words = state === "print" ? "Waiting to print" : state === "cooking" || state === "late" ? `${STATES[state].word}, ${minutes} min` : STATES[state].word;
   const print = usePrint({ s, act, check, just }), { draft } = useDraft(draftId(t)), started = draft?.lines.reduce((n, l) => n + l.qty, 0) ?? 0;
-  const lists = s.lists.filter((l) => l.tables.some((x) => t.tables.includes(x))).reverse();
   if (print.slip) return <Shell head={name} words="Sent" tone={LOOK.cooking} onClose={c.onClose}><Slip t={print.slip} practice={s.settings.practice} /></Shell>;
   return (
     <Shell head={name} words={words} tone={lit} onClose={c.onClose} foot={check && print.foot(busy)}>
@@ -67,7 +65,6 @@ export default function TablePanel({ t, order, just, ...c }: Common & { t: Full;
           <IconClipboardList size={26} stroke={1.9} aria-hidden="true" /> {started ? `Finish the order (${started})` : open.length ? "Add to the order" : "Take the order"}
         </Btn>
       )}
-      {lists.map((l) => <YourList key={l.key} list={l} act={act} now={now} head="you" />)}
       {check && <Pick key={check.id} check={check} print={print} s={s} owner={c.owner} more={open.length - 1} />}
       {t.tickets.map((x) => <TicketRow key={x.id} t={x} act={act} busy={busy} now={now} />)}
       {empty && !held && (
@@ -192,7 +189,7 @@ function Pick({ check, print, s, owner, more }: { check: Check; print: Print; s:
           return (
             <li key={l.ids[0]}>
               {gone || print.whole ? (
-                <div className="flex min-h-12 items-center gap-3 py-2">{gone && !theirs && <IconCheck size={24} stroke={2.4} className="shrink-0 text-[#2F7A47]" aria-hidden="true" />}{body}{gone && !theirs && <span className="shrink-0 text-[0.96rem] font-medium text-[#2F7A47]">Printed</span>}{theirs && <span className="shrink-0 text-[0.96rem] text-ink-soft">Yours</span>}</div>
+                <div className="flex min-h-12 items-center gap-3 py-2">{theirs && <span className="w-6 shrink-0" />}{gone && !theirs && <IconCheck size={24} stroke={2.4} className="shrink-0 text-[#2F7A47]" aria-hidden="true" />}{body}{gone && !theirs && <span className="shrink-0 text-[0.96rem] font-medium text-[#2F7A47]">Printed</span>}</div>
               ) : (
                 <button type="button" role="checkbox" aria-checked={on} onClick={() => print.toggle(l)} className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-lg bg-transparent py-2 text-left focus-visible:outline-3 focus-visible:outline-gold-ink">
                   <span aria-hidden="true" className={cn("grid size-8 shrink-0 place-items-center rounded-lg border-2", on ? "border-ink bg-ink text-cream" : "border-ink/35 bg-white")}>{on && <IconCheck size={22} stroke={3} />}</span>

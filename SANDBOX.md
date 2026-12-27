@@ -51,9 +51,9 @@ that's a $0 order of its own, deleted about ten minutes later). Owners arrange t
 
 **Take the order** on a table opens the order pad: the server taps what each guest wants (the menu and prices are
 Clover's), reads it back and sends it. That saves the check in Clover, named for the table ("Table 4"), to be
-paid on the Flex or the register, and prints only what the kitchen makes. The drinks, side salads, soup and
-garlic bread are a list for the server to tick off. **Starters first** holds the dinners until someone taps
-Print. An order that isn't sent yet waits on that tablet. Who makes the full salads, soup and desserts is in
+paid on the Flex or the register, and prints only what the kitchen makes: the drinks, side salads,
+soup and garlic bread are on the check but not on the ticket. **Starters first** holds the dinners until someone taps
+Print. An order that isn't sent yet waits on that tablet. Whether full salads, soup and desserts print is in
 Settings > Dining room. Not tried yet with the restaurant's own Clover, Flex and printer: do that before
 turning it on there.
 

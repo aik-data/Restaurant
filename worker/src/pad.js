@@ -10,7 +10,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { GLUTEN_FREE_SLOT, normName, slug } from "../../site/src/lib/menu-live.js";
-import { asksFor, cleanLine, cookWords, guestWords, lineWords, makerOf, makesFrom, MAX_LINES, serverList } from "../../site/src/lib/pad.js";
+import { asksFor, cleanLine, cookWords, guestWords, lineWords, makerOf, makesFrom, MAX_LINES } from "../../site/src/lib/pad.js";
 import { isSoupDish, pickupMenu } from "../../site/src/lib/pickup.js";
 import { addCheckLines, checkTotal, CloverError, createCheck, getCheck, paymentWentThrough, savedChecks, setCheck, taxRateFor } from "./clover.js";
 import { liveStatus } from "./live.js";
@@ -178,10 +178,6 @@ export async function placeLines(env, { menu, lines, units = unitsOf(menu, lines
   return done({ ...full, ...notes, total }, new Set(linesOf(was).map((l) => String(l.id))));
 }
 
-/** What's kept about an order that went: each line with what the kitchen reads, and the server's list */
-export function kept(lines, ids) {
-  return {
-    lines: lines.map(({ item, line, maker }, i) => ({ k: line.k, name: item.name, cook: cookWords(item, line), maker, guest: line.guest, qty: line.qty, ...ids[i] })),
-    todo: serverList(lines),
-  };
-}
+/** What's kept about each line of an order that went: who makes it and what the kitchen reads */
+export const kept = (lines, ids) =>
+  lines.map(({ item, line, maker }, i) => ({ k: line.k, name: item.name, cook: cookWords(item, line), maker, guest: line.guest, qty: line.qty, ...ids[i] }));
