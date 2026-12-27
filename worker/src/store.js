@@ -193,14 +193,29 @@ export const phoneKey = (phone) => String(phone || "").replace(/\D/g, "").slice(
 
 const ready = new WeakSet(); // databases this Worker instance has checked the schema of
 
+// What the steps above come to: kept in the database once they've all run, so the next new Worker
+// instance asks one question in place of running all of them (Cloudflare starts instances often, and
+// allows each request very little computing time)
+const STAMP = (() => {
+  let h = 5381;
+  for (const q of [...SCHEMA, ...ADDED_COLUMNS, ...MOVED_LINKS.flat()]) for (let i = 0; i < q.length; i++) h = ((h * 33) ^ q.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+})();
+
 async function setUp(DB) {
+  try {
+    if ((await DB.prepare("SELECT data FROM table_seen WHERE key = 'schema'").first())?.data === STAMP) return;
+  } catch { /* a new database: it has no tables yet */ }
   await DB.batch(SCHEMA.map((q) => DB.prepare(q)));
+  let all = true;
   for (const q of ADDED_COLUMNS) {
-    try { await DB.prepare(q).run(); } catch { /* already added */ }
+    try { await DB.prepare(q).run(); } catch (err) { if (!/duplicate column/i.test(err?.message || "")) all = false; /* else already added */ }
   }
   for (const [from, to] of MOVED_LINKS) {
     await DB.prepare("UPDATE OR IGNORE menu_links SET slot = ?2 WHERE slot = ?1").bind(from, to).run();
   }
+  // A step that failed some other way runs again next time
+  if (all) await DB.prepare("INSERT INTO table_seen (key, at, data) VALUES ('schema', ?1, ?2) ON CONFLICT(key) DO UPDATE SET at = excluded.at, data = excluded.data").bind(new Date().toISOString(), STAMP).run();
 }
 
 async function db(env) {
@@ -218,13 +233,19 @@ async function db(env) {
 export const hasDatabase = (env) => !!env.DB;
 const nowIso = () => new Date().toISOString();
 
+let overlayRead = { raw: "", value: null }; // the menu's prices, as last read: the same object while they're the same (lib/menu-live.js withMenu)
+
 /** Every setting, as { key: value } with the JSON already parsed */
 export async function getSettings(env) {
   const d = await db(env);
   if (!d) return {};
   const { results } = await d.prepare("SELECT key, value FROM settings").all();
   const out = {};
-  for (const r of results) { try { out[r.key] = JSON.parse(r.value); } catch { /* ignore a bad row */ } }
+  for (const r of results) {
+    if (r.key === "menuOverlay" && r.value === overlayRead.raw) { out[r.key] = overlayRead.value; continue; }
+    try { out[r.key] = JSON.parse(r.value); } catch { continue; /* ignore a bad row */ }
+    if (r.key === "menuOverlay") overlayRead = { raw: r.value, value: out[r.key] };
+  }
   return out;
 }
 

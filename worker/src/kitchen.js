@@ -219,9 +219,9 @@ async function rush(env, settings, now, live, slots, orders) {
 
 async function state(env, { who, role }) {
   const now = nowFor(env);
-  const live = await liveStatus(env, now);
-  const orders = await ordersOn(env, live.date);
   const settings = await getSettings(env);
+  const live = await liveStatus(env, now, settings);
+  const orders = await ordersOn(env, live.date);
   const slots = pickupSlots(DATA, live, now);
   const common = {
     who,

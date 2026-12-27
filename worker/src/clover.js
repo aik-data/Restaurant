@@ -509,10 +509,11 @@ export async function refundPayment(env, { paymentId, cloverOrderId, key, amount
 
 /* ---------- in-store sales, for the Sales tab ---------- */
 
+const hourThere = new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hour: "numeric", hourCycle: "h23" });
 /** Midnight at the start of a date in Tehachapi, as a timestamp */
 export function startOfDay(date) {
   const noon = Date.parse(date + "T12:00:00Z");
-  const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hour: "numeric", hourCycle: "h23" }).format(noon));
+  const h = Number(hourThere.format(noon));
   return Date.parse(date + "T00:00:00Z") + (12 - h) * 3600e3;
 }
 
