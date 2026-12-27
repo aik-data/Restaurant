@@ -61,6 +61,8 @@ import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
       @keyframes k-live { 50% { opacity: .35; } }
       @keyframes k-sheen { to { transform: translateX(100%); } }
       @keyframes k-ring { from { transform: scale(1); opacity: .9; } to { transform: scale(3); opacity: 0; } }
+      /* A new screen opens at its top at once: a glide up there also swallows the next turn of a mouse wheel */
+      html[data-page="kitchen"] { scroll-behavior: auto; }
       html[data-page="kitchen"] body { font-size: 1rem; line-height: 1.5; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; }
       /* Printing: only the ticket (print.tsx) or the finished pages (paper/output.ts, which also says how big the paper is) */
       #print-pages { display: none; }
