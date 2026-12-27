@@ -135,6 +135,16 @@ const offPage = (e, page) => !!e.hidden || (page === "menu" && !!e.offMenu) || (
  * laying a newer overlay over the result starts from scratch.
  */
 export function withMenu(data, overlay, page, keep = null) {
+  if (keep || !overlay || typeof overlay !== "object") return layOver(data, overlay, page, keep);
+  // Laid over once for each page while the overlay is the same one (never changed by who asks)
+  let kept = laid.get(overlay);
+  if (kept?.data !== data) laid.set(overlay, (kept = { data, pages: new Map() }));
+  if (!kept.pages.has(page)) kept.pages.set(page, layOver(data, overlay, page, null));
+  return kept.pages.get(page);
+}
+const laid = new WeakMap();
+
+function layOver(data, overlay, page, keep) {
   const base = baseOf(data);
   const o = overlay && typeof overlay === "object" ? overlay : {};
   const edits = o.dishes || {};

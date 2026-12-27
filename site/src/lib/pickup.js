@@ -27,12 +27,13 @@ export function timeLabel(min) {
   return (h % 12 || 12) + ":" + String(m).padStart(2, "0") + " " + (h < 12 ? "AM" : "PM");
 }
 
+const clock = new Intl.DateTimeFormat("en-US", { // made once: making one is slow
+  timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit", weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23",
+});
 /** The date, weekday (0 = Sunday) and minutes past midnight in Tehachapi */
 export function tehachapiNow(now = new Date()) {
   const parts = {};
-  new Intl.DateTimeFormat("en-US", {
-    timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit", weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23",
-  }).formatToParts(now).forEach((p) => { parts[p.type] = p.value; });
+  clock.formatToParts(now).forEach((p) => { parts[p.type] = p.value; });
   return {
     date: `${parts.year}-${parts.month}-${parts.day}`,
     weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday),
@@ -151,6 +152,8 @@ export function nextPickupDay(today, data, live) {
   return null;
 }
 
+const dayName = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" });
+const dayAndDate = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 /**
  * When online ordering opens again after today. Orders are taken all day on a pickup day,
  * so it opens at midnight (12:00 AM) on the next one, for pickup from its first pickup time.
@@ -160,8 +163,7 @@ export function nextPickupDay(today, data, live) {
 export function reopening(today, data, live) {
   const n = nextPickupDay(today, data, live || {});
   if (!n) return null;
-  const fmt = (o) => new Date(n.date + "T12:00:00Z").toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
-  return { tonight: n.inDays === 1, day: n.inDays < 7 ? fmt({ weekday: "long" }) : fmt({ weekday: "long", month: "long", day: "numeric" }), first: timeLabel(n.open) };
+  return { tonight: n.inDays === 1, day: (n.inDays < 7 ? dayName : dayAndDate).format(new Date(n.date + "T12:00:00Z")), first: timeLabel(n.open) };
 }
 
 /** A dish that can be sold online: it has one price, and isn't alcohol */

@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchFloor, floorAct, SignedOut, type FloorScreen } from "../api";
 
 const EVERY_MS = 5000;
+const QUIET_MS = 10000; // when nothing has changed for a while
+const QUIET_READS = 12;
+const WORST_MS = 40000; // the longest it waits between tries when the server isn't answering
 
 export function useFloor(token: string, onSignedOut: (why: string) => void, say: (kind: "ok" | "err", text: string) => void) {
   const [s, setS] = useState<FloorScreen | null>(null);
@@ -10,27 +13,34 @@ export function useFloor(token: string, onSignedOut: (why: string) => void, say:
   const [busy, setBusy] = useState(false);
   const saves = useRef(0); // so a read that started before a change can't show the room as it was
   const ahead = useRef(0); // the order system's clock against this device's, which may be off
-  const take = useCallback((r: FloorScreen) => { ahead.current = Date.parse(r.now) - Date.now(); setS(r); setError(""); }, []);
+  const had = useRef(false);
+  const take = useCallback((r: FloorScreen) => { had.current = true; ahead.current = Date.parse(r.now) - Date.now(); setS(r); setError(""); }, []);
 
   useEffect(() => {
-    let alive = true, asking = false;
+    let alive = true, asking = false, timer = 0, misses = 0, same = 0, last = "";
+    const next = () => { window.clearTimeout(timer); if (alive) timer = window.setTimeout(read, misses > 1 ? Math.min(EVERY_MS * 2 ** (misses - 1), WORST_MS) : same >= QUIET_READS ? QUIET_MS : EVERY_MS); };
     const read = async () => {
-      if (asking || document.visibilityState !== "visible") return;
+      if (asking || document.visibilityState !== "visible") return next();
       asking = true;
       const before = saves.current;
       try {
         const r = await fetchFloor(token);
+        misses = 0;
+        const what = JSON.stringify([r.checks, r.tickets, r.seats, r.bookings, r.joined]);
+        same = what === last && saves.current === before ? same + 1 : 0;
+        last = what;
         if (alive && saves.current === before) take(r);
       } catch (e) {
         if (!alive) return;
+        misses++;
         if (e instanceof SignedOut) onSignedOut(e.message);
-        else setError(e instanceof Error ? e.message : "Can't reach the kitchen server.");
-      } finally { asking = false; }
+        // One missed read is nothing to stop for: the room stays as it was, and it's read again in seconds
+        else if (misses > 1 || !had.current) setError(e instanceof Error ? e.message : "Can't reach the kitchen server.");
+      } finally { asking = false; next(); }
     };
     read();
-    const id = window.setInterval(read, EVERY_MS);
     document.addEventListener("visibilitychange", read);
-    return () => { alive = false; window.clearInterval(id); document.removeEventListener("visibilitychange", read); };
+    return () => { alive = false; window.clearTimeout(timer); document.removeEventListener("visibilitychange", read); };
   }, [token, onSignedOut, take]);
 
   /** Sends a change; what the order system says it did, or null if it said no (which shows as a message) */

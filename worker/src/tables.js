@@ -58,10 +58,12 @@ const joinsOf = (s, date, floor) => (s.tableJoins?.date === date && Array.isArra
 
 /** Food, drink or add-on, for a line on a check: by the item's category in Clover, else the menu, else its name */
 async function kinds(env) {
-  const category = new Map((await cloverItems(env)).map((i) => [i.ref, i.category]));
-  const section = new Map(DATA.menu.flatMap((sec) => sec.items.map((it) => [normName(it.name), sec.id])));
-  return (name, itemId) => kindOf(section.get(normName(name)), category.get(`item:${itemId}`) || "", name);
+  if (kept?.db !== env.DB || Date.now() - kept.at > 60e3) kept = { db: env.DB, at: Date.now(), category: new Map((await cloverItems(env)).map((i) => [i.ref, i.category])) };
+  const { category } = kept;
+  return (name, itemId) => kindOf(SECTION.get(normName(name)), category.get(`item:${itemId}`) || "", name);
 }
+let kept = null; // Clover's categories, looked up once a minute
+const SECTION = new Map(DATA.menu.flatMap((sec) => sec.items.map((it) => [normName(it.name), sec.id])));
 
 const iso = (ms) => new Date(Number(ms) || 0).toISOString();
 const text = (v, max) => oneLine(clean(v, max));

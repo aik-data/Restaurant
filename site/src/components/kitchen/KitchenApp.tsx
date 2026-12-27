@@ -111,6 +111,7 @@ export default function KitchenApp() {
   useEffect(() => { if (tab !== "reservations") setNight(""); }, [tab]);
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState("");
+  const loaded = useRef(false);
   const [toast, setToast] = useState<Toast>(null);
   const known = useRef<Set<number> | null>(null);
   const knownRequests = useRef<Set<number> | null>(null);
@@ -221,6 +222,7 @@ export default function KitchenApp() {
       const s = await fetchState(token);
       retries.current = 0;
       if (saves.current !== before) return;
+      loaded.current = true;
       setState(s);
       setOffline("");
       noticeNewOrders(s);
@@ -228,7 +230,8 @@ export default function KitchenApp() {
       // An owner unlock that ran out just locks; the tablet stays signed in underneath
       if (err instanceof SignedOut) (unlockRef.current?.token === token ? lock("The owner view locked. Unlock it again to make changes.") : signOut(err.message));
       else {
-        setOffline(err instanceof Error ? err.message : "Can't reach the kitchen server.");
+        // One missed read with tonight's orders on the screen is nothing to stop for: it's tried again in seconds
+        if (retries.current || !loaded.current) setOffline(err instanceof Error ? err.message : "Can't reach the kitchen server.");
         // Most often a blip (an update going live, the Wi-Fi dropping out): look again soon
         if (retries.current < 3) retryTimer.current = window.setTimeout(() => refresh(token), 3000 * 2 ** retries.current++);
       }
@@ -306,6 +309,7 @@ export default function KitchenApp() {
     setBusy(true);
     try {
       const s = await act(active.token, action);
+      loaded.current = true;
       setState(s);
       setOffline("");
       noticeNewOrders(s);

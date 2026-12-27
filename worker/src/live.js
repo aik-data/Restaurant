@@ -83,9 +83,10 @@ export function welcomeFor(settings) {
   return w.on ? { amount: w.amount, min: w.min, days: w.days } : null;
 }
 
-export async function liveStatus(env, now = new Date()) {
+/** s: the settings, when they've just been read */
+export async function liveStatus(env, now = new Date(), s = null) {
   const today = tehachapiNow(now).date;
-  const s = await getSettings(env);
+  s ||= await getSettings(env);
   const forToday = (v) => v && v.date === today;
   return {
     date: today,
