@@ -83,7 +83,7 @@ export default function ReservationSettings({ token, today, say, onSignedOut, on
       </Card>
 
       <details className="group rounded-2xl border border-ink/10 bg-white shadow-[var(--k-shadow)]">
-        <summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-5 text-[1.05rem] font-semibold text-ink focus-visible:outline-3 focus-visible:outline-gold-ink md:px-6 [&::-webkit-details-marker]:hidden">
+        <summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-5 text-[1.05rem] font-semibold text-ink focus-visible:outline-3 focus-visible:outline-gold-ink room-md:px-6 [&::-webkit-details-marker]:hidden">
           How long does a party keep its tables? <IconChevronDown size={20} className="shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
         </summary>
         <div className="[&>section]:border-0 [&>section]:pt-0 [&>section]:shadow-none"><Rules s={s} owner /></div>
@@ -163,7 +163,7 @@ function OneNight({ token, today, usual, busy, onSignedOut, onClose, onSave }: {
   const submit = (e: FormEvent) => { e.preventDefault(); if (night) onSave(date, tables); };
   return (
     <Dialog title="Change one night" onClose={onClose}>
-      <form onSubmit={submit} noValidate className="grid gap-5">
+      <form onSubmit={submit} noValidate className="grid grid-cols-[minmax(0,1fr)] gap-5">
         <div><Label htmlFor="rs-day">Which night?</Label><input id="rs-day" type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} className={fieldClass} /></div>
         <div>
           <Label htmlFor="rs-night">Tables that can be reserved</Label>

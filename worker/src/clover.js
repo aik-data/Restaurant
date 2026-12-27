@@ -437,6 +437,99 @@ export async function printOrder(env, cloverOrderId) {
   return rest(env, "POST", "/print_event", { orderRef: { id: cloverOrderId } });
 }
 
+/* ---------- the dining room (tables.js) ---------- */
+
+/** Checks rung up since a timestamp, on the Flex or the register, with their dishes, extras and payments (up to 400, the newest first) */
+export async function savedChecks(env, since) {
+  const q = (offset) => `/orders?filter=${encodeURIComponent(`createdTime>=${since}`)}&expand=lineItems.modifications,payments&orderBy=${encodeURIComponent("createdTime DESC")}&limit=200&offset=${offset}`;
+  const list = (await rest(env, "GET", q(0))).elements || [];
+  if (list.length === 200) list.push(...((await rest(env, "GET", q(200))).elements || []));
+  return list;
+}
+
+const CHECK = "expand=lineItems.taxRates,lineItems.discounts,lineItems.modifications,discounts,serviceCharge,payments";
+/** One check with everything on it, or null when it isn't there anymore */
+export async function getCheck(env, id) {
+  try {
+    return await rest(env, "GET", `/orders/${encodeURIComponent(id)}?${CHECK}`);
+  } catch (err) {
+    if (err.status === 404) return null;
+    throw err;
+  }
+}
+export const setCheck = (env, id, fields) => rest(env, "POST", `/orders/${encodeURIComponent(id)}`, fields);
+
+/**
+ * A table's check, made in one call from Clover's own items: Clover works out its tax and total (an "atomic
+ * order"), and it's open on every Clover device, to pay like any other. Returns it as Clover has it.
+ */
+export async function createCheck(env, { title, note, items }) {
+  const made = await rest(env, "POST", "/atomic_order/orders", { orderCart: { currency: "USD", title: title.slice(0, 127), ...(note ? { note: note.slice(0, 500) } : {}), groupLineItems: false, lineItems: items } });
+  if (!made.id) throw new CloverError("Clover didn't make the check");
+  const o = await getCheck(env, made.id);
+  if (!o) throw new CloverError("Clover didn't keep the check");
+  // It only shows on the Flex while it's open, and by its name
+  const fix = { ...(String(o.state || "").toLowerCase() !== "open" ? { state: "open" } : {}), ...(o.title !== title ? { title: title.slice(0, 127) } : {}) };
+  if (Object.keys(fix).length) await setCheck(env, o.id, fix);
+  return { ...o, ...fix };
+}
+
+/** Adds lines to an open check (up to 100, all or none). Its total is the caller's to set (checkTotal) */
+export const addCheckLines = (env, id, items) => rest(env, "POST", `/orders/${encodeURIComponent(id)}/bulk_line_items`, { items });
+
+/**
+ * What a check comes to in cents, as Clover adds it up (docs.clover.com, Calculate order totals): each line
+ * with its extras, less its discounts; less the check's discounts; the service charge; then each tax on
+ * everything it's charged on together.
+ */
+export function checkTotal(o) {
+  const list = (x) => x?.elements || (Array.isArray(x) ? x : []);
+  const off = (amount, discounts) => {
+    let left = amount;
+    for (const d of list(discounts)) if (d.percentage) left -= Math.round((amount * d.percentage) / 100);
+    for (const d of list(discounts)) if (!d.percentage && d.amount) left -= Math.abs(d.amount);
+    return Math.max(0, left);
+  };
+  const lines = list(o.lineItems).filter((l) => !l.refunded && !l.exchanged).map((l) => {
+    const each = (Number(l.price) || 0) + list(l.modifications).reduce((n, m) => n + (Number(m.amount) || 0), 0);
+    return { amount: off(l.unitQty ? Math.round((each * l.unitQty) / 1000) : each, l.discounts), taxes: list(l.taxRates) };
+  });
+  const sub = lines.reduce((n, l) => n + l.amount, 0), after = off(sub, o.discounts), share = sub ? after / sub : 0;
+  const charge = o.serviceCharge?.percentageDecimal ? Math.round((after * o.serviceCharge.percentageDecimal) / 1e6) : o.serviceCharge?.percentage ? Math.round((after * o.serviceCharge.percentage) / 100) : 0;
+  const by = new Map();
+  if (!o.taxRemoved) for (const l of lines) for (const t of l.taxes) if (t.rate) by.set(t.id, { rate: Number(t.rate), on: (by.get(t.id)?.on || 0) + l.amount * share });
+  const tax = [...by.values()].reduce((n, t) => n + Math.round((t.on * t.rate) / 1e7), 0);
+  return after + charge + tax;
+}
+
+/**
+ * A ticket for the kitchen: an order of its own in Clover with only the dishes picked, at $0, to print
+ * and then delete (tables.js tidyTickets), since Clover prints whole orders only. The check itself
+ * isn't touched. items: [{ name, note }], one for each plate. Returns its id.
+ */
+export async function makeTicket(env, { title, note, items }) {
+  const made = await rest(env, "POST", "/orders", { state: "open", currency: "USD", total: 0, title: title.slice(0, 127), note: note.slice(0, 500) });
+  if (!made.id) throw new CloverError("Clover didn't make the ticket.");
+  try {
+    const lines = items.map((l) => ({ name: String(l.name).slice(0, 120), price: 0, ...(l.note ? { note: String(l.note).slice(0, NOTE_MAX) } : {}) }));
+    for (let i = 0; i < lines.length; i += 100) await rest(env, "POST", `/orders/${encodeURIComponent(made.id)}/bulk_line_items`, { items: lines.slice(i, i + 100) });
+  } catch (err) {
+    await deleteOrder(env, made.id).catch(() => {});
+    throw err;
+  }
+  return made.id;
+}
+
+/** How a print is doing: "CREATED", "PRINTING" or "FAILED"; "PRINTED" once Clover has let it go (it forgets a print that's done) */
+export async function printState(env, eventId) {
+  try {
+    return String((await rest(env, "GET", `/print_event/${encodeURIComponent(eventId)}`)).state || "").toUpperCase();
+  } catch (err) {
+    if (err.status === 404) return "PRINTED";
+    throw err;
+  }
+}
+
 /* ---------- refunds ---------- */
 
 /**
@@ -471,10 +564,11 @@ export async function refundPayment(env, { paymentId, cloverOrderId, key, amount
 
 /* ---------- in-store sales, for the Sales tab ---------- */
 
+const hourThere = new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hour: "numeric", hourCycle: "h23" });
 /** Midnight at the start of a date in Tehachapi, as a timestamp */
 export function startOfDay(date) {
   const noon = Date.parse(date + "T12:00:00Z");
-  const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hour: "numeric", hourCycle: "h23" }).format(noon));
+  const h = Number(hourThere.format(noon));
   return Date.parse(date + "T00:00:00Z") + (12 - h) * 3600e3;
 }
 

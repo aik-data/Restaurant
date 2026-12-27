@@ -95,6 +95,7 @@ ALLOWED_ORIGINS = "https://perfetto-site-staging.eatperfetto.workers.dev"
 PICKUP_MODE = "test"
 # Pickup (and delivery) orders at any hour, any day, so the sandbox can be tried out whenever
 PICKUP_ANY_TIME = "on"
+SAMPLE_SALES = "on"
 # "SANDBOX" in every sender's name, so a test email is never mistaken for a real one
 CATERING_FROM_EMAIL = "Perfetto SANDBOX Catering <catering@perfettotehachapi.com>"
 EVENTS_FROM_EMAIL = "Perfetto SANDBOX Events <events@perfettotehachapi.com>"

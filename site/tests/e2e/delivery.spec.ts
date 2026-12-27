@@ -7,7 +7,7 @@ import type { Page } from "@playwright/test";
 import { TUESDAY_3PM, WORKER, expect, openTab, resetEmails, sentEmails, setNow, status, test, sure } from "./helpers";
 
 const SITE = "http://localhost:8788";
-const ADDRESS = "100 West Tehachapi Boulevard, Tehachapi, CA 93561";
+const ADDRESS = "100 W Tehachapi Blvd, Tehachapi, CA 93561";
 const place = (page: Page) => page.getByRole("button", { name: /Place test order/ }).click();
 const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Kitchen app" }).getByRole("button", { name: new RegExp(`^${name}`) });
 

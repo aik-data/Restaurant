@@ -259,3 +259,128 @@ test("the reservation settings, under Settings: the usual limits saved together,
   await nights.getByRole("button", { name: "Back to the usual for Sat, Dec 5" }).click();
   await expect(nights).toContainText("None: every night has the usual 5 tables.");
 });
+
+/** Adds a reservation as the app would, without going through its form */
+async function book(page: Page, r: Record<string, unknown>) {
+  const token = await page.evaluate(() => JSON.parse(localStorage.getItem("perfetto-kitchen-pass") || "{}").token as string);
+  const res = await fetch(WORKER + "/kitchen/reservations", {
+    method: "POST", headers: { Authorization: "Bearer " + token, Origin: "http://localhost:8788", "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "add", phone: "661-555-0110", ...r }),
+  });
+  expect(res.status).toBe(200);
+}
+
+test("the evening on one board: free tables at each half hour, a tap adds a reservation then, and a party opens with what can be done", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await openTab(page, "Reservations");
+  await page.getByRole("button", { name: /^Wednesday, December 2/ }).click();
+  const board = page.locator("section").filter({ has: page.getByRole("heading", { name: "Tables through the evening" }) });
+  const at = (time: string) => board.getByRole("button", { name: new RegExp(`^${time}`) });
+  await expect(at("6:00 PM")).toHaveAccessibleName("6:00 PM: 4 free tables. Add a reservation");
+  // The time that's tapped is the reservation's
+  await at("6:30 PM").click();
+  const form = page.getByRole("dialog", { name: "Add a reservation" });
+  await expect(form.locator("#rf-time")).toHaveValue("18:30");
+  await form.locator("#rf-party").fill("7");
+  await form.locator("#rf-name").fill("Rossi");
+  await form.locator("#rf-phone").fill("661-555-0110");
+  await form.getByRole("button", { name: "Add reservation" }).click();
+  await saved(page, /Added reservation R-1001: Rossi, 7 guests, Wed, Dec 2 at 6:30 PM/);
+  await expect(at("6:30 PM")).toHaveAccessibleName(/2 free tables\. Add a reservation$/);
+  await expect(at("5:00 PM")).toHaveAccessibleName(/4 free tables\. Add a reservation$/);
+  await book(page, { date: "2026-12-02", time: "18:30", party: 8, name: "Bianchi" });
+  await page.getByRole("button", { name: "Refresh" }).click(); // stays on the night that's showing
+  await expect(at("6:30 PM")).toHaveAccessibleName(/Full ?\. Add a reservation$/);
+
+  if ((page.viewportSize()?.width ?? 0) < 800) {
+    // A phone has the evening as a list: who's there, half hour by half hour
+    await expect(at("7:00 PM")).toHaveAccessibleName(/^7:00 PM: Rossi, Bianchi ?\. Full/);
+    return;
+  }
+  // Each party is a bar over its tables for as long as it stays: a tap opens it
+  await board.getByRole("button", { name: /^Rossi 6:30 PM to 8:30 PM · 7 guests ?, 2 tables/ }).click();
+  const party = page.getByRole("dialog", { name: "Rossi" });
+  await expect(party).toContainText("7 guests, 6:30 PM to 8:30 PM");
+  await expect(party.getByRole("list", { name: "Guest history" })).toBeVisible();
+  await party.getByRole("button", { name: "Change" }).click();
+  const edit = page.getByRole("dialog", { name: "Change R-1001" });
+  await edit.locator("#rf-time").selectOption("17:00");
+  await edit.getByRole("button", { name: /^Save/ }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(board.getByRole("button", { name: /^Rossi 5:00 PM to 7:00 PM/ })).toBeVisible();
+  // A free spot in a row is a time too
+  await board.getByRole("button", { name: /^Rossi/ }).hover(); // in view
+  const spot = (await at("7:30 PM").boundingBox())!, bar = (await board.getByRole("button", { name: /^Rossi/ }).boundingBox())!;
+  await page.mouse.click(spot.x + 6, bar.y + 12);
+  await expect(form.locator("#rf-time")).toHaveValue("19:30");
+});
+
+test("the door list: who's still to come and how late they are, one tap when they walk in, and Undo", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page, STAFF);
+  await book(page, { date: "2026-12-02", time: "18:00", party: 4, name: "Rossi", notes: "Window table" });
+  await book(page, { date: "2026-12-02", time: "18:30", party: 2, name: "Bianchi" });
+  await openTab(page, "Reservations");
+  await setNow(page, "2026-12-03T02:10:00Z"); // Wednesday 6:10 PM
+  await page.reload();
+  await page.getByRole("button", { name: "Door list" }).click();
+  await expect(page).toHaveURL(/#reservations\/door$/);
+  const door = page.getByRole("dialog", { name: "Door list" });
+  const card = (name: string) => door.getByRole("listitem").filter({ hasText: name });
+  const section = (title: string) => door.getByRole("region", { name: title });
+  await expect(door).toContainText("2 to come · 0 here");
+  await expect(card("Rossi")).toContainText("10 min late");
+  await expect(card("Rossi")).toContainText("“Window table”");
+  await expect(card("Bianchi")).toContainText("in 20 min");
+  await expect(section("Still to come").getByRole("listitem").filter({ hasText: "guests" }).first()).toContainText("Rossi"); // soonest first
+
+  await door.getByRole("button", { name: /^They're here ?: Rossi$/ }).click();
+  await expect(door).toContainText("1 to come · 1 here");
+  await expect(section("At their tables")).toContainText("Rossi");
+  await expect(door.getByRole("status")).toContainText("Rossi is here.");
+  // The wrong button: back as it was
+  await door.getByRole("status").getByRole("button", { name: /^Undo/ }).click();
+  await expect(door).toContainText("2 to come · 0 here");
+  await door.getByRole("button", { name: /^No-show ?: Bianchi$/ }).click();
+  await expect(section("Didn't come")).toContainText("Bianchi, 6:30 PM");
+  await door.getByRole("button", { name: /^They're here ?: Rossi$/ }).click();
+  await expect(section("Still to come")).toContainText("Everyone is here.");
+  await door.getByRole("button", { name: /^Close/ }).click();
+  await expect(door).toHaveCount(0);
+  await expect(page).toHaveURL(/#reservations\/book$/);
+  await expect(page.locator("li").filter({ hasText: "Rossi · 4 guests" })).toContainText("Seated");
+});
+
+test("a party too big to book by itself is a request: in one place, off the board's count until it's confirmed", async ({ page }) => {
+  await resetEmails();
+  await setNow(page);
+  await signIn(page);
+  await openTab(page, "Settings", "Reservations");
+  await page.getByRole("switch", { name: /Guests can book on the website/ }).click();
+  await sure(page, "Turn on online booking?");
+  await saved(page, "Turned on online reservations");
+  const asked = await fetch(WORKER + "/reservations", {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:8788" },
+    body: JSON.stringify({ date: "2026-12-04", time: "18:00", party: 10, name: "Dana Moreno", phone: "(661) 555-0110", email: "dana@example.com", notes: "", website: "" }),
+  });
+  expect(asked.status).toBe(200);
+  await openTab(page, "Reservations");
+  const requests = page.locator("section").filter({ has: page.getByRole("heading", { name: "Requests to answer (1)" }) });
+  await expect(requests).toContainText("Dana Moreno · party of 10");
+  await expect(page.getByRole("heading", { name: /^New reservations/ })).toHaveCount(0); // not listed twice
+  await requests.getByRole("button", { name: /^See the night/ }).click();
+  const board = page.locator("section").filter({ has: page.getByRole("heading", { name: "Tables through the evening" }) });
+  const at = (time: string) => board.getByRole("button", { name: new RegExp(`^${time}`) });
+  await expect(at("6:00 PM")).toHaveAccessibleName(/4 free tables/); // nothing's held yet
+  if ((page.viewportSize()?.width ?? 0) > 800) await expect(board.getByRole("button", { name: /^Dana Moreno/ })).toHaveAccessibleName(/asked for, not confirmed$/);
+
+  await requests.getByRole("button", { name: /^Confirm/ }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("emails them that they're booked");
+  await sure(page, "Confirm Dana Moreno's party of 10?");
+  await expect(requests).toHaveCount(0);
+  await expect(at("6:00 PM")).toHaveAccessibleName(/1 free table\./);
+  expect((await sentEmails()).at(-1)!.to).toEqual(["dana@example.com"]);
+});

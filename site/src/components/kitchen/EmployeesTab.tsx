@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { IconAlertTriangle, IconChevronLeft, IconChevronRight, IconDownload, IconEye, IconEyeOff, IconLoader2, IconMailForward, IconPencil, IconPlus, IconUserPlus } from "@tabler/icons-react";
 import { employeesAct, fetchEmployees, SignedOut, type Employee, type EmployeesScreen, type ReportPerson, type ShiftView } from "./api";
-import { Btn, Card, Dialog, Label, fieldClass, shortDate } from "./ui";
+import { Btn, Card, Dialog, Label, fieldClass, shortDate, pairs } from "./ui";
 import { toMinutes } from "@/lib/pickup.js";
 import { MAX_RATE, csvName, decimalHours, dollars, durationText, isPin, makePin, money, payPeriod, periodCsv, rateCents } from "@/lib/timesheet.js";
 import { cn } from "@/lib/utils";
@@ -94,7 +94,7 @@ export default function EmployeesTab({ token, say, onSignedOut, onChanged }: Pro
   );
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 room-xl:grid-cols-[minmax(0,1fr)_380px] room-xl:items-start">
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
         {err && <p role="alert" className="m-0 rounded-lg bg-tomato/12 px-3.5 py-2.5 text-[0.92rem] text-tomato-ink">{err}</p>}
         {/* No one yet: start with the employees */}
@@ -169,7 +169,7 @@ function PeriodCard({ s, onPick }: { s: EmployeesScreen; onPick: (p: string) => 
           <button type="button" onClick={() => onPick("")} className="cursor-pointer text-[0.9rem] font-medium text-gold-ink underline underline-offset-2">Back to this pay period</button>
         </p>
       )}
-      <dl className="m-0 mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+      <dl className="m-0 mt-4 grid grid-cols-2 gap-2.5 room-sm:grid-cols-4">
         <Stat label="Hours" value={decimalHours(r.minutes)} sub={durationText(r.minutes)} />
         <Stat label="Pay" value={rated ? money(r.pay) : "—"} sub={paySub} />
         <Stat label="People" value={String(worked)} sub={`worked · ${r.shifts} ${r.shifts === 1 ? "shift" : "shifts"}`} />
@@ -220,12 +220,12 @@ function PersonHours({ p, onEdit, onAdd, onRate }: { p: ReportPerson; onEdit: (s
       <ul className="m-0 list-none p-0">
         {p.days.map((d) => (
           // Phones: the date, then its shifts under it; wider screens: date, shifts and hours side by side
-          <li key={d.date} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2.5 border-t border-ink/8 py-2 text-[0.95rem] sm:grid-cols-[6rem_minmax(0,1fr)_auto]">
+          <li key={d.date} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2.5 border-t border-ink/8 py-2 text-[0.95rem] room-sm:grid-cols-[6rem_minmax(0,1fr)_auto]">
             <span className="pt-1.5 font-medium text-ink">{d.label}</span>
-            <span className="col-start-1 row-start-2 -ml-2 grid gap-1 sm:col-start-2 sm:row-start-1 sm:ml-0">
+            <span className="col-start-1 row-start-2 -ml-2 grid gap-1 room-sm:col-start-2 room-sm:row-start-1 room-sm:ml-0">
               {d.shifts.map((sh) => <ShiftLine key={sh.id} sh={sh} name={p.name} day={d.label} onEdit={() => onEdit(sh)} />)}
             </span>
-            <span className="col-start-2 row-span-2 row-start-1 pt-1.5 text-right leading-tight tabular-nums sm:col-start-3 sm:row-span-1">
+            <span className="col-start-2 row-span-2 row-start-1 pt-1.5 text-right leading-tight tabular-nums room-sm:col-start-3 room-sm:row-span-1">
               <span className="block font-semibold text-ink">{decimalHours(d.minutes)} h</span>
               <span className="block text-[0.8rem] text-ink-soft">{decimalHours(d.running)} so far</span>
               {d.long && <span className="mt-1 inline-block rounded bg-gold/25 px-1.5 text-[0.8rem] font-semibold text-ink">over 8 h</span>}
@@ -292,7 +292,7 @@ function Accountant({ s, busy, act, onSend }: { s: EmployeesScreen; busy: boolea
   return (
     <Card title="Your accountant" hint="Email them the pay period's hours, with a spreadsheet attached. A copy goes to the restaurant's inbox.">
       {editing ? (
-        <form onSubmit={save} noValidate className="grid gap-3">
+        <form onSubmit={save} noValidate className="grid grid-cols-[minmax(0,1fr)] gap-3">
           <div>
             <Label htmlFor="acct-email">Accountant's email</Label>
             <input id="acct-email" type="email" inputMode="email" autoComplete="off" className={fieldClass} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" maxLength={120} />
@@ -309,7 +309,7 @@ function Accountant({ s, busy, act, onSend }: { s: EmployeesScreen; busy: boolea
           <Btn kind="ghost" className="shrink-0" onClick={() => setEditing(true)}>Change<span className="sr-only"> the accountant's email</span></Btn>
         </p>
       )}
-      <div className="mt-4 grid gap-2">
+      <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-2">
         <Btn kind="gold" className="disabled:cursor-not-allowed" disabled={!s.accountant || !s.report.shifts || !s.emailReady || busy} onClick={onSend}>
           <IconMailForward size={18} aria-hidden="true" /> Email {s.period.label} to them
         </Btn>
@@ -342,7 +342,7 @@ function SendDialog({ s, busy, act, onClose }: { s: EmployeesScreen; busy: boole
   const warn = (text: ReactNode) => <p className="m-0 flex gap-2 rounded-lg bg-gold/18 px-3.5 py-2.5 text-[0.92rem] text-ink"><IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden="true" /><span>{text}</span></p>;
   return (
     <Dialog title="Email the hours" onClose={onClose}>
-      <div className="grid gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <p className="m-0 text-[0.98rem] text-ink">
           Send the hours for <strong className="font-semibold">{s.period.long}</strong> ({decimalHours(r.minutes)} h{rated ? `, ${money(r.pay)} pay` : ""}, {people} {people === 1 ? "person" : "people"}) to <strong className="font-semibold break-all">{s.accountant}</strong>? A copy goes to the restaurant's inbox.
         </p>
@@ -377,9 +377,9 @@ function People({ list, former, busy, onAdd, onEdit, onRestore }: { list: Employ
           {list.map((e) => {
             const show = shown.includes(e.id);
             return (
-              <li key={e.id} className="flex items-center gap-2 border-t border-ink/8 py-2.5 first:border-t-0 first:pt-0">
-                <div className="min-w-0 flex-1">
-                  <p className="m-0 truncate font-medium text-ink">{e.name}</p>
+              <li key={e.id} className="flex flex-wrap items-center justify-end gap-2 border-t border-ink/8 py-2.5 first:border-t-0 first:pt-0">
+                <div className="min-w-0 flex-[1_1_9rem]">
+                  <p className="m-0 font-medium break-words text-ink">{e.name}</p>
                   <p className="m-0 text-[0.84rem] text-ink-soft">
                     PIN <span className="font-semibold text-ink tabular-nums">{show ? e.pin : "••••"}</span>
                     {" · "}{e.rate == null ? "no hourly rate" : <span className="tabular-nums">{money(e.rate)} an hour</span>}
@@ -403,7 +403,7 @@ function People({ list, former, busy, onAdd, onEdit, onRestore }: { list: Employ
           <ul className="m-0 mt-2 list-none p-0">
             {former.map((e) => (
               <li key={e.id} className="flex items-center justify-between gap-3 py-1.5">
-                <span className="min-w-0 truncate text-ink">{e.name}</span>
+                <span className="min-w-0 break-words text-ink">{e.name}</span>
                 <Btn kind="ghost" className="shrink-0" disabled={busy} onClick={() => onRestore(e)}>Bring back<span className="sr-only"> {e.name}</span></Btn>
               </li>
             ))}
@@ -448,7 +448,7 @@ function PersonDialog({ form, list, today, busy, act, onClose }: { form: PersonF
 
   return (
     <Dialog title={e ? `Change ${e.name}` : "Add an employee"} onClose={onClose}>
-      <form onSubmit={save} noValidate className="grid gap-4">
+      <form onSubmit={save} noValidate className="grid grid-cols-[minmax(0,1fr)] gap-4">
         <div>
           <Label htmlFor="emp-name">Name</Label>
           <input id="emp-name" className={fieldClass} value={name} onChange={(x) => setName(x.target.value)} maxLength={40} autoComplete="off" placeholder="e.g. Maria Lopez" autoFocus={!e} />
@@ -477,7 +477,7 @@ function PersonDialog({ form, list, today, busy, act, onClose }: { form: PersonF
           <p id="emp-rate-hint" className="m-0 mt-1.5 text-[0.9rem] text-ink-soft">In dollars. Their hours × this rate show as pay in the report and in your accountant's email. Leave it empty for none.</p>
         </div>
         {ask && (
-          <fieldset className="m-0 grid gap-2.5 rounded-lg border border-ink/15 px-3.5 pt-2 pb-3.5">
+          <fieldset className="m-0 grid grid-cols-[minmax(0,1fr)] gap-2.5 rounded-lg border border-ink/15 px-3.5 pt-2 pb-3.5">
             <legend className="px-1 text-[0.92rem] font-semibold text-ink">{cents == null ? "Take the rate away for" : `Use ${money(cents)} for`}</legend>
             <label className="flex cursor-pointer items-start gap-2.5">
               <input type="radio" name="rate-for" value="period" checked={rateFor === "period"} onChange={() => setRateFor("period")} className="mt-1 size-[1.05rem] shrink-0 accent-[var(--ink)]" />
@@ -501,7 +501,7 @@ function PersonDialog({ form, list, today, busy, act, onClose }: { form: PersonF
           <Btn kind="light" onClick={onClose}>Cancel</Btn>
         </div>
         {e && (removing ? (
-          <div className="grid gap-2 rounded-lg bg-tomato/8 p-3.5">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-2 rounded-lg bg-tomato/8 p-3.5">
             <p className="m-0 text-[0.92rem] text-ink">Remove {e.name} from the timesheet? Their PIN stops working; their hours stay in the reports.</p>
             <div className="flex gap-2">
               <Btn kind="danger" disabled={busy} onClick={remove}>Yes, remove</Btn>
@@ -546,7 +546,7 @@ function ShiftDialog({ form, people, today, busy, act, onClose }: { form: ShiftF
 
   return (
     <Dialog title={form.mode === "edit" ? `${form.name}'s shift` : "Add a shift"} onClose={onClose}>
-      <form onSubmit={save} noValidate className="grid gap-4">
+      <form onSubmit={save} noValidate className="grid grid-cols-[minmax(0,1fr)] gap-4">
         {form.mode === "add" && (
           <div>
             <Label htmlFor="sh-who">Employee</Label>
@@ -560,7 +560,7 @@ function ShiftDialog({ form, people, today, busy, act, onClose }: { form: ShiftF
           <Label htmlFor="sh-date">Day</Label>
           <input id="sh-date" type="date" className={fieldClass} max={today} value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className={pairs}>
           <div>
             <Label htmlFor="sh-in">Clocked in</Label>
             <input id="sh-in" type="time" className={fieldClass} value={inT} onChange={(e) => setIn(e.target.value)} />
@@ -579,7 +579,7 @@ function ShiftDialog({ form, people, today, busy, act, onClose }: { form: ShiftF
           <Btn kind="light" onClick={onClose}>Cancel</Btn>
         </div>
         {sh && (removing ? (
-          <div className="grid gap-2 rounded-lg bg-tomato/8 p-3.5">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-2 rounded-lg bg-tomato/8 p-3.5">
             <p className="m-0 text-[0.92rem] text-ink">Remove this shift? Its hours come off the report.</p>
             <div className="flex gap-2">
               <Btn kind="danger" disabled={busy} onClick={remove}>Yes, remove it</Btn>

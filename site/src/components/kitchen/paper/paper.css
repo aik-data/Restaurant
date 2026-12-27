@@ -1,0 +1,154 @@
+/*
+ * What's printed (kitchen/paper), on the screen and on paper. Only inches, pixels (96 to the inch) and
+ * sizes that follow the page's own words, never rem: the app's text size must not change what's printed.
+ * to-pdf.ts copies these pages into the PDF: real elements only (no ::before), and no shadows.
+ */
+.pf-page {
+  --ink: #1C1612; --soft: #5A4F46; --gold: #7F5E26; --rule: #B99A60; --accent: #A33A22; --on: #FFFDF8; --green: #44692F;
+  position: relative; box-sizing: border-box; overflow: hidden; background: #fff; color: var(--ink);
+  font: 400 14px/1.35 "PF Sans", sans-serif; font-kerning: normal; font-variant-ligatures: none; font-feature-settings: "liga" 0, "clig" 0, "calt" 0; font-synthesis: none; text-align: left; letter-spacing: 0;
+  -webkit-text-size-adjust: none; text-size-adjust: none; print-color-adjust: exact; -webkit-print-color-adjust: exact;
+}
+.pf-page.pf-black { --ink: #000; --soft: #222; --gold: #000; --rule: #000; --accent: #000; --on: #fff; --green: #000; }
+.pf-page p, .pf-page h2, .pf-page ul { margin: 0; padding: 0; }
+.pf-page h2 { letter-spacing: 0; color: inherit; }
+.pf-page ul { list-style: none; }
+.pf-frame { position: absolute; border: 1.25px solid var(--rule); }
+.pf-frame > span { position: absolute; inset: 3.5px; border: .6px solid var(--rule); }
+.pf-panel { position: absolute; top: 0; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; }
+.pf-ornament { display: flex; align-items: center; justify-content: center; gap: .8em; color: var(--gold); }
+.pf-ornament > span { flex: 1; border-top: .75px solid var(--rule); }
+.pf-ornament > svg { width: .55em; height: .55em; flex: none; }
+.pf-mark { font: italic 400 1em/.95 "PF Display", serif; letter-spacing: -.02em; }
+.pf-caps { font: 700 1em/1.15 "PF Sans", sans-serif; letter-spacing: .3em; padding-left: .3em !important; }
+.pf-code { display: flex; align-items: center; gap: .8em; text-align: left; }
+.pf-code > svg { flex: none; }
+.pf-code > p { font: 700 1em/1.25 "PF Sans", sans-serif; color: var(--ink); min-width: 5.6em; max-width: 9em; }
+
+/* ---------- a menu, in columns ---------- */
+.pf-head { flex: none; text-align: center; margin-bottom: 1.5em; }
+.pf-head .pf-line { font-size: .8em; color: var(--gold); margin-bottom: .55em; }
+.pf-head .pf-mark { font-size: 5.4em; }
+.pf-head .pf-sub { font-size: .86em; letter-spacing: .42em; padding-left: .42em !important; margin-top: .5em; }
+.pf-head.pf-small .pf-mark { font-size: 3em; }
+.pf-head .pf-ornament { width: 62%; margin: .9em auto 0; }
+.pf-head .pf-title { font-size: 1.65em; color: var(--accent); margin-top: .7em; text-wrap: balance; }
+.pf-cols { flex: 1 1 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
+.pf-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; --sp: 1; }
+.pf-cols[data-over] > .pf-col { overflow: hidden; } /* only what doesn't fit is cut (and can't be printed), never the edge of a letter */
+.pf-col > * { flex: none; }
+.pf-sec + .pf-sec { margin-top: calc(1.7em * var(--sp, 1)); }
+.pf-sec > h2 { display: flex; align-items: center; gap: .6em; font: italic 400 2.1em/1.06 "PF Display", serif; }
+.pf-sec > h2 > i { flex: 1; min-width: .5em; border-top: .75px solid var(--rule); transform: translateY(.1em); }
+.pf-sec > h2.pf-more { font-size: 1.35em; color: var(--soft); }
+.pf-secsub { margin-top: .32em; font: italic 400 1.03em/1.32 "PF Serif", serif; color: var(--gold); }
+.pf-secsub .pf-adds { font: 700 .84em/1.4 "PF Sans", sans-serif; margin-top: .15em !important; }
+.pf-dish { margin-top: calc(.85em * var(--sp, 1)); }
+.pf-row { display: flex; align-items: baseline; gap: .45em; }
+.pf-name { font: 700 1.12em/1.25 "PF Sans", sans-serif; } /* a word never breaks in two: it makes the column too wide, so the size is too big */
+.pf-dots { flex: 1; min-width: 1.2em; border-bottom: 1.3px dotted var(--soft); opacity: .6; transform: translateY(-.26em); }
+.pf-price { font: 700 1.12em/1.25 "PF Sans", sans-serif; white-space: nowrap; text-align: right; }
+.pf-desc { font: 400 1.08em/1.34 "PF Serif", serif; color: var(--soft); margin-top: .1em !important; padding-right: 2.2em !important; }
+.pf-marks { white-space: nowrap; }
+.pf-leaf { display: inline-block; width: .85em; height: .85em; color: var(--green); vertical-align: -.08em; margin-right: .15em; }
+.pf-star { display: inline-block; width: .82em; height: .82em; color: var(--gold); vertical-align: -.04em; }
+.pf-gf { display: inline-block; font: 700 .6em/1 "PF Sans", sans-serif; color: var(--green); border: .8px solid var(--green); border-radius: 2.5px; padding: .2em .3em; vertical-align: .2em; margin-right: .25em; }
+.pf-wine { display: grid; grid-template-columns: minmax(min-content, 1fr) auto auto; column-gap: 1em; margin-top: calc(.6em * var(--sp, 1)); }
+.pf-wine .pf-by { font: 700 .74em/1.2 "PF Sans", sans-serif; letter-spacing: .06em; color: var(--gold); text-align: right; }
+.pf-wine > .pf-by { min-width: 3.6em; }
+.pf-wine .pf-cell .pf-by { font-size: .72em; }
+.pf-wine > div > div { padding: calc(.3em * var(--sp, 1)) 0; }
+.pf-wine .pf-cell { text-align: right; min-width: 2.6em; }
+.pf-wine .pf-grape { font: 400 1.02em/1.3 "PF Serif", serif; color: var(--soft); }
+.pf-box { border: .75px solid var(--rule); padding: 1em 1.3em 1.1em; text-align: center; }
+.pf-box .pf-box-title { font-size: .82em; letter-spacing: .16em; padding-left: .16em !important; color: var(--gold); }
+.pf-box .pf-box-text { font: italic 400 1.06em/1.4 "PF Serif", serif; color: var(--soft); margin-top: .4em !important; text-wrap: balance; }
+.pf-box .pf-box-phone { font: 700 1em/1.4 "PF Sans", sans-serif; color: var(--ink); white-space: nowrap; margin-top: .15em !important; }
+.pf-foot { flex: none; margin-top: 1.2em; text-align: center; }
+.pf-legend { display: flex; justify-content: center; flex-wrap: wrap; gap: .3em 1.8em; font: 400 .92em/1.3 "PF Sans", sans-serif; color: var(--soft); margin-top: .7em !important; }
+.pf-turn { font: italic 400 1.06em/1.3 "PF Serif", serif; color: var(--gold); margin-top: .45em !important; }
+.pf-foot-in { display: flex; align-items: center; justify-content: center; gap: 2em; margin-top: .6em; }
+.pf-foot-in > div:first-child { min-width: 0; }
+.pf-said { font: italic 400 1.12em/1.35 "PF Serif", serif; color: var(--accent); text-wrap: balance; white-space: pre-line; margin-bottom: .3em !important; }
+.pf-terms { font: italic 400 1.02em/1.38 "PF Serif", serif; color: var(--soft); text-wrap: balance; }
+.pf-info { font: 700 .88em/1.55 "PF Sans", sans-serif; margin-top: .45em !important; }
+.pf-cover { align-items: center; justify-content: center; text-align: center; }
+.pf-cover .pf-mark { font-size: 6.6em; }
+.pf-cover .pf-ornament { width: 52%; margin: 1.6em 0; }
+.pf-cover .pf-title { font: italic 400 2.1em/1.15 "PF Display", serif; color: var(--accent); text-wrap: balance; }
+.pf-cover .pf-where { position: absolute; left: 0; right: 0; bottom: 5.2em; font: 400 1.02em/1.55 "PF Sans", sans-serif; color: var(--soft); }
+
+/* Modern: plain lines, straight letters, no dots */
+.pf-modern .pf-mark { font-style: normal; letter-spacing: -.03em; }
+.pf-modern .pf-sec > h2 { font: 700 1.5em/1.15 "PF Sans", sans-serif; border-bottom: 2px solid var(--accent); padding-bottom: .22em; }
+.pf-modern .pf-sec > h2.pf-more { font-size: 1.12em; }
+.pf-modern .pf-sec > h2 > i { visibility: hidden; }
+.pf-modern .pf-dots { visibility: hidden; }
+.pf-modern .pf-desc, .pf-modern .pf-wine .pf-grape { font-family: "PF Sans", sans-serif; font-size: 1em; }
+.pf-modern .pf-secsub { font-family: "PF Sans", sans-serif; font-style: normal; font-size: .96em; color: var(--soft); margin-top: .45em; }
+.pf-modern .pf-ornament > svg { display: none; }
+.pf-modern .pf-ornament { gap: 0; }
+.pf-modern .pf-ornament > span { border-top: 1.5px solid var(--ink); }
+
+/* Trattoria: each section's name on a band of color */
+.pf-trattoria .pf-sec > h2 { text-align: center; font: italic 400 1.85em/1.1 "PF Display", serif; background: var(--accent); color: var(--on); padding: .2em .5em .24em; justify-content: center; }
+.pf-trattoria .pf-sec > h2.pf-more { font-size: 1.3em; color: var(--on); }
+.pf-trattoria .pf-sec > h2 > i { display: none; }
+.pf-trattoria .pf-secsub { text-align: center; color: var(--soft); }
+.pf-trattoria .pf-name { font: 400 1.3em/1.2 "PF Display", serif; }
+.pf-trattoria .pf-desc { font-style: italic; }
+.pf-trattoria .pf-price { color: var(--accent); }
+
+/* ---------- cards and signs: every size follows --fit, the biggest at which all of it fits ---------- */
+.pf-card { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; text-align: center; }
+.pf-card[data-turn] { transform: rotate(180deg); }
+/* Not cut at its edge: the words are made to fit, but the top of an f reaches out of its line */
+.pf-fit { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; font-size: var(--fit, 16px); }
+.pf-fit-in { flex: none; min-width: 0; padding: .24em 0; } /* the first and last lines keep off the frame */
+.pf-card .pf-mark { font-size: .82em; color: var(--gold); }
+.pf-card .pf-card-title { font: 400 1.26em/1.04 "PF Display", serif; margin-top: .2em !important; text-wrap: balance; }
+.pf-card .pf-when { font: 400 .4em/1.2 "PF Sans", sans-serif; color: var(--soft); margin-top: .7em !important; }
+.pf-flourish { display: block; width: 6.6em; height: .44em; margin: .4em auto 0; color: var(--gold); }
+.pf-card ul { margin-top: .5em; display: grid; gap: .62em; }
+.pf-card .pf-dish-name { font: italic 400 1em/1.08 "PF Display", serif; text-wrap: balance; }
+.pf-card .pf-dish-price { font: 700 .74em/1 "PF Sans", sans-serif; color: var(--gold); white-space: nowrap; }
+.pf-card .pf-gap { word-spacing: .1em; } /* gone when the price starts a line of its own */
+.pf-card .pf-dish-desc { font: 400 .52em/1.34 "PF Serif", serif; color: var(--ink); margin: .22em auto 0 !important; max-width: 34em; text-wrap: balance; }
+.pf-card .pf-dish-extra { font: italic 400 .46em/1.34 "PF Serif", serif; color: var(--soft); margin: .2em auto 0 !important; max-width: 34em; text-wrap: balance; }
+.pf-card .pf-same { font: italic 400 .47em/1.38 "PF Serif", serif; color: var(--soft); margin-top: 1.3em !important; text-wrap: balance; }
+.pf-card .pf-same b { font-style: normal; font: 700 .95em/1.38 "PF Sans", sans-serif; color: var(--ink); }
+.pf-card .pf-message { font: 400 .72em/1.36 "PF Serif", serif; margin-top: .9em !important; white-space: pre-line; text-wrap: balance; }
+.pf-whole .pf-message { white-space: pre; }
+.pf-card-foot { flex: none; display: flex; flex-direction: column; align-items: center; gap: .55em; padding-top: .7em; }
+.pf-card-foot .pf-said { margin: 0 !important; color: var(--soft); }
+.pf-modern .pf-card { text-align: left; }
+.pf-modern .pf-card .pf-card-title { font: 700 1.05em/1.08 "PF Sans", sans-serif; letter-spacing: -.01em; }
+.pf-modern .pf-flourish { display: none; }
+.pf-modern .pf-card ul { border-top: 2px solid var(--accent); padding-top: .5em; }
+.pf-modern .pf-card .pf-dish-name { font: 700 .72em/1.15 "PF Sans", sans-serif; }
+.pf-modern .pf-card .pf-dish-price { font-size: 1em; color: var(--accent); }
+.pf-modern .pf-card .pf-dish-desc, .pf-modern .pf-card .pf-dish-extra { font: 400 .46em/1.38 "PF Sans", sans-serif; margin-left: 0 !important; text-wrap: pretty; }
+.pf-modern .pf-card .pf-same { font: 400 .42em/1.4 "PF Sans", sans-serif; }
+.pf-modern .pf-card .pf-message { font: 400 .64em/1.4 "PF Sans", sans-serif; }
+.pf-modern .pf-card-foot { align-items: flex-start; }
+.pf-trattoria .pf-band { background: var(--accent); color: var(--on); padding: .42em .5em .5em; }
+.pf-trattoria .pf-band .pf-mark, .pf-trattoria .pf-band .pf-when { color: var(--on); }
+.pf-trattoria .pf-band .pf-when { margin-top: .5em !important; }
+.pf-trattoria .pf-flourish { display: none; }
+.pf-trattoria .pf-card ul { margin-top: .62em; }
+.pf-trattoria .pf-card .pf-dish-name { font-style: normal; }
+.pf-trattoria .pf-card .pf-dish-price { color: var(--accent); }
+.pf-cutline { position: absolute; border: 0 dashed #A8A8A8; }
+.pf-cutline.pf-fold { border-style: solid; border-color: #A8A8A8; }
+
+/* ---------- on the screen: small enough to fit; and to work out sizes, out of sight ---------- */
+/* safe: a page wider than the screen starts at its left edge, so all of it can be scrolled to */
+.pf-pages { justify-content: safe center; }
+.pf-shown { position: relative; overflow: hidden; background: #fff; box-shadow: 0 1px 2px rgb(28 22 18 / .14), 0 14px 34px -18px rgb(28 22 18 / .5); }
+.pf-shown > .pf-page { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.pf-measure { position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; }
+
+/* ---------- a gift card's page: thirds, one over the other ---------- */
+.pf-gift { --gold: #D3AE6B; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; overflow: hidden; }
+.pf-gift .font-display { font-family: "PF Display", serif; }
+.pf-gift .font-semibold { font-family: "PF Sans", sans-serif; font-weight: 700; }

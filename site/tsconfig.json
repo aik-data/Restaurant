@@ -8,6 +8,7 @@
     "dist",
     "dist-test",
     "dist-nomail",
+    "dist-prices",
     "test-results",
     "playwright-report",
     "node_modules"

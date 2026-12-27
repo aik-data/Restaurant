@@ -9,3 +9,4 @@ site/dist-nomail/
 site/dist-prices/
 site/test-results/
 site/playwright-report/
+__pycache__/

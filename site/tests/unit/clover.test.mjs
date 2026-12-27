@@ -10,6 +10,7 @@ import { test as nodeTest, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import worker from "../../../worker/src/index.js";
+import { usedPayments } from "../../../worker/src/store.js";
 import { checkoutLines, signatureOk, readNotice, startOfDay, findCheckoutPayment, _clearTaxCache } from "../../../worker/src/clover.js";
 import { pickupTotals } from "../../src/lib/pickup.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
@@ -346,6 +347,11 @@ test("live: the same payment can't pay for two orders", async () => {
   assert.equal((await notice({ id: "PAY1", data: "sess-2" }))[0], 200);
   const [, st] = await call("GET", "/kitchen/state", null, await login());
   assert.equal(st.orders.length, 1);
+});
+
+test("live: which of Clover's payments already have an order, on a night with a lot of them", async () => {
+  assert.deepEqual([...await usedPayments(env, Array.from({ length: 150 }, (_, i) => `PAY${i}`))], []);
+  assert.deepEqual([...await usedPayments(env, [])], []);
 });
 
 test("live: Clover's payment notice never comes: the page back from Clover finds the payment in Clover, and the order prints", async () => {

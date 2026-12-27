@@ -71,6 +71,7 @@ export function nightlyMessage(env, r, issues, tomorrow = null, gifts = "") {
   const paid = r.tenders.map((t) => `${t.name} ${cents(t.amount)}`);
   const dishes = r.dishes.filter((d) => d.kind === "food").slice(0, 5).map((d) => `${d.name}: ${d.store + d.online}`);
   const notes = [
+    ...(r.sample ? ["The in-store numbers are made up, for the sandbox."] : []),
     ...(r.error ? [`In-store sales are missing: ${r.error}`] : []),
     ...(!r.clover ? ["In-store sales aren't included until the Clover keys are saved."] : []),
   ];

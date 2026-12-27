@@ -32,7 +32,7 @@ export function CloverCard({ data, status, act, working, className }: { data: Me
       {data.sync && !data.sync.ok && data.sync.error && (
         <p role="alert" className="mt-3 mb-0 rounded-lg bg-tomato/10 px-3.5 py-3 text-[0.92rem] text-ink"><strong className="text-tomato">Last try {ago(data.sync.tried)}:</strong> {data.sync.error}</p>
       )}
-      <ul className="m-0 mt-3 grid list-none grid-cols-2 gap-2 p-0 text-[0.9rem] max-[420px]:grid-cols-1">
+      <ul className="m-0 mt-3 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-2 p-0 text-[0.9rem]">
         <Fact n={linked} of={data.slots.length} text="prices linked" />
         <Fact n={count("none")} text="not linked" warn />
         <Fact n={count("gone") + count("noprice")} text="Clover problems" warn />
@@ -127,7 +127,7 @@ export function CloverSearch({ id, label, clover, suggested, current, busy, onPi
     <div className="mt-2 rounded-lg bg-paper p-3">
       <Label htmlFor={id}>{label}</Label>
       <input id={id} type="search" className={fieldClass} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search the Clover menu" autoComplete="off" />
-      <ul className="m-0 mt-2 grid list-none gap-1.5 p-0">
+      <ul className="m-0 mt-2 grid grid-cols-[minmax(0,1fr)] list-none gap-1.5 p-0">
         {picks.map((c) => (
           <li key={c.ref}>
             <button type="button" disabled={busy} onClick={() => onPick(c)}

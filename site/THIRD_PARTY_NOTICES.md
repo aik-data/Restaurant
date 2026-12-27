@@ -29,8 +29,8 @@ Origin UI was reviewed but not copied: its current code (coss.com/ui) is AGPL-li
 
 | Font | License |
 | --- | --- |
-| Newsreader (via Fontsource; trimmed copy in src/assets/fonts) | SIL Open Font License 1.1 |
-| Hanken Grotesk (via Fontsource; trimmed copy in src/assets/fonts) | SIL Open Font License 1.1 |
+| Newsreader (via Fontsource; trimmed copy in src/assets/fonts, and for printing in src/assets/print-fonts, made by scripts/make-print-fonts.py and named "Perfetto") | SIL Open Font License 1.1 |
+| Hanken Grotesk (via Fontsource; trimmed copy in src/assets/fonts, and for printing in src/assets/print-fonts, made by scripts/make-print-fonts.py and named "Perfetto") | SIL Open Font License 1.1 |
 
 ## Photos
 

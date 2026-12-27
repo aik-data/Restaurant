@@ -10,8 +10,9 @@ import worker from "../../../worker/src/index.js";
 import { remindReservations, tomorrowReservations } from "../../../worker/src/reservations.js";
 import { nightlyMessage } from "../../../worker/src/nightly.js";
 import {
-  seating, minutesText, timesOn, fits, heldAt, timeline, reservationSettings, closedReason, bookingDates, openTimes, tablesOn,
+  boardRows, seating, minutesText, timesOn, fits, heldAt, timeline, reservationSettings, closedReason, bookingDates, openTimes, tablesOn,
 } from "../../src/lib/reservations.js";
+import { toMinutes } from "../../src/lib/pickup.js";
 import { PERFETTO as DATA } from "../../src/lib/menu-data.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
@@ -111,6 +112,26 @@ nodeTest("tables are given back when the seated time is up", () => {
   assert.equal(heldAt([R("17:00", 4, "cancelled"), R("17:00", 4, "requested")], 17 * 60), 0, "cancelled and requests hold nothing");
   const line = timeline(list, 16 * 60 + 30, 19 * 60);
   assert.deepEqual(line.slice(0, 3).map((x) => x.tables), [0, 0, 3]);
+});
+
+nodeTest("the evening's board: a row for each table, parties on tables next to each other, one past the limit under them", () => {
+  const list = [R("17:00", 2), R("17:30", 6), R("18:15", 2), R("18:30", 4), R("17:15", 2, "cancelled")].map((r, id) => ({ ...r, id }));
+  const at = (b) => b.parties.map((p) => [p.r.id, p.rows]);
+  const b = boardRows(list, 4);
+  assert.equal(b.rows, 4);
+  // The 6-top on two tables together; the 6:15 on the table the 5:00 gave back; cancelled isn't on it
+  assert.deepEqual(at(b), [[0, [0]], [1, [1, 2]], [2, [0]], [3, [3]]]);
+  // Added over the limit: that one is on the row under the limit, whoever comes after it
+  const over = boardRows([...list, { ...R("17:45", 2), id: 9, over: "5 of 4 tables" }], 4);
+  assert.equal(over.rows, 5);
+  assert.deepEqual(at(over).at(-1), [9, [4]]);
+  // A request for the night is where it would fit, after everyone who has a table
+  assert.deepEqual(at(boardRows([{ ...R("19:30", 9, "requested"), id: 7 }, ...list], 4)).at(-1), [7, [0, 1, 2]]);
+  // No tables for reservations that night, but one is booked: it still shows
+  assert.deepEqual([boardRows(list.slice(0, 1), 0).rows, boardRows([], 0).rows], [1, 0]);
+  // Nobody's ever on a table someone else has
+  for (const { r, rows } of over.parties) for (const o of over.parties) if (o.r !== r && o.rows.some((i) => rows.includes(i)))
+    assert.ok(toMinutes(o.r.time) >= toMinutes(r.time) + r.minutes || toMinutes(r.time) >= toMinutes(o.r.time) + o.r.minutes, `${r.time} and ${o.r.time}`);
 });
 
 nodeTest("a time fits while the tables stay within the limit and few parties start then", () => {

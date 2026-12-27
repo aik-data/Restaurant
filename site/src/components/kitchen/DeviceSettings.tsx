@@ -27,7 +27,7 @@ export default function DeviceSettings({ token, who, role, unlocked, onSignOut, 
   return (
     <>
       <Card title="On this device" hint="These are set on each phone, tablet and computer separately.">
-        <div className="grid gap-1 divide-y divide-ink/10">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-1 divide-y divide-ink/10">
           <div className="pb-2">
             {push.state === "on" || push.state === "off" ? (
               <Toggle label="Notifications" detail={pushText[push.state]} on={push.state === "on"} disabled={push.working} onChange={(v) => (v ? push.turnOn() : push.turnOff())} />

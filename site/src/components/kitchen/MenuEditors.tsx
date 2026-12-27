@@ -11,7 +11,7 @@
  *                   house salad): its price from Clover, and offered or not
  *   DressingEditor  the salad dressings: the list (each offered or not, in
  *                   order) and the dishes that come with a choice of one
- *   LimitedEditor   the dishes on the limited menu
+ *   PadListEditor   one of the order pad's lists: the quick notes, the beers...
  *   GlutenFreeEditor  the gluten-free upcharge: its price from Clover, and the
  *                   dishes that can be made gluten-free
  * A dish (from menu-data.js or added from Clover) can be deleted: off every
@@ -24,7 +24,8 @@ import { IconArrowUp, IconChevronDown, IconPlus, IconTrash, IconX } from "@table
 import { SheetTitle } from "@/components/ui/sheet";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { CloverItem, MenuScreen, Stock } from "./api";
+import { CHOICES, MAX_CHOICE, MAX_LIST, MAX_QUICK_NOTE } from "@/lib/pad.js";
+import type { CloverItem, MenuScreen, Offered, Stock } from "./api";
 import type { Run } from "./KitchenApp";
 import { PriceLine, SlotLine, SlotPicker } from "./MenuClover";
 import { addOnStatus, cloverStatus, guessSection, isHidden, keyOf, STOCK, usable, type Act, type Editing, type Row, type Status } from "./menu-model";
@@ -168,9 +169,9 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
       {missing ? (
         <p className="m-0 text-ink-soft">This dish isn't on the menu anymore.</p>
       ) : (
-        <div className="grid gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           {target.kind === "new" && <AsChoice target={target} onOpen={onOpen} />}
-          <div className="grid gap-3">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
             <div>
               <Label htmlFor={id + "-name"}>Name on the menu</Label>
               <input id={id + "-name"} className={fieldClass} maxLength={80} value={w.name} onChange={(e) => setW({ ...w, name: e.target.value })} />
@@ -191,7 +192,7 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
             {clover ? (
               <PriceLine st={cloverStatus(clover)} />
             ) : (
-              <div className="grid gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
                 {slots.map((s) => (
                   <div key={s.slot}>
                     <SlotLine slot={s} st={status.get(s.slot)!} label={slots.length === 1 ? "" : s.kind === "size" ? s.slot.split("|")[1] : s.label} />
@@ -236,7 +237,7 @@ export function DishEditor({ target, rows, data, byRef, status, act, run, workin
                 on={dressing}
                 onChange={(v) => { setTouched(true); setDressing(v); }}
               />
-              <Hint>Change the dressings themselves under Dressings, above the menu.</Hint>
+              <Hint>Change the dressings themselves under Order pad, at the top.</Hint>
             </Group>
           )}
 
@@ -350,7 +351,7 @@ export function AddOnEditor({ target, rows, data, byRef, status, act, working, i
       {missing ? (
         <p className="m-0 text-ink-soft">This add-on isn't on the website anymore.</p>
       ) : (
-        <div className="grid gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           {target.kind === "new" && <AsChoice target={target} onOpen={onOpen} />}
           <div>
             <Label htmlFor={id + "-name"}>Name on the menu</Label>
@@ -425,7 +426,7 @@ export function UpgradeEditor({ target, data, byRef, status, act, working, inlin
       {!u ? (
         <p className="m-0 text-ink-soft">This upgrade isn't on the website anymore.</p>
       ) : (
-        <div className="grid gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <Group title="Price">
             {slot && (
               <>
@@ -453,44 +454,113 @@ export function UpgradeEditor({ target, data, byRef, status, act, working, inlin
   );
 }
 
-/* ---------- the salad dressings ---------- */
+/* ---------- the lists to pick from: the salad dressings, and the order pad's ---------- */
 
-type DressingRow = { key: number; name: string; off: boolean };
+type NameRow = { key: number; name: string; off: boolean };
 
-export function DressingEditor({ target, rows, data, act, working, inline, onClose }: EditorProps) {
-  const d = data.dressings;
-  const side = (d.side || "House salad").toLowerCase();
-  const next = useRef(d.list.length);
-  const [list, setList] = useState<DressingRow[]>(() => d.list.map((x, i) => ({ key: i, name: x.name, off: !!x.off })));
-  const [dishes, setDishes] = useState<string[]>(d.dishes);
+/** A list the owners write: each name, offered or not, and moved, taken off or added. kept(): what to save, or what's wrong with it */
+function useNames(start: Offered[], max: number) {
+  const next = useRef(start.length);
+  const [list, setList] = useState<NameRow[]>(() => start.map((x, i) => ({ key: i, name: x.name, off: !!x.off })));
   const [adding, setAdding] = useState("");
   const [err, setErr] = useState("");
-  const id = idOf(target);
-  const names = list.filter((x) => !x.off && x.name.trim()).map((x) => x.name.trim());
-  const orList = (xs: string[]) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1] : xs[0] || "");
-
-  const change = (key: number, v: Partial<DressingRow>) => setList((l) => l.map((x) => (x.key === key ? { ...x, ...v } : x)));
-  const up = (i: number) => setList((l) => (i < 1 ? l : [...l.slice(0, i - 1), l[i], l[i - 1], ...l.slice(i + 1)]));
   const add = () => {
     const name = adding.trim();
     if (!name) return;
     if (list.some((x) => x.name.trim().toLowerCase() === name.toLowerCase())) return setErr(`${name} is on the list already.`);
+    if (list.length >= max) return setErr(`${max} is the most this list can have. Take one off first.`);
     setErr("");
     setList((l) => [...l, { key: next.current++, name, off: false }]);
     setAdding("");
   };
+  /** The list as it's saved, with a name still in the "new" box on it too; null when a name is on it twice */
+  const kept = (): Offered[] | null => {
+    const all = [...list.map((x) => ({ name: x.name.trim(), off: x.off })), { name: adding.trim(), off: false }].filter((x) => x.name), seen = new Set<string>();
+    for (const x of all) {
+      if (seen.has(x.name.toLowerCase())) { setErr(`${x.name} is on the list twice.`); return null; }
+      seen.add(x.name.toLowerCase());
+    }
+    setErr("");
+    return all;
+  };
+  return { list, setList, adding, setAdding, err, setErr, add, kept, names: list.filter((x) => !x.off && x.name.trim()).map((x) => x.name.trim()) };
+}
+
+/** one: what one of them is called ("dressing"); offer: each can be turned off for now, and stay on the list */
+function NameList({ n, one, example, longest, none, offer = true }: { n: ReturnType<typeof useNames>; one: string; example: string; longest: number; none: string; offer?: boolean }) {
+  const { list, setList, adding, setAdding, add } = n, One = one[0].toUpperCase() + one.slice(1);
+  const change = (key: number, v: Partial<NameRow>) => setList((l) => l.map((x) => (x.key === key ? { ...x, ...v } : x)));
+  const up = (i: number) => setList((l) => (i < 1 ? l : [...l.slice(0, i - 1), l[i], l[i - 1], ...l.slice(i + 1)]));
+  return (
+    <>
+      {list.length ? (
+        <ul className="m-0 grid grid-cols-[minmax(0,1fr)] list-none gap-2 p-0">
+          {list.map((x, i) => (
+            <li key={x.key} className="flex flex-wrap items-center justify-end gap-1.5">
+              {/* On a phone the name has a line of its own, so all of it shows */}
+              <input
+                className={cn(fieldClass, "min-w-0 flex-[1_1_11rem]", x.off && "text-ink-soft line-through decoration-ink/30")}
+                aria-label={`${One} ${i + 1}`}
+                maxLength={longest}
+                value={x.name}
+                onChange={(e) => change(x.key, { name: e.target.value })}
+              />
+              <span className="flex shrink-0 items-center gap-1.5">
+                {offer && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!x.off}
+                    aria-label={`Offer ${x.name.trim() || `${one} ${i + 1}`}`}
+                    onClick={() => change(x.key, { off: !x.off })}
+                    className={cn("min-h-11 w-[5.25rem] shrink-0 cursor-pointer rounded-full border text-[0.8rem] font-semibold", x.off ? "border-ink/20 bg-white text-ink-soft" : "border-gold-ink bg-gold/20 text-ink")}
+                  >
+                    {x.off ? "Not offered" : "Offered"}
+                  </button>
+                )}
+                <button type="button" onClick={() => up(i)} disabled={i === 0} aria-label={`Move ${x.name.trim() || `${one} ${i + 1}`} up`} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper disabled:cursor-default disabled:opacity-30">
+                  <IconArrowUp size={18} stroke={1.8} aria-hidden="true" />
+                </button>
+                <button type="button" onClick={() => setList((l) => l.filter((y) => y.key !== x.key))} aria-label={`Take ${x.name.trim() || `${one} ${i + 1}`} off the list`} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper hover:text-tomato">
+                  <IconTrash size={18} stroke={1.7} aria-hidden="true" />
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="m-0 text-[0.92rem] text-ink-soft">{none}</p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <input
+          className={cn(fieldClass, "min-w-0 flex-[1_1_11rem]")}
+          aria-label={`New ${one}`}
+          placeholder={`New ${one}, e.g. ${example}`}
+          maxLength={longest}
+          value={adding}
+          onChange={(e) => setAdding(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }}
+        />
+        <Btn kind="light" className="shrink-0" disabled={!adding.trim()} onClick={add}><IconPlus size={18} stroke={1.8} aria-hidden="true" /> Add</Btn>
+      </div>
+    </>
+  );
+}
+
+export function DressingEditor({ target, rows, data, act, working, inline, onClose }: EditorProps) {
+  const d = data.dressings;
+  const side = (d.side || "House salad").toLowerCase();
+  const n = useNames(d.list, 20);
+  const [dishes, setDishes] = useState<string[]>(d.dishes);
+  const id = idOf(target);
+  const orList = (xs: string[]) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1] : xs[0] || "");
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    setErr("");
-    const kept = list.map((x) => ({ name: x.name.trim(), off: x.off })).filter((x) => x.name);
-    const seen = new Set<string>();
-    for (const x of kept) {
-      if (seen.has(x.name.toLowerCase())) return setErr(`${x.name} is on the list twice.`);
-      seen.add(x.name.toLowerCase());
-    }
-    const m = await act({ action: "dressings", list: kept, dishes }, true);
-    if (m) setErr(m); else onClose();
+    const list = n.kept();
+    if (!list) return;
+    const m = await act({ action: "dressings", list, dishes }, true);
+    if (m) n.setErr(m); else onClose();
   }
 
   return (
@@ -501,62 +571,18 @@ export function DressingEditor({ target, rows, data, act, working, inline, onClo
       inline={inline}
       onClose={onClose}
       onSubmit={save}
-      err={err}
+      err={n.err}
       footer={<>
         <Btn type="submit" kind="dark" disabled={working}>Save</Btn>
         <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
       </>}
     >
-      <div className="grid gap-5">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
         <Group title="Dressings">
-          {list.length ? (
-            <ul className="m-0 grid list-none gap-2 p-0">
-              {list.map((x, i) => (
-                <li key={x.key} className="flex items-center gap-1.5">
-                  <input
-                    className={cn(fieldClass, "min-w-0 flex-1", x.off && "text-ink-soft line-through decoration-ink/30")}
-                    aria-label={`Dressing ${i + 1}`}
-                    maxLength={30}
-                    value={x.name}
-                    onChange={(e) => change(x.key, { name: e.target.value })}
-                  />
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={!x.off}
-                    aria-label={`Offer ${x.name.trim() || `dressing ${i + 1}`}`}
-                    onClick={() => change(x.key, { off: !x.off })}
-                    className={cn("min-h-11 w-[5.25rem] shrink-0 cursor-pointer rounded-full border text-[0.8rem] font-semibold", x.off ? "border-ink/20 bg-white text-ink-soft" : "border-gold-ink bg-gold/20 text-ink")}
-                  >
-                    {x.off ? "Not offered" : "Offered"}
-                  </button>
-                  <button type="button" onClick={() => up(i)} disabled={i === 0} aria-label={`Move ${x.name.trim() || `dressing ${i + 1}`} up`} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper disabled:cursor-default disabled:opacity-30">
-                    <IconArrowUp size={18} stroke={1.8} aria-hidden="true" />
-                  </button>
-                  <button type="button" onClick={() => setList((l) => l.filter((y) => y.key !== x.key))} aria-label={`Take ${x.name.trim() || `dressing ${i + 1}`} off the list`} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-paper hover:text-tomato">
-                    <IconTrash size={18} stroke={1.7} aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="m-0 text-[0.92rem] text-ink-soft">No dressings yet, so customers aren't asked for one.</p>
-          )}
-          <div className="mt-3 flex gap-2">
-            <input
-              className={cn(fieldClass, "min-w-0 flex-1")}
-              aria-label="New dressing"
-              placeholder="New dressing, e.g. Honey mustard"
-              maxLength={30}
-              value={adding}
-              onChange={(e) => setAdding(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }}
-            />
-            <Btn kind="light" className="shrink-0" disabled={!adding.trim()} onClick={add}><IconPlus size={18} stroke={1.8} aria-hidden="true" /> Add</Btn>
-          </div>
+          <NameList n={n} one="dressing" example="Honey mustard" longest={30} none="No dressings yet, so nobody's asked for one." />
           <Hint>
-            Customers see them in this order. Out of one tonight? Tap Offered to turn it off; it stays on the list for next time.
-            {names.length ? ` The menu says “Dressings: ${orList(names)}.”` : ""}
+            Customers and your servers see them in this order. Out of one tonight? Tap Offered to turn it off; it stays on the list for next time.
+            {n.names.length ? ` The menu says “Dressings: ${orList(n.names)}.”` : ""}
           </Hint>
         </Group>
 
@@ -569,41 +595,42 @@ export function DressingEditor({ target, rows, data, act, working, inline, onClo
   );
 }
 
-/* ---------- the limited menu ---------- */
+/** One of the order pad's lists (lib/pad.js): the quick notes, or what a drink or a dish comes in */
+export function PadListEditor({ target, data, act, working, inline, onClose }: EditorProps) {
+  const which = (target as { id: string }).id, notes = which === "notes", c = CHOICES.find((x) => x.id === which);
+  const n = useNames(notes ? data.pad.notes : data.pad.choices[which] ?? [], MAX_LIST);
+  const drink = ["beer", "soda", "wine"].includes(which);
 
-/**
- * The dishes on the limited menu, all at once: the pickup page has only these
- * while the owners have it on (MenuManager's Limited menu card), and the
- * printed Limited Menu has them (wine and beer too, though they're never online).
- */
-export function LimitedEditor({ target, rows, data, act, working, inline, onClose }: EditorProps) {
-  const [dishes, setDishes] = useState<string[]>(() => rows.filter((r) => r.limited).map((r) => r.id));
-  const [err, setErr] = useState("");
-  const id = idOf(target);
   async function save(e: FormEvent) {
     e.preventDefault();
-    setErr("");
-    const m = await act({ action: "limited", ids: dishes }, true);
-    if (m) setErr(m); else onClose();
+    const items = n.kept();
+    if (!items) return;
+    const m = await act({ action: "pad", list: which, items }, true);
+    if (m) n.setErr(m); else onClose();
   }
+
   return (
     <Shell
-      id={id}
-      title="Dishes on the limited menu"
-      sub={`${dishes.length} chosen`}
+      id={idOf(target)}
+      title={notes ? "Quick notes" : c?.title ?? ""}
+      sub="On the servers' order pad"
       inline={inline}
       onClose={onClose}
       onSubmit={save}
-      err={err}
+      err={n.err}
       footer={<>
         <Btn type="submit" kind="dark" disabled={working}>Save</Btn>
         <Btn kind="ghost" onClick={onClose}>Never mind</Btn>
       </>}
     >
-      <div className="grid gap-3">
-        <DishPicker id={id} rows={rows} sections={data.sections} value={dishes} onChange={setDishes} wine />
-        <Hint>When you switch online pickup to the limited menu, only these dishes (and tonight's specials) can be ordered. Choose drinks too if you'll sell them. The printed Limited Menu lists these.</Hint>
-      </div>
+      <NameList n={n} offer={!notes} one={notes ? "note" : { beer: "beer", soda: "soda", wine: "wine" }[which] ?? "choice"}
+        example={notes ? "No cheese" : { beer: "Moretti", soda: "Lemonade", wine: "Pinot Grigio" }[which] ?? "Mushroom"} longest={notes ? MAX_QUICK_NOTE : MAX_CHOICE}
+        none={notes ? "No quick notes. Servers can still type one." : "Nothing on the list, so servers aren't asked."} />
+      <Hint>
+        {notes ? "Servers tap these on any dish, in this order. They can always type their own."
+          : "Servers pick one, and it goes on the check. Out of one tonight? Tap Offered to turn it off; it stays on the list for next time."}
+        {drink && " This is only for your servers: the website's menu has its own words, under Dishes."}
+      </Hint>
     </Shell>
   );
 }
@@ -640,7 +667,7 @@ export function GlutenFreeEditor({ target, rows, data, byRef, status, act, worki
       {!slot ? (
         <p className="m-0 text-ink-soft">The gluten-free option isn't on the website.</p>
       ) : (
-        <div className="grid gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <Group title="Upcharge">
             <SlotLine slot={slot} st={st} label="" />
             <SlotPicker slot={slot} clover={data.clover} byRef={byRef} act={actHere} busy={working} />
@@ -657,7 +684,7 @@ export function GlutenFreeEditor({ target, rows, data, byRef, status, act, worki
 }
 
 /** Which dishes an add-on goes with (or which come with a choice of dressing): a section at a time, each with All and None */
-function DishPicker({ id, rows, sections, value, onChange, wine }: { id: string; rows: Row[]; sections: MenuScreen["sections"]; value: string[]; onChange: (ids: string[]) => void; wine?: boolean }) {
+function DishPicker({ id, rows, sections, value, onChange }: { id: string; rows: Row[]; sections: MenuScreen["sections"]; value: string[]; onChange: (ids: string[]) => void }) {
   const on = new Set(value);
   // The sections with a dish chosen start open; the rest open with a tap
   const [opened] = useState(() => new Set(rows.filter((r) => on.has(r.id)).map((r) => r.section)));
@@ -667,9 +694,9 @@ function DishPicker({ id, rows, sections, value, onChange, wine }: { id: string;
     onChange([...next]);
   };
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
       {sections.map((s) => {
-        const list = rows.filter((r) => r.section === s.id && (wine || !r.alcohol));
+        const list = rows.filter((r) => r.section === s.id && !r.alcohol);
         if (!list.length) return null;
         const ids = list.map((r) => r.id);
         const n = ids.filter((x) => on.has(x)).length;

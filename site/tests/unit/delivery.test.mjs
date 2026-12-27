@@ -170,13 +170,13 @@ test("a delivery price: DoorDash is asked from the restaurant to the address, an
   assert.equal(q.fee, 10);
   assert.match(q.quote, /^PF-Q-/);
   assert.equal(q.dropoffLabel, "around 5:30 PM", "when they asked for it");
-  assert.equal(q.readyTime, "17:10", "the kitchen's: 5:30 less 20 minutes (how far isn't known here)");
+  assert.equal(q.readyTime, "17:15", "the kitchen's: 5:30 less the handoff and a few minutes' drive");
   const c = dd.calls.at(-1);
   assert.equal(c.body.pickup_address, "209 S Green St, Tehachapi, CA 93561");
   assert.equal(c.body.dropoff_address, ADDRESS);
   assert.equal(c.body.dropoff_instructions, "Gate 12");
   assert.ok(c.body.pickup_time, "a later pickup time goes to DoorDash");
-  assert.equal(new Date(c.body.pickup_time).toISOString(), "2026-12-02T01:10:00.000Z"); // 5:10 PM in Tehachapi
+  assert.equal(new Date(c.body.pickup_time).toISOString(), "2026-12-02T01:15:00.000Z"); // 5:15 PM in Tehachapi
 });
 
 test("an address DoorDash can't deliver to says so, in words for the customer", async () => {

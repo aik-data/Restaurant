@@ -19,8 +19,11 @@
  *          A fake Clover answers the Worker's Clover requests, and its payment page is
  *          GET /__clover/pay/<session>: "Pay" sends the Worker Clover's signed payment
  *          notice and returns to the website; "Cancel" returns without paying.
+ *          POST /__clover/checks {"checks": [{"id": "A", "title": "4", "lines": ["Chicken Marsala"], "minutes": 5}], "paid": ["A"]}
+ *          saves checks as the Flex would (minutes ago; note and device too), and pays them (for the dining room).
  *          GET /__clover lists what the Worker asked Clover for (checkouts, prints, refunds).
- *          POST /__clover/menu {"price": {"Chicken Marsala": 2900}, "remove": ["Tiramisu"]} changes the fake Clover menu.
+ *          POST /__clover/menu {"price": {"Chicken Marsala": 2900}, "remove": ["Tiramisu"], "add": {"House Wine Glass": 800}} changes the fake Clover menu
+ *          ("items": [...] in Clover's own shape replaces all of it).
  */
 import http from "node:http";
 import crypto from "node:crypto";
@@ -120,6 +123,21 @@ function fakeClover(u, opts) {
   if (u.pathname === m + "/items" && opts.method === "POST") return json({ id: "ITEM-GIFT", ...body }); // the Gift card item (giftcards.js)
   if (u.pathname === m + "/items") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.items });
   if (u.pathname === m + "/modifier_groups") return json({ elements: Number(u.searchParams.get("offset")) ? [] : clover.menu.groups });
+  if (u.pathname.startsWith(m + "/print_event/")) return json({ message: "Not found" }, 404); // Clover forgets a print that's done
+  // A table's check from the order pad: made in one go, read back, added to, its total saved (the $0 tickets are only answered)
+  const sold = (l) => ({ id: `LI-${++clover.n}`, ...l, ...(l.item ? { taxRates: { elements: [{ id: "TAX825", name: "Sales Tax", rate: 825000 }] } } : {}) });
+  if (u.pathname === m + "/atomic_order/orders") {
+    const lines = body.orderCart.lineItems.map(sold);
+    const o = { id: `PAD-${++clover.n}`, title: body.orderCart.title, note: body.orderCart.note || "", state: "open", createdTime: env.TEST_NOW ? Date.parse(env.TEST_NOW) : Date.now(), total: Math.round(lines.reduce((n, l) => n + l.price, 0) * 1.0825), lineItems: { elements: lines } };
+    clover.store.orders.unshift(o);
+    return json(o);
+  }
+  const [, id, more] = /\/orders\/([^/]+)(\/bulk_line_items)?$/.exec(u.pathname) || [], kept = clover.store.orders.find((o) => o.id === id);
+  if (kept) {
+    if (more) kept.lineItems.elements.push(...body.items.map(sold));
+    else if (opts.method === "POST") Object.assign(kept, body);
+    return json(kept);
+  }
   if (u.pathname.startsWith(m + "/orders/")) return json({ id: u.pathname.slice(m.length + 8), ...body });
   // Gift cards (giftcards.js): Clover's own "External Gift Card" tender (as at the restaurant), and its payments recorded on orders
   if (u.pathname === m + "/tenders") return (opts.method || "GET") === "POST" ? json({ id: "TENDER-GIFT", ...body }) : json({ elements: [{ id: "TENDER-CASH", label: "Cash" }, { id: "TENDER-EXT", label: "External Gift Card" }] });
@@ -171,7 +189,8 @@ function fakeDoorDash(u, opts) {
 }
 /*
  * A fake Uber Direct (once the owners choose Uber in Settings): a sign-in token, every quote $11.99,
- * booking with a quote makes a delivery; GET /__uber lists what the Worker asked it.
+ * booking with a quote makes a delivery (with $5 of a tip at most, as Uber's test account does; more once the
+ * driver has the food); GET /__uber lists what the Worker asked it, POST /__uber {"status": "dropoff"} moves every delivery.
  */
 const uber = { calls: [], deliveries: new Map(), quotes: 0 };
 function fakeUber(u, opts) {
@@ -183,6 +202,7 @@ function fakeUber(u, opts) {
   const path = u.pathname.replace(/^\/v1\/customers\/[^/]+/, "");
   if (path === "/delivery_quotes") return reply({ kind: "delivery_quote", id: `dqt_test${++uber.quotes}`, fee: 1199, dropoff_eta: eta(160) });
   if (path === "/deliveries") {
+    if (body.tip > 500) return reply({ code: "invalid_params", kind: "error", message: "The parameters of your request were invalid.", metadata: { tip: "Tip exceeds max amount of 500." } }, 400);
     const id = `del_test${uber.deliveries.size + 1}`;
     uber.deliveries.set(id, { status: "pending" });
     return reply({ kind: "delivery", id, status: "pending", fee: 1199 + (body.tip || 0), tip: body.tip || 0, tracking_url: `http://localhost:8787/__uber/track/${id}`, dropoff_eta: eta(160) });
@@ -190,16 +210,14 @@ function fakeUber(u, opts) {
   const one = /^\/deliveries\/([^/]+)(\/cancel)?$/.exec(path);
   const d = one && uber.deliveries.get(one[1]);
   if (d && one[2]) d.status = "canceled";
+  else if (d && body) d.tip = body.tip_by_customer;
   if (d) return reply({ kind: "delivery", id: one[1], status: d.status, courier: null });
   return reply({ code: "not_found" }, 404);
 }
 
-// Downtown Tehachapi for any address, except Stallion Springs (about 10 miles out: too far to deliver by hand)
-const photon = (u) => {
-  const far = /stallion/i.test(u.searchParams.get("q") || "");
-  const f = far
-    ? { geometry: { type: "Point", coordinates: [-118.625, 35.0935] }, properties: { countrycode: "US", type: "house", housenumber: "27821", street: "Stallion Springs Drive", city: "Tehachapi", state: "California", postcode: "93561" } }
-    : { geometry: { type: "Point", coordinates: [-118.4505, 35.1322] }, properties: { countrycode: "US", type: "house", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } };
+// Downtown Tehachapi for any address that isn't on the website's own list (src/lib/addresses.js)
+const photon = () => {
+  const f = { geometry: { type: "Point", coordinates: [-118.4505, 35.1322] }, properties: { countrycode: "US", type: "house", housenumber: "100", street: "West Tehachapi Boulevard", city: "Tehachapi", state: "California", postcode: "93561" } };
   return new Response(JSON.stringify({ features: [f] }), { headers: { "Content-Type": "application/json" } });
 };
 
@@ -209,7 +227,7 @@ globalThis.fetch = async (url, opts = {}) => {
   if (u.host === "clover.test" || u.host === "scl.clover.test") return fakeClover(u, opts);
   if (u.host === "doordash.test") return fakeDoorDash(u, opts);
   if (u.host === "uber.test" || u.host === "auth.uber.test") return fakeUber(u, opts);
-  if (u.host === "photon.test") return photon(u);
+  if (u.host === "photon.test") return photon();
   if (!String(url).startsWith("https://api.resend.com")) {
     pushes.push({ url: String(url), bytes: opts.body?.length || 0 });
     return new Response("", { status: 201 });
@@ -281,6 +299,11 @@ http
       return res.end(JSON.stringify(doordash.calls));
     }
     if (req.url === "/__uber") {
+      if (req.method === "POST") {
+        for (const d of uber.deliveries.values()) d.status = JSON.parse(body || "{}").status;
+        res.writeHead(204);
+        return res.end();
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify(uber.calls));
     }
@@ -294,6 +317,7 @@ http
       doordash.deliveries.clear();
       env.DB = fakeD1();
       delete env.TEST_NOW;
+      delete env.SAMPLE_SALES;
       env.PICKUP_MODE = "test";
       PERFETTO.cateringPrices = CATERING_PRICES;
       clover = freshClover();
@@ -321,8 +345,17 @@ http
     }
     if (req.url === "/__clover/menu" && req.method === "POST") {
       const change = JSON.parse(body || "{}");
+      if (change.items) clover.menu = { items: change.items, groups: [] }; // a whole menu in place of this one
       for (const it of clover.menu.items) if (change.price && it.name in change.price) it.price = change.price[it.name];
       clover.menu.items = clover.menu.items.filter((it) => !(change.remove || []).includes(it.name));
+      for (const [name, price] of Object.entries(change.add || {})) clover.menu.items.push({ id: "I-" + name.toUpperCase().replace(/\W+/g, "-"), name, price, priceType: "FIXED", categories: { elements: [{ name: "Drinks" }] } });
+      res.writeHead(204);
+      return res.end();
+    }
+    if (req.url === "/__clover/checks" && req.method === "POST") {
+      const { checks = [], paid = [] } = JSON.parse(body || "{}"), now = env.TEST_NOW ? Date.parse(env.TEST_NOW) : Date.now();
+      for (const c of checks) clover.store.orders.unshift({ id: c.id, title: c.title || "", note: c.note || "", state: "open", total: 5000, createdTime: now - (c.minutes || 0) * 60e3, device: { id: c.device || "FLEX-1" }, lineItems: { elements: c.lines.map((l, i) => ({ ...line(null, l, 2500), id: `${c.id}-${i}` })) } });
+      for (const o of clover.store.orders) if (paid.includes(o.id)) Object.assign(o, { paymentState: "PAID", state: "locked", payments: { elements: [{ id: `PAY-${o.id}`, amount: o.total, result: "SUCCESS", createdTime: now }] } });
       res.writeHead(204);
       return res.end();
     }
@@ -343,6 +376,12 @@ http
         <p>Before tax: $${total}</p>
         <form method="post" action="/__clover/paid/${pay[2]}"><button>Pay</button></form>
         <form method="post" action="/__clover/cancel/${pay[2]}"><button>Cancel</button></form></main></html>`);
+    }
+    if (req.url === "/__sample") {
+      // { on }: the sandbox's made-up in-store sales (worker/src/sample.js), until the next reset
+      if (JSON.parse(body || "{}").on) env.SAMPLE_SALES = "on"; else delete env.SAMPLE_SALES;
+      res.writeHead(204);
+      return res.end();
     }
     if (req.url === "/__now") {
       env.TEST_NOW = JSON.parse(body || "{}").now;

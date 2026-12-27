@@ -27,14 +27,8 @@ const KEYS = {
   DOORDASH_SIGNING_SECRET: crypto.randomBytes(32).toString("base64url"), DOORDASH_API_BASE: "https://doordash.test",
 };
 
-/* Addresses the fake Photon knows: [lat, lon, housenumber known] */
-const PLACES = {
-  "100 W Tehachapi Blvd, Tehachapi, CA 93561": [35.1322, -118.4505, true], // downtown: about 0.1 mi
-  "20020 Sears Dr, Tehachapi, CA 93561": [35.142, -118.495, true], // Golden Hills: about 2.7 mi
-  "900 Oak St, Tehachapi, CA 93561": [35.1309, -118.379, true], // about 4 mi
-  "Highline Rd, Tehachapi, CA 93561": [35.1309, -118.5735, false], // a street, no house: about 7 mi
-  "27821 Stallion Springs Dr, Tehachapi, CA 93561": [35.0935, -118.625, true], // Stallion Springs: about 10.3 mi
-};
+/* An address the website's own list doesn't have (that town isn't on it), which the fake Photon knows: [lat, lon, housenumber known] */
+const PLACES = { "12 Lake Rd, Quail Lake, CA 93243": [35.1309, -118.5735, true] }; // about 7 mi
 const NEAR = "100 W Tehachapi Blvd, Tehachapi, CA 93561";
 const STALLION = "27821 Stallion Springs Dr, Tehachapi, CA 93561";
 
@@ -190,8 +184,10 @@ test("the price is the owners' fee for how far the address is; too far, or not f
   assert.equal(q.dropoffLabel, "around 5:30 PM", "when they asked for it");
   assert.equal(q.readyTime, "17:15", "the kitchen's: 5:30 less the handoff and a few minutes' drive");
   assert.equal((await fee("20020 Sears Dr, Tehachapi, CA 93561")).fee, 8);
-  assert.equal((await fee("900 Oak St, Tehachapi, CA 93561")).fee, 10);
-  assert.equal((await fee("Highline Rd, Tehachapi, CA 93561")).fee, 12, "a street Photon knows without the house still works");
+  assert.equal((await fee("20111 Fallen Leaf Dr, Tehachapi, CA 93561")).fee, 10);
+  assert.equal((await fee("1 Sears Dr, Tehachapi, CA 93561")).fee, 8, "a house that isn't on the list: by the nearest one that is");
+  assert.deepEqual(photon, [], "all on the website's own list: nobody else is asked");
+  assert.equal((await fee("12 Lake Rd, Quail Lake, CA 93243")).fee, 12, "another town: Photon is asked");
 
   let [st, r] = await getQuote(STALLION);
   assert.equal(st, 400);
@@ -207,7 +203,9 @@ test("the price is the owners' fee for how far the address is; too far, or not f
   assert.match(r.error, /couldn't find that address/);
 
   photon.down = true;
-  [st, r] = await getQuote(NEAR);
+  [st, r] = await getQuote("1 Nowhere Rd, Tehachapi, CA 93561");
+  assert.match(r.error, /couldn't find that address/, "trying again wouldn't help");
+  [st, r] = await getQuote("12 Lake Rd, Quail Lake, CA 93243");
   assert.equal(st, 400);
   assert.match(r.error, /couldn't check the delivery distance just now/);
 });

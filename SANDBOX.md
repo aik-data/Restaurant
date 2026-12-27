@@ -33,6 +33,60 @@ its hours). Pause and busy mode still work there.
 Test with your own email address. The email plan's daily limit is shared with
 the real site, so the sandbox stops at 20 emails a day.
 
+The sales it shows are made up (`SAMPLE_SALES` in worker/wrangler.toml, the
+sandbox only; worker/src/sample.js): a year of realistic nights in store and
+online, with specials on some of them, the same ones every time, up to this
+moment tonight, so the sales screens, What's selling and how each special sold
+can be tried. They say "Sample numbers" wherever they show, are never saved,
+and Clover's payments aren't read. Tonight's orders, reservations, catering
+jobs and gift cards are the sandbox's own. Never set it on the live Worker.
+
+## The dining room
+
+In the kitchen app, **Orders > Dining room**: a map of the restaurant's tables, and beside it, larger, the table
+that's tapped, or with none tapped **What needs doing** (each thing with the one button that does it: Print, Take the
+entrées, Table is free, Picked up) and **Tonight** (the special, the soup, what's sold out, who's coming in). A server saves an order on the Clover Flex with the table's number as its name ("4"); it shows on
+that table, and a tap prints what's picked on the kitchen's printer (Clover can't print part of a check, so
+that's a $0 order of its own, deleted about ten minutes later). Owners arrange the tables, turn it on or off and choose what prints in
+**Settings > Dining room**. It starts off on the real site.
+
+**Take the order** on a table opens the order pad: the server taps what the whole table wants, in the order it's
+served (appetizers, entrées, drinks, desserts), reads it back and sends it. That saves the check in Clover, named for the
+table ("Table 4"), to be paid on the Flex or the register, and prints only what the kitchen makes: the drinks,
+side salads, soup and garlic bread are on the check but not on the ticket. **Appetizers first** holds the dinners until
+someone taps Print. An order that isn't sent yet waits on that tablet. Whether full salads, soup and desserts print is in
+Settings > Dining room. Not tried yet with the restaurant's own Clover, Flex and printer: do that before
+turning it on there.
+
+Next to when guests sat down is how long ago that was, until their order is in. A table with only drinks or appetizers on its check says **Entrées next**, from the pad or the Flex, until the entrées are
+in (its button opens the pad right there) or someone taps **No entrées**. It's in What needs doing too, even while an
+appetizer still has to print. What counts as an entrée is what isn't under
+appetizers, salads, sides or drinks on the menu, or in a category named like those in Clover; a dessert counts too.
+
+What the pad offers and its prices are Clover's. What servers pick from is in **Menu > Order pad** (owners only; also from
+Settings > Dining room): the quick notes, the salad dressings, the beers, sodas and house wines, and the fillings and
+sauces. Clover has just one "Beer", so the one that's picked goes on the check as its note. The lists start as the ones in
+`site/src/lib/pad.js` (`CHOICES`), and the owners' changes are kept in the `orderPad` setting; the dressings are the
+website's own. The dishes' names and descriptions are in **Menu > Dishes**. A dish marked sold out or out of stock there turns off on every open
+pad within seconds; what's only in Clover is at the end of that list.
+
+Nobody marks food ready or served. Once the check is paid in Clover the table says **Paid**, until someone taps
+**Table is free** or seats the next guests, or by itself after ten minutes (Settings > Dining room).
+
+In the sandbox it starts on, with a pretend evening: nothing is read from Clover or printed. The **Practice**
+buttons do what the Flex would (save an order, add dessert, take payment) and start the evening over.
+
+The pictures are made in 3D: see site/art/floor/README.md.
+
+## Printing menus, cards and signs
+
+In the kitchen app's owner view, **Menu > Print**: the full menu, the limited menu, wine and drinks, the
+specials for tonight or a planned night, cards from a part of the menu, or a sign, on 8½ × 11, 8½ × 14 or
+11 × 17 paper. The dishes, prices, specials and hours fill in from what the website has right now. What's
+on it, how it looks and its words can all be changed, and a setup saved under a name shows on every device.
+An iPad or iPhone prints a PDF of the exact paper size (Safari's own printing resizes a page); a computer
+prints the page itself. **Save as PDF** makes a file for a print shop.
+
 ## One-time setup in Cloudflare
 
 Done already:
@@ -88,6 +142,13 @@ tip goes to the Dasher. There are two ways deliveries get booked:
   DoorDash's quote rounded up to the dollar. Only offered with the DoorDash keys
   saved.
 
+The addresses suggested while a customer types, and how far each one is, come from
+the website's own list (28,000 around Tehachapi, about 25 miles each way), so
+they come up at once and nobody outside is asked. A house number that isn't on
+it can still be used: the page asks to check it. New streets and houses: build
+the list again once or twice a year with `site/scripts/build-addresses.py` (how
+is at its top).
+
 ### Booking by hand
 
 1. Settings → Delivery → How deliveries are booked: **By hand on
@@ -125,6 +186,11 @@ on DoorDash's website too.
 The sandbox asks for Uber's pretend courier (`UBER_TEST_COURIER = "auto"` in
 worker/wrangler.toml), so a test delivery moves along by itself: driver
 assigned, picked up, delivered. Uber's test keys never send a real driver.
+
+Uber takes only so much of a tip when booking ($5 on the test account). A bigger
+one is booked with the most Uber takes, and the rest is added once the driver is
+on the way to the customer. The order's card tells the owners how much is still
+to come, and if Uber won't take the rest.
 
 ### Booking automatically (DoorDash's API)
 
@@ -177,12 +243,13 @@ the balance kept in the order system's database.
   code just says so).
   Owners only: selling one at the counter (ring it up in Clover, type the
   customer's name, then **Sold: make a $X card** and **Yes, make it** gives the
-  code), giving one away (their name and a reason, confirmed the same way), cashing
+  code, and **Print the card** a page that folds in three for an envelope), giving one away (their name and a reason, confirmed the same way), cashing
   out a card under $10, voiding one, **Void and refund** (a card bought online:
   what's left on it goes back to the buyer's card through Clover, after a
   reason and an "Are you sure?"; its bonus card is voided too; if Clover says
-  no, the card stays as it was), emailing it again, every card with money
-  on it (5 at first; used-up ones on request), and **All activity**: everything
+  no, the card stays as it was), emailing it again, every card, in
+  four groups to tap (with money left, never used, emails to go out, used up),
+  what was sold and used each month, and **All activity**: everything
   that ever happened on any card, by kind.
   **Today** shows what to match against Clover; it starts fresh at midnight, and
   owners can step back to earlier days.
@@ -224,8 +291,9 @@ a separate card for the buyer (its own email, or its code on the kitchen
 screen). The last day of the offer: after it, gift cards sell without a bonus
 again. The first and last day the bonus card works: shown in capitals by its
 code, and checked online and dining in (the card that was paid for never
-expires). Who gets it: everyone (on /gift-cards and at the counter), or the
-email list only: online, one per subscriber, by buying with the email address
+expires). The screen shows the page as customers see it while it's typed, and
+how the offer did (cards sold, bonuses given and used). Who gets it: everyone
+(on /gift-cards and at the counter), or the email list only: online, one per subscriber, by buying with the email address
 that's on the list. The page mentions it only with the link in a promo email
 (Promos, "Gift card bonus").
 

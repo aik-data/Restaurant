@@ -173,7 +173,7 @@ test("entrées and pasta: salad or soup is required, chicken and shrimp add to t
   assert.equal(optionsText(r.lines[2]), "");
   assert.equal(optionsText({ name: "Old order line" }), "", "orders from before options still read fine");
 
-  const over = pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 15, side: "Soup" }, { id: "chicken-marsala", qty: 6, side: "House salad", dressing: "Caesar" }], null);
+  const over = pickupTotals(D, PRICED, [{ id: "chicken-marsala", qty: 15, side: "Soup" }, { id: "chicken-marsala", qty: 6, side: "House salad", dressing: "Ranch" }], null);
   assert.deepEqual(over.problems, ["Please choose between 1 and 20 of Chicken Marsala."], "the 20 limit counts every way of ordering a dish, said once");
   const sold = pickupTotals(D, { ...PRICED, soldOut: ["chicken-marsala"] }, [{ id: "chicken-marsala", qty: 1, side: "Soup" }, { id: "chicken-marsala", qty: 1, side: "House salad", dressing: "Ranch" }], null);
   assert.equal(sold.problems.length, 1);
@@ -197,7 +197,7 @@ test("cart keys: one line per way of ordering a dish", () => {
 
 test("salad dressings: chosen with the house salad an entrée comes with, and with the salads that come with a choice", () => {
   const item = (live, id) => pickupMenu(D, live).flatMap((s) => s.items).find((i) => i.id === id);
-  const all = ["Sweet Italian", "Ranch", "Balsamic vinegar", "Caesar", "Blue cheese"];
+  const all = ["Sweet Italian", "Ranch", "Balsamic vinegar", "Blue cheese"];
   // menu-data.js's: the house salad side, and every salad but the Caesar (it's tossed in Caesar dressing)
   const marsala = item(PRICED, "chicken-marsala");
   assert.deepEqual([marsala.dressings, marsala.dressingWith], [all, "House salad"]);
@@ -244,8 +244,8 @@ test("salad dressings: chosen with the house salad an entrée comes with, and wi
 
   // The menu says so: under Salads while most of them come with a choice, else after the dish
   const salads = (live) => withMenu(D, live?.menu || null, "menu").menu.find((s) => s.id === "salads");
-  assert.equal(salads(null).subtitle, "Dressings: Sweet Italian, Ranch, Balsamic vinegar, Caesar or Blue cheese", "the static page too");
-  assert.equal(salads(PRICED).subtitle, "Dressings: Sweet Italian, Ranch, Balsamic vinegar, Caesar or Blue cheese");
+  assert.equal(salads(null).subtitle, "Dressings: Sweet Italian, Ranch, Balsamic vinegar or Blue cheese", "the static page too");
+  assert.equal(salads(PRICED).subtitle, "Dressings: Sweet Italian, Ranch, Balsamic vinegar or Blue cheese");
   assert.equal(salads(mine).subtitle, undefined);
   assert.match(salads(mine).items.find((i) => i.id === "caesar-salad").desc, /Parmesan\. Choice of dressing\.$/);
   assert.equal(salads(none).subtitle, undefined);

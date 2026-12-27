@@ -940,7 +940,7 @@ export async function promosData(env, url, today) {
   // The codes list: searched (code, name or email), from one source, and used or not
   const source = codeSource(url.searchParams.get("from"));
   const status = CODE_STATUSES.includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "all";
-  const matches = `(?1 = '' OR p.code LIKE '%' || ?1 || '%' OR p.email LIKE '%' || ?2 || '%' OR lower(c.name) LIKE '%' || ?2 || '%')
+  const matches = `(?2 = '' OR (?1 != '' AND instr(p.code, ?1)) OR instr(lower(p.email), ?2) OR instr(lower(c.name), ?2))
        AND (?3 = '' OR p.kind = ?3) AND (?4 = 0 OR p.campaign_id = ?4)`;
   const state = "CASE WHEN p.void_at IS NOT NULL THEN 'cancelled' WHEN p.used_at IS NOT NULL THEN 'used' WHEN p.expires < ?5 THEN 'expired' ELSE 'unused' END";
   const [thanks, gifts, welcomes, campaigns, codes, codeCounts] = await Promise.all([

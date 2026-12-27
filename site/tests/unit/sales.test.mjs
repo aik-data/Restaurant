@@ -12,7 +12,7 @@ import worker from "../../../worker/src/index.js";
 import { _clearTaxCache, startOfDay } from "../../../worker/src/clover.js";
 import { addUp, compareRange, kindOf, localDay, tenderName } from "../../../worker/src/sales.js";
 import { needsALook } from "../../../worker/src/nightly.js";
-import { getSettings, insertRequest, saveCloverItems, setMenuLink, setSetting } from "../../../worker/src/store.js";
+import { getSettings, insertRequest, saveCloverDays, saveCloverItems, setMenuLink, setSetting } from "../../../worker/src/store.js";
 import { addDays } from "../../src/lib/pickup.js";
 import { fakeD1, hasSqlite } from "../fake-d1.mjs";
 
@@ -232,19 +232,19 @@ test("the whole restaurant: in store and online together, next to the same day l
   // Linked Clover items count with the website's dishes; the rest keep Clover's name
   const dish = (name) => r.dishes.find((d) => d.name === name);
   // Each with its menu section (or Clover's category), food or a drink, and how many sold the week before
-  assert.deepEqual(dish("Bolognese Lasagna"), { name: "Bolognese Lasagna", section: "Pasta", kind: "food", store: 1, online: 2, amount: 72, before: 0 });
-  assert.deepEqual(dish("Caesar Salad"), { name: "Caesar Salad", section: "Salads", kind: "food", store: 1, online: 1, amount: 28, before: 0 });
-  assert.deepEqual(dish("Garlic Bread"), { name: "Garlic Bread", section: "Appetizers", kind: "food", store: 1, online: 0, amount: 6, before: 0 }, "Clover's category");
-  assert.equal(dish("Chicken Marsala").before, 1, "Clover's Chicken Marsala has the dish's name");
+  assert.deepEqual(dish("Bolognese Lasagna"), { name: "Bolognese Lasagna", section: "Pasta", kind: "food", store: 1, online: 2, amount: 72, before: 0, beforeAmount: 0, id: "bolognese-lasagna" });
+  assert.deepEqual(dish("Caesar Salad"), { name: "Caesar Salad", section: "Salads", kind: "food", store: 1, online: 1, amount: 28, before: 0, beforeAmount: 0, id: "caesar-salad" });
+  assert.deepEqual(dish("Garlic Bread"), { name: "Garlic Bread", section: "Appetizers", kind: "food", store: 1, online: 0, amount: 6, before: 0, beforeAmount: 0 }, "Clover's category");
+  assert.deepEqual([dish("Chicken Marsala").before, dish("Chicken Marsala").beforeAmount], [1, 28], "Clover's Chicken Marsala has the dish's name");
   assert.equal(dish("Soda").kind, "drink");
   assert.equal(r.dishes[0].name, "Bolognese Lasagna");
   assert.ok(!r.dishes.some((d) => d.name === "Tiramisu"), "last week's dishes aren't this week's");
   // On the menu, and nobody ordered it
   const tiramisu = r.unsold.find((d) => d.name === "Tiramisu");
-  assert.deepEqual(tiramisu, { name: "Tiramisu", section: "Desserts", kind: "food", before: 1 });
+  assert.deepEqual(tiramisu, { name: "Tiramisu", section: "Desserts", kind: "food", before: 1, beforeAmount: 9, site: true });
   assert.ok(!r.unsold.some((d) => d.name === "Bolognese Lasagna"));
   assert.ok(r.unsold.some((d) => d.kind === "drink" && d.section === "Drinks"), "the wines are marked drinks");
-  assert.deepEqual(r.unsold.find((d) => d.name === "Small Soup"), { name: "Small Soup", section: "Appetizers", kind: "food", before: 0 }, "on Clover's register, not the website");
+  assert.deepEqual(r.unsold.find((d) => d.name === "Small Soup"), { name: "Small Soup", section: "Appetizers", kind: "food", before: 0, beforeAmount: 0 }, "on Clover's register, not the website");
   assert.equal(r.unsold.find((d) => d.name === "House Wine Glass").kind, "drink");
   assert.ok(!r.unsold.some((d) => d.name === "Valentine Pre-Fix"), "hidden in Clover");
   assert.ok(!r.unsold.some((d) => d.name === "Garlic Bread"), "it sold");
@@ -278,6 +278,72 @@ test("the whole restaurant: in store and online together, next to the same day l
   calls = [];
   await sales(owner, "2026-11-30", "2026-11-30");
   assert.equal(calls.length, 0, "read again once, then kept");
+});
+
+test("one night of the week only: both stretches are added up from those nights", async () => {
+  await onlineOrder(); // Tuesday, December 1
+  const owner = await login();
+  const only = async (day) => (await call("GET", `/kitchen/sales?from=2026-11-25&to=2026-12-01${day}`, null, owner))[1];
+  const [week, tuesdays, fridays] = [await only(""), await only("&day=2"), await only("&day=5")];
+  assert.equal(week.days.length, 7);
+  assert.deepEqual(tuesdays.days.map((d) => d.date), ["2026-12-01"]);
+  assert.equal(tuesdays.now.online.orders, 1);
+  assert.equal(tuesdays.before.sales, 40, "the Tuesday before");
+  assert.deepEqual([fridays.now.online.orders, fridays.now.sales], [0, 0]);
+  for (const bad of ["&day=7", "&day=x", "&day="]) assert.equal((await only(bad)).days.length, 7, bad);
+});
+
+test("a dish's own page: its weeks, its nights, its best night, and what's ordered with it", async () => {
+  await onlineOrder();
+  await setMenuLink(env, "bolognese-lasagna", "item:I-LASAGNA");
+  await saveCloverItems(env, [{ ref: "item:I-LASAGNA", kind: "item", name: "Lasagna Bolog", altName: "", price: 2600, priceType: "FIXED", hidden: false, category: "Pasta", group: "" }]);
+  const day = (dishes, checks = 5) => ({ v: 1, payments: checks, checks, sales: 1, tax: 0, tips: 0, refunds: 0, tenders: {}, hours: {}, dishes, giftSold: [0, 0] });
+  await saveCloverDays(env, [
+    { date: "2026-11-28", done: true, data: day({ "item:I-LASAGNA": ["Lasagna Bolog", 7, 18200], "item:I-HALIBUT": ["Halibut Special", 30, 9000] }) },
+    { date: "2026-11-21", done: true, data: day({ "name:bolognese lasagna": ["Bolognese Lasagna", 3, 7800] }) },
+    { date: "2026-11-14", done: true, data: day({ "item:I-HALIBUT": ["Halibut Special", 4, 1200] }) },
+    { date: "2026-10-31", done: true, data: day({ "item:I-LASAGNA": ["Lasagna Bolog", 4, 10400] }) },
+  ]);
+  const owner = await login();
+  const page = (name, token = owner) => call("GET", "/kitchen/dish?" + new URLSearchParams({ name }), null, token);
+  const [code, r] = await page("Bolognese Lasagna");
+  assert.equal(code, 200, JSON.stringify(r));
+  assert.deepEqual([r.id, r.section, r.kind, r.sample], ["bolognese-lasagna", "Pasta", "food", false]);
+  assert.equal(r.weeks.length, 26);
+  // Linked Clover items and ones with its name count; the online order's two are this week's
+  assert.deepEqual(r.weeks.slice(-2).map((w) => [w.from, w.store, w.online, w.amount]), [["2026-11-23", 7, 0, 182], ["2026-11-30", 0, 2, 52]]);
+  assert.deepEqual(r.best, { date: "2026-11-28", qty: 7 });
+  assert.deepEqual(r.nights[6], { day: 6, nights: 4, sold: 14 }, "a Saturday it didn't sell counts too");
+  assert.deepEqual([r.late.qty, r.late.before], [10, 4], "the last four weeks, today not in them, next to the four before");
+  assert.equal(r.with, null, "one online order isn't enough to say what goes with it");
+  // Something sold in store only, under Clover's name (and since deleted from Clover)
+  const [, halibut] = await page("Halibut Special");
+  assert.deepEqual([halibut.id, halibut.kind, halibut.best, halibut.nights[6]], [null, "food", { date: "2026-11-28", qty: 30 }, { day: 6, nights: 3, sold: 34 }]);
+  assert.equal((await page("Unicorn"))[0], 404);
+  assert.equal((await page("Bolognese Lasagna", await login("246810")))[0], 403, "owners only");
+});
+
+test("how each special sold when it ran: by its own Clover item or its name in store, and online; tonight isn't in it yet", async () => {
+  const owner = await login();
+  await saveCloverItems(env, [
+    { ref: "item:I-OSSO", kind: "item", name: "Osso", altName: "", price: 3200, priceType: "FIXED", hidden: false, category: "Specials", group: "" },
+    { ref: "item:I-SPECIAL", kind: "item", name: "Special", altName: "", price: 0, priceType: "VARIABLE", hidden: false, category: "Specials", group: "" },
+  ]);
+  const keep = async (body) => { const [code, st] = await call("POST", "/kitchen/action", { action: "special.keep", ...body }, owner); assert.equal(code, 200, JSON.stringify(st)); return st.specials[0].id; };
+  const osso = await keep({ name: "Osso Buco", ref: "item:I-OSSO" }), duck = await keep({ name: "Duck Ragu", ref: "item:I-SPECIAL", price: 27 });
+  const day = (dishes) => ({ v: 1, payments: 5, checks: 5, sales: 1, tax: 0, tips: 0, refunds: 0, tenders: {}, hours: {}, dishes, giftSold: [0, 0] });
+  await saveCloverDays(env, [
+    { date: "2026-11-28", done: true, data: day({ "item:I-OSSO": ["Osso", 9, 28800], "item:I-SPECIAL": ["Special", 4, 10800], "item:I-LASAGNA": ["Lasagna", 30, 60000] }) },
+    { date: "2026-11-14", done: true, data: day({ "item:I-OSSO": ["Osso", 12, 38400], "name:duck ragu": ["Duck Ragu", 3, 8100] }) },
+    { date: "2026-12-01", done: false, data: day({ "item:I-OSSO": ["Osso", 2, 6400] }) }, // tonight
+  ]);
+  const [code, r] = await call("GET", "/kitchen/specials", null, owner);
+  assert.equal(code, 200, JSON.stringify(r));
+  assert.deepEqual(r, { sample: false, list: [
+    { id: duck, nights: 1, sold: 3, last: { date: "2026-11-14", qty: 3 }, best: { date: "2026-11-14", qty: 3 } },
+    { id: osso, nights: 2, sold: 21, last: { date: "2026-11-28", qty: 9 }, best: { date: "2026-11-14", qty: 12 } },
+  ] }, "the generic Special could be any of them, so it isn't counted");
+  assert.equal((await call("GET", "/kitchen/specials", null, await login("246810")))[0], 403, "owners only");
 });
 
 test("drinks and add-ons are told apart from food by the menu section, Clover's category, or the name", () => {

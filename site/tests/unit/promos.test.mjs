@@ -350,6 +350,8 @@ test("confirming the email list sends a welcome code for a first online order: $
   assert.deepEqual(welcome.codeCounts, { all: 1, unused: 0, used: 1, expired: 0 });
   assert.equal((await promos("?from=gift&status=used")).codes.length, 0);
   assert.equal((await promos("?q=bob&status=unused")).codes.length, 1);
+  assert.equal((await promos("?q=" + encodeURIComponent("the.reyes.family.of.bear.valley.springs@some-long-mail-name.example.com"))).codes.length, 0, "a long address is looked for too");
+  assert.equal((await promos("?q=" + encodeURIComponent("é"))).codes.length, 0);
   const [, cust] = await call("GET", "/kitchen/customers?q=ann", null, owner);
   const [, one] = await call("GET", `/kitchen/customer?id=${cust.customers[0].id}`, null, owner);
   assert.equal(one.codes[0].orderTotal, p.total, "and in the customer's own codes");

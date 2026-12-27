@@ -37,6 +37,11 @@
  *                   (bought, spent online or dining in, undone, cashed out), and gift_card_buys
  *                   the cards being paid for on Clover's payment page (the code is made only
  *                   once Clover confirms the payment)
+ *   table_seats     tonight's dining room (tables.js): guests seated at a table, or one held for a reservation
+ *   table_checks    which table the staff said a Clover check is for (when its name doesn't say)
+ *   table_tickets   what was printed for the kitchen from a check (status and status_at: not used anymore)
+ *   table_seen      the open checks as last read from Clover (so many screens open ask Clover once),
+ *                   and the sandbox's pretend ones (practice.js)
  * Tables are created on first use, so a new database needs no setup.
  * Orders and requests are kept (the kitchen app's History and Catering tabs
  * read them); nothing deletes them automatically.
@@ -118,6 +123,15 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS gift_card_buys (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, amount INTEGER NOT NULL, data TEXT NOT NULL, session_id TEXT, href TEXT, status TEXT NOT NULL DEFAULT 'open', code TEXT, payment_id TEXT, checked_at TEXT)",
   "CREATE INDEX IF NOT EXISTS gift_card_buys_by_session ON gift_card_buys (session_id)",
   "CREATE TABLE IF NOT EXISTS delivery_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, address TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', pickup_time TEXT NOT NULL, order_value REAL NOT NULL, fee INTEGER NOT NULL, charge REAL NOT NULL, dropoff_at TEXT, used_at TEXT)",
+  "CREATE TABLE IF NOT EXISTS table_seats (date TEXT NOT NULL, spot TEXT NOT NULL, kind TEXT NOT NULL, reservation_id INTEGER, name TEXT NOT NULL DEFAULT '', party INTEGER NOT NULL DEFAULT 0, time TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (date, spot))",
+  "CREATE TABLE IF NOT EXISTS table_checks (order_id TEXT PRIMARY KEY, date TEXT NOT NULL, spot TEXT NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS table_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, order_id TEXT NOT NULL, spot TEXT NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL, lines TEXT NOT NULL, items TEXT NOT NULL, allergy TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', status_at TEXT NOT NULL, printed TEXT NOT NULL, clover_id TEXT, event_id TEXT)",
+  "CREATE INDEX IF NOT EXISTS table_tickets_date ON table_tickets (date, order_id)",
+  // Orders taken on the tablet (pad.js): key is the tablet's own for that order, so sending it twice does nothing;
+  // lines: what's kept about each dish (JSON)
+  "CREATE TABLE IF NOT EXISTS table_sends (key TEXT PRIMARY KEY, date TEXT NOT NULL, order_id TEXT NOT NULL DEFAULT '', spot TEXT NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL, status TEXT NOT NULL, lines TEXT NOT NULL DEFAULT '[]')",
+  "CREATE INDEX IF NOT EXISTS table_sends_date ON table_sends (date)",
+  "CREATE TABLE IF NOT EXISTS table_seen (key TEXT PRIMARY KEY, at TEXT NOT NULL, data TEXT NOT NULL)",
 ];
 
 // Columns added after the first version: each runs once and fails harmlessly once it's there
@@ -183,14 +197,29 @@ export const phoneKey = (phone) => String(phone || "").replace(/\D/g, "").slice(
 
 const ready = new WeakSet(); // databases this Worker instance has checked the schema of
 
+// What the steps above come to: kept in the database once they've all run, so the next new Worker
+// instance asks one question in place of running all of them (Cloudflare starts instances often, and
+// allows each request very little computing time)
+const STAMP = (() => {
+  let h = 5381;
+  for (const q of [...SCHEMA, ...ADDED_COLUMNS, ...MOVED_LINKS.flat()]) for (let i = 0; i < q.length; i++) h = ((h * 33) ^ q.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+})();
+
 async function setUp(DB) {
+  try {
+    if ((await DB.prepare("SELECT data FROM table_seen WHERE key = 'schema'").first())?.data === STAMP) return;
+  } catch { /* a new database: it has no tables yet */ }
   await DB.batch(SCHEMA.map((q) => DB.prepare(q)));
+  let all = true;
   for (const q of ADDED_COLUMNS) {
-    try { await DB.prepare(q).run(); } catch { /* already added */ }
+    try { await DB.prepare(q).run(); } catch (err) { if (!/duplicate column/i.test(err?.message || "")) all = false; /* else already added */ }
   }
   for (const [from, to] of MOVED_LINKS) {
     await DB.prepare("UPDATE OR IGNORE menu_links SET slot = ?2 WHERE slot = ?1").bind(from, to).run();
   }
+  // A step that failed some other way runs again next time
+  if (all) await DB.prepare("INSERT INTO table_seen (key, at, data) VALUES ('schema', ?1, ?2) ON CONFLICT(key) DO UPDATE SET at = excluded.at, data = excluded.data").bind(new Date().toISOString(), STAMP).run();
 }
 
 async function db(env) {
@@ -208,13 +237,19 @@ async function db(env) {
 export const hasDatabase = (env) => !!env.DB;
 const nowIso = () => new Date().toISOString();
 
+let overlayRead = { raw: "", value: null }; // the menu's prices, as last read: the same object while they're the same (lib/menu-live.js withMenu)
+
 /** Every setting, as { key: value } with the JSON already parsed */
 export async function getSettings(env) {
   const d = await db(env);
   if (!d) return {};
   const { results } = await d.prepare("SELECT key, value FROM settings").all();
   const out = {};
-  for (const r of results) { try { out[r.key] = JSON.parse(r.value); } catch { /* ignore a bad row */ } }
+  for (const r of results) {
+    if (r.key === "menuOverlay" && r.value === overlayRead.raw) { out[r.key] = overlayRead.value; continue; }
+    try { out[r.key] = JSON.parse(r.value); } catch { continue; /* ignore a bad row */ }
+    if (r.key === "menuOverlay") overlayRead = { raw: r.value, value: out[r.key] };
+  }
   return out;
 }
 
@@ -319,6 +354,24 @@ export async function recentLog(env, limit = 30) {
   if (!d) return [];
   const { results } = await d.prepare("SELECT at, who, action FROM log ORDER BY id DESC LIMIT ?1").bind(limit).all();
   return results;
+}
+
+/**
+ * The activity log, newest first: before this line (its id; 0: from the top), by one person ("": anyone),
+ * with these words in it. (A search is instr, not LIKE: D1 refuses a LIKE pattern over 50 bytes.)
+ */
+export async function logLines(env, { before = 0, who = "", q = "", limit }) {
+  const d = await db(env);
+  const { results } = await d.prepare(`SELECT id, at, who, action FROM log
+    WHERE (?1 = 0 OR id < ?1) AND (?2 = '' OR who = ?2) AND (?3 = '' OR instr(lower(action), lower(?3)) OR instr(lower(who), lower(?3)))
+    ORDER BY id DESC LIMIT ?4`).bind(before, who, q, limit).all();
+  return results;
+}
+/** Everyone in the activity log, the latest first */
+export async function logPeople(env) {
+  const d = await db(env);
+  const { results } = await d.prepare("SELECT who, MAX(id) AS last FROM log GROUP BY who ORDER BY last DESC LIMIT 30").all();
+  return results.map((r) => r.who);
 }
 
 export const orderNumber = (id) => "P-" + (1000 + id);
@@ -584,7 +637,8 @@ export async function usedPayments(env, ids) {
   const list = [...new Set(ids)].filter(Boolean);
   if (!list.length) return new Set();
   const d = await db(env);
-  const { results } = await d.prepare(`SELECT payment_id FROM orders WHERE payment_id IN (${list.map((_, i) => `?${i + 1}`).join(", ")})`).bind(...list).all();
+  // One list, not a parameter each: D1 takes 100 at most, and a busy night has more payments than that
+  const { results } = await d.prepare("SELECT payment_id FROM orders WHERE payment_id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(list)).all();
   return new Set(results.map((r) => r.payment_id));
 }
 
@@ -607,7 +661,7 @@ export async function orderByDelivery(env, deliveryId, since) {
 export async function openDeliveries(env, since) {
   const d = await db(env);
   const { results } = await d.prepare(
-    "SELECT * FROM orders WHERE created_at >= ?1 AND delivery IS NOT NULL AND status != 'cancelled' AND json_extract(delivery, '$.status') = 'booked' AND COALESCE(json_extract(delivery, '$.manual'), 0) = 0 AND COALESCE(json_extract(delivery, '$.ddStatus'), '') NOT IN ('delivered', 'returned', 'cancelled') ORDER BY id"
+    "SELECT * FROM orders WHERE created_at >= ?1 AND delivery IS NOT NULL AND status != 'cancelled' AND json_extract(delivery, '$.status') = 'booked' AND COALESCE(json_extract(delivery, '$.manual'), 0) = 0 AND (COALESCE(json_extract(delivery, '$.ddStatus'), '') NOT IN ('delivered', 'returned', 'cancelled') OR (json_extract(delivery, '$.ddStatus') = 'delivered' AND json_extract(delivery, '$.tip.due') = 1)) ORDER BY id"
   ).bind(since).all();
   return results.map(readOrderRow);
 }
@@ -728,6 +782,20 @@ export async function insertRequest(env, r) {
     console.error("Couldn't save the request for the kitchen app:", err.message);
     return null;
   }
+}
+
+/** A job the owners add themselves (a phone call). There's no email behind this one, so a failure shows. */
+export async function addRequest(env, r) {
+  const d = await db(env);
+  await d.prepare(
+    "INSERT INTO requests (created_at, kind, event_date, name, phone, email, guests, title, details, notes, total, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+  ).bind(nowIso(), r.kind, r.event_date, r.name, r.phone, r.email, r.guests, r.title, JSON.stringify(r.details), r.notes, r.total, r.status).run();
+}
+
+export async function changeRequest(env, id, r) {
+  const d = await db(env);
+  await d.prepare("UPDATE requests SET event_date = ?2, name = ?3, phone = ?4, email = ?5, guests = ?6, title = ?7, details = ?8, notes = ?9, total = ?10 WHERE id = ?1")
+    .bind(id, r.event_date, r.name, r.phone, r.email, r.guests, r.title, JSON.stringify(r.details), r.notes, r.total).run();
 }
 
 /**

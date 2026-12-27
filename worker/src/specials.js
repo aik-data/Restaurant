@@ -3,12 +3,14 @@
  * makes it up, so running it again is one tap in the kitchen app (Menu tab,
  * Tonight's specials). Several can run on one night.
  *   settings.specials = { list: [{ id, name, desc, ref, price, sides, addOns }] }
- *   settings.special  = { date, list: [{ name, desc, ref, price, sides, addOns, saved, until }] }
- *     the ones running (saved: the id of the one on the list it is; until: the last
- *     day it runs, YYYY-MM-DD, through closing; none: the night it was set, date.
+ *   settings.special  = { date, list: [{ name, desc, ref, price, sides, addOns, saved, from, until }] }
+ *     the ones running, and the ones planned for a later night (saved: the id of the one
+ *     on the list it is; from: its first night; none: the night it was set, date; until:
+ *     the last day it runs, YYYY-MM-DD, through closing; none: its first night.
  *     Before several could run it was one special: { date, name, ... })
- *   A special starts tonight and runs through its last day (up to MAX_RUN_DAYS
- *   ahead); the website sees tonight's specials only, never the last day.
+ *   A special starts tonight or on a night to come and runs through its last day (up to
+ *   MAX_RUN_DAYS ahead); the website sees tonight's specials only, never the last day or
+ *   what's planned.
  * The one last run first. Until the owners change the list it's menu-data.js's
  * (DATA.specials), each with the Clover item that has its name.
  *   ref:    its item in Clover
@@ -20,6 +22,7 @@
  */
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { bareName, slug } from "../../site/src/lib/menu-live.js";
+import { addDays } from "../../site/src/lib/pickup.js";
 import { cloverItems } from "./store.js";
 
 export const MAX_SPECIALS = 60;
@@ -28,20 +31,34 @@ export const MAX_TONIGHT = 6;
 /** How far ahead a special's last day can be, in days after tonight */
 export const MAX_RUN_DAYS = 60;
 
-/** Tonight's specials, as saved: the ones whose last day hasn't passed (until: that day) */
-export function tonightSpecials(settings, today) {
+/** Every special running or planned, as saved: the ones whose last day hasn't passed (from: the first night; until: the last) */
+function runs(settings, today) {
   const v = settings.special;
   if (!v || typeof v.date !== "string" || v.date > today) return [];
   const list = Array.isArray(v.list) ? v.list : v.name ? [v] : [];
   return list
     .filter((x) => x && x.name)
-    .map((x) => ({
-      name: String(x.name), desc: String(x.desc || ""), ref: String(x.ref || ""),
-      price: typeof x.price === "number" && x.price > 0 ? x.price : null,
-      sides: !!x.sides, addOns: Array.isArray(x.addOns) ? x.addOns.map(String) : [], saved: String(x.saved || ""),
-      until: typeof x.until === "string" && x.until > v.date ? x.until : v.date,
-    }))
+    .map((x) => {
+      const from = typeof x.from === "string" && x.from > v.date ? x.from : v.date;
+      return {
+        name: String(x.name), desc: String(x.desc || ""), ref: String(x.ref || ""),
+        price: typeof x.price === "number" && x.price > 0 ? x.price : null,
+        sides: !!x.sides, addOns: Array.isArray(x.addOns) ? x.addOns.map(String) : [], saved: String(x.saved || ""),
+        from, until: typeof x.until === "string" && x.until > from ? x.until : from,
+      };
+    })
     .filter((x) => x.until >= today);
+}
+/** Tonight's specials (until: the last day each runs) */
+export const tonightSpecials = (settings, today) => runs(settings, today).filter((x) => x.from <= today).map(({ from, ...x }) => x);
+/** The specials planned for a later night, the soonest first */
+export const plannedSpecials = (settings, today) => runs(settings, today).filter((x) => x.from > today).sort((a, b) => a.from.localeCompare(b.from));
+
+/** The first night from..until that already has as many specials as can run (not counting the special with this id), or "" */
+export function fullNight(tonight, planned, today, from, until, id) {
+  const all = [...tonight.map((x) => ({ ...x, from: today })), ...planned].filter((x) => !id || x.saved !== id);
+  for (let d = from; d <= until; d = addDays(d, 1)) if (all.filter((x) => x.from <= d && x.until >= d).length >= MAX_TONIGHT) return d;
+  return "";
 }
 
 /** A special's id on the pickup page and for sold out: "special-s-ab12cd" (no "~" or ",": cart keys use them) */

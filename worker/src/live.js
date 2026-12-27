@@ -9,8 +9,8 @@
  * Each of tonight's specials is priced by its Clover item, like a dish (or by the price
  * typed for it, for an item priced at the register), and can come with a house
  * salad or soup and have add-ons. The specials saved to pick from are specials.js's.
- * The limited menu, while the owners have it on, narrows the pickup page to the
- * dishes on it.
+ * The limited menu, on the days the owners have it on, narrows the pickup page to
+ * the dishes on it.
  * What's in stock (set in the kitchen app's Menu tab):
  *   soldOutTonight  dishes sold out for the rest of tonight, marked by the
  *                   kitchen or the owners: marked sold out on the pickup page (the
@@ -22,7 +22,7 @@
 import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { tehachapiNow } from "../../site/src/lib/pickup.js";
 import { reservationSettings } from "../../site/src/lib/reservations.js";
-import { menuOverlay } from "./menu.js";
+import { limitedFrom, menuOverlay } from "./menu.js";
 import { specialId, specialPrice, tonightSpecials } from "./specials.js";
 import { cloverItem, getSettings, slotCounts } from "./store.js";
 import { courierFor, deliveryMode, deliveryOn } from "./delivery-settings.js";
@@ -83,9 +83,10 @@ export function welcomeFor(settings) {
   return w.on ? { amount: w.amount, min: w.min, days: w.days } : null;
 }
 
-export async function liveStatus(env, now = new Date()) {
+/** s: the settings, when they've just been read */
+export async function liveStatus(env, now = new Date(), s = null) {
   const today = tehachapiNow(now).date;
-  const s = await getSettings(env);
+  s ||= await getSettings(env);
   const forToday = (v) => v && v.date === today;
   return {
     date: today,
@@ -117,7 +118,7 @@ export async function liveStatus(env, now = new Date()) {
     welcome: welcomeFor(s),
     // The limited menu is on: the pickup page has only the dishes on it (and tonight's specials;
     // the owners switch it in the kitchen app's Menu tab, menu.js)
-    limited: !!s.limitedMenu?.on,
+    limited: !!limitedFrom(s, today)?.on,
     // Clover's prices and the owners' menu changes, laid over menu-data.js by lib/menu-live.js (menu.js)
     menu: await menuOverlay(env, s),
   };

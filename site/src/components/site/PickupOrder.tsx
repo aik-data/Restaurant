@@ -29,7 +29,7 @@ type Quote = { quote: string; fee: number; dropoffLabel: string; travel: number;
 /** A quote is good for 5 minutes at DoorDash: an older one is asked again before ordering */
 const QUOTE_FRESH_MS = 4 * 60_000;
 /** Enough of an address to ask DoorDash about: a street number and a few words */
-const addressReady = (a: string) => a.trim().length >= 8 && /\d/.test(a);
+const addressReady = (a: string) => a.trim().length >= 8 && /\d/.test(a.replace(/\b(?:CA|California)?\s*\d{5}(?:-\d{4})?\s*$/i, "")); // not only the ZIP code
 const ASAP = "asap";
 type Tip = { kind: "percent" | "amount" | "none"; value: number };
 type Msg = { kind: "ok" | "err"; body: ReactNode; cause?: string } | null;
@@ -366,14 +366,6 @@ export default function PickupOrder() {
     if (delivering && hasBackend && addressDone && slots.open && quote && quote.key !== quoteKey()) fetchQuote();
   };
 
-  // Addresses while typing (AddressInput shows them under the field)
-  async function findAddresses(q: string): Promise<string[]> {
-    if (!hasBackend) return [];
-    const res = await fetch(backendUrl("pickup/address?q=" + encodeURIComponent(q)), { headers: { Accept: "application/json" } });
-    const body = await res.json().catch(() => ({}));
-    return Array.isArray(body.suggestions) ? body.suggestions : [];
-  }
-
   // A dish the kitchen just marked sold out comes out of the cart, with a note
   useEffect(() => {
     const byId = new Map<string, MenuItem>(menu.flatMap((s) => s.items).map((it) => [it.id, it]));
@@ -689,7 +681,7 @@ export default function PickupOrder() {
                 {delivering && (
                   <div className="mb-4 grid gap-3">
                     <Field id="p-address" label="Delivery address" invalid={invalid.has("address")}>
-                      <AddressInput as={Input} id="p-address" type="text" autoComplete="street-address" value={f.address} onValueChange={set("address")} onDone={setAddrDone} find={findAddresses} placeholder="Start typing: street, city" aria-invalid={invalid.has("address") || undefined} aria-describedby="p-address-price" className={inputClass} />
+                      <AddressInput as={Input} id="p-address" type="text" autoComplete="street-address" value={f.address} onValueChange={set("address")} onDone={setAddrDone} placeholder="Start typing: 209 S Green" aria-invalid={invalid.has("address") || undefined} aria-describedby="p-address-price" className={inputClass} />
                     </Field>
                     <Field id="p-instructions" label="Apartment, gate code or a note for the driver" optional>
                       <Input id="p-instructions" type="text" maxLength={250} value={f.instructions} onChange={(e) => set("instructions")(e.target.value)} onBlur={noteDone} placeholder="e.g. Apt 4, leave at the door" className={inputClass} />

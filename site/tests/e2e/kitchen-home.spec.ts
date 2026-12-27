@@ -116,15 +116,26 @@ test("Find anything: plain words lead to the right card, and every task leads so
   await expect(find).toContainText("Nothing found");
   await find.getByRole("button", { name: "Close" }).click();
 
-  // Cards that only show once there's something to show (sales, Clover's extra items)
-  const later = new Set(["What's selling", "Busiest times"]);
+  // Cards that only show once there's something to show (sales)
+  const later = new Set(["When you're busy", "Every night, by how busy it was"]);
+  // Ones that open over the page, and the way out of each
+  const over: Record<string, [string | RegExp, string | RegExp]> = {
+    "reservations/add": ["Add a reservation", "Close"], "reservations/door": ["Door list", /^Close/], "catering/add": ["Add a catering job", "Close"],
+    "home/setup": ["What's on Home", "Done"], "tonight/board": [/board/i, /^Close/], "menu/board": ["Specials board", /^Close/],
+  };
   for (const t of TASKS) {
+    const at = t.tab + (t.section ? "/" + t.section : "");
     await page.getByRole("button", { name: "Find anything" }).click();
     await find.getByRole("button", { name: t.do }).click();
     await expect(find).toHaveCount(0);
     if (t.card && !later.has(t.card)) await expect(page.getByRole("main").getByRole("heading", { name: t.card, exact: true }).first(), t.do).toBeAttached();
-    if (t.section === "add") { await expect(page.getByRole("dialog")).toBeVisible(); await page.getByRole("dialog").getByRole("button", { name: "Close" }).click(); }
-    else await expect(page, t.do).toHaveURL(new RegExp(`#${t.tab}${t.section ? "/" + t.section : ""}$`));
+    // (Adding something opens its form, and the address goes back to the tab's)
+    if (t.section !== "add") await expect(page, t.do).toHaveURL(new RegExp(`#${at}$`));
+    if (!over[at]) continue;
+    const box = page.getByRole("dialog", { name: over[at][0] });
+    await expect(box, t.do).toBeVisible();
+    await box.getByRole("button", { name: over[at][1] }).last().click();
+    await expect(box, t.do).toHaveCount(0);
   }
 });
 
@@ -156,7 +167,7 @@ test("the largest text: remembered on this device, every screen still fits, and 
   await page.getByRole("button", { name: "Find anything" }).click();
   await check("Find anything");
   await page.keyboard.press("Escape");
-  const screens = [...new Set(TASKS.map((t) => (t.section === "add" ? t.tab : t.section ? `${t.tab}/${t.section}` : t.tab)))];
+  const screens = [...new Set(TASKS.map((t) => (t.section ? `${t.tab}/${t.section}` : t.tab)))];
   for (const s of screens) {
     await page.goto("about:blank");
     await page.goto("kitchen#" + s); // a link straight to it, as in an email

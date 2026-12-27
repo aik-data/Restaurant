@@ -8,7 +8,7 @@ import { IconBackspace, IconLoader2, IconUser } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { login, type Pass } from "./api";
 import { rememberedNames, rememberName } from "./device";
-import { Btn, fieldClass, Label } from "./ui";
+import { Btn, fieldClass, holdPage, Label } from "./ui";
 
 const saved = (key: string) => { try { return localStorage.getItem(key) || ""; } catch { return ""; } };
 const save = (key: string, v: string) => { try { localStorage.setItem(key, v); } catch { /* private mode */ } };
@@ -50,7 +50,7 @@ function PinForm<T>({ id, nameKey, pinLabel, button, working, send, onDone, onCa
   const others = names.filter((n) => n.toLowerCase() !== name.trim().toLowerCase());
 
   return (
-    <form onSubmit={submit} className="grid gap-4" noValidate>
+    <form onSubmit={submit} className="grid grid-cols-[minmax(0,1fr)] gap-4" noValidate>
       {children}
       <div>
         <Label htmlFor={`${id}-name`}>Your name</Label>
@@ -95,7 +95,7 @@ export function SignIn({ onIn, children }: { onIn: (p: Pass) => void; children?:
       <h1 className="m-0 mb-6 text-center font-display text-[2.8rem] leading-none text-ink italic">
         Perfetto <span className="mt-2 block font-sans text-[0.84rem] font-semibold tracking-[0.24em] text-gold-ink uppercase not-italic">Kitchen</span>
       </h1>
-      <div className="rounded-3xl border border-ink/10 bg-white p-5 shadow-[var(--k-shadow)] sm:p-6">
+      <div className="rounded-3xl border border-ink/10 bg-white p-5 shadow-[var(--k-shadow)] room-sm:p-6">
         <PinForm id="k" nameKey="perfetto-kitchen-name" pinLabel="PIN" button="Sign in" working="Signing in…" send={(pin, name) => login(pin, name)} onDone={onIn} />
       </div>
       <p className="mt-5 text-center text-[0.94rem] leading-relaxed text-ink-soft">Kitchen staff: the staff PIN. Owners: the owner PIN.<br />This device stays signed in for six months.</p>
@@ -106,14 +106,15 @@ export function SignIn({ onIn, children }: { onIn: (p: Pass) => void; children?:
 
 /** The owner PIN on the kitchen tablet: opens the owner view for a while */
 export function OwnerUnlock({ onClose, onIn }: { onClose: () => void; onIn: (p: Pass & { expires: number }) => void }) {
+  useEffect(holdPage, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 px-4 py-6 backdrop-blur-[2px]" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-labelledby="unlock-title" className="w-full max-w-[420px] rounded-3xl bg-white p-5 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)] sm:p-6">
+    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto overscroll-contain bg-ink/55 px-4 py-6 backdrop-blur-[2px]" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-labelledby="unlock-title" className="w-full max-w-[420px] rounded-3xl bg-white p-5 shadow-[0_30px_60px_-30px_rgb(0_0_0/.6)] room-sm:p-6">
         <PinForm id="u" nameKey="perfetto-owner-name" pinLabel="Owner PIN" button="Unlock" working="Unlocking…" send={(pin, name) => login(pin, name, true)} onDone={onIn} onCancel={onClose}>
           <div>
             <h2 id="unlock-title" className="m-0 font-sans text-[1.3rem] font-semibold text-ink">Owner view</h2>
