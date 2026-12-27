@@ -9,7 +9,7 @@ import { IconArmchair, IconListCheck, IconPaperBag, IconX } from "@tabler/icons-
 import { cn } from "@/lib/utils";
 import { joinable, minutesSince, tablesFrom, tableName, toPrint } from "@/lib/floor.js";
 import { tehachapiNow, timeLabel } from "@/lib/pickup.js";
-import type { Check, FloorScreen, State, Ticket } from "../api";
+import type { Check, FloorScreen, State } from "../api";
 import { chime } from "../chime";
 import type { Run } from "../KitchenApp";
 import { ask } from "../confirm";
@@ -38,10 +38,9 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
   const [placing, setPlacing] = useState<Placing | null>(null);
   const [side, setSide] = useState<"room" | "now">("room");
   const [pad, setPad] = useState(""); // the table whose order is being taken, on top of its panel
-  const [just, setJust] = useState<Ticket | null>(null);
   const card = usePad(token, pad, s?.menu ?? "");
   const box = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => { setAt(""); setJust(null); }, []);
+  const close = useCallback(() => setAt(""), []);
   // Escape steps back one thing at a time
   const back = useCallback(() => { if (placing) setPlacing(null); else if (at) close(); else onClose(); }, [placing, at, close, onClose]);
   useOverlay(box, back);
@@ -70,17 +69,19 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
 
   const count = (...names: StateName[]) => tables.filter((t) => names.includes(t.state)).length;
   const list = s ? todos(s, tables, state.orders, now) : [];
-  const take = (t: Full) => { setJust(null); if (at !== t.tables[0]) show(t.tables[0]); setPad(t.tables[0]); };
-  const common = s && { s, act, busy, now, onClose: close, place, owner };
-  const panel = common && (table ? <TablePanel key={table.tables[0]} t={table} {...common} just={just} order={() => take(table)} /> : togo ? <TogoPanel key={togo.id} check={togo} tickets={s.tickets.filter((t) => t.order === togo.id)} {...common} /> : null);
+  const take = (t: Full) => { if (at !== t.tables[0]) show(t.tables[0]); setPad(t.tables[0]); };
+  // Said once in words: what has printed is on the table's panel. The button that was tapped is gone, so the focus goes to the panel's name
+  const sent = (name: string) => { say("ok", `${name}: sent to the kitchen`); sheet.current?.querySelector<HTMLElement>("[data-focus]")?.focus({ preventScroll: true }); };
+  const common = s && { s, act, busy, now, onClose: close, place, sent, owner };
+  const panel = common && (table ? <TablePanel key={table.tables[0]} t={table} {...common} order={() => take(table)} /> : togo ? <TogoPanel key={togo.id} check={togo} tickets={s.tickets.filter((t) => t.order === togo.id)} {...common} /> : null);
   // Paid and gone while it was open, or put on a table: nothing left to show
   useEffect(() => { if (at && s && !panel) setAt(""); });
 
   const taking = pad && s ? tables.find((t) => t.tables.includes(pad)) : undefined;
 
-  const todo = s && <Now state={state} s={s} now={now} list={list} act={act} run={run} busy={busy} say={say} open={show} take={take} />;
+  const todo = s && <Now state={state} s={s} now={now} list={list} act={act} run={run} busy={busy} sent={sent} open={show} take={take} />;
   const loose = s && <Loose s={s} now={now} act={act} busy={busy} place={place} open={(id) => show(`check:${id}`)} />;
-  const map = s && <Room s={s} tables={tables} selected={table?.key ?? ""} onPick={pick} can={can} covered={!!taking} className="w-full" />;
+  const map = s && <Room s={s} tables={tables} selected={table?.key ?? ""} onPick={pick} can={can} className="w-full" />;
   const practice = s?.settings.practice && (
     <Practice>
       <Btn kind="light" disabled={busy} onClick={() => act({ action: "practice", what: "order" })}>An order with no table</Btn>
@@ -120,7 +121,7 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
             <Legend className="flex-col landscape:hidden" />
           </div>
           <div className="flex min-h-0 min-w-0 flex-col gap-4">
-            {panel && <div ref={sheet} role="region" aria-label="The table you tapped" className={cn("k-come flex flex-col overflow-hidden rounded-3xl bg-white text-ink shadow-[0_20px_50px_-20px_#000]", !full ? "max-h-[70%] shrink-0" : waiting ? "min-h-0 flex-[2]" : "min-h-0 flex-1")}>{panel}</div>}
+            {panel && <div ref={sheet} role="region" aria-label="The table you tapped" className={cn("flex flex-col overflow-hidden rounded-3xl bg-white text-ink shadow-[0_20px_50px_-20px_#000]", !full ? "max-h-[70%] shrink-0" : waiting ? "min-h-0 flex-[2]" : "min-h-0 flex-1")}>{panel}</div>}
             {(!full || waiting) && <div tabIndex={0} role="group" aria-label="The list" className="focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-gold relative grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-5 overflow-y-auto overscroll-contain pr-1 pb-4">{loose}{!full && todo}{!panel && practice}</div>}
           </div>
         </div>
@@ -136,13 +137,13 @@ export default function DiningRoom({ state, run, busy: running, token, say, onSi
           </div>
           {panel && (
             <div className="absolute inset-0 z-10 flex items-end justify-center bg-black/55" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
-              <div ref={sheet} role="region" aria-label="The table you tapped" className="k-sheet flex max-h-[88%] w-full max-w-[44rem] flex-col overflow-hidden rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] text-ink shadow-[0_-20px_60px_#000]">{panel}</div>
+              <div ref={sheet} role="region" aria-label="The table you tapped" className="flex max-h-[88%] w-full max-w-[44rem] flex-col overflow-hidden rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] text-ink shadow-[0_-20px_60px_#000]">{panel}</div>
             </div>
           )}
         </>
       )}
       {taking && s && <OrderPad key={pad} t={taking} s={s} menu={card.menu} menuError={card.error} act={act} busy={busy} onClose={() => setPad("")}
-        onSent={(ticket, warn) => { setPad(""); setJust(ticket); if (warn) say("err", warn); else if (!ticket) say("ok", "It's on their check"); }} />}
+        onSent={(ticket, warn) => { setPad(""); if (warn) say("err", warn); else if (ticket) sent(ticket.name); else say("ok", "It's on their check"); }} />}
     </div>
   );
 }
@@ -165,7 +166,7 @@ function Loose({ s, now, act, busy, place, open }: { s: FloorScreen; now: number
   return (
     <ul aria-label="Orders with no table" className="m-0 grid list-none grid-cols-[minmax(0,1fr)] gap-3 p-0">
       {list.map((c) => (
-        <li key={c.id} className="k-come rounded-2xl border-3 border-[#FFA64F] bg-white p-3.5 text-ink">
+        <li key={c.id} className="rounded-2xl border-3 border-[#FFA64F] bg-white p-3.5 text-ink">
           <h3 className="m-0 flex items-center gap-2 font-sans text-[1.2rem] font-bold">{c.tables.length ? <><IconPaperBag size={22} aria-hidden="true" /> To go</> : "Which table?"}</h3>
           <p className="m-0 mt-1 mb-3 text-[1.02rem] leading-snug text-ink-soft">{c.title && <strong className="text-ink">“{c.title}” </strong>}{what(c)}</p>
           <div className="flex flex-wrap gap-2">

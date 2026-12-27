@@ -576,7 +576,7 @@ function MoreMenu({ onClose, children }: { onClose: () => void; children: ReactN
 function ToastView({ toast, onClose, side }: { toast: Toast; onClose: () => void; side?: boolean }) {
   const bad = toast?.kind === "err";
   const n = toast?.kind === "ok" ? savedNotice(toast.text) : null;
-  const title = bad ? "That didn't work" : n?.title;
+  const title = bad ? "That didn't work" : n?.title, text = n ? n.text : toast?.text;
   const Icon = bad || n?.warn ? IconAlertTriangle : n?.email ? IconMailCheck : IconCircleCheck;
   return (
     <div aria-live="polite" className={cn("pointer-events-none fixed inset-x-0 top-[calc(12px+env(safe-area-inset-top))] z-[60] flex justify-center px-4", side && "room-lg:pl-[19rem]")}>
@@ -589,10 +589,10 @@ function ToastView({ toast, onClose, side }: { toast: Toast; onClose: () => void
             bad ? "border-tomato" : n?.warn ? "border-gold" : toast.kind === "new" ? "border-gold bg-gold text-[#1A120B]" : "border-ink"
           )}
         >
-          {title && <Icon size={28} stroke={1.8} className={cn("mt-0.5 shrink-0", bad ? "text-tomato" : "text-gold-ink")} aria-hidden="true" />}
+          {title && <Icon size={28} stroke={1.8} className={cn("shrink-0", text ? "mt-0.5" : "self-center", bad ? "text-tomato" : "text-gold-ink")} aria-hidden="true" />}
           <div className="min-w-0 flex-1 self-center">
             {title && <p className="m-0 text-[1.08rem] leading-snug font-semibold">{title}</p>}
-            {toast.text && <p className={cn("m-0 text-[0.95rem] leading-snug break-words", title ? "mt-0.5" : "font-semibold")}>{toast.text}</p>}
+            {text && <p className={cn("m-0 text-[0.95rem] leading-snug break-words", title ? "mt-0.5" : "font-semibold")}>{text}</p>}
           </div>
           <button type="button" onClick={onClose} aria-label="OK, close this message" className="min-h-10 shrink-0 cursor-pointer self-center rounded-full border border-ink/25 bg-transparent px-4 text-[0.92rem] font-semibold hover:border-ink">OK</button>
         </div>

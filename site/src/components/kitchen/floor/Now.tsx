@@ -27,7 +27,7 @@ const guests = (n: number) => `${n} ${n === 1 ? "guest" : "guests"}`;
 export type Todo = { key: string; kind: "stuck" | "print" | "next" | "order" | "seat" | "online" | "paid"; at: string; table?: Full; check?: Check; ticket?: Ticket; order?: Order };
 export const todos = (s: FloorScreen, tables: Full[], orders: Order[], now: number) => needsDoing({ tables, tickets: s.tickets, orders, minutes: tehachapiNow(new Date(now)).minutes }) as Todo[];
 
-type Common = { s: FloorScreen; act: Act; run: Run; busy: boolean; say: (kind: "ok", text: string) => void; open: (table: string) => void; take: (t: Full) => void };
+type Common = { s: FloorScreen; act: Act; run: Run; busy: boolean; /** says a table's ticket is on its way */ sent: (name: string) => void; open: (table: string) => void; take: (t: Full) => void };
 const card = "min-w-0 rounded-2xl bg-white px-4 text-ink", label = "m-0 font-sans text-[1rem] leading-snug font-bold text-gold-ink", heading = "m-0 mb-2 font-sans text-[1.2rem] leading-tight font-semibold text-cream";
 
 export default function Now({ state, now, list, ...c }: Common & { state: State; now: number; list: Todo[] }) {
@@ -44,16 +44,16 @@ export default function Now({ state, now, list, ...c }: Common & { state: State;
 }
 
 /** One thing to do: whose it is in the room's own color, what it is, and its button. Tapping the words opens the table */
-function Job({ x, now, s, act, run, busy, say, open, take }: Common & { x: Todo; now: number }) {
+function Job({ x, now, s, act, run, busy, sent, open, take }: Common & { x: Todo; now: number }) {
   const { table: t, check, ticket, order: o } = x, started = useDraft(t ? draftId(t) : "none").draft?.lines.length ?? 0;
   const due = check?.lines.filter((l) => isDue(l, check)) ?? [], n = due.reduce((sum, l) => sum + l.left.length, 0);
   const print = async () => {
     const r = await act({ action: "print", order: check!.id, lines: due.flatMap((l) => l.left), allergy: check!.allergy, note: "" });
-    if (r) say("ok", `${tableName(t!.tables)}'s order is printed${s.settings.practice ? " (practice: no paper)" : ""}`);
+    if (r) sent(tableName(t!.tables));
   };
   const btn = (words: string, go: () => void, gold = false) => <Btn kind={gold ? "gold" : "light"} className="min-h-11 shrink-0 px-3.5 text-[1.05rem] whitespace-nowrap" disabled={busy} onClick={go}>{words}<span className="sr-only">: {t ? tableName(t.tables) : o ? o.name : ticket!.name}</span></Btn>;
   const does: Record<Todo["kind"], () => { what: ReactNode; more?: string; button: ReactNode }> = {
-    stuck: () => ({ what: "The ticket may not have printed. Check the printer has paper.", button: btn("Print again", () => printAgain(ticket!, act), true) }),
+    stuck: () => ({ what: "The ticket may not have printed. Check the printer has paper.", button: btn("Print again", () => printAgain(ticket!, act, sent), true) }),
     print: () => ({ what: check!.lines.some((l) => l.printed) ? "More to print" : "New order", more: names(due.map((l) => ({ name: l.name, qty: l.left.length }))), button: btn(`Print ${n}`, print, true) }),
     next: () => ({ what: `${check!.lines.some((l) => !["drink", "part"].includes(l.kind)) ? "Appetizers" : "Drinks"} in at ${short(atTime(x.at))}`, more: names(t!.checks.flatMap((c) => c.lines).filter((l) => l.kind !== "part").map((l) => ({ name: l.name, qty: l.ids.length }))), button: btn(started ? "Finish the order" : "Take the entrées", () => take(t!)) }),
     order: () => ({ what: <>{guests(t!.seat!.party)}, seated at {short(atTime(x.at))}<span className="whitespace-nowrap text-ink-soft"> · {howLong(x.at, now)}</span></>, button: btn(started ? "Finish the order" : "Take the order", () => take(t!)) }),
@@ -75,7 +75,7 @@ function Job({ x, now, s, act, run, busy, say, open, take }: Common & { x: Todo;
   );
   const row = "flex min-h-11 min-w-0 flex-[1_1_11rem] items-center gap-3 text-left";
   return (
-    <li className="k-come flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5 py-2" data-job={x.kind}>
+    <li className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5 py-2" data-job={x.kind}>
       {to ? <button type="button" onClick={() => open(to)} className={cn(row, "cursor-pointer rounded-lg bg-transparent p-0 text-ink focus-visible:outline-3 focus-visible:outline-gold-ink")}>{words}</button> : <div className={row}>{words}</div>}
       {button}
     </li>

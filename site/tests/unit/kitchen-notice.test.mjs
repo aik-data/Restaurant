@@ -16,4 +16,5 @@ test("the pop-up says an email went out only when it did", () => {
   assert.equal(title("Confirmed Ana's request. The email didn't go out: call them"), "Saved, but the email didn't go out");
   for (const t of ["", "Set tonight's soup to Minestrone", 'Set the notice "We emailed everyone"', "Made promo code X for Ana (not emailed: read it to them)", 'Stopped "Emailed" (3 not sent)'])
     assert.equal(title(t), "Saved", t);
+  assert.deepEqual(savedNotice("Tables 8 + 9: sent to the kitchen"), { title: "Tables 8 + 9: sent to the kitchen", text: "", email: false, warn: false });
 });

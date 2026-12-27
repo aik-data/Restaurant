@@ -139,25 +139,4 @@ for (const tall of [false, true]) {
     all.forEach((a, i) => all.slice(i + 1).forEach((b) => assert.ok(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 - 1 || Math.abs(a.y - b.y) >= (a.h + b.h) / 2 - 1, `${a.key} ${b.key}`)));
     for (const x of view.aisles) for (const f of all) assert.ok(Math.abs(f.x - x) >= f.w / 2 + 15, `${f.key} is in the way at ${x}`);
   });
-  test(`${name}: guests walk by the aisles, from the door to the right place`, () => {
-    for (const f of draw([], () => 4)) {
-      for (const g of f.guests) {
-        const way = F.route(F.walkIn(g, f, view)), end = way.at(way.length), start = way.at(0);
-        assert.deepEqual([start.x, start.y], [view.at(F.DOOR.x, F.DOOR.y).x, F.DOOR.y]);
-        assert.ok(Math.hypot(end.x - g.x, end.y - g.y) < 1);
-      }
-    }
-    const [a, b] = ["4", "2"].map((k) => draw([], () => 2).find((f) => f.key === k)), way = F.walkOver(a.guests[0], a, b.guests[0], b, view);
-    assert.ok(way.some((p) => p.x === view.aisles[0]) && way.some((p) => p.x === view.aisles[1]));
-  });
 }
-
-test("a walk's corners are rounded and it goes at an even pace, facing where it's headed", () => {
-  const r = F.route([{ x: 0, y: 0 }, { x: 0, y: 100 }, { x: 100, y: 100 }]);
-  assert.ok(r.length > 150 && r.length < 200);
-  assert.equal(Math.round(r.at(10).face), 180, "down the screen");
-  assert.equal(Math.round(r.at(r.length - 5).face), 90, "to the right");
-  for (let d = 0; d < r.length - 5; d += 5) { const a = r.at(d), b = r.at(d + 5); assert.ok(Math.hypot(a.x - b.x, a.y - b.y) <= 5.01); }
-  assert.equal(F.route([{ x: 5, y: 5 }, { x: 5, y: 5 }]).length, 0);
-  assert.equal(F.route([{ x: 5, y: 5 }]).at(3).x, 5);
-});

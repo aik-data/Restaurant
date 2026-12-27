@@ -55,8 +55,8 @@ test("seat, take the order, read it back, send: the check and the kitchen's tick
   await pad(page).getByRole("textbox", { name: /^Allergy/ }).fill("shellfish");
   await pad(page).getByRole("button", { name: "Send to the kitchen" }).click();
   await expect(pad(page)).toHaveCount(0);
-  await expect(panel(page).getByRole("status")).toContainText("ALLERGY: shellfish");
-  await expect(panel(page).getByRole("status")).not.toContainText("Ranch");
+  await expect(page.getByRole("status")).toContainText("Table 4: sent to the kitchen");
+  await expect(panel(page)).toContainText("Allergy: shellfish");
   await expect(table(page, "Table 4")).toHaveAttribute("data-state", "sent");
 
   const [check, ...rest] = await check4();
@@ -153,8 +153,8 @@ test("appetizers first: the dinners are held and print with a tap; a line can be
   await pad(page).getByRole("radio", { name: "Appetizers first" }).click();
   await expect(pad(page).getByRole("checkbox", { name: /Chicken Marsala/ })).not.toBeChecked();
   await pad(page).getByRole("button", { name: "Send to the kitchen" }).click();
-  await expect(panel(page).getByRole("status")).toContainText("Caesar Salad");
-  await expect(panel(page).getByRole("status")).not.toContainText("Marsala");
+  await expect(panel(page).getByRole("region", { name: /^Printed at/ })).toContainText("Caesar Salad");
+  await expect(panel(page).getByRole("region", { name: /^Printed at/ })).not.toContainText("Marsala");
   await expect(table(page, "Table 4")).toHaveAttribute("data-state", "print");
   await panel(page).getByRole("button", { name: "Print 1 dish" }).click();
   await expect(table(page, "Table 4")).toHaveAttribute("data-state", "sent");
