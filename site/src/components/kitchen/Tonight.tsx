@@ -7,9 +7,10 @@
  * owners see it all. Both mark dishes "sold out tonight" here, and set
  * tonight's soup here, from the soups made before or a new one. The owners
  * also see a note here when reservations come in (the Reservations tab's log).
+ * The dining room (floor/) opens from the top, when the owners have it on.
  */
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
-import { IconAlertTriangle, IconCalendarUser, IconCheck, IconClock, IconCopy, IconExternalLink, IconLayoutBoard, IconPhone, IconPrinter, IconReceipt, IconSearch, IconToolsKitchen2Off, IconTruckDelivery, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArmchair, IconChevronRight, IconCalendarUser, IconCheck, IconClock, IconCopy, IconExternalLink, IconLayoutBoard, IconPhone, IconPrinter, IconReceipt, IconSearch, IconToolsKitchen2Off, IconTruckDelivery, IconX } from "@tabler/icons-react";
 import { optionsText, timeLabel, toMinutes } from "@/lib/pickup.js";
 import { cash } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -17,6 +18,7 @@ import type { Delivery, Order, State } from "./api";
 import type { Run } from "./KitchenApp";
 import { Btn, Card, Choice, Dialog, fieldClass, Toggle, useSection } from "./ui";
 import KitchenBoard from "./KitchenBoard";
+import DiningRoom from "./floor/DiningRoom";
 import { printTicket } from "./print";
 import { ask, copyText } from "./confirm";
 import soupPhoto from "@/assets/img/soup-of-the-day.webp";
@@ -28,11 +30,13 @@ const STATUS: Record<Order["status"], { label: string; cls: string }> = {
   cancelled: { label: "Cancelled", cls: "bg-ink/10 text-ink-soft line-through" },
 };
 
-export default function Tonight({ state, run, busy, onReservations }: { state: State; run: Run; busy: boolean; onReservations: () => void }) {
+export default function Tonight({ state, run, busy, token, say, onSignedOut, onReservations }: {
+  state: State; run: Run; busy: boolean; token: string; say: (kind: "ok" | "err" | "new" | "note", text: string) => void; onSignedOut: (why: string) => void; onReservations: () => void;
+}) {
   const { live, slots } = state;
   const owner = state.role === "owner";
   const [view, setView] = useState<"todo" | "done">("todo");
-  const [screen, setScreen] = useSection("tonight", ["orders", "board"] as const, "orders");
+  const [screen, setScreen] = useSection("tonight", ["orders", "board", "floor"] as const, "orders");
   const closeBoard = useCallback(() => setScreen("orders"), [setScreen]);
   const [rushSeen, setRushSeen] = useState<number | null>(null); // "Not now" hides it until the number of checks changes
   const todo = state.orders.filter((o) => o.status === "new" || o.status === "ready");
@@ -66,7 +70,15 @@ export default function Tonight({ state, run, busy, onReservations }: { state: S
           <span className="shrink-0 text-[0.9rem] font-semibold text-gold-ink">See {newCount === 1 ? "it" : "them"}</span>
         </button>
       )}
-      <Card >
+      {state.floor?.on && (
+        <button type="button" onClick={() => setScreen("floor")}
+          className="k-hero group relative flex min-h-20 w-full cursor-pointer items-center gap-4 overflow-hidden rounded-2xl bg-night px-5 py-4 text-left text-cream focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-gold-ink">
+          <span aria-hidden="true" className="grid size-13 shrink-0 place-items-center rounded-xl bg-gold text-[#1A120B]"><IconArmchair size={30} stroke={1.7} /></span>
+          <span className="min-w-0 flex-1"><span className="block text-[1.25rem] leading-tight font-semibold">Dining room</span><span className="mt-0.5 block text-[1rem] leading-snug text-cream/80">Tap a table to print its order for the kitchen</span></span>
+          <IconChevronRight size={26} aria-hidden="true" className="shrink-0 text-gold-2" />
+        </button>
+      )}
+      <Card>
         <h2 className="sr-only">Online orders</h2>
         <div className="grid items-center gap-x-8 gap-y-3 room-md:grid-cols-[minmax(0,1fr)_minmax(0,25rem)]">
         <div>
@@ -117,6 +129,7 @@ export default function Tonight({ state, run, busy, onReservations }: { state: S
         </section>
       )}
 
+      {screen === "floor" && state.floor?.on && <DiningRoom state={state} run={run} busy={busy} token={token} say={say} onSignedOut={onSignedOut} onClose={closeBoard} />}
       {screen === "board" && <KitchenBoard state={state} run={run} busy={busy} onClose={closeBoard} />}
 
       <section aria-labelledby="orders-title" className="@container min-w-0">

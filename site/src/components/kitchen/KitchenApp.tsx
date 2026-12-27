@@ -39,6 +39,7 @@ import EmployeesTab from "./EmployeesTab";
 import GiftCardsTab from "./GiftCardsTab";
 import DeviceSettings from "./DeviceSettings";
 import { AskHost } from "./confirm";
+import { chime } from "./chime";
 import { registerWorker, stopPush } from "./device";
 import { cn } from "@/lib/utils";
 import { savedNotice } from "@/lib/kitchen-notice.js";
@@ -256,8 +257,8 @@ export default function KitchenApp() {
     const onWorker = (e: MessageEvent) => {
       if (e.data?.type === "refresh") refresh(token);
       if (e.data?.type === "open") {
-        const h = String(e.data.url || "").split("#")[1]?.split(/[/?]/)[0];
-        if (h && opens(h, owner)) { setTab(h); writeHash(h); setMore(false); setFinding(false); setStory(""); setDish(""); }
+        const [h, section] = String(e.data.url || "").split("#")[1]?.split(/[/?]/) ?? [];
+        if (h && opens(h, owner)) { setTab(h); writeHash(h, section); setMore(false); setFinding(false); setStory(""); setDish(""); }
         refresh(token);
       }
     };
@@ -439,7 +440,7 @@ export default function KitchenApp() {
         ) : view === "home" ? (
           <OwnerHome state={state} run={run} busy={busy} name={active.name} token={token} go={go} onStory={openStory} onDish={openDish} onSignedOut={signedOutOwner} />
         ) : view === "tonight" ? (
-          <Tonight state={state} run={run} busy={busy} onReservations={() => go("reservations")} />
+          <Tonight state={state} run={run} busy={busy} token={token} say={say} onSignedOut={signedOutOwner} onReservations={() => go("reservations")} />
         ) : view === "reservations" ? (
           <ReservationsTab
             token={token} owner={owner} today={state.today} date={night || state.today} setDate={setNight} schedule={state.schedule} live={state.live} say={say} onSignedOut={signedOutOwner} onChanged={() => refresh(token)}
@@ -594,25 +595,4 @@ function ToastView({ toast, onClose, side }: { toast: Toast; onClose: () => void
       )}
     </div>
   );
-}
-
-/** A short two-note chime for a new order (phones only allow sound after a tap in the app) */
-function chime() {
-  try {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    [880, 1320].forEach((f, i) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.frequency.value = f;
-      o.connect(g).connect(ctx.destination);
-      const t = ctx.currentTime + i * 0.18;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
-      o.start(t);
-      o.stop(t + 0.4);
-    });
-    window.setTimeout(() => ctx.close(), 1000);
-  } catch { /* no sound */ }
 }

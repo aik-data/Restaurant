@@ -52,9 +52,23 @@ import sansFont from "@/assets/fonts/hanken-grotesk.woff2?url";
         .k-rise { animation: k-rise .5s cubic-bezier(.2, .8, .2, 1); }
         .k-live { animation: k-live 2s ease-in-out infinite; }
         .k-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 38%, rgb(255 255 255 / .34) 50%, transparent 62%); transform: translateX(-100%); animation: k-sheen 1.2s .25s ease-out; }
+        /* The dining room (kitchen/floor): what comes up and breathes; a ticket feeding out and swinging on the rail. The room itself is acted out on a canvas */
+        .k-come { transform-box: fill-box; transform-origin: center; animation: k-come .55s cubic-bezier(.2, 1.5, .4, 1) both; }
+        .k-throb { animation: k-throb 1.7s ease-in-out infinite; }
+        .k-blink { animation: k-live .3s ease-in-out 7; }
+        .k-slip { animation: k-slip 1.15s steps(14) both; }
+        .k-stamp { animation: k-stamp .45s 1.1s cubic-bezier(.2, 1.4, .4, 1) both; }
+        .k-hang { transform-origin: 50% 0; animation: k-hang 1.5s cubic-bezier(.3, .1, .3, 1) both; }
+        .k-sheet { animation: k-sheet .38s cubic-bezier(.16, 1, .3, 1) both; }
         .k-ring { transform-box: fill-box; transform-origin: center; animation: k-ring 2.2s ease-out infinite; }
       }
       @media (prefers-reduced-motion: reduce) { .k-ring { display: none; } }
+      @keyframes k-come { from { opacity: 0; transform: scale(.6); } }
+      @keyframes k-throb { 50% { opacity: .42; } }
+      @keyframes k-slip { from { transform: translateY(-100%); } }
+      @keyframes k-stamp { from { opacity: 0; transform: rotate(-9deg) scale(2.2); } }
+      @keyframes k-hang { 0% { opacity: 0; transform: translateY(-60px) rotate(0); } 30% { opacity: 1; transform: translateY(0) rotate(2.6deg); } 55% { transform: rotate(-1.7deg); } 78% { transform: rotate(.8deg); } 100% { transform: none; } }
+      @keyframes k-sheet { from { transform: translateY(100%); } }
       @keyframes k-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
       @keyframes k-grow { from { transform: scaleX(0); } }
       @keyframes k-rise { from { opacity: 0; transform: translateY(18px); } }

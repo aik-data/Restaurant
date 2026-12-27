@@ -165,6 +165,7 @@ export type State = {
   deliveryLink?: string; // DoorDash's page for booking a delivery by hand
   deliveryFees?: DeliveryFee[]; // owners only: the customer's delivery fee by distance (booked by hand)
   deliveryOwnLink?: string; // owners only: their own DoorDash booking link ("" for DoorDash's usual page)
+  floor?: { on: boolean }; // the dining room's table map (worker/src/tables.js)
   rush?: { checks: number; minutes: number } | null; // busy in the restaurant (Clover): suggest more time for online orders
   /**
    * Online reservations on or off, tonight's count, and big-party requests waiting for an answer.
@@ -389,6 +390,30 @@ export const fetchCustomer = (token: string, id: number) => call<CustomerDetail>
 export const fetchReservations = (token: string, date: string) => call<ReservationsScreen>("GET", `kitchen/reservations?${new URLSearchParams({ date })}`, undefined, token);
 /** A change in the Reservations tab. Past the limits it throws Refused with status 409 and data.over (OverInfo). */
 export const reservationsAct = (token: string, action: Record<string, unknown>) => call<ReservationsScreen>("POST", "kitchen/reservations", action, token);
+
+/* ---------- the dining room (worker/src/tables.js; the rules in lib/floor.js) ---------- */
+export type FloorShape = "booth" | "horseshoe" | "table";
+export type FloorTable = { id: string; shape: FloorShape; x: number; y: number; turn: number; seats: number };
+/** One line of a check: ids are its plates in Clover, left the ones not printed for the kitchen yet */
+export type CheckLine = { name: string; note: string; kind: "food" | "drink" | "addon"; ids: string[]; printed: number; left: string[] };
+/** An open Clover check. tables: ["4"], ["8", "9"], ["togo"], or [] when its name didn't say; register: rung up there, which prints its own; total: owners only */
+export type Check = { id: string; title: string; note: string; at: string; paid: boolean; paidAt: string | null; register: boolean; tables: string[]; lines: CheckLine[]; allergy: string; total?: number };
+/** printed: "sent" to the printer, "printed", "stuck" (it hasn't come out) or "practice" */
+export type Ticket = {
+  id: number; order: string; at: string; who: string; tables: string[]; name: string; items: { name: string; qty: number; note: string }[]; allergy: string; note: string;
+  added: boolean; status: "new" | "ready" | "served"; status_at: string; printed: string;
+};
+export type Seat = { spot: string; tables: string[]; kind: "seated" | "held"; at: string; name: string; party: number; time: string; reservation: number | null; label: string };
+export type FloorBooking = { id: number; name: string; party: number; time: string; label: string; notes: string; spot: string };
+export type FloorSettings = { on: boolean; ready: boolean; practice: boolean; wait: number; bare: boolean; push: boolean; way: "picked" | "whole"; flex: string };
+export type FloorScreen = {
+  on: boolean; settings: FloorSettings; floor: FloorTable[]; usual: boolean; now: string; at: string; error: string;
+  joined: string[]; seats: Seat[]; bookings: FloorBooking[]; checks: Check[]; tickets: Ticket[]; paid: { id: string; tables: string[]; at: string }[];
+  devices?: { id: string; checks: number; at: string; title: string; dish: string }[]; done?: string;
+};
+export const fetchFloor = (token: string) => call<FloorScreen>("GET", "kitchen/tables", undefined, token);
+export const floorAct = (token: string, action: Record<string, unknown>) => call<FloorScreen>("POST", "kitchen/tables", action, token);
+
 /* ---------- the website menu and Clover's prices (worker/src/menu.js) ---------- */
 export type CloverItem = { ref: string; kind: "item" | "modifier"; name: string; altName: string; price: number; priceType: string; hidden: boolean; category: string; group: string; gone: boolean };
 export type MenuSlot = { slot: string; kind: "dish" | "size" | "addOn" | "upgrade"; dish: string; label: string; names: string[]; link: { ref: string; auto: boolean } | null };

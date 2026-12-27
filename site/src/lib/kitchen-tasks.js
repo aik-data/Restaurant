@@ -10,6 +10,7 @@ export const TASKS = [
   { do: "Pause online orders tonight", tab: "tonight", card: "Online orders", words: "stop turn off busy slammed close" },
   { do: "Give the kitchen more time per order", tab: "tonight", card: "Ready time", words: "slow down busy minutes wait limit" },
   { do: "Set the soup of the day", tab: "tonight", card: "Soup of the day", words: "soup tonight minestrone" },
+  { do: "Open the dining room", tab: "tonight", section: "floor", words: "table map tables print ticket kitchen server floor plan flex seat guests" },
   { do: "Open the kitchen board", tab: "tonight", section: "board", words: "full screen tablet wall big orders display" },
   { do: "Mark a dish sold out tonight", tab: "tonight", card: "Sold out tonight", words: "ran out 86 unavailable gone" },
 
@@ -67,6 +68,10 @@ export const TASKS = [
   { do: "Turn on notifications on this phone", tab: "website", section: "device", card: "On this device", words: "alerts sound ring" },
   { do: "Make the words bigger", tab: "website", section: "device", card: "On this device", words: "text size large font read small" },
   { do: "Keep the screen on", tab: "website", section: "device", card: "On this device", words: "awake sleep lock dim" },
+  { do: "Turn the table map on or off", tab: "website", section: "floor", card: "Dining room", words: "floor plan tables servers print kitchen" },
+  { do: "Arrange the tables", tab: "website", section: "floor", card: "Where the tables are", words: "move layout floor plan map booth seats number add dining room" },
+  { do: "Choose what prints for the kitchen", tab: "website", section: "floor", card: "Tickets and tables", words: "ticket whole check late minutes notify ready" },
+  { do: "Say which device is the Flex", tab: "website", section: "floor", card: "Which one is your Flex?", words: "clover register station handheld print twice" },
   { do: "Turn online reservations on or off", tab: "website", section: "reservations", card: "Online booking", words: "website booking stop reserve" },
   { do: "Change how many tables can be reserved", tab: "website", section: "reservations", card: "The usual limits", words: "limit party size days ahead arrive" },
   { do: "Change the tables for one night", tab: "website", section: "reservations", card: "Nights that are different", words: "reservations special big party limit short staff" },
