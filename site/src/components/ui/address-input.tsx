@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef, useState, type ComponentProps, type ChangeEvent, type ElementType, type FocusEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ChangeEvent, type ElementType, type FocusEvent, type KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
+
+type List = typeof import("@/lib/addresses.js");
 
 type Props = Omit<ComponentProps<"input">, "value" | "onChange" | "list" | "role"> & {
   value: string;
   onValueChange: (value: string) => void;
-  /** Addresses matching what's typed (asked a moment after the last key, once 4 or more characters are typed) */
-  find: (typed: string) => Promise<string[]>;
   /** The field itself: a plain <input>, or the site's Input */
   as?: ElementType;
   /** The address is finished: picked from the list, Enter pressed, or the field left */
@@ -13,59 +13,80 @@ type Props = Omit<ComponentProps<"input">, "value" | "onChange" | "list" | "role
 };
 
 /**
- * An address field that suggests addresses while typing, in a list right under it (a
- * <datalist> hardly shows on iPhones). Tapping one fills the field; arrow keys, Enter and
- * Escape work as in any search box. onDone says when the address is finished (picked, Enter,
- * or the field left), so a delivery price is asked for then, not halfway through typing. The suggestions are OpenStreetMap's (worker/src/address.js),
- * so the list credits it.
+ * An address field that suggests addresses with every letter typed, in a list right under it (a
+ * <datalist> hardly shows on iPhones). They come from the website's own list (lib/addresses.js),
+ * loaded with the field, so there's nothing to wait for. Tapping one fills the field; arrow keys,
+ * Enter and Escape work as in any search box. onDone says when the address is finished (picked,
+ * Enter, or the field left), so a delivery price is asked for then, not halfway through typing.
  */
-export function AddressInput({ value, onValueChange, find, onDone, as: Field = "input", className, onFocus, onBlur, onKeyDown, ...props }: Props) {
+export function AddressInput({ value, onValueChange, onDone, as: Field = "input", className, onFocus, onBlur, onKeyDown, ...props }: Props) {
   const listId = useId();
-  const [ideas, setIdeas] = useState<string[]>([]);
+  const [list, setList] = useState<List | null>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   // The address just picked isn't looked up again
-  const picked = useRef("");
-  const findRef = useRef(find);
-  findRef.current = find;
-  const doneRef = useRef(onDone);
-  doneRef.current = onDone;
-  const valueRef = useRef(value);
-  valueRef.current = value;
+  const [picked, setPicked] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const now = useRef({ value, onDone, list });
+  now.current = { value, onDone, list };
   // Leaving the field closes the list a moment later, so a tap on an address still counts
   const leaving = useRef(0);
-  useEffect(() => () => window.clearTimeout(leaving.current), []);
+  const load = () => { if (!now.current.list) import("@/lib/addresses.js").then((l) => { l.addressList(); setList(l); }).catch(() => { /* tried again when the field is tapped; typing it all still works */ }); };
+  useEffect(() => { load(); return () => window.clearTimeout(leaving.current); }, []);
 
+  const found = useMemo(() => (list && value !== picked ? list.suggestAddresses(value) : []), [list, value, picked]);
+  // Typed in full: nothing left to choose, and it's finished once the typing stops
+  const whole = found[0]?.kind === "house" && found[0].text === value.trim();
+  const ideas = whole ? [] : found;
   useEffect(() => {
-    const q = value.trim();
-    if (q.length < 4) { setIdeas([]); return; }
-    if (value === picked.current) return;
-    let gone = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        const found = await findRef.current(q);
-        if (gone) return;
-        setIdeas(found);
-        setActive(-1);
-      } catch { /* no suggestions: typing still works */ }
-    }, 250);
-    return () => { gone = true; window.clearTimeout(timer); };
-  }, [value]);
+    if (!whole) return;
+    const t = window.setTimeout(() => now.current.onDone?.(value), 500);
+    return () => window.clearTimeout(t);
+  }, [whole, value]);
 
   const shown = open && ideas.length > 0;
-  const pick = (a: string) => {
-    window.clearTimeout(leaving.current);
-    picked.current = a;
-    onValueChange(a);
-    setIdeas([]);
+  // A street picked: the cursor goes in front of it at once, where the house number belongs
+  const toStart = useRef(false);
+  useLayoutEffect(() => {
+    if (!toStart.current) return;
+    toStart.current = false;
+    input.current?.focus();
+    input.current?.setSelectionRange(0, 0);
+  }, [value]);
+  // Finished: "209 green st" can only be one house, so it's written out in full
+  const finish = () => {
+    const { value: typed, onDone: done, list: l } = now.current;
+    const whole = done && typed !== picked ? l?.wholeAddress(typed) : null;
+    if (whole && whole !== typed) { setPicked(whole); onValueChange(whole); }
     setOpen(false);
-    setActive(-1);
-    doneRef.current?.(a);
+    done?.(whole || typed);
   };
+  /** Returns whether the address is whole (a street alone still needs its house number: typed in front of it) */
+  const pick = ({ text, kind }: (typeof ideas)[number]) => {
+    window.clearTimeout(leaving.current);
+    setActive(-1);
+    if (kind === "street") {
+      onValueChange(" " + text);
+      setPicked(" " + text);
+      toStart.current = true;
+      return false;
+    }
+    setPicked(text);
+    onValueChange(text);
+    setOpen(false);
+    onDone?.(text);
+    return true;
+  };
+  // On a phone the keyboard covers the bottom half: the field moves up so the list shows
+  useEffect(() => {
+    const el = input.current, view = window.visualViewport;
+    if (!shown || !el || !view || !matchMedia("(pointer: coarse)").matches) return;
+    const at = el.getBoundingClientRect(), short = 310 - (view.offsetTop + view.height - at.bottom);
+    if (short > 0) window.scrollBy({ top: Math.min(short, at.top - view.offsetTop - 110), behavior: "smooth" });
+  }, [shown]);
   function keys(e: KeyboardEvent<HTMLInputElement>) {
     // Enter with no address chosen in the list: what's typed is the address (and it doesn't send the form)
-    if (e.key === "Enter" && (!shown || active < 0) && doneRef.current) { e.preventDefault(); setOpen(false); doneRef.current(value); return; }
+    if (e.key === "Enter" && (!shown || active < 0) && onDone) { e.preventDefault(); finish(); return; }
     if (!shown) {
       if (e.key === "ArrowDown" && ideas.length) { e.preventDefault(); setOpen(true); setActive(0); }
       return;
@@ -87,11 +108,13 @@ export function AddressInput({ value, onValueChange, find, onDone, as: Field = "
         aria-expanded={shown}
         aria-controls={listId}
         aria-activedescendant={shown && active >= 0 ? `${listId}-${active}` : undefined}
-        onChange={(e: ChangeEvent<HTMLInputElement>) => { picked.current = ""; onValueChange(e.target.value); setOpen(true); }}
-        onFocus={(e: FocusEvent<HTMLInputElement>) => { window.clearTimeout(leaving.current); setOpen(true); onFocus?.(e); }}
+        autoCorrect="off"
+        spellCheck={false}
+        onChange={(e: ChangeEvent<HTMLInputElement>) => { setPicked(""); setActive(-1); onValueChange(e.target.value); setOpen(true); }}
+        onFocus={(e: FocusEvent<HTMLInputElement>) => { window.clearTimeout(leaving.current); load(); setOpen(true); onFocus?.(e); }}
         onBlur={(e: FocusEvent<HTMLInputElement>) => {
           window.clearTimeout(leaving.current);
-          leaving.current = window.setTimeout(() => { setOpen(false); doneRef.current?.(valueRef.current); }, 200);
+          leaving.current = window.setTimeout(finish, 200);
           onBlur?.(e);
         }}
         onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => { keys(e); onKeyDown?.(e); }}
@@ -103,20 +126,21 @@ export function AddressInput({ value, onValueChange, find, onDone, as: Field = "
           <ul id={listId} role="listbox" aria-label="Suggested addresses" className="m-0 max-h-72 list-none overflow-auto p-0 py-1">
             {ideas.map((a, i) => (
               <li
-                key={a}
+                key={a.text}
                 id={`${listId}-${i}`}
                 role="option"
                 aria-selected={i === active}
                 // A tap: the address is chosen and the keyboard goes away, so the price shows
-                onClick={() => { pick(a); input.current?.blur(); }}
+                onClick={() => { if (pick(a)) input.current?.blur(); }}
                 onMouseEnter={() => setActive(i)}
                 className={cn("m-0 cursor-pointer px-4 py-2.5 text-left text-[0.95rem] leading-snug text-ink", i === active && "bg-paper")}
               >
-                {a}
+                {a.text}
+                {a.kind !== "house" && <span className="block text-[0.82rem] text-ink-soft">{a.kind === "street" ? "Tap, then add the house number" : "This house number isn't on our list: please check it"}</span>}
               </li>
             ))}
           </ul>
-          <p className="m-0 border-t border-ink/10 px-4 py-1.5 text-[0.72rem] text-ink-soft">Addresses from OpenStreetMap</p>
+          <p className="m-0 border-t border-ink/10 px-4 py-1.5 text-[0.72rem] text-ink-soft">Addresses from Kern County and OpenStreetMap</p>
         </div>
       )}
     </div>

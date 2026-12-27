@@ -394,8 +394,8 @@ export default function KitchenApp() {
     // Phones and tablets: tabs along the bottom. Computers (1024 px and up): tabs down the left side.
     // The owner view's tabs are dark and the kitchen's are light, so it's clear which one is open
     <div className="kitchen-screen min-h-svh pb-[calc(6rem+env(safe-area-inset-bottom))] room-lg:pb-12 room-lg:pl-[17rem]" data-view={owner ? "owner" : "kitchen"}>
-      {/* The strip above it is covered too: an iPhone shows the page under its clock */}
-      <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 shadow-[0_-8rem_0_0_var(--color-paper)] px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 backdrop-blur room-md:px-6 room-lg:px-8 room-lg:pt-4">
+      {/* The strip above it is covered too: an iPhone shows the page under its clock. Each shadow is only as tall as the bar, so they're stacked closer than that */}
+      <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 shadow-[0_-2rem_0_0_var(--color-paper),0_-4rem_0_0_var(--color-paper),0_-6rem_0_0_var(--color-paper),0_-8rem_0_0_var(--color-paper)] px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 backdrop-blur room-md:px-6 room-lg:px-8 room-lg:pt-4">
         <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="m-0 truncate font-display text-[min(1.7rem,7.4vw)] leading-tight text-ink room-lg:text-[2rem]"><span className="sr-only">Perfetto Kitchen: </span>{title}</h1>

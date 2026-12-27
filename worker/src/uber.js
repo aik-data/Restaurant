@@ -153,6 +153,7 @@ function readDelivery(data) {
   return {
     id: data.id || "",
     fee,
+    tip: typeof data.tip === "number" ? data.tip : null,
     currency: String(data.currency || "usd").toUpperCase(),
     status: uberStatus(data),
     pickupAt: data.pickup_eta || null,
@@ -185,9 +186,13 @@ export async function uberQuote(env, q, now = new Date()) {
   return { ok: true, quote: { id: r.data.id, fee: typeof r.data.fee === "number" ? r.data.fee : null, dropoffAt: r.data.dropoff_eta || null, pickupAt: null, expires: r.data.expires || null } };
 }
 
+/** The most Uber takes as a tip (cents), from its no: "Tip exceeds max amount of 500". Null when that's not why */
+const mostTip = (r) => { const m = r.ok ? null : /tip exceeds max(?:imum)? amount of (\d+)/i.exec(r.error || ""); return m ? Number(m[1]) : null; };
+
 /**
- * Books a delivery with a quote Uber still holds. o: { quoteId, address, instructions, name,
- * phone, orderValue (dollars), tip (cents, the courier's), pickupAt?, number (P-1001), items:
+ * Books a delivery with a quote Uber still holds. A tip over what Uber takes when booking goes
+ * with the most it takes (delivery.tip says how much); deliveries.js adds the rest later (uberTip).
+ * o: { quoteId, address, instructions, name, phone, orderValue (dollars), tip (cents, the courier's), pickupAt?, number (P-1001), items:
  * [{ name, qty }], lat?, lon?, key (a new one for each try, so a repeat isn't booked twice),
  * test (a test order: never with a real driver) }.
  */
@@ -213,14 +218,41 @@ export async function uberBook(env, o, now = new Date()) {
   if (o.pickupAt && Date.parse(o.pickupAt) > now.getTime()) body.pickup_ready_dt = o.pickupAt;
   // The sandbox's pretend courier (Uber's test keys only), so a test delivery moves along by itself
   if (env.UBER_TEST_COURIER === "auto") body.test_specifications = { robo_courier_specification: { mode: "auto" } };
-  const r = await ub(env, "POST", "/deliveries", body, now);
+  let r = await ub(env, "POST", "/deliveries", body, now);
+  const most = body.tip ? mostTip(r) : null;
+  if (most !== null && most < body.tip) {
+    const { tip: _, ...rest } = body;
+    r = await ub(env, "POST", "/deliveries", { ...rest, ...(most > 0 ? { tip: most } : {}), idempotency_key: `${o.key}t` }, now);
+    if (r.ok) return bookedWith(env, o, r, most, now);
+  }
   if (!r.ok) return { ok: false, status: r.status, code: r.code, error: r.error };
+  return bookedWith(env, o, r, body.tip || 0, now);
+}
+
+/** Uber said yes, with this tip (cents) */
+async function bookedWith(env, o, r, tip, now) {
   // A test order (not paid for) booked with Uber's LIVE keys would send a real driver: called off at once
   if (o.test && r.data.live_mode === true) {
     await ub(env, "POST", `/deliveries/${encodeURIComponent(r.data.id)}/cancel`, null, now);
     return { ok: false, status: 400, code: "live_keys", error: "These are Uber's live keys, so a test order isn't sent to a real driver (Uber's booking was cancelled). Save Uber's test keys here instead." };
   }
-  return { ok: true, delivery: readDelivery(r.data) };
+  return { ok: true, delivery: { ...readDelivery(r.data), tip } };
+}
+
+/**
+ * Raises a booked delivery's tip to `tip` cents in all. Uber takes this once the driver is on the
+ * way to the customer, up to three weeks after, and never less than it was. Over the most Uber
+ * takes, it's raised to that. Returns { ok, tip (what the driver now gets), status, error }.
+ */
+export async function uberTip(env, id, tip, had = 0, now = new Date()) {
+  const path = `/deliveries/${encodeURIComponent(id)}`;
+  let to = tip, r = await ub(env, "POST", path, { tip_by_customer: to }, now);
+  const most = mostTip(r), why = r.error;
+  if (most !== null && most > had && most < tip) r = await ub(env, "POST", path, { tip_by_customer: (to = most) }, now);
+  if (r.ok) {
+    return { ok: to >= tip, tip: to, status: r.status, error: to >= tip ? null : why };
+  }
+  return { ok: false, tip: had, status: r.status, error: r.error };
 }
 
 /** Where a booked delivery is now */

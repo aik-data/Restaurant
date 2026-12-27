@@ -48,8 +48,8 @@ import { PERFETTO as DATA } from "../../site/src/lib/menu-data.js";
 import { deliveryCharge, deliveryTimeFor, pickupSlots, pickupTotals, tehachapiNow, toMinutes, travelMinutes } from "../../site/src/lib/pickup.js";
 import { liveStatus } from "./live.js";
 import { doordashReady, quoteDelivery, acceptQuote, getDelivery, cancelDelivery, usPhone, webhookKey } from "./doordash.js";
-import { uberReady, uberQuote, uberBook, uberGet, uberCancel, uberSigned, readUberNotice, UBER_QUOTE_GOOD_MS } from "./uber.js";
-import { addressSuggestions, geocode } from "./address.js";
+import { uberReady, uberQuote, uberBook, uberGet, uberTip, uberCancel, uberSigned, readUberNotice, UBER_QUOTE_GOOD_MS } from "./uber.js";
+import { geocode } from "./address.js";
 import { BOOK_AHEAD_MIN, RESTAURANT, WINDOW_MIN, dropoffEstimate, deliveryFees, deliveryMode, deliveryOn, deliveryReach, feeFor, milesBetween } from "./delivery-settings.js";
 import { getSettings, hasDatabase, recentSends, recordSend, saveQuote, getQuote, setOrderFields, setOrderStatus, dropOldQuotes, orderByDelivery, openDeliveries } from "./store.js";
 import { notify } from "./push.js";
@@ -61,7 +61,6 @@ export const EXTRA_OK_CENTS = 200;
 export const QUOTE_FRESH_MS = 4 * 60e3;
 const QUOTE_GOOD_MS = 5 * 60e3 - 15e3; // still accepted until just before DoorDash lets it go
 const QUOTES_PER_HOUR = 30;
-const LOOKUPS_PER_HOUR = 150;
 
 export { deliveryOn };
 
@@ -261,20 +260,15 @@ function readAddress(body) {
 
 /**
  * POST /pickup/delivery { address, instructions?, phone?, name?, items, tip, deliverAt }:
- * a delivery price for the pickup page. GET /pickup/address?q=: addresses while typing.
+ * a delivery price for the pickup page.
  */
-export async function handleDelivery(request, env, origin, path) {
+export async function handleDelivery(request, env, origin) {
   if (!hasDatabase(env)) return respond(503, { error: "Online ordering isn't set up yet." }, origin);
   const settings = await getSettings(env);
   if (!deliveryOn(env, settings)) return respond(400, { error: "Delivery isn't available right now. Please choose pickup." }, origin);
   const who = clientKey(request);
 
-  if (path === "/pickup/address" && request.method === "GET") {
-    if (who && (await recentSends(env, "address", who, 60)) >= LOOKUPS_PER_HOUR) return respond(200, { suggestions: [] }, origin);
-    if (who) await recordSend(env, "address", who);
-    return respond(200, { suggestions: await addressSuggestions(env, new URL(request.url).searchParams.get("q")) }, origin);
-  }
-  if (path !== "/pickup/delivery" || request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
+  if (request.method !== "POST") return respond(405, { error: "Method not allowed" }, origin);
 
   const body = await readJson(request, 20000);
   if (!body || typeof body !== "object") return respond(400, { error: "Invalid request." }, origin);
@@ -372,6 +366,8 @@ export async function bookDelivery(env, order, now = new Date(), { force = false
     ...next, status: "booked", id: delivery.id, bookedFee: fee, extra: Math.max(0, extra), bookedAt: now.toISOString(), bookedBy: who || null,
     trackingUrl: delivery.trackingUrl, ddStatus: delivery.status || "created", dropoffAt: bookedDropoff(d, delivery), pickupAt: delivery.pickupAt || null,
     dasher: null, pending: null, cancelError: null, cancelledAt: null, checkedAt: null,
+    // Uber takes only so much of a tip when booking: the rest is added when the driver has the food (addTip)
+    tip: d.courier === "uber" && delivery.tip < tip ? { want: tip, sent: delivery.tip, due: true, tries: 0, error: null } : null,
   });
   // Ours again, from when the food's ready (later than planned if it's booked late); the courier's if the distance isn't known
   // (the time they asked for, unless it's booked so late that can't be met)
@@ -530,6 +526,35 @@ export async function deliveryUpdate(env, order, u, now = new Date()) {
     order.status = "picked_up";
   }
   if (tell) await notify(env, { ...tell, tag: order.number + "-delivery" }).catch(() => {});
+  return addTip(env, order, now);
+}
+
+/** Uber lets a tip be raised from here on */
+const TIP_OPEN = new Set(["enroute_to_dropoff", "arrived_at_dropoff", "delivered"]);
+const TIP_TRIES = 5;
+
+/**
+ * The rest of the driver's tip, when Uber took only part of it at booking: the customer paid it
+ * for the driver, so it's added as soon as Uber allows it. When Uber says no, the owners are
+ * told how much didn't go through; no answer is tried again at the next check. Returns the delivery.
+ */
+async function addTip(env, order, now) {
+  const d = order.delivery, t = d.tip;
+  if (!t?.due || d.status !== "booked" || !TIP_OPEN.has(d.ddStatus)) return d;
+  const r = await uberTip(env, d.id, t.want, t.sent, now);
+  const sent = Math.max(t.sent, r.tip), tries = t.tries + 1;
+  const again = !r.ok && (r.status <= 0 || r.status === 401 || r.status === 429 || r.status >= 500) && tries < TIP_TRIES;
+  const next = { ...d, tip: { want: t.want, sent, due: again, tries, error: r.ok ? null : String(r.error || "").slice(0, 300) } };
+  await setOrderFields(env, order.id, { delivery: next });
+  order.delivery = next;
+  if (!r.ok && !again) {
+    console.error(`${order.number}'s driver didn't get the whole tip:`, r.error);
+    await notify(env, {
+      title: `${order.number}: the driver didn't get the whole tip`,
+      body: `Uber took ${money(sent / 100)} of the ${money(t.want / 100)} ${order.name} left. Give back the other ${money((t.want - sent) / 100)}, or ask Uber to add it.`,
+      tag: order.number + "-tip",
+    }).catch(() => {});
+  }
   return next;
 }
 
@@ -548,7 +573,7 @@ export async function refreshDeliveries(env, now = new Date(), { limit = 4 } = {
   let checked = 0;
   try {
     const due = (await openDeliveries(env, new Date(now.getTime() - OPEN_FOR_MS).toISOString()))
-      .filter((o) => stillGoing(o.delivery) && courierOf(o.delivery).ready(env) && !(now.getTime() - Date.parse(o.delivery.checkedAt || o.delivery.bookedAt || 0) < CHECK_EVERY_MS))
+      .filter((o) => (stillGoing(o.delivery) || (o.delivery?.tip?.due && o.delivery.ddStatus === "delivered")) && courierOf(o.delivery).ready(env) && !(now.getTime() - Date.parse(o.delivery.checkedAt || o.delivery.bookedAt || 0) < CHECK_EVERY_MS))
       .slice(0, limit);
     for (const o of due) {
       const r = await courierOf(o.delivery).get(env, o.delivery.id, now);

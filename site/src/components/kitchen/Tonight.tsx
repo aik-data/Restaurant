@@ -402,6 +402,14 @@ function DeliveryBox({ d, o, owner, run, busy }: { d: Delivery; o: Order; owner:
           {d.trackingUrl && <a href={d.trackingUrl} target="_blank" rel="noopener" className="ml-1 inline-flex items-center gap-1 underline underline-offset-2">Track <IconExternalLink size={14} stroke={1.75} aria-hidden="true" /></a>}
         </p>
       )}
+      {owner && d.status === "booked" && d.tip && d.tip.sent < d.tip.want && o.status !== "cancelled" && d.ddStatus !== "cancelled" && (d.tip.due
+        ? <p className="mt-1.5 mb-0 text-[0.92rem] text-ink-soft">Uber has {cash(d.tip.sent / 100)} of the {cash(d.tip.want / 100)} tip, the most it takes at booking. The other {cash((d.tip.want - d.tip.sent) / 100)} is added once the driver leaves with the food.</p>
+        : (
+          <p className="mt-2 mb-0 flex gap-2 rounded-md bg-white px-3 py-2.5 text-[0.92rem] leading-snug">
+            <IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-tomato" aria-hidden="true" />
+            <span>The driver got {cash(d.tip.sent / 100)} of the {cash(d.tip.want / 100)} tip. Uber wouldn't take the other {cash((d.tip.want - d.tip.sent) / 100)}: give it back to {o.name}, or ask Uber to add it.</span>
+          </p>
+        ))}
       {d.cancelError && o.status === "cancelled" && d.status === "booked" && (
         <p className="mt-2 mb-0 flex gap-2 rounded-md bg-white px-3 py-2.5 text-[0.92rem] leading-snug">
           <IconAlertTriangle size={18} stroke={1.75} className="mt-0.5 shrink-0 text-tomato" aria-hidden="true" />
